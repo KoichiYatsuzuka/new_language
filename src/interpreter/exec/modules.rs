@@ -174,7 +174,7 @@ impl Interpreter {
     ) -> Result<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, String> {
         let stub_ns = self.exec_module(lang, module, body, origin)?;
         let managed_name = module.last().unwrap();
-        let native_dll_name = format!("{managed_name}_native.dll");
+        let native_dll_name = format!("{managed_name}_native.{}", crate::partial_compiler::native_lib_ext());
         let sub_dir: PathBuf = module[..module.len().saturating_sub(1)].iter().collect();
 
         let dirs = self.import_search_dirs(origin);
@@ -191,7 +191,7 @@ impl Interpreter {
         Ok(ns)
     }
 
-    /// `{Name}_native.dll` の探索（`import[cs-dll]`）。
+    /// `{Name}_native.dll`（Linux は `.so`・macOS は `.dylib`）の探索（`import[cs-dll]`）。
     ///
     /// ⚠ **`find_cs_proc_host` の探索とは順序も候補も違う**ので畳んでいない（#58）。
     /// こちらは 1 候補名を探索先（[`Self::import_search_dirs`]）の順に探す。
@@ -244,7 +244,7 @@ impl Interpreter {
         Ok(ns)
     }
 
-    /// `{Name}_proc.exe` → `{Name}.exe` の順で探す（`import[cs-proc]`）。
+    /// `{Name}_proc.exe` → `{Name}.exe` の順で探す（`import[cs-proc]`。Windows 以外は拡張子が無く、同じ名前のディレクトリは飛ばす）。
     ///
     /// ⚠ **`find_cs_dll_bridge` とは探索順が違う**（畳まない理由）。こちらは
     /// **候補名ごと**に全探索先（[`Self::import_search_dirs`]）を回すので、
@@ -261,23 +261,23 @@ impl Interpreter {
         sub_dir: &Path,
     ) -> Option<PathBuf> {
         let candidates_names = [
-            format!("{managed_name}_proc.exe"),
-            format!("{managed_name}.exe"),
+            format!("{managed_name}_proc{}", std::env::consts::EXE_SUFFIX),
+            format!("{managed_name}{}", std::env::consts::EXE_SUFFIX),
         ];
         for name in &candidates_names {
             for search_dir in dirs {
                 let c = search_dir.join(sub_dir).join(name);
-                if c.exists() {
+                if c.is_file() {
                     return Some(c);
                 }
                 let c2 = search_dir.join(name);
-                if c2.exists() {
+                if c2.is_file() {
                     return Some(c2);
                 }
                 // Single-segment: also try <dir>/name_dir/exe_name
                 if module.len() == 1 {
                     let c3 = search_dir.join(managed_name).join(name);
-                    if c3.exists() {
+                    if c3.is_file() {
                         return Some(c3);
                     }
                 }
@@ -778,7 +778,11 @@ impl Interpreter {
                     .file_stem()
                     .and_then(|s| s.to_str())
                     .unwrap_or("lib");
-                let dll_rel = header_dir.join(format!("{stem}.dll"));
+                // Windows は `{stem}.dll`、ほかは `lib{stem}.so` か `{stem}.so`（macOS は `.dylib`・full_compile_plan.md 7-7）
+                let ext = crate::partial_compiler::native_lib_ext();
+                let plain = header_dir.join(format!("{stem}.{ext}"));
+                let dll_rel =
+                    if cfg!(windows) || plain.is_file() { plain } else { header_dir.join(format!("lib{stem}.{ext}")) };
                 // 中継 DLL は %TEMP% に置かれ、生成ローダーは相対パスを中継 DLL 自身の場所から引く
                 // （ffi_value_exchange_plan.md 1-5）。⇒ **絶対パスにして渡す**。1-5 では相対パスのまま渡していて、
                 // ヘッダを相対パスで import した cpp-dll が読み込めなくなっていた（1-3 の例題で発見）。

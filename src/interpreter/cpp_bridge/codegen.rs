@@ -110,8 +110,13 @@ unsafe fn _typed_overflow_u64(err: *mut u8) -> u32 {
 }
 "#;
 
-// Platform loader inserted into dll-wrapper source.
-// RTLD_LAZY is embedded as the literal `1` (standardized value on all POSIX platforms).
+/// 中継コードの、ライブラリを読み込む部分。OS で変わる。
+fn platform_loader() -> &'static str {
+    if crate::cpp_header::target_os().is_windows() { PLATFORM_LOADER } else { PLATFORM_LOADER_POSIX }
+}
+
+// Windows の分。⚠ `#[cfg(not(windows))]` の部分は使われないが、消すとコミット済みの中継 DLL（ソースのハッシュで照らす）が全部作り直しになるので残す。
+// 中継の生成コードを次に変えるときに、一緒に消すこと。
 pub(crate) const PLATFORM_LOADER: &str = r#"
 #[cfg(windows)]
 mod _loader {
@@ -165,6 +170,48 @@ mod _loader {
 static mut _DLL_HANDLE: usize = 0;
 unsafe fn _dll() -> usize {
     if _DLL_HANDLE == 0 { panic!("cpp bridge DLL not loaded"); }
+    _DLL_HANDLE
+}
+"#;
+
+// Linux / macOS の分（full_compile_plan.md 7-7）。RTLD_LAZY はどちらも 1。
+const PLATFORM_LOADER_POSIX: &str = r#"
+mod _loader {
+    #[repr(C)]
+    struct DlInfo { file: *const std::ffi::c_char, base: usize, symbol: *const std::ffi::c_char, address: usize }
+    extern "C" {
+        fn dlopen(name: *const u8, flags: i32) -> usize;
+        fn dlsym(handle: usize, name: *const u8) -> usize;
+        fn dladdr(addr: *const u8, info: *mut DlInfo) -> i32;
+    }
+    static ANCHOR: u8 = 0;
+    // A relative path is taken from this wrapper library's own directory (cpp-lib's shim sits next to us).
+    unsafe fn resolve(path: &str) -> String {
+        if std::path::Path::new(path).is_absolute() { return path.to_string(); }
+        let mut info = DlInfo { file: std::ptr::null(), base: 0, symbol: std::ptr::null(), address: 0 };
+        if dladdr(&ANCHOR as *const u8, &mut info) == 0 || info.file.is_null() { return path.to_string(); }
+        let me = std::ffi::CStr::from_ptr(info.file).to_string_lossy().into_owned();
+        match std::path::Path::new(&me).parent() {
+            Some(dir) => dir.join(path).to_string_lossy().into_owned(),
+            None => path.to_string(),
+        }
+    }
+    pub unsafe fn load(path: &str) -> usize {
+        let p = format!("{}\0", resolve(path));
+        dlopen(p.as_ptr(), 1) // RTLD_LAZY
+    }
+    // The shim of a C function `f` is `ar_shim_f` (`f` itself belongs to the library the shim is linked with).
+    pub unsafe fn sym(lib: usize, name: &str) -> usize {
+        let shim = format!("ar_shim_{name}\0");
+        match dlsym(lib, shim.as_ptr()) {
+            0 => dlsym(lib, format!("{name}\0").as_ptr()),
+            found => found,
+        }
+    }
+}
+static mut _DLL_HANDLE: usize = 0;
+unsafe fn _dll() -> usize {
+    if _DLL_HANDLE == 0 { panic!("cpp bridge library not loaded"); }
     _DLL_HANDLE
 }
 "#;
@@ -265,7 +312,7 @@ pub fn gen_dll_wrapper(
         src.push_str("}\n");
     }
 
-    src.push_str(PLATFORM_LOADER);
+    src.push_str(platform_loader());
 
     // Called by the interpreter after ar_init_relay: load the original DLL
     let escaped = dll_path.replace('\\', "\\\\");

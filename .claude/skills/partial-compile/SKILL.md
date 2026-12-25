@@ -44,7 +44,12 @@ directory, delay imports, forwarders, other relocation kinds, section alignment 
 the module (no `DLL_THREAD_ATTACH`; invisible to debuggers and stack samplers). Its name in `native_libs` / errors is
 `<memory>\{stem}_tl_{content hash}.dll` (`memory_native_lib_name`); one process never gets the same name twice, and each load is a
 separate instance, so DLL globals are not shared.
-`AR_NATIVE_FROM_FILE=1` (set by `prof_stacks.ps1`), non-Windows targets and `import[rs]` relays (Rust DLLs use TLS) use the old way:
+On Linux the library is loaded from an anonymous memory file (`src/mem_so.rs`, full_compile_plan.md 7-4: `memfd_create` + `dlopen` of
+`/proc/self/fd/<n>`; the descriptor stays open, because `dlopen` returns the library already loaded under the same path); on macOS, or when
+that fails, from a private temporary file that is deleted as soon as it is loaded.
+The OS and CPU of the machine code are read from the library's own header (`src/native_target.rs`): a `.arc` made on another system is
+reported with both names and its source is used, or it is an error when it has none.
+`AR_NATIVE_FROM_FILE=1` (set by `prof_stacks.ps1`) and `import[rs]` relays (Rust DLLs use TLS) use the old way:
 `%TEMP%\{stem}_tl_{content hash}.dll`, not rewritten when an identical one exists (`materialize_native_lib`, copy_alloc_speed_plan.md
 7-8: loading a freshly written DLL costs 0.1–0.8 s of antivirus scan), loaded via `libloading`.
 Eligible functions are dispatched natively; all other functions tree-walk as usual.
@@ -305,7 +310,11 @@ of the same IR with `dllexport` removed, `public_names::for_linking`), and `link
 - ⚠ When a new dependency needs another Windows import library, the link fails with `undefined symbol`: add it to `linker::SYSTEM_LIBS`
   (`cargo rustc --release -p arrow-standalone --lib -- --print native-static-libs` lists them).
 - ⚠ Do not add `-ffunction-sections` for the modules: `/OPT:ICF` would fold equal functions, and run-time tables use their addresses as keys.
-- Windows only (other systems: `--standalone`, then `--bundle`). It replaces only an exe that carries a bundle; any other file of
+- Linux (7-5): the library is `libarrow_standalone_rt.a`, and the program needs the system's glibc and `libgcc_s`. ⚠ `-Wl,--no-relax` is required
+  wherever `arrow-core` is linked (`linker::LINK_OPTIONS`, the `build.rs` of `arrow`, `arrow-runtime` and `arrow-standalone`): Python's data symbols
+  are fake addresses far from `__ar_py_slots` that `py_interop/dll.rs` replaces in the GOT (7-3); relaxation would replace the GOT loads.
+- ⚠ A `--standalone` program named `modules` is an error off Windows (no `.exe`, so the program and its `modules/` folder would share a name).
+- It replaces only an exe that carries a bundle; any other file of
   that name stays.
 
 ### `--bundle <dir> -o <file.exe>`: a `--standalone` folder as one exe (`standalone.rs` `bundle_folder`, `src/bundle.rs`, full_compile_plan.md 4-1)
@@ -2022,8 +2031,11 @@ Access section headers are suppressed when all members in the class/trait are `p
 
 ```
 clang -O3 -shared -o <output.dll> <input.ll>   [+ -Wno-dll-attribute-on-redeclaration on Windows]
-                                               [+ -fPIC on Linux/macOS]
+                                               [+ -fPIC -lm on Linux/macOS, + -Wl,-z,defs on Linux: a missing symbol fails here]
 ```
+
+On RISC-V 64 the IR is first rewritten by `llvm_codegen/int_ext.rs` (7-6): its C ABI passes and returns a 32-bit integer sign-extended, so the callbacks'
+`i32` arguments and the generated functions' `i32` results get `signext`. ⚠ A new `i32` in a signature is covered by that pass; an `i8` / `i16` is not.
 
 `clang` is located by:
 1. Calling `clang --version` — if it exits 0, use `clang` from `PATH`.

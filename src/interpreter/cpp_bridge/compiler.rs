@@ -1,4 +1,4 @@
-﻿// compiler.rs — Compile the generated Rust wrapper, drive MSVC for the C++ shim,
+﻿// compiler.rs — Compile the generated Rust wrapper, drive MSVC for the C++ shim (Linux / macOS: `posix_shim`),
 // and orchestrate the full tl_{stem}.dll build pipeline.
 //
 // Public API:
@@ -28,9 +28,8 @@ const TL_SHIM_SUFFIX: &str = "_shim";
 const MAX_COMPILE_PASSES: usize = 5;
 /// `.syms` の 1 行目に書く恒久キャッシュの刻印の接頭辞（`cache_stamp`）。
 const SYMS_STAMP_PREFIX: &str = "#stamp ";
-// RTLD_LAZY = 1 on all POSIX platforms; embedded as a literal in the PLATFORM_LOADER string.
-#[allow(dead_code)]
-const RTLD_LAZY: i32 = 1;
+/// 名前空間の無い関数のシムの名前の頭（`gen_cpp_shim_source`）。
+pub(super) const SHIM_NAME_PREFIX: &str = "ar_shim_";
 
 // ── MSVC toolchain ────────────────────────────────────────────────────────────
 
@@ -151,14 +150,16 @@ pub fn gen_cpp_shim_source(
     win32_lean_and_mean: bool,
 ) -> String {
     let mut src = String::new();
+    let windows = crate::cpp_header::target_os().is_windows();
 
-    if win32_lean_and_mean {
+    if windows && win32_lean_and_mean {
         src.push_str("#define WIN32_LEAN_AND_MEAN\n");
     }
     for m in precompile_macros {
         src.push_str(&format!("#define {m}\n"));
     }
-    src.push_str("#include <windows.h>\n");
+    // `NULL`・`size_t`・`int64_t` を、それを取り込まずに使うヘッダのために先に取り込む（Windows では windows.h が持つ）
+    src.push_str(if windows { "#include <windows.h>\n" } else { "#include <stddef.h>\n#include <stdint.h>\n" });
     src.push_str(&format!("#include \"{header_name}\"\n\n"));
     src.push_str("extern \"C\" {\n\n");
 
@@ -240,10 +241,14 @@ pub fn gen_cpp_shim_source(
         // library symbol and recurse into itself. Instead, define the wrapper under
         // a unique internal name and export it under the real name via the linker
         // (`/EXPORT:f=ar_shim_f` — extern "C" symbols are undecorated on x64).
+        // On Linux / macOS every function is exported under the name it is defined with, and the relay looks up
+        // `ar_shim_f` first (`posix_shim`).
         let (def_name, dllexport, export_pragma) = if sig.namespace.is_some() {
-            (sig.name.clone(), "__declspec(dllexport) ", None)
+            (sig.name.clone(), if windows { "__declspec(dllexport) " } else { "" }, None)
+        } else if !windows {
+            (format!("{SHIM_NAME_PREFIX}{}", sig.name), "", None)
         } else {
-            let shim_name = format!("ar_shim_{}", sig.name);
+            let shim_name = format!("{SHIM_NAME_PREFIX}{}", sig.name);
             let pragma = format!(
                 "#pragma comment(linker, \"/EXPORT:{}={shim_name}\")\n",
                 sig.name
@@ -298,7 +303,9 @@ pub fn compile_tl_dll(
 
     let dll_path = header_dir.join(format!("{HV_DLL_PREFIX}{stem}.{ext}"));
     let shim_path = header_dir.join(format!("{HV_DLL_PREFIX}{stem}{TL_SHIM_SUFFIX}.{ext}"));
-    let syms_path = header_dir.join(format!("{HV_DLL_PREFIX}{stem}.{TL_SYMS_EXT}"));
+    // 同じフォルダを 2 つの OS で使っても、互いの一覧を書き換えないように、Windows 以外は名前を分ける（`ar_lib.so.syms`）
+    let syms_name = if cfg!(windows) { format!("{HV_DLL_PREFIX}{stem}") } else { format!("{HV_DLL_PREFIX}{stem}.{ext}") };
+    let syms_path = header_dir.join(format!("{syms_name}.{TL_SYMS_EXT}"));
 
     // Deduplicate by name: extern "C" cannot have overloaded functions.
     // Keep first occurrence of each name.
@@ -337,25 +344,7 @@ pub fn compile_tl_dll(
         }
     }
 
-    // Find MSVC toolchain
-    let msvc = if let Some(ref p) = config.msvc {
-        if !p.exists() {
-            return Err(format!(
-                "CppBridge: msvc path '{}' not found (check ar_config.json)",
-                p.display()
-            ));
-        }
-        MsvcPaths {
-            vcvarsall: p.clone(),
-        }
-    } else {
-        find_msvc_vcvarsall(&config.msvc_search_paths).ok_or_else(|| {
-            "CppBridge: MSVC not found.\n\
-             Install Visual Studio 2017/2019/2022, add paths to ar_config.json:\n\
-             {\"cpp\": {\"msvc_search_paths\": [\"C:/path/to/vcvarsall.bat\"]}}"
-                .to_string()
-        })?
-    };
+    let compiler = ShimCompiler::find(config)?;
 
     // Iterative compile: on C/LNK errors, extract offending function names, remove
     // them, and retry. Repeats up to MAX_COMPILE_PASSES times.
@@ -366,10 +355,10 @@ pub fn compile_tl_dll(
             &config.precompile_macros,
             config.win32_lean_and_mean,
         );
-        match compile_msvc_shim(&shim_src, &msvc, &header_abs, &shim_path, config) {
+        match compiler.compile(&shim_src, &header_abs, &shim_path, config) {
             Ok(()) => break,
             Err(err_msg) => {
-                let quoted = super::super::msvc_errors::extract_bad_fn_names(&err_msg);
+                let quoted = compiler.bad_fn_names(&err_msg, &shim_src);
                 let removed = failed_fn_names(&quoted, &effective_sigs);
                 // 外せる関数が無い（エラーが型や名前空間についてのもの）なら、再試行しても同じ所で落ちる
                 if removed.is_empty() || pass == MAX_COMPILE_PASSES - 1 {
@@ -402,6 +391,50 @@ pub fn compile_tl_dll(
 
     eprintln!("CppBridge: generated '{}'", dll_path.display());
     Ok((dll_path, effective_sigs))
+}
+
+/// シムを作るコンパイラ。
+enum ShimCompiler {
+    Msvc(MsvcPaths),
+    /// Linux / macOS（`posix_shim`）
+    Cxx(PathBuf),
+}
+
+impl ShimCompiler {
+    fn find(config: &CppBuildConfig) -> Result<Self, String> {
+        if !cfg!(windows) {
+            return super::posix_shim::find_cxx(config).map(Self::Cxx);
+        }
+        if let Some(p) = &config.msvc {
+            if !p.exists() {
+                return Err(format!("CppBridge: msvc path '{}' not found (check ar_config.json)", p.display()));
+            }
+            return Ok(Self::Msvc(MsvcPaths { vcvarsall: p.clone() }));
+        }
+        find_msvc_vcvarsall(&config.msvc_search_paths).map(Self::Msvc).ok_or_else(|| {
+            "CppBridge: MSVC not found.\n\
+             Install Visual Studio 2017/2019/2022, add paths to ar_config.json:\n\
+             {\"cpp\": {\"msvc_search_paths\": [\"C:/path/to/vcvarsall.bat\"]}}"
+                .to_string()
+        })
+    }
+
+    fn compile(&self, cpp_src: &str, header: &Path, out: &Path, config: &CppBuildConfig) -> Result<(), String> {
+        match self {
+            Self::Msvc(msvc) => compile_msvc_shim(cpp_src, msvc, header, out, config),
+            Self::Cxx(cxx) => {
+                let dir = header.parent().unwrap_or(Path::new("."));
+                super::posix_shim::compile_shim(cxx, cpp_src, header, &libs_beside_header(dir, header, "a", config), out, config)
+            }
+        }
+    }
+
+    fn bad_fn_names(&self, err: &str, cpp_src: &str) -> std::collections::HashSet<String> {
+        match self {
+            Self::Msvc(_) => super::super::msvc_errors::extract_bad_fn_names(err),
+            Self::Cxx(_) => super::posix_shim::bad_fn_names(err, cpp_src),
+        }
+    }
 }
 
 /// シムのコンパイルエラーから集めた名前（`extract_bad_fn_names`）のうち、シムに入れた関数の名前だけを返す（並びはシムの順）。
@@ -442,6 +475,7 @@ fn cache_stamp(
         config.system_libs,
         config.lib_patterns
     );
+    let cfg = if cfg!(windows) { cfg } else { format!("{cfg}|{}|{:?}|{:?}", std::env::consts::ARCH, config.cxx, config.cxx_flags) };
     let mut h: u64 = 0xcbf29ce484222325;
     for b in shim_src.bytes().chain(wrapper_src.bytes()).chain(cfg.bytes()) {
         h ^= b as u64;
@@ -537,59 +571,8 @@ fn compile_msvc_shim_in(
     let lib_dir_abs = std::fs::canonicalize(lib_dir).unwrap_or_else(|_| lib_dir.to_path_buf());
     let libdir_str = strip_unc_prefix(&lib_dir_abs);
 
-    // Collect libs matching config.lib_patterns, excluding other-family and debug variants.
-    let header_stem = header_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("");
-    let hs_lower = header_stem.to_lowercase();
-    let patterns_lc: Vec<String> = config
-        .lib_patterns
-        .iter()
-        .map(|p| p.to_lowercase())
-        .collect();
-
-    let mut lib_names: Vec<String> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&lib_dir_abs) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.extension().and_then(|e| e.to_str()) != Some("lib") {
-                continue;
-            }
-            if let Some(fname) = p.file_name().and_then(|n| n.to_str()) {
-                let lower = fname.to_lowercase();
-
-                // Accept only files whose name ends with a configured pattern
-                let matches_pattern = patterns_lc.iter().any(|pat| lower.ends_with(pat.as_str()));
-                if !matches_pattern {
-                    continue;
-                }
-
-                // Skip debug builds (e.g. DxLib_d.lib, DxLib_x64_d.lib)
-                if lower.contains("_d.") {
-                    continue;
-                }
-
-                // Skip variants from a different library family: e.g. exclude DxLibW_x64.lib
-                // when the header stem is DxLib.  Strip any matching pattern suffix to get
-                // the base name; if it starts with hs_lower but is longer, it's another family.
-                let is_other_family = patterns_lc
-                    .iter()
-                    .filter_map(|pat| lower.strip_suffix(pat.as_str()))
-                    .any(|base| base.starts_with(&hs_lower) && base.len() > hs_lower.len());
-                if is_other_family {
-                    continue;
-                }
-
-                lib_names.push(fname.to_string());
-            }
-        }
-    }
-    // Prefer versioned/specific patterns over generic ones for the same base name.
-    let deduped = dedup_by_pattern_priority(lib_names, &patterns_lc);
-
+    let mut final_libs = libs_beside_header(&lib_dir_abs, header_path, "lib", config);
     // Append system libs from config (defaults to DEFAULT_SYSTEM_LIBS)
-    let mut final_libs = deduped;
     for syslib in &config.system_libs {
         final_libs.push(syslib.clone());
     }
@@ -637,6 +620,42 @@ fn compile_msvc_shim_in(
 }
 
 // ── Utilities ─────────────────────────────────────────────────────────────────
+
+/// `dir`（ヘッダのディレクトリ）の静的ライブラリ（拡張子 `ext`）のうち、`config.lib_patterns` に合うもののファイル名。デバッグ版と、別のライブラリの
+/// 変種は除き、同じ名前で複数あれば最も優先度の高いパターンのものだけにする。
+fn libs_beside_header(dir: &Path, header_path: &Path, ext: &str, config: &CppBuildConfig) -> Vec<String> {
+    let header_stem = header_path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+    let patterns: Vec<String> = config.lib_patterns.iter().map(|p| p.to_lowercase()).collect();
+    let mut names: Vec<String> = Vec::new();
+    // 読めないディレクトリはライブラリが無いのと同じ（足りない関数はリンカーが言う）
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+        let lower = name.to_lowercase();
+        // Skip debug builds (e.g. DxLib_d.lib, DxLib_x64_d.lib)
+        if path.extension().and_then(|e| e.to_str()) != Some(ext) || lower.contains("_d.") {
+            continue;
+        }
+        // Accept only files whose name ends with a configured pattern.
+        // Skip variants from a different library family: e.g. exclude DxLibW_x64.lib when the header stem is
+        // DxLib. Strip any matching pattern suffix to get the base name (without `lib` of `libfoo.a`); if it
+        // starts with the header stem but is longer, it's another family.
+        let mut bases = patterns.iter().filter_map(|pat| lower.strip_suffix(pat.as_str())).peekable();
+        let other_family = |base: &str| {
+            let base = if ext == "a" { base.strip_prefix("lib").unwrap_or(base) } else { base };
+            base.starts_with(&header_stem) && base.len() > header_stem.len()
+        };
+        if bases.peek().is_none() || bases.any(other_family) {
+            continue;
+        }
+        names.push(name.to_string());
+    }
+    // `read_dir` の並びはファイルシステムしだいなので、決まった並びにする
+    names.sort();
+    // Prefer versioned/specific patterns over generic ones for the same base name.
+    dedup_by_pattern_priority(names, &patterns)
+}
+
 
 /// 同じベース名を持つライブラリのうち、最高優先度（`patterns` の最小インデックス）のパターンに一致するものだけを残す。どのパターンにも一致しないライブラリはそのまま保持する。
 fn dedup_by_pattern_priority(libs: Vec<String>, patterns: &[String]) -> Vec<String> {

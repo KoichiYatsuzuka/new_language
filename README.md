@@ -82,6 +82,39 @@ cargo test
 
 `-src <file.ar>` と位置引数のどちらでも実行できます。引数がない場合は標準入力からソースを読みます。/ You can run using either `-src <file.ar>` or positional arguments. If no arguments are provided, the source is read from standard input.
 
+### Windows x86-64 以外の OS と CPU（Other platforms）
+
+| OS | CPU | 状態 / Status |
+|---|---|---|
+| Windows | x86-64 | 開発に使っている / Developed on |
+| Linux（glibc） | x86-64・AArch64・RISC-V 64 | `gate/` のテストを仮想マシンで走らせている / Tested in virtual machines |
+| Windows | AArch64 | ビルドはできる。実行は確かめていない / Builds; not run yet |
+| macOS | AArch64・x86-64 | 型検査だけ。ビルドと実行は確かめていない / Type-checked only |
+
+32 bit とビッグエンディアンの CPU ではビルドのエラーになります。/ 32-bit and big-endian CPUs are a build error.
+
+Linux（Ubuntu 24.04 の例）では `.cargo/config.toml` は要りません。Python 3.12 の共有ライブラリと、Arrow のモジュールをコンパイルする clang を入れてビルドします。/
+On Linux (Ubuntu 24.04 as an example) no `.cargo/config.toml` is needed. Install Python 3.12's shared library and clang, which compiles Arrow modules:
+
+```bash
+sudo apt install clang lld libpython3.12-dev      # import[cpp-lib] の C++ には libstdc++-13-dev も
+cargo build --release -p arrow -p arrow-runtime -p arrow-launcher -p arrow-standalone
+target/release/arrow examples/basics/variable.ar
+```
+
+- リポジトリの `ar_config.json` は Windows の開発機の設定です（`"os": "windows"` と Windows のパス）。C / C++ の import を使うときは、`"os"` を消すか
+  自分の OS（`"linux"` / `"macos"`）に書き換えてください。/ The repository's `ar_config.json` is for a Windows machine; when you import C / C++, remove
+  `"os"` or set it to your system.
+- Linux で作ったプログラムは、OS の glibc（作った機械と同じか新しい版）と `libgcc_s` だけに頼ります。Python を使うプログラムだけが Python 3.12 の共有ライブラリを要します。/
+  A program built on Linux needs only the system's glibc (the version it was built with, or newer) and `libgcc_s`; Python 3.12's shared library is needed only by
+  programs that use Python.
+- `.arc` とプログラムは、作った OS と CPU だけで動きます。別の OS・CPU で作った `.arc` は、理由を書いた警告を出してソースから読み直します（ソースが無ければエラー）。/
+  `.arc` files and programs run only on the OS and CPU they were built on.
+- macOS では `arrow` と作ったプログラムが、Python を使わなくても起動に Python 3.12 を要します。/ On macOS, `arrow` and the programs it builds need Python 3.12 to
+  start, even when they do not use it.
+- Windows の上で Linux と Windows AArch64 向けにビルドする手順は [scripts/platforms/cross_build.py](scripts/platforms/cross_build.py)、試験は
+  [scripts/platforms/platform_gate.py](scripts/platforms/platform_gate.py)。/ Cross builds and the tests of these platforms are in `scripts/platforms/`.
+
 ### ビルド後の実行ファイルの実行方法
 ビルドされた実行ファイルがあるディレクトリにパスを通したあとで
 ```bash

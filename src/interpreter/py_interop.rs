@@ -52,15 +52,16 @@ mod errors;
 mod calls;
 #[path = "py_interop/ops.rs"]
 mod ops;
-#[cfg(windows)]
+#[cfg(ar_lazy_python)]
 #[path = "py_interop/dll.rs"]
 mod dll;
 
-/// CPython を使い始める入口（`import[py]`・`=> py_list[T]` など）で、`python3XY.dll` を読む（Windows だけ・`py_interop/dll.rs`）。
-#[cfg(windows)]
+/// CPython を使い始める入口（`import[py]`・`=> py_list[T]` など）で、`python3XY.dll` / `libpython3.X.so` を読む（`py_interop/dll.rs`・
+/// `ar_lazy_python` は `build.rs` が付ける）。
+#[cfg(ar_lazy_python)]
 pub(crate) use self::dll::require_python;
-/// Windows 以外は今までどおり起動時に `libpython` を読むので、何もしない。
-#[cfg(not(windows))]
+/// 入口のアセンブリの無い OS・CPU（`build.rs`）は起動時に `libpython` を読むので、何もしない。
+#[cfg(not(ar_lazy_python))]
 pub(crate) fn require_python(_what: &str) -> Result<(), String> {
     Ok(())
 }

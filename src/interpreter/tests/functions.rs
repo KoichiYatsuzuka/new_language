@@ -255,7 +255,7 @@ fn a_standalone_entry_stops_when_its_dll_cannot_be_loaded() {
     assert_eq!(interp.begin_entry_native("broken", broken(), &[]), Ok(()));
     interp.native_required = true;
     let e = interp.begin_entry_native("broken", broken(), &[]).unwrap_err();
-    // Windows はメモリから読み込む（full_compile_plan.md 4-3）。ほかはファイルから
-    let why = if cfg!(windows) { "cannot load from memory: not a DLL (no MZ header)" } else { "libloading:" };
+    // 形の分からない機械語は、読み込む前に見分ける（full_compile_plan.md 7-4）
+    let why = "its native code is not a file this arrow knows (not PE, ELF or Mach-O)";
     assert!(e.starts_with(&format!("NativeLoadError: cannot load the compiled code of 'broken.ar': {why}")), "{e}");
 }

@@ -2,7 +2,8 @@
 // runtime bridges (import[cs-proc], import[js-proc]).
 //
 // Each language bridge spawns a host process that:
-//   1. creates a Windows named-pipe server named as passed on the command line,
+//   1. creates a named-pipe server named as passed on the command line (Linux / macOS: a Unix domain socket at that
+//      path; Node.js and .NET's NamedPipeServerStream take the path as it is; full_compile_plan.md 7-7),
 //   2. prints "READY\n" on stdout once the server is listening,
 // then this side connects to the pipe as a synchronous duplex client and
 // exchanges one JSON object per line.
@@ -17,13 +18,32 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static PIPE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Generate a process-unique pipe name of the form
-/// `\\.\pipe\arrow_<prefix>_<pid>_<n>`.
-pub fn new_pipe_name(prefix: &str) -> String {
-    let pid = std::process::id();
+/// Generate a process-unique pipe name of the form `\\.\pipe\arrow_<prefix>_<pid>_<n>`.
+#[cfg(windows)]
+pub fn new_pipe_name(prefix: &str) -> Result<String, String> {
     let n = PIPE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!(r"\\.\pipe\arrow_{prefix}_{pid}_{n}")
+    Ok(format!(r"\\.\pipe\arrow_{prefix}_{}_{n}", std::process::id()))
 }
+
+/// The path of the socket, in a new directory that only this user can enter: `<temp>/arrow_<prefix>_<pid>_<n>/s`.
+/// [`open_pipe_client`] removes both as soon as it is connected.
+#[cfg(unix)]
+pub fn new_pipe_name(prefix: &str) -> Result<String, String> {
+    use std::os::unix::fs::DirBuilderExt;
+    let n = PIPE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("arrow_{prefix}_{}_{n}", std::process::id()));
+    // Left behind by an earlier process with the same id (it can only be removed when it is ours).
+    let _ = std::fs::remove_dir_all(&dir);
+    let failed = |e: std::io::Error| format!("{prefix}-proc: cannot make '{}': {e}", dir.display());
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(failed)?;
+    dir.join("s").into_os_string().into_string().map_err(|p| format!("{prefix}-proc: the path of the temporary directory is not UTF-8: {p:?}"))
+}
+
+/// The connected end of the pipe.
+#[cfg(windows)]
+type Pipe = std::fs::File;
+#[cfg(unix)]
+type Pipe = std::os::unix::net::UnixStream;
 
 // ── PipeConn ─────────────────────────────────────────────────────────────────
 
@@ -32,8 +52,8 @@ pub fn new_pipe_name(prefix: &str) -> String {
 pub struct PipeConn {
     // Keep the child alive; dropped (after quit) when the connection is dropped.
     _child: std::process::Child,
-    reader: BufReader<std::fs::File>,
-    writer: BufWriter<std::fs::File>,
+    reader: BufReader<Pipe>,
+    writer: BufWriter<Pipe>,
     next_id: u64,
 }
 
@@ -130,7 +150,7 @@ impl Drop for PipeConn {
 /// Open a Windows named pipe as a synchronous duplex client.
 /// Retries to handle the race between host startup and connect.
 #[cfg(windows)]
-fn open_pipe_client(pipe_name: &str, tag: &str) -> Result<std::fs::File, String> {
+fn open_pipe_client(pipe_name: &str, tag: &str) -> Result<Pipe, String> {
     use std::os::windows::io::FromRawHandle;
 
     let wide: Vec<u16> = {
@@ -195,9 +215,13 @@ fn open_pipe_client(pipe_name: &str, tag: &str) -> Result<std::fs::File, String>
     ))
 }
 
-#[cfg(not(windows))]
-fn open_pipe_client(pipe_name: &str, tag: &str) -> Result<std::fs::File, String> {
-    Err(format!(
-        "{tag}: named pipes not supported on this platform (pipe: {pipe_name})"
-    ))
+/// Connect to the socket. The host listens before it prints READY, so there is nothing to wait for.
+#[cfg(unix)]
+fn open_pipe_client(pipe_name: &str, tag: &str) -> Result<Pipe, String> {
+    let connected = Pipe::connect(pipe_name).map_err(|e| format!("{tag}: cannot connect to '{pipe_name}': {e}"));
+    // A connected socket works without its file, and nobody else has to connect.
+    if let Some(dir) = std::path::Path::new(pipe_name).parent() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    connected
 }

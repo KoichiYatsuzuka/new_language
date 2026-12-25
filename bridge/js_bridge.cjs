@@ -1,5 +1,6 @@
 'use strict';
 // js_bridge.cjs — Node.js named-pipe IPC server for Arrow import[js-proc].
+// (Linux / macOS: the name is the path of a Unix domain socket; net.Server.listen takes both.)
 //
 // Usage (called by Arrow runtime):
 //   node js_bridge.cjs <pipe_name> <bridge_root>

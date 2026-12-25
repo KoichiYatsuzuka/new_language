@@ -440,6 +440,14 @@ pub fn build(entry: &Path, out: &Path, runtime: Option<&RuntimeFiles>) -> Result
         ],
         None => Vec::new(),
     };
+    // Windows 以外の exe には拡張子が無いので、`modules.ar` のプログラムは `modules/` と同じ名前になる
+    if copies.iter().any(|(_, to)| *to == modules_dir) {
+        return Err(format!(
+            "Error: a program named '{MODULES_DIR}' cannot be placed next to the folder '{MODULES_DIR}/' that holds its modules; \
+             rename '{}' or use `--standalone-exe`",
+            entry.display()
+        ));
+    }
     // ⚠ `--standalone` が作っていないフォルダのファイルは上書きしない（`modules` と同じ）
     if let Some((_, to)) = copies.iter().find(|(_, to)| !ours && to.exists()) {
         return Err(format!(
@@ -511,51 +519,7 @@ struct PythonPart {
 ///   名前空間のパッケージ（ファイルは無い）。
 /// - 構文の誤りは落とす（ビルドのエラーにする。走らせても import で落ちる）。
 /// ⚠ `modulefinder` を使わないのは、名前空間のパッケージ（`gate/ffi/test_modules`）で落ちるため（3.12 の `_find_module`）。
-const PY_IMPORT_CLOSURE: &str = "\
-import ast, json, os, sys
-a = json.loads(sys.argv[1])
-roots = a['path']
-def find(name):
-    parts, namespace = name.split('.'), False
-    for r in roots:
-        d = os.path.join(r, *parts)
-        if os.path.isfile(os.path.join(d, '__init__.py')):
-            return os.path.join(d, '__init__.py'), True
-        if os.path.isfile(d + '.py'):
-            return d + '.py', False
-        namespace = namespace or os.path.isdir(d)
-    return (None, True) if namespace else None
-seen, files, queue = set(), [], list(a['modules'])
-while queue:
-    name = queue.pop()
-    if not name or name in seen:
-        continue
-    seen.add(name)
-    if '.' in name:
-        queue.append(name.rpartition('.')[0])
-    hit = find(name)
-    if hit is None or hit[0] is None:
-        continue
-    path, is_pkg = hit
-    files.append(os.path.abspath(path))
-    with open(path, 'rb') as f:
-        tree = ast.parse(f.read(), path)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            queue.extend(al.name for al in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            if node.level:
-                pkg = name if is_pkg else name.rpartition('.')[0]
-                for _ in range(node.level - 1):
-                    pkg = pkg.rpartition('.')[0]
-                base = '.'.join(p for p in (pkg, node.module) if p)
-            else:
-                base = node.module or ''
-            queue.append(base)
-            queue.extend(base + '.' + al.name if base else al.name for al in node.names if al.name != '*')
-for f in files:
-    print(f)
-";
+const PY_IMPORT_CLOSURE: &str = include_str!("standalone/py_import_closure.py");
 
 /// プログラムの Python のファイルを集める: パーサが型を読んだもの（`StandaloneScan::python_files`）・それらが import するもの
 /// （[`PY_IMPORT_CLOSURE`]・関数の中の import も）・`.py` の隣の `.pyi`。どれも元の位置関係のまま写すので、出来たフォルダでも同じ規則で届く。
@@ -923,7 +887,7 @@ pub fn build_exe(entry: &Path, out: &Path, lib: &Path) -> Result<(), String> {
     // 隣に書いてから名前を変える（途中で失敗しても、前に作った exe は残る。走っている exe は置き換えられずエラー）
     let existed = out.exists();
     let tmp = exe.with_extension(format!("{}.tmp", std::process::id()));
-    std::fs::create_dir_all(out).and_then(|()| std::fs::write(&tmp, &bytes)).and_then(|()| std::fs::rename(&tmp, &exe)).map_err(
+    std::fs::create_dir_all(out).and_then(|()| linker::write_program(&tmp, &bytes)).and_then(|()| std::fs::rename(&tmp, &exe)).map_err(
         |e| {
             // ⚠ 片付けの失敗は無視してよい（元のエラーを知らせる）
             let _ = std::fs::remove_file(&tmp);
@@ -973,7 +937,7 @@ pub fn bundle_folder(folder: &Path, base: &Path, out: &Path) -> Result<(), Strin
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("Error: cannot create '{}': {e}", dir.display()))?;
     }
-    std::fs::write(out, bytes).map_err(|e| format!("Error: cannot write '{}': {e}", out.display()))
+    linker::write_program(out, &bytes).map_err(|e| format!("Error: cannot write '{}': {e}", out.display()))
 }
 
 /// 出来合いの exe の版（何も付けていない exe を `--arrow-runtime-version` で走らせた出力・[`crate::run_bundled_exe`]）。

@@ -1,12 +1,15 @@
-"""cross_build.py — Windows の上で、Linux 向けの arrow 一式をビルドする（full_compile_plan.md 7-2・7-6）。
+"""cross_build.py — Windows（x86-64）の上で、Linux と Windows AArch64 向けの arrow 一式をビルドする（full_compile_plan.md 7-2・7-6・7-8）。
 
-    python scripts/platforms/cross_build.py linux-x86_64 [linux-aarch64 linux-riscv64] [--check] [--debug-tests]
+    python scripts/platforms/cross_build.py linux-x86_64 [linux-aarch64 linux-riscv64 windows-aarch64] [--check] [--package <フォルダ>]
 
 出力: target/<rust の target>/release/ の arrow・libarrow_runtime.so・arrow_launcher・arrow_standalone・libarrow_standalone_rt.a
+（Windows では arrow.exe・arrow_runtime.dll など）。--package は、それを <フォルダ>/arrow-<版>-<OS>-<CPU>.tar.gz に入れる（配るときの形）
 
 - 要るもの: clang と lld（PATH）・rustup の target（無ければ足し方を出して止まる）。C のヘッダと glibc は Ubuntu 24.04 のパッケージを
   target/platforms/sysroot/<CPU> に展開して使う（初めの 1 回だけ取る。ハッシュは Ubuntu の Packages の索引と照らす）。
-- Linux の上でビルドするときには要らない（`cargo build --release -p arrow ...` でよい・README.md）。
+- windows-aarch64 に要るもの: Visual Studio の ARM64 のビルド ツール（`MSVC v143 - VS 2022 C++ ARM64/ARM64EC ビルド ツール`）と rustup の target。
+  Python の import ライブラリは、python.org が NuGet に置いた ARM64 の Python（pythonarm64）から取る。
+- Linux・Windows AArch64 の上でビルドするときには要らない（`cargo build --release -p arrow ...` でよい・README.md）。
 - ⚠ .cargo/config.toml の Windows の指定（[target.x86_64-pc-windows-msvc]）は、別の target のビルドには効かない。
 """
 import argparse
@@ -19,6 +22,7 @@ import subprocess
 import sys
 import tarfile
 import urllib.request
+import zipfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORK = os.path.join(REPO, "target", "platforms")
@@ -35,11 +39,52 @@ class Target:
         self.mirror = mirror
         self.sysroot = os.path.join(WORK, "sysroot", deb).replace("\\", "/")
 
+    def prepare(self):
+        make_sysroot(self)
+
+    def env(self):
+        return env_for(self)
+
+
+class WindowsArm:
+    triple = "aarch64-pc-windows-msvc"
+    # python.org の ARM64 の Python（NuGet）。中の libs/python312.lib だけを使う
+    PYTHON = ("3.12.10", "e397423b13b1f1db294cd822b13a695b9f95193f2dc4572ff30dd5cd83b99c37")
+    libs = os.path.join(WORK, "python-windows-arm64")
+
+    def prepare(self):
+        out = os.path.join(self.libs, "python312.lib")
+        if os.path.exists(out):
+            return
+        version, sha = self.PYTHON
+        pkg = fetch(f"https://api.nuget.org/v3-flatcontainer/pythonarm64/{version}/pythonarm64.{version}.nupkg")
+        if hashlib.sha256(pkg).hexdigest() != sha:
+            raise SystemExit("hash mismatch: pythonarm64")
+        body = zipfile.ZipFile(io.BytesIO(pkg)).read("tools/libs/python312.lib")
+        os.makedirs(self.libs, exist_ok=True)
+        with open(out, "wb") as f:
+            f.write(body)
+
+    def env(self):
+        env = dict(os.environ)
+        # .cargo/config_template.toml の [target.aarch64-pc-windows-msvc] と同じ（C ランタイム・D-2）
+        flags = "-Ctarget-feature=+crt-static -Clink-arg=/NODEFAULTLIB:libucrt.lib -Clink-arg=/DEFAULTLIB:ucrt.lib"
+        env.update({
+            "CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS": flags,
+            "PYO3_CROSS_PYTHON_VERSION": "3.12",
+            "PYO3_CROSS_LIB_DIR": self.libs,
+            "ARROW_PY_LIB": os.path.join(self.libs, "python312.lib"),
+        })
+        env.pop("PYO3_PYTHON", None)
+        env.pop("RUSTFLAGS", None)
+        return env
+
 
 TARGETS = {
     "linux-x86_64": Target("amd64", "x86_64-unknown-linux-gnu", "https://archive.ubuntu.com/ubuntu/"),
     "linux-aarch64": Target("arm64", "aarch64-unknown-linux-gnu", "https://ports.ubuntu.com/ubuntu-ports/"),
     "linux-riscv64": Target("riscv64", "riscv64gc-unknown-linux-gnu", "https://ports.ubuntu.com/ubuntu-ports/"),
+    "windows-aarch64": WindowsArm(),
 }
 
 
@@ -140,29 +185,59 @@ def env_for(t):
         ),
         # pyo3 は、実行できない CPU の Python に尋ねられないので、版だけを渡す（build.rs も読む）
         "PYO3_CROSS_PYTHON_VERSION": "3.12",
+        # build.rs（build/py_elf.rs）が、CPython の名前を読む共有ライブラリ
+        "ARROW_PY_LIB": f"{t.sysroot}/usr/lib/{t.gnu}/libpython3.12.so.1.0",
     })
     env.pop("PYO3_PYTHON", None)
     env.pop("RUSTFLAGS", None)
     return env
 
 
+def package(name, t, out):
+    """配るもの 1 組（arrow と、--standalone・--standalone-exe・--bundle が使うもの・JS の中継・typeshed のライセンス）"""
+    with open(os.path.join(REPO, "Cargo.toml"), encoding="utf-8") as f:
+        version = re.search(r'^version = "([^"]+)"', f.read(), re.M).group(1)
+    windows = name.startswith("windows")
+    built = ["arrow.exe", "arrow_runtime.dll", "arrow_launcher.exe", "arrow_standalone.exe", "arrow_standalone_rt.lib"] if windows else [
+        "arrow", "libarrow_runtime.so", "arrow_launcher", "arrow_standalone", "libarrow_standalone_rt.a"]
+    root = f"arrow-{version}-{name}"
+    files = {f: os.path.join(REPO, "target", t.triple, "release", f) for f in built}
+    files["bridge/js_bridge.cjs"] = os.path.join(REPO, "bridge", "js_bridge.cjs")
+    # arrow は typeshed から作った型スタブを埋め込むので、そのライセンス（Apache-2.0）を隣に置く（release.ps1 と同じ）
+    files["third_party/LICENSE-typeshed.txt"] = os.path.join(REPO, "stubs", "generated", "LICENSE-typeshed.txt")
+    os.makedirs(out, exist_ok=True)
+    path = os.path.join(out, root + ".tar.gz")
+    with tarfile.open(path, "w:gz", compresslevel=6) as tar:
+        for arc, src in files.items():
+            info = tar.gettarinfo(src, f"{root}/{arc}")
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            info.mode = 0o644 if arc.endswith((".a", ".lib", ".cjs", ".txt")) else 0o755
+            with open(src, "rb") as f:
+                tar.addfile(info, f)
+    print(f"{name}: {path} ({os.path.getsize(path) / 1e6:.0f} MB)")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("targets", nargs="+", choices=list(TARGETS))
     ap.add_argument("--check", action="store_true", help="cargo check だけ")
+    ap.add_argument("--package", default="", help="できたものを <フォルダ> に 1 つの .tar.gz にまとめる")
     a = ap.parse_args()
     have = subprocess.run(["rustup", "target", "list", "--installed"], capture_output=True, text=True, check=True).stdout.split()
     for name in a.targets:
         t = TARGETS[name]
         if t.triple not in have:
             raise SystemExit(f"run: rustup target add {t.triple}")
-        make_sysroot(t)
+        t.prepare()
         cmd = ["cargo", "check" if a.check else "build", "--release", "--target", t.triple]
         cmd += [x for p in PACKAGE_NAMES for x in ("-p", p)]
-        r = subprocess.run(cmd, cwd=REPO, env=env_for(t))
+        r = subprocess.run(cmd, cwd=REPO, env=t.env())
         if r.returncode != 0:
             raise SystemExit(f"{name}: cargo failed ({r.returncode})")
         print(f"{name}: OK (target/{t.triple}/release)")
+        if a.package and not a.check:
+            package(name, t, a.package)
 
 
 if __name__ == "__main__":

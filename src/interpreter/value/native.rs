@@ -590,7 +590,7 @@ impl Clone for NativeFnRef {
 
 
 /// 読み込んだネイティブのライブラリ（`Debug` を持つ包み）。ファイルから OS のローダーで読んだもの（C / C++ の中継・`import[rs]`・
-/// `AR_NATIVE_FROM_FILE`）、`.arc` の DLL をメモリから読んだもの（Windows・`crate::mem_dll`・full_compile_plan.md 4-3）、この exe に
+/// `AR_NATIVE_FROM_FILE`）、`.arc` の DLL をメモリから読んだもの（Windows は `crate::mem_dll`・ほかは `crate::mem_so`・full_compile_plan.md 4-3 / 7-4）、この exe に
 /// 直接リンクしてあるモジュール（`crate::linked`・6-7）のどれか。
 ///
 /// ⚠ 評価コアビルド（`native` 無効）では `libloading` が無いので**構築不能な空型**にする
@@ -610,6 +610,9 @@ enum NativeLib {
     File(libloading::Library),
     #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
     Memory(crate::mem_dll::MemoryDll),
+    /// 名前の無いファイルから読んだもの（Windows 以外・`crate::mem_so`）。もう一度は開けないので、この包みを放しても解放しない
+    #[cfg(unix)]
+    Unnamed(std::mem::ManuallyDrop<libloading::Library>),
     /// この exe の中（読み込むものは無い）
     Linked,
 }
@@ -625,6 +628,12 @@ impl NativeLibWrapper {
     #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
     pub fn from_memory(dll: crate::mem_dll::MemoryDll, head: String) -> Self {
         NativeLibWrapper { lib: NativeLib::Memory(dll), head }
+    }
+
+    /// 名前の無いファイルから読み込んだライブラリ（`crate::mem_so`）。`head` は記号の頭。
+    #[cfg(unix)]
+    pub fn from_unnamed(lib: libloading::Library, head: String) -> Self {
+        NativeLibWrapper { lib: NativeLib::Unnamed(std::mem::ManuallyDrop::new(lib)), head }
     }
 
     /// この exe に直接リンクしてあるモジュール。`head` は記号の頭。
@@ -645,6 +654,10 @@ impl NativeLibWrapper {
             }
             #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
             NativeLib::Memory(dll) => dll.symbol(&name),
+            #[cfg(unix)]
+            NativeLib::Unnamed(lib) => {
+                return lib.get::<T>(format!("{name}\0").as_bytes()).map(|s| *s).map_err(|e| e.to_string());
+            }
             NativeLib::Linked => crate::linked::symbol(&name),
         };
         match found {
@@ -667,6 +680,8 @@ impl NativeLibWrapper {
             }
             #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
             NativeLib::Memory(_) => Ok(()),
+            #[cfg(unix)]
+            NativeLib::Unnamed(_) => Ok(()),
             NativeLib::Linked => Ok(()),
         }
     }

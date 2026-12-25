@@ -44,6 +44,14 @@ serde = { version = "1", features = ["derive"], optional = true }
 # ⚠ C のソースをビルドする（`cc`・MSVC が要る）。exe に静的に入るので、配る DLL は増えない。
 mimalloc = { version = "0.1", default-features = false, optional = true }
 
+# Windows 以外だけ（full_compile_plan.md フェーズ 7）。
+[target.'cfg(unix)'.dependencies]
+# OS の関数（名前の無いファイル `src/mem_so.rs`・読み込んだ `libpython` への結び付け `py_interop/dll.rs`・スタックの尽きた表示 `src/linked.rs`）
+libc = "0.2"
+# ⚠ 付属の共有ライブラリ（`libarrow_runtime.so`）は起動した後に `dlopen` で読むので、mimalloc のスレッドごとの変数を、起動のときに場所を取る形
+#   （`initial-exec`・既定）にすると `cannot allocate memory in static TLS block` で読めない
+mimalloc = { version = "0.1", default-features = false, features = ["local_dynamic_tls"], optional = true }
+
 [features]
 # ⚠ 既定で有効。`cargo build` の挙動は従来どおり。
 # 外すと FFI（C/C++ DLL・.NET・Node）と Python 相互運用が落ち、

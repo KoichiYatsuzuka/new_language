@@ -22,8 +22,9 @@ emit([str("basename:"), str(base)])
 let ext: str = js_path.extname("file.ar")
 emit([str("extname:"), str(ext)])
 
+# 区切りは OS で違う（Windows は `\`）ので、`/` に揃えて照らす
 let joined: str = js_path.join("examples", "test", "file.ar")
-emit([str("join:"), str(joined)])
+emit([str("join:"), joined.replace("\\", "/")])
 
 # ── テスト 2: 同じディレクトリの JS モジュールの文字列処理関数 ─────────────
 import[js-proc] js_text as analysis
@@ -51,7 +52,7 @@ check_output([
     "=== path module ===",
     "basename: file.ar",
     "extname: .ar",
-    "join: examples\\test\\file.ar",
+    "join: examples/test/file.ar",
     "",
     "=== analysis module ===",
     "stripComment: let x: int = 42",

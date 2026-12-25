@@ -37,3 +37,11 @@ rustflags = [
     "-C", "link-arg=/NODEFAULTLIB:libucrt.lib",
     "-C", "link-arg=/DEFAULTLIB:ucrt.lib",
 ]
+
+# Windows の AArch64（ARM64 の PC の上でビルドするとき・full_compile_plan.md 7-8）。ループの揃えは測っていないので入れない
+[target.aarch64-pc-windows-msvc]
+rustflags = [
+    "-C", "target-feature=+crt-static",
+    "-C", "link-arg=/NODEFAULTLIB:libucrt.lib",
+    "-C", "link-arg=/DEFAULTLIB:ucrt.lib",
+]

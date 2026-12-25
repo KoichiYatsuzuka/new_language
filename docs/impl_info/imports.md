@@ -85,6 +85,6 @@ js-proc  要求: {"id":N,"op":"list"|"call"|"quit","module":"a/b","fn":..,"args"
 
 - **cs-proc**: ホストは `ArrowPipeHost`。`new` で `Activator.CreateInstance` し、作ったオブジェクトをハンドルの表に入れて `h` を返す。
   `inst` はハンドルのオブジェクトにリフレクションでメソッドを呼ぶ。知らないタグ・表に無いハンドルは誤り。
-- **js-proc**: `node js_bridge.cjs <pipe> <bridge_root>` を起動し、Windows の名前付きパイプでつなぐ（ホストが `READY` を返す）。
+- **js-proc**: `node js_bridge.cjs <pipe> <bridge_root>` を起動し、名前付きパイプ（Linux / macOS は、自分だけが入れる一時ディレクトリの Unix ドメイン ソケット）でつなぐ（ホストが `READY` を返す）。
   import のときに `list` でモジュールの関数名を受け取り、関数ごとに `Value::JsProcFn` を名前空間に登録する。
 - 戻り値は宣言（`.ars`）の型で読む（JS の数値は宣言で `int` / `float` を決める）。宣言と食い違えば `FfiTypeError`。

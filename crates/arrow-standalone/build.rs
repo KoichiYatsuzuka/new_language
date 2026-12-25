@@ -5,4 +5,8 @@ fn main() {
     // ルートの `build.rs` が出す（`crates/arrow-core/Cargo.toml` の `links`）
     let id = std::env::var("DEP_ARROW_CORE_BUILD_ID").expect("arrow-core's build script gives its build id");
     println!("cargo:rustc-env=ARROW_BUILD_ID={id}");
+    // ルートの `build.rs` の `keep_python_slots` と同じ指定（full_compile_plan.md 7-3）
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux") {
+        println!("cargo:rustc-link-arg=-Wl,--no-relax");
+    }
 }

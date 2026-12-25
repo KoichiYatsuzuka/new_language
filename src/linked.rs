@@ -70,58 +70,16 @@ pub unsafe fn run(table: *const LinkedSymbol, count: usize) -> ! {
     let table = unsafe { std::slice::from_raw_parts(table, count) };
     // ⚠ `main` から 1 回だけ呼ばれるので、2 度目の代入は無い
     let _ = TABLE.set(table);
+    // Rust の `main` から始まる exe なら、標準ライブラリが始めにすること
     #[cfg(windows)]
-    stack_overflow::report();
+    crate::stack_overflow::report();
+    // 閉じたパイプへの書き込みは、プロセスを終わらせずにエラーにする（Unix のスタックの尽きた表示は `run_loaded` が付ける）
+    // SAFETY: シグナルの動作を変えるだけ
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN)
+    };
     std::process::exit(crate::run_linked_exe())
-}
-
-/// 再帰が深すぎてスタックが尽きたことを、終わる前に stderr に出す。
-/// ⚠ Rust の `main` から始まる exe（`arrow.exe`・起動用 exe・出来合いの exe）では標準ライブラリがこれをするが、この exe の `main` は生成した
-///   ものなので、付かない（付けないと、何も出さずに終了コードだけで落ちた）。
-#[cfg(all(windows, feature = "native", not(feature = "vm")))]
-mod stack_overflow {
-    use std::ffi::c_void;
-
-    const EXCEPTION_STACK_OVERFLOW: u32 = 0xC000_00FD;
-    const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
-    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
-    /// 標準ライブラリの表示と同じ文
-    const MESSAGE: &[u8] = b"\nthread 'arrow-main' has overflowed its stack\n";
-
-    /// Windows の `EXCEPTION_RECORD` の先頭
-    #[repr(C)]
-    struct Record {
-        code: u32,
-    }
-
-    /// Windows の `EXCEPTION_POINTERS`
-    #[repr(C)]
-    struct Pointers {
-        record: *const Record,
-        context: *const c_void,
-    }
-
-    extern "system" {
-        fn AddVectoredExceptionHandler(first: u32, handler: extern "system" fn(*const Pointers) -> i32) -> *mut c_void;
-        fn GetStdHandle(which: u32) -> *mut c_void;
-        fn WriteFile(file: *mut c_void, bytes: *const u8, len: u32, written: *mut u32, overlapped: *mut c_void) -> i32;
-    }
-
-    pub(super) fn report() {
-        // SAFETY: 処理の関数はプロセスの終わりまで在る
-        unsafe { AddVectoredExceptionHandler(0, on_exception) };
-    }
-
-    /// ⚠ 残りのスタックはわずか（標準ライブラリがスレッドを作るときに取り分けた分）なので、書式も確保もせず OS に直接書く。
-    extern "system" fn on_exception(info: *const Pointers) -> i32 {
-        // SAFETY: OS が渡す有効なポインタ
-        if unsafe { (*(*info).record).code } == EXCEPTION_STACK_OVERFLOW {
-            let mut written = 0;
-            // SAFETY: 定数を stderr へ書くだけ。書けなくても、ほかにできることは無い
-            unsafe { WriteFile(GetStdHandle(STD_ERROR_HANDLE), MESSAGE.as_ptr(), MESSAGE.len() as u32, &mut written, std::ptr::null_mut()) };
-        }
-        EXCEPTION_CONTINUE_SEARCH
-    }
 }
 
 #[cfg(test)]

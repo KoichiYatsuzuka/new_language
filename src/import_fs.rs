@@ -241,6 +241,8 @@ mod native {
     ///   `sys.path` と同じく、使えるとき（`site.ENABLE_USER_SITE` が真でディレクトリがある）だけ、site-packages の**前**に置く
     ///   （同じ名前なら CPython はこちらを使う・pandas_import_plan.md の 1-5）。以前は探さず、pandas が要る `dateutil` /
     ///   `six` の型が見つからなかった（`import[py] dateutil.parser` が `cannot find its types`）。
+    /// ⚠ site-packages は 1 つとは限らない（`site.getsitepackages()`・full_compile_plan.md 7-2）: Debian / Ubuntu の `apt` は
+    ///   `/usr/lib/python3/dist-packages`、Fedora の拡張モジュールは `/usr/lib64/python3.X/site-packages` に入り、`purelib` とは別。
     /// ⚠ 先頭は標準ライブラリ。
     pub fn python_lib_dirs() -> &'static [PathBuf] {
         found_python().map_or(&[], |(_, dirs)| dirs.as_slice())
@@ -296,13 +298,16 @@ mod native {
                     "import os, site, sysconfig; ",
                     "u = site.getusersitepackages(); ",
                     "user = [u] if site.ENABLE_USER_SITE and os.path.isdir(u) else []; ",
-                    "paths = [sysconfig.get_path('stdlib')] + user + [sysconfig.get_path('purelib')]; ",
-                    "print('\\n'.join(p for p in paths if p))"
+                    "site_dirs = [p for p in site.getsitepackages() if p.endswith('-packages') and os.path.isdir(p)]; ",
+                    "paths = [sysconfig.get_path('stdlib')] + user + [sysconfig.get_path('purelib')] + site_dirs; ",
+                    "print('\\n'.join(dict.fromkeys(p for p in paths if p)))"
                 );
                 #[cfg(windows)]
                 let mut candidates: Vec<PathBuf> = ["py", "python", "python3"].map(PathBuf::from).to_vec();
+                // 版が決まっていれば（`python_version`）、その版の名前を先に試す（`python3` が別の版のことがある）
                 #[cfg(not(windows))]
-                let mut candidates: Vec<PathBuf> = ["python3", "python"].map(PathBuf::from).to_vec();
+                let mut candidates: Vec<PathBuf> =
+                    python_version().map(|v| PathBuf::from(format!("python{v}"))).into_iter().chain(["python3", "python"].map(PathBuf::from)).collect();
                 if let Some(dir) = registered_python_dir() {
                     candidates.push(dir.join(format!("python{}", std::env::consts::EXE_SUFFIX)));
                 }

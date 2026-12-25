@@ -56,7 +56,7 @@ unsafe fn _dropped(ty: &[u8]) -> i64 {
 unsafe fn handle_to_string(h: i64) -> String {
     let ptr = cb_to_cstr(h);
     if ptr.is_null() { return String::new(); }
-    std::ffi::CStr::from_ptr(ptr as *const i8).to_string_lossy().into_owned()
+    std::ffi::CStr::from_ptr(ptr as *const std::ffi::c_char).to_string_lossy().into_owned()
 }
 
 // ── bytes / Vec / slices (ffi_value_exchange_plan.md 5-4 · D-16) ─────────────

@@ -8,7 +8,7 @@
 
 - 置き場は target/platforms/（git で追跡しない）: QEMU は qemu/ucrt64/bin、Ubuntu 24.04 のイメージは dl/img/<CPU>.img。どちらも無ければ、
   取る場所を出して止まる（インストールはしない）。
-- x86-64 は Windows の仮想化（WHPX）で走る。AArch64 と RISC-V 64 は QEMU が命令を翻訳して走らせるので、10 倍ほど遅い。
+- x86-64 は Windows の仮想化（WHPX）で走る。AArch64 と RISC-V 64 は QEMU が命令を翻訳して走らせるので、数十倍遅い（clang は host_clang.py でこの PC に代わらせられる）。
 - 鍵は target/platforms/vm/key に作り、この仮想マシンだけに使う。待ち受けは 127.0.0.1 だけ。
 """
 import argparse
@@ -33,13 +33,16 @@ VM = os.path.join(WORK, "vm")
 KEY = os.path.join(VM, "key")
 NO_WINDOW = 0x0800_0000  # CREATE_NO_WINDOW
 SUITES = ("noble", "noble-updates")
-GUEST_PACKAGES = "clang-18 lld-18 libc6-dev python3 libpython3.12t64 python3-numpy"
+# rustc・cargo・C++ の標準ライブラリ・nodejs・.NET は、外部言語の import のテストだけが使う（arrow を走らせるのには要らない）
+GUEST_PACKAGES = "clang-18 lld-18 libc6-dev python3 libpython3.12t64 python3-numpy python3-pandas libstdc++-13-dev rustc cargo nodejs"
+# .NET 8 は RISC-V に無い。AArch64 は命令の翻訳で遅いので、CI（.github/workflows/platforms.yml）に任せる
+DOTNET_PACKAGES = " dotnet-sdk-8.0 zlib1g-dev"
 # 仮想マシンの中からは外のサーバーにつながらないことがあるので、パッケージはこちらで取り、~/mirror に置いて apt に入れさせる。
-# 索引（InRelease）の署名とパッケージのハッシュは、ふだんどおり apt が確かめる
-APT = "sudo apt-get -o Dir::Etc::SourceList=/home/ubuntu/mirror/sources.list -o Dir::Etc::SourceParts=/dev/null -o Acquire::Languages=none "
+# 索引（InRelease）の署名とパッケージのハッシュは、ふだんどおり apt が確かめる。要らない索引（CNF・DEP-11）は送らないので、使わない指定にする
+APT = "sudo apt-get -o Dir::Etc::SourceList=/home/ubuntu/mirror/sources.list -o Dir::Etc::SourceParts=/dev/null -o Acquire::Languages=none -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false -o Acquire::IndexTargets::deb::DEP-11-icons-small::DefaultEnabled=false "
 SETUP = (
-    "export DEBIAN_FRONTEND=noninteractive; " + APT + "install -y -qq --no-install-recommends " + GUEST_PACKAGES + " >/dev/null && "
-    "sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang && sudo ln -sf /usr/bin/ld.lld-18 /usr/local/bin/ld.lld && "
+    "export DEBIAN_FRONTEND=noninteractive; " + APT + "install -y -qq --no-install-recommends PACKAGES >/dev/null && "
+    "sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang && sudo ln -sf /usr/bin/clang++-18 /usr/local/bin/clang++ && sudo ln -sf /usr/bin/ld.lld-18 /usr/local/bin/ld.lld && "
     "rm -rf ~/mirror && clang --version | head -1 && python3 --version"
 )
 
@@ -123,12 +126,14 @@ def up(name, m, wait):
     if not os.path.exists(disk):
         img = os.path.join(BIN, "qemu-img.exe")
         subprocess.run([img, "create", "-q", "-f", "qcow2", "-b", base, "-F", "qcow2", disk, "12G"], check=True)
+        # 作り直した仮想マシンは、鍵も新しくなる
+        subprocess.run(["ssh-keygen", "-q", "-R", f"[127.0.0.1]:{m.port}", "-f", os.path.join(VM, "known_hosts")], capture_output=True)
     seed = os.path.join(VM, f"{name}-seed.iso")
     user = "#cloud-config\nssh_pwauth: false\nssh_authorized_keys:\n  - " + open(KEY + ".pub").read().strip() + "\npackage_update: false\n"
     seed_iso(seed, {"user-data": user.encode(), "meta-data": f"instance-id: arrow-{name}\nlocal-hostname: arrow-{name}\n".encode()})
     log = os.path.join(VM, f"{name}.log")
     cmd = [exe, *m.args, "-smp", str(m.smp), "-m", str(m.mem), "-display", "none", "-monitor", "none", "-serial", f"file:{log}",
-           "-drive", f"if=virtio,format=qcow2,file={disk},cache=unsafe", "-drive", f"if=virtio,format=raw,readonly=on,file={seed}",
+           "-drive", f"if=virtio,format=qcow2,file={disk},cache=unsafe,discard=unmap,detect-zeroes=unmap", "-drive", f"if=virtio,format=raw,readonly=on,file={seed}",
            "-netdev", f"user,id=n0,hostfwd=tcp:127.0.0.1:{m.port}-:22", "-device", "virtio-net-pci,netdev=n0", "-device", "virtio-rng-pci"]
     with socket.socket() as s:
         if s.connect_ex(("127.0.0.1", m.port)) == 0:
@@ -199,7 +204,10 @@ def send(m, files):
 
 def setup(name, m):
     """clang・lld・Python を入れる（索引 → 要るパッケージの一覧 → パッケージ、の順にこちらで取って送る）"""
-    if ssh(m, "clang --version && python3 --version && ls /usr/lib/*/libpython3.12.so.1.0 && python3 -c 'import numpy'", capture_output=True).returncode == 0:
+    packages = GUEST_PACKAGES + (DOTNET_PACKAGES if m.img == "amd64" else "")
+    have = "clang++ --version && rustc --version && cargo --version && node --version && ls /usr/lib/*/libpython3.12.so.1.0 && python3 -c 'import numpy, pandas'"
+    have += " && ls ~/.nuget/NuGet/NuGet.Config" if m.img == "amd64" else ""
+    if ssh(m, have, capture_output=True).returncode == 0:
         print(f"{name}: already set up")
         return 0
     site = "https://archive.ubuntu.com/ubuntu/" if m.img == "amd64" else "https://ports.ubuntu.com/ubuntu-ports/"
@@ -211,14 +219,32 @@ def setup(name, m):
         files["mirror/sources.list"] = ("\n".join(lines) + "\n").encode()
         send(m, files)
         ssh(m, "chmod o+x ~; " + APT + "update -qq 2>&1 | grep -v '^W:'")
-        r = ssh(m, APT + "install --print-uris -y -qq --no-install-recommends " + GUEST_PACKAGES, capture_output=True, text=True)
+        r = ssh(m, APT + "install --print-uris -y -qq --no-install-recommends " + packages, capture_output=True, text=True)
         debs = re.findall(r"^'file:/home/ubuntu/mirror/([^']+)'", r.stdout, re.M)
         if not debs:
             raise SystemExit(f"{name}: apt gave no package list: {r.stdout[-400:]}{r.stderr[-800:]}")
         urls = [urllib.parse.unquote(d) for d in debs]
         send(m, {"mirror/" + d: b for d, b in zip(urls, pool.map(lambda d: fetch(site + urllib.parse.quote(d)), urls))})
         print(f"{name}: {len(urls)} packages sent")
-    return ssh(m, SETUP).returncode
+    r = ssh(m, SETUP.replace("PACKAGES", packages)).returncode
+    if r == 0 and m.img == "amd64":
+        nuget(m)
+    return r
+
+
+def nuget(m):
+    """C# の NativeAOT（cs-dll のテスト）が使う NuGet のパッケージを送る。版は SDK が決めている"""
+    text = ssh(m, "cat /usr/lib/dotnet/sdk/*/Microsoft.NETCoreSdk.BundledVersions.props", capture_output=True, text=True, check=True).stdout
+    ilc = re.search(r'<KnownILCompilerPack [^>]*TargetFramework="net8.0"[^>]*ILCompilerPackVersion="([^"]+)"', text, re.S).group(1)
+    link = re.search(r'<KnownILLinkPack [^>]*TargetFramework="net8.0"[^>]*ILLinkPackVersion="([^"]+)"', text, re.S).group(1)
+    files = {}
+    for name, version in (("microsoft.dotnet.ilcompiler", ilc), ("runtime.linux-x64.microsoft.dotnet.ilcompiler", ilc), ("microsoft.net.illink.tasks", link),
+                          ("microsoft.netcore.app.runtime.linux-x64", ilc), ("microsoft.aspnetcore.app.runtime.linux-x64", ilc)):
+        files[f"nuget/{name}.{version}.nupkg"] = fetch(f"https://api.nuget.org/v3-flatcontainer/{name}/{version}/{name}.{version}.nupkg")
+    config = '<configuration><packageSources><clear /><add key="local" value="/home/ubuntu/nuget" /></packageSources></configuration>'
+    files[".nuget/NuGet/NuGet.Config"] = config.encode()
+    send(m, files)
+    print(f"NuGet: {len(files) - 1} packages sent (ILCompiler {ilc})")
 
 
 def down(name, m):

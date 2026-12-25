@@ -1408,3 +1408,83 @@ import したテンプレートの型引数が、書いた所の型を指すよ�
 | 目標 2（`--standalone-exe`） | 0 / 844 | Windows の静的ライブラリの名前を探す（7-5） |
 
 - 試験そのものの確かめ: Windows の `target/release` で一部を走らせ、`gates_every_time` / `standalone_gate` と同じ結果（`recursion_limit` だけが落ちる）。
+
+## 7-2〜7-9 Linux・Windows AArch64・macOS（2026-12-25・D-24）
+
+### 件数
+| OS・CPU | 動かした所 | `.arc` の作成 | `gate/` | 目標 1 | 目標 2 |
+|---|---|---|---|---|---|
+| Linux x86-64 | 仮想マシン（Ubuntu 24.04） | 252 / 252 | 1,345 / 1,345 | 842 / 844 | 843 / 844 |
+| Linux AArch64 | 仮想マシン（命令の翻訳） | 252 / 252 | 1,327 / 1,327 | 842 / 844 | 843 / 844 |
+| Linux RISC-V 64 | 同上 | 252 / 252 | 1,327 / 1,327 | 842 / 844 | 843 / 844 |
+| Windows x86-64 | この PC | 252 / 252 | 1,346 / 1,346 | 697 / 698・Python 146 / 146 | 697 / 698・Python 146 / 146 |
+
+- 目標 1・2 で落ちるのは `recursion_limit`（D-6）と、目標 1 の `modules.ar`（下の 7-5）だけ。Linux の 844 件は、外部言語を使わないものと Python だけを
+  使うものを合わせた数（Windows の 698 + 146）。
+- 飛ばしたもの: C# の 18 件（AArch64 と RISC-V 64。仮想マシンに .NET を入れていない。AArch64 は CI で走る）・`"os": "linux"` を違う OS として使う 1 件。
+
+### 7-2 Linux でビルドして gate/ を通す
+- `cbrt`: LLVM に intrinsic が無く、`arrow`（Rust の `f64::cbrt`）と生成コード（リンクした libm）が違う実装を使うと末尾の桁がずれた。Windows 以外の生成
+  コードは、実行時の表の `cbrt` から `arrow` と同じ関数を呼ぶ（`RUNTIME_TABLE_LEN` 40 → 41。表の末尾に足したので `OBJECT_LAYOUT` は上げない）。
+- 生成コードの `.so` を `-lm` と `-Wl,-z,defs` でリンクする。`pow` や `exp` は `arrow` が読んでいる libm で見つかっていたが、libm を読まない
+  プログラム（`--standalone`）で名前が見つからなかった。`-z defs` は、足りない名前をリンクのときに見つける。
+
+### 7-3 Python を初めて使うときに読む（Linux）
+- 関数は Windows と同じ（名前の入口 → スロットの番地へ飛ぶ・`build/py_elf.rs`）。データ（`PyExc_ValueError`・`PyUnicode_Type` など）は、Windows の
+  `__imp_` に当たるものが無い。参照する側はリンカーの作る表（GOT）から番地を読むので、ありえない番地（`__ar_py_slots` からの大きな隔たり）で定義しておき、
+  Python を読んだ後に `py_interop/dll.rs` が自分のデータの領域からその値を探して本当の番地に書き換える。
+- ⚠ `-Wl,--no-relax` が要る。リンカーが表を引く命令を番地の計算に直すと、書き換える所が無くなる（GNU ld はリンクのエラーにする）。`arrow-core` を
+  リンクする全部の所（`build.rs`・`crates/arrow-runtime/build.rs`・`crates/arrow-standalone/build.rs`・`linker.rs`）に付けた。
+- はじめは位置によらない値（絶対シンボル）で定義し、x86-64 では動いた。AArch64 のアセンブラーは定数に直して失敗したので、スロットからの隔たりに直した。
+
+### 7-4 `.arc` の機械語をファイルに残さず読む
+- `src/mem_so.rs`: Linux は `memfd_create` で作ったメモリの上のファイルを `dlopen` で読む。macOS と、それが使えない環境は、自分だけが読める一時
+  ファイルに書いて、読んだらすぐ消す。
+- ⚠ `memfd` の番号は閉じない。閉じると次のモジュールが同じ番号（同じパス）になり、`dlopen` は前に読んだモジュールを返す。目標 1 の試験が 11 / 844 に
+  なって分かった（単体テスト `every_load_is_a_separate_library`）。
+- `src/native_target.rs`: 機械語の頭（PE・ELF・Mach-O）から OS と CPU を読む。違う機械の `.arc` は、両方の名前を書いた警告を出してソースを使う。
+  ソースの無い `.arc` はエラー。`.arc` の形式は変えていない。
+
+### 7-5 `--standalone`・`--standalone-exe`・`--bundle`
+- リンクするものを OS ごとに分けた（`linker.rs`）。Linux は glibc と `libgcc_s` だけに頼る（U-13）。
+- スタックが尽きたときの表示を `src/stack_overflow.rs` に移し、Unix の形（別のスタックで受けるシグナル）を足した。共有ライブラリの中の Rust の標準
+  ライブラリは起動用 exe とは別の写しなので、`--standalone` でも要る。
+- ⚠ `--standalone modules.ar` は、Windows 以外では作れない（拡張子が無いので、プログラムとフォルダ `modules/` の名前が重なる）。理由を書いたエラーにした。
+  Linux の目標 1 の件数で `recursion_limit` のほかに落ちる 1 件はこれ。
+
+### 7-6 AArch64 と RISC-V 64
+- 生成 IR は CPU によらず同じで、直すのは 1 つだけだった。RISC-V 64 の C の呼び出し規約は 32 bit の整数を 64 bit に符号拡張して渡すので、コールバックの
+  `i32` の引数と、生成した関数が返す `i32` に `signext` を付ける（`llvm_codegen/int_ext.rs`）。ほかの CPU では付けない。
+- Rust の import の中継が `*const i8` を決め打ちしていて、AArch64 でコンパイルできなかった（C の `char` は AArch64 と RISC-V の Linux では符号なし）。
+  `std::ffi::c_char` に直した（`rs_loader/codegen.rs`・`gate/` の Rust の 8 件）。
+- 仮想マシンは命令を翻訳して走るので、clang が数十倍遅い。`gate/` の試験に使う `.arc` と、目標 1・2 の約 1,700 個のプログラムは、この PC の
+  clang（22.1）に作らせて（`scripts/platforms/host_clang.py`）仮想マシンの中で走らせた。仮想マシンの clang（18.1）でも `.arc` を作れることは別に
+  確かめた: RISC-V 64 は 252 / 252、AArch64 は 251 / 252（残りの `native_spec_module` は 15 分の制限を超えた。この PC の clang なら作れる）。
+
+### 7-7 外部言語の import
+- C++（`cpp-lib`）の中継を clang / GCC で作る（`cpp_bridge/posix_shim.rs`・`ar_config.json` の `"cpp": {"cxx": .., "cxx_flags": ..}`）。C の
+  `cpp-dll` は `lib<名前>.so` を探す。
+- JS と C#（`cs-proc`）は名前付きパイプでつないでいた。Windows 以外では、自分だけが入れる一時フォルダの Unix ドメイン ソケットを使う。
+- C#（`cs-dll`）は `<名前>_native.so` を探す。
+
+### 7-8 Windows AArch64 と macOS（CI で走らせるまで済みにしない・U-12）
+- Windows AArch64 は、この PC でビルドとリンクまで通った。4 つの exe / DLL は、Python の DLL にも VC++ 再頒布可能パッケージにも頼らない（PE の import を
+  見た）。**動かしてはいない**: AArch64 の仮想マシンの中の Wine で試したが、Wine の準備（`wineboot`）が 15 分たっても終わらず、`arrow.exe` まで
+  進めなかった。
+- macOS は型検査まで（`arrow` の全部。mimalloc だけは macOS の SDK が無いので除く）。型検査で、mimalloc を使わないビルドが通らない誤りを見つけて直した
+  （`OBJ_ALLOC_FNS` の空の形の型・`fast_alloc` を外したときだけ）。
+- ⚠ macOS では、`arrow` とプログラムが、Python を使わなくても起動に Python を要る（目標 1・2 の条件に届いていない・7-10）。
+- CI の手順は `.github/workflows/platforms.yml`。`platforms-*` のタグを push したときだけ走る。
+
+### 7-9 文書とリリース
+- `README.md` に OS と CPU の表・ビルドの手順を書いた。`cross_build.py --package` が、OS と CPU ごとの配る物（`.tar.gz`）を作る（`release` スキル）。
+
+### ゲート
+- `gates_every_time`: 1,346 / 1,346（最終のソースから作った exe）。`standalone_gate`: 上の表（Rust の中継の `c_char` と単体テストを直す前の exe。どちらも
+  外部言語が Python だけのプログラムには入らない）。
+- `compare_wasm_frontend`: 1,660 / 1,660。`structure_check`: 上限を 8 つ上げて OK（理由は `exceptions.json`）。`stale_doc_refs`・`hash_eq_identity`・`handle_census`: OK。
+- Linux の件数は、x86-64 と RISC-V 64 は Rust の中継を直した後の `arrow`、AArch64 は `.arc` と `gate/` が直した後、目標 1・2 が直す前の `arrow`。
+- `cargo test`: 1,823 件が通り、`test_real_dxlib_header_structs` だけが落ちる（DxLib のヘッダがこの PC に無い）。`arrow-runtime`・`arrow-launcher`・
+  `arrow-standalone` は 14 / 14。
+- Linux x86-64 の単体テスト: 1,818 件のうち 3 件が落ちた。どれもテストが Windows の名前や文面を決め打ちしていたので直した（直した後は Windows だけで
+  走らせた）。

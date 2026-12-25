@@ -36,7 +36,7 @@
 | # | 決めること |
 |---|---|
 | U-12 | GitHub Actions（CI）で Windows AArch64 と macOS を走らせるための push をしてよいか（7-8） |
-| U-13 | Linux の C ランタイム: D-2 は「ほかの OS はランタイムを同梱する」だが、glibc は同梱すると Python を読み込めない（同じプロセスに glibc が 2 つになる）。Windows の UCRT と同じく、OS の glibc と `libgcc_s`（どの配布にもある）を使う形で進めている。これでよいか |
+| U-13 | Linux の C ランタイム: D-2 は「ほかの OS はランタイムを同梱する」だが、glibc は同梱すると Python を読み込めない（同じプロセスに glibc が 2 つになる）。OS の glibc と `libgcc_s` を使う形で作った。これでよいか |
 | U-14 | 別の OS・CPU 向けの exe を手元で作る機能（`--target`）は要るか。フェーズ 7 は、それぞれの機械で `arrow` を動かす形だけ |
 
 ## 3.1 決めたこと
@@ -49,8 +49,8 @@ D-1〜D-23 は [full_compile_log.md](../implementation_logs/full_compile_log.md)
 
 ## 4. 今の状態（2026-12-25）
 
-- 目標 1〜3 は Windows x86-64 で達した（下の表）。フェーズ 1〜6 の内容は記録にある。
-- 生成コードの IR は 64 bit の値とポインタだけを受け渡し、CPU に固有の命令を使わない。OS と CPU に頼る所は、Python を読む入口（`build.rs` の x86-64 のアセンブリ）・DLL をメモリから読む所（`mem_dll.rs`）・リンク（`linker.rs`）・C++ の中継（MSVC）。
+- 目標 1〜3 は Windows x86-64 と Linux（x86-64・AArch64・RISC-V 64）で達した（下の表）。macOS は届いていない（7-10）。
+- 生成コードの IR は CPU によらず同じ（RISC-V 64 だけ、32 bit の整数に符号拡張の印を付ける）。OS と CPU に頼る所は、Python を読む入口（`build.rs`・`build/py_elf.rs`）・機械語をメモリから読む所（`mem_dll.rs`・`mem_so.rs`）・リンク（`linker.rs`）・C++ の中継（MSVC・`posix_shim.rs`）。
 - 最上位の定義文は、まだ構文木をたどって進める。import したクラスの作成とメソッドの呼び出しは、まだ名前で引く（5-8）。
 
 ## 5. タスク
@@ -65,18 +65,17 @@ D-1〜D-23 は [full_compile_log.md](../implementation_logs/full_compile_log.md)
 ### フェーズ 7: Windows 以外の OS と、CPU ごとの対応（目標 4）
 
 試験は `scripts/platforms/platform_gate.py`（どの OS でも走る）。Linux 向けのビルドは `cross_build.py`、仮想マシンは `vm.py`（同じフォルダ）。
+済んだタスク（7-1〜7-7・7-9・2026-12-25）の内容は [full_compile_log.md](../implementation_logs/full_compile_log.md) の「7-2〜7-9」。
 
-| 済み | Linux x86-64 の件数（`gate/`・目標 1・目標 2） |
-|---|---|
-| 7-1 試験（2026-12-25） | 1,274 / 1,313・0 / 844・0 / 844（C#・Rust・JS の 33 件は道具が無いので飛ばす） |
+| OS・CPU | `gate/` | 目標 1 | 目標 2 |
+|---|---|---|---|
+| Linux x86-64 | 1,345 / 1,345 | 842 / 844 | 843 / 844 |
+| Linux AArch64 | 1,327 / 1,327 | 842 / 844 | 843 / 844 |
+| Linux RISC-V 64 | 1,327 / 1,327 | 842 / 844 | 843 / 844 |
+
+目標 1・2 で落ちるのは `recursion_limit`（D-6）と、目標 1 の `modules.ar`（プログラムとフォルダ `modules/` の名前が重なる。理由を書いたエラーにした）だけ。
 
 | # | 内容 |
 |---|---|
-| 7-2 | Linux x86-64 で `arrow` をビルドし、`gate/` を通す（別の OS 向けのビルドの手順・`.so` の作り方・パスや改行や表示の違い） |
-| 7-3 | Linux で Python を初めて使うときに読む（D-3）。`libpython` が無くても起動する |
-| 7-4 | `.arc` の機械語をファイルに残さず読む（D-8 の Linux・macOS の形）。違う OS・CPU で作った `.arc` を見分けて、理由を出す |
-| 7-5 | `--standalone`・`--standalone-exe`・`--bundle` を Linux で動かす（目標 1〜3） |
-| 7-6 | Linux の AArch64 と RISC-V 64 で、`gate/` と目標 1〜3 を通す |
-| 7-7 | C / C++ の import（`cpp-dll`・`cpp-lib`）の中継を、Linux では clang で作る |
-| 7-8 | Windows AArch64 と macOS: Python を読む入口・リンクの指定を足し、CI の手順を書く。CI で全部を走らせる（U-12） |
-| 7-9 | 対象の OS・CPU・ビルドの手順を文書に書き、リリースのスクリプトを合わせる |
+| 7-8 | Windows AArch64 と macOS: CI で全部を走らせ、落ちたものを直す（手順は `.github/workflows/platforms.yml`・U-12 の返事待ち）。この PC では、Windows AArch64 はビルドとリンクまで、macOS は型検査まで済んだ |
+| 7-10 | macOS で Python を初めて使うときに読む。今は `arrow` とプログラムが、Python を使わなくても起動に Python を要る。案: 無くても起動できる形（weak link）でリンクし、Python を読んだ後に参照の表を書き換える（Linux の 7-3 と同じ考え）。7-8 の CI で確かめながら作る |

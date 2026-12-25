@@ -48,6 +48,12 @@ pub(super) extern "C-unwind" fn ar_to_int(h: i64) -> i64 {
     }
 }
 
+/// `cbrt`: 立方根。生成コードが C の `cbrt` を直接呼ばないのは、glibc の `cbrt` が最後の桁で違う値を返すため（`cbrt(27.0)` が
+/// `3.0000000000000004`・Rust の `f64::cbrt` は Linux では自前の実装を使う）。Windows は両方とも OS の C ランタイムなので直接呼ぶ。
+pub(super) extern "C-unwind" fn ar_cbrt(x: f64) -> f64 {
+    x.cbrt()
+}
+
 /// ネイティブの `float` を取り出す。規則は [`ar_to_int`] と同じ（`int` は広げる・数値でない値はエラー・7-12）。
 pub(super) extern "C-unwind" fn ar_to_float(h: i64) -> f64 {
     match h {

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 const CONFIG_FILE_NAME: &str = "ar_config.json";
 
+/// Windows だけ（ほかの OS は `-l` で渡す名前を `"system_libs"` に書く・既定は無し・full_compile_plan.md 7-7）。
 pub(crate) const DEFAULT_SYSTEM_LIBS: &[&str] = &[
     "winmm.lib",
     "imm32.lib",
@@ -23,8 +24,9 @@ pub(crate) const DEFAULT_SYSTEM_LIBS: &[&str] = &[
     "d3dcompiler.lib",
 ];
 // Ordered by preference: more specific (versioned) first.
-pub(crate) const DEFAULT_LIB_PATTERNS: &[&str] = &["_vs2015_x64_md.lib", "_x64.lib"];
-pub(crate) const DEFAULT_TARGET_ARCH: &str = "amd64";
+pub(crate) const DEFAULT_LIB_PATTERNS: &[&str] = if cfg!(windows) { &["_vs2015_x64_md.lib", "_x64.lib"] } else { &[".a"] };
+/// 中継 DLL は同じプロセスに読むので、動いている `arrow` と同じ CPU（full_compile_plan.md 7-8）。
+pub(crate) const DEFAULT_TARGET_ARCH: &str = if cfg!(target_arch = "aarch64") { "arm64" } else { "amd64" };
 
 // ── Build config ──────────────────────────────────────────────────────────────
 
@@ -36,13 +38,17 @@ pub struct CppBuildConfig {
     pub msvc_search_paths: Vec<String>,
     /// シムの `#include` 前に `#define` するプリプロセッサマクロ。
     pub precompile_macros: Vec<String>,
-    /// `vcvarsall.bat` に渡すターゲットアーキテクチャ（デフォルト: `"amd64"`）。
+    /// `vcvarsall.bat` に渡すターゲットアーキテクチャ（デフォルト: `"amd64"`・AArch64 の `arrow` では `"arm64"`）。
     pub target_arch: String,
     /// `cl.exe` 呼び出しに追加するフラグ（固定フラグの後に追記）。
     pub cl_extra_flags: Vec<String>,
     /// `cl.exe` の `/link` セクションに追加するフラグ。
     pub link_extra_flags: Vec<String>,
-    /// リンクするシステム / SDK ライブラリ。デフォルトは `DEFAULT_SYSTEM_LIBS`。
+    /// Windows 以外で使う C++ コンパイラ（`"cxx"`・無ければ PATH の `clang++` / `c++` / `g++`・full_compile_plan.md 7-7）。
+    pub cxx: Option<String>,
+    /// Windows 以外で C++ コンパイラに足すフラグ（`"cxx_flags"`・コンパイルとリンクの両方。MSVC の `cl_extra_flags` / `link_extra_flags` は使わない）。
+    pub cxx_flags: Vec<String>,
+    /// リンクするシステム / SDK ライブラリ。デフォルトは `DEFAULT_SYSTEM_LIBS`（Windows）。ほかの OS では `-l` に続ける名前（`"m"`・`"pthread"`）。
     pub system_libs: Vec<String>,
     /// シムに `#define WIN32_LEAN_AND_MEAN` を出力するかどうか（デフォルト: `true`）。
     pub win32_lean_and_mean: bool,
@@ -68,7 +74,9 @@ impl Default for CppBuildConfig {
             target_arch: DEFAULT_TARGET_ARCH.to_string(),
             cl_extra_flags: Vec::new(),
             link_extra_flags: Vec::new(),
-            system_libs: DEFAULT_SYSTEM_LIBS.iter().map(|s| s.to_string()).collect(),
+            cxx: None,
+            cxx_flags: Vec::new(),
+            system_libs: if cfg!(windows) { DEFAULT_SYSTEM_LIBS.iter().map(|s| s.to_string()).collect() } else { Vec::new() },
             win32_lean_and_mean: true,
             custom_type_map: HashMap::new(),
             lib_patterns: DEFAULT_LIB_PATTERNS.iter().map(|s| s.to_string()).collect(),
@@ -149,6 +157,12 @@ fn parse_tl_config_json(content: &str, config: &mut CppBuildConfig) {
     }
     if let Some(v) = extract_json_array(&cpp_block, "link_extra_flags") {
         config.link_extra_flags = v;
+    }
+    if let Some(v) = extract_json_string(&cpp_block, "cxx") {
+        config.cxx = Some(v);
+    }
+    if let Some(v) = extract_json_array(&cpp_block, "cxx_flags") {
+        config.cxx_flags = v;
     }
     if let Some(v) = extract_json_array(&cpp_block, "system_libs") {
         config.system_libs = v;

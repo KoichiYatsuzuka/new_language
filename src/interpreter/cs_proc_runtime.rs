@@ -1,6 +1,6 @@
 // cs_proc_runtime.rs — Runtime bridge for import[cs-proc].
 //
-// Communication: newline-delimited JSON over a Windows named pipe.
+// Communication: newline-delimited JSON over a named pipe (Linux / macOS: a Unix domain socket).
 // The shared pipe plumbing (spawn handshake, send/recv) lives in
 // `super::proc_bridge`; this module holds only the cs-proc request ops and the
 // Value <-> JSON encoding.
@@ -27,7 +27,7 @@ const TAG: &str = "cs-proc";
 
 /// Spawn the C# host for `proc_path` and complete the named-pipe handshake.
 fn launch(proc_path: &Path) -> Result<PipeConn, String> {
-    let pipe_name = new_pipe_name("cs");
+    let pipe_name = new_pipe_name("cs")?;
 
     // Spawn the C# host; it creates the named-pipe server and prints "READY".
     let child = std::process::Command::new(proc_path)

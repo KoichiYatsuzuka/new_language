@@ -126,9 +126,9 @@ mod bound {
 
         /// モジュールの機械語を読み込んで初期化する。
         ///
-        /// - `from_memory` なら（`.arc` の生成コード）、Windows ではファイルに書かずにメモリから読み込む（`crate::mem_dll`・full_compile_plan.md
-        ///   4-3・D-8）。名前（`native_libs` の鍵・エラーの表示）は `<memory>\<stem>_tl_<中身のハッシュ>.dll`。`AR_NATIVE_FROM_FILE=1` と
-        ///   Windows 以外は下と同じくファイルから読む
+        /// - `from_memory` なら（`.arc` の生成コード）、ファイルを残さずにメモリから読み込む（[`load_from_memory`]・full_compile_plan.md
+        ///   4-3・7-4・D-8）。名前（`native_libs` の鍵・エラーの表示）は `<memory>\<stem>_tl_<中身のハッシュ>.dll`。`AR_NATIVE_FROM_FILE=1` なら
+        ///   下と同じくファイルから読む
         /// - この exe に直接リンクしてあれば（6-7）、読み込むものは無い。名前は `<linked>\<モジュール>.obj`
         /// - そうでなければ（`import[rs]` の中継は TLS を使う）、一時ディレクトリに置いて OS のローダーで読む。同じ中身の DLL が置いてあれば
         ///   書き直さない（書き直すと読み込みのたびに検査を受ける・copy_alloc_speed_plan.md 7-8）
@@ -137,6 +137,9 @@ mod bound {
         fn load_module_dll(&mut self, stem: &str, native: ModuleNative, from_memory: bool, body: &[Stmt]) -> Result<ModuleDll, String> {
             let prefix = format!("{stem}_tl");
             let head = native.module.as_deref().map(symbol_head).unwrap_or_default();
+            if let NativePayload::Dll(bytes) = &native.payload {
+                crate::native_target::check(bytes)?;
+            }
             let (lib, path) = match native.payload {
                 NativePayload::Linked => {
                     let name = format!("{}.obj", native.module.as_deref().unwrap_or(stem));
@@ -420,8 +423,17 @@ mod bound {
         Ok((NativeLibWrapper::from_memory(dll, head), crate::partial_compiler::memory_native_lib_name(prefix, bytes)))
     }
 
-    /// Windows 以外はまだメモリから読み込めない（full_compile_plan.md の未起票: Windows 以外の OS）。ファイルから読む。
-    #[cfg(not(all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))))]
+    /// Windows 以外は、名前の無いファイルを通して OS のローダーに読ませる（`crate::mem_so`・full_compile_plan.md 7-4）。名前の付け方は同じ。
+    #[cfg(unix)]
+    fn load_from_memory(prefix: &str, bytes: &[u8], head: String) -> Result<(NativeLibWrapper, PathBuf), String> {
+        let name = crate::partial_compiler::memory_native_lib_name(prefix, bytes);
+        // SAFETY: 今の exe か、版の合う arrow が作った DLL（`.arc` の版は読み込みの前に照らした）
+        let lib = unsafe { crate::mem_so::load(prefix, bytes) }.map_err(|e| format!("cannot load from memory: {e}"))?;
+        Ok((NativeLibWrapper::from_unnamed(lib, head), name))
+    }
+
+    /// 自前のローダー（`crate::mem_dll`）が無い CPU の Windows はファイルから読む。
+    #[cfg(not(any(unix, all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))))]
     fn load_from_memory(prefix: &str, bytes: &[u8], head: String) -> Result<(NativeLibWrapper, PathBuf), String> {
         let path = crate::partial_compiler::materialize_native_lib(prefix, bytes).map_err(|e| format!("cannot write temp DLL: {e}"))?;
         // SAFETY: 今の exe か、版の合う arrow が作った DLL（`.arc` の版は読み込みの前に照らした）

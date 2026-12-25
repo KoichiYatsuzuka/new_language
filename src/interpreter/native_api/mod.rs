@@ -1819,6 +1819,8 @@ pub struct ArRuntime {
     pub push_frame: extern "C-unwind" fn(*const ArRaiseSite),
     /// (捕まえた `mut` の変数のセルの中の値のポインタか空) → 生成コードが持つ参照を手放す（full_compile_plan.md 5-5・表の `cell_new` が作る）。
     pub cell_drop: extern "C-unwind" fn(*mut u64),
+    /// `cbrt(x)`（インタープリターと同じ `f64::cbrt`・full_compile_plan.md 7-2）。計算だけで、エラーもスレッドの状態も使わない。
+    pub cbrt: extern "C-unwind" fn(f64) -> f64,
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時の表の `raise_at` の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md

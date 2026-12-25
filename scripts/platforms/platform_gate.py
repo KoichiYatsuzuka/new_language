@@ -34,6 +34,8 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 GATE = os.path.join(REPO, "gate")
 WINDOWS = os.name == "nt"
+# gate/ に入っている C と C# のライブラリが動く機械
+WINDOWS_X64 = WINDOWS and platform.machine().lower() in ("amd64", "x86_64")
 EXE = ".exe" if WINDOWS else ""
 STAGES = ("parse", "expand", "static", "warning", "runtime")
 FOREIGN = {"py": "py", "py-int": "py", "rs": "rs", "cs-dll": "cs", "cs-proc": "cs", "js-proc": "js", "cpp-dll": "cpp", "cpp-lib": "cpp"}
@@ -42,6 +44,12 @@ ARROW_TAGS = {"ar", "tl", "arc", "tlc", "lang"}
 KNOWN = {
     ("goal1", "lang/functions/recursion_limit.ar"): "a compiled program has no recursion limit (full_compile_log.md 3-6)",
     ("goal2", "lang/functions/recursion_limit.ar"): "a compiled program has no recursion limit (full_compile_log.md 3-6)",
+}
+if not WINDOWS:
+    KNOWN["goal1", "lang/dependent/modules.ar"] = "an exe has no suffix here, so a program named 'modules' cannot be next to its folder modules/ (an error says so)"
+# この OS では確かめられないもの（sys.platform, テスト）→ 理由
+NOT_HERE = {
+    ("linux", "ffi/cpp_os_mismatch_error.ar"): "the test names linux as the other OS",
 }
 # どの Linux の配布にもある共有ライブラリ（glibc と libgcc_s）。ほかに頼っていれば DEPS にする
 SYSTEM_SO = re.compile(r"^(libc|libm|libdl|libpthread|librt|libgcc_s)\.so\.\d+$|^ld-linux.*\.so\.\d+$|^linux-vdso")
@@ -136,6 +144,68 @@ def group_of(tags, text):
     return groups
 
 
+def write_config():
+    """JS と C++ の import のテストが使う設定。リポジトリの ar_config.json（開発機の設定）が無いときだけ、要る所だけを書く"""
+    path = os.path.join(REPO, "ar_config.json")
+    if not os.path.exists(path):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"javascript": {"node_path": "node", "bridge_script": "bridge/js_bridge.cjs", "bridge_root": "."},
+                       # あるときだけ、ヘッダが取り込むヘッダも読む（docs/grammar/09_imports.md）
+                       "cpp": {"precompile_macros": ["ARROW_GATE"]}}, f)
+
+
+CC, CXX = ("clang", "cc", "gcc"), ("clang++", "c++", "g++")
+
+
+def find_tool(names):
+    return next((n for n in names if shutil.which(n)), None)
+
+
+def build_c_probes():
+    """C / C++ の import のテストが使うライブラリを、gate/ の C のソースからこの機械で作る（Windows のものは gate/ にある）"""
+    d = os.path.join(GATE, "ffi", "test_modules")
+    if WINDOWS:
+        for cmd in ("clang -O2 -shared -fms-runtime-lib=dll -o ffi_probe.dll ffi_probe.c -Wl,/DEF:ffi_probe.def -Wl,/NOIMPLIB",
+                    "clang -O2 -c -fms-runtime-lib=dll -o ffi_probe.obj ffi_probe.c", "llvm-lib /nologo /OUT:ffi_probe_x64.lib ffi_probe.obj",
+                    "clang -O2 -c -fms-runtime-lib=dll -o vec_math.obj vec_math.c", "llvm-lib /nologo /OUT:vec_math_x64.lib vec_math.obj"):
+            subprocess.run(cmd.split(), cwd=d, check=True)
+        return
+    cc, ar = find_tool(CC), find_tool(("ar", "llvm-ar", "llvm-ar-18"))
+    shared = "dylib" if sys.platform == "darwin" else "so"
+    subprocess.run([cc, "-O2", "-fPIC", "-shared", "-o", f"libffi_probe.{shared}", "ffi_probe.c", "-lm"], cwd=d, check=True)
+    for stem in ("ffi_probe", "vec_math"):
+        subprocess.run([cc, "-O2", "-fPIC", "-c", "-o", f"{stem}.o", f"{stem}.c"], cwd=d, check=True)
+        subprocess.run([ar, "rcs", f"lib{stem}.a", f"{stem}.o"], cwd=d, check=True)
+        os.remove(os.path.join(d, f"{stem}.o"))
+
+
+def build_cs_probes():
+    """C# の import のテストが使うホスト（cs-proc）とライブラリ（cs-dll・NativeAOT）を、この機械の .NET SDK で作る"""
+    cpu = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}[platform.machine().lower()]
+    rid = {"linux": "linux", "darwin": "osx", "win32": "win"}[sys.platform] + "-" + cpu
+    lib = {"linux": "so", "darwin": "dylib", "win32": "dll"}[sys.platform]
+    work = tempfile.mkdtemp(prefix="arrow_cs_")
+    env = dict(os.environ, DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE="1")
+    # gate/ にある obj/ と bin/ は Windows x86-64 のものなので、ソースだけを写して作る
+    names = ("cs_probe", "cs_proc_test", "cs_interop_test")
+    for d in names:
+        shutil.copytree(os.path.join(GATE, "ffi", d), os.path.join(work, "gate", "ffi", d), ignore=shutil.ignore_patterns("bin", "obj", "*.dll", "*.exe"))
+    shutil.copytree(os.path.join(REPO, "bridge"), os.path.join(work, "bridge"))
+    for d, project, verb in (("cs_probe", "cs_probe", "build"), ("cs_interop_test", "ArrowBridge", "publish")):
+        out = os.path.join(work, "out_" + d)
+        cmd = ["dotnet", verb, project + ".csproj", "-c", "Release", "-nologo", "-v", "q", "-o", out] + (["-r", rid] if verb == "publish" else [])
+        r = subprocess.run(cmd, cwd=os.path.join(work, "gate", "ffi", d), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if r.returncode != 0:
+            raise SystemExit(f"cannot build {d}: " + r.stdout.decode("utf-8", "replace")[-1500:])
+        to = os.path.join(GATE, "ffi", d)
+        if verb == "build":
+            for f in (project + EXE, project + ".dll", project + ".runtimeconfig.json"):
+                shutil.copy2(os.path.join(out, f), to)
+        else:
+            shutil.copy2(os.path.join(out, f"{project}.{lib}"), os.path.join(to, f"{project}_native.{lib}"))
+    shutil.rmtree(work, ignore_errors=True)
+
+
 def missing_tools():
     """この機械で走らせられない外部言語 → 理由"""
     why = {}
@@ -145,11 +215,12 @@ def missing_tools():
         why["js"] = "no node"
     if not shutil.which("cargo"):
         why["rs"] = "no cargo"
-    if not WINDOWS:
-        # gate/ の C# の DLL は Windows 用にビルドしたもの（NativeAOT と .NET の Windows の実行ファイル）
-        why["cs"] = "the C# binaries in gate/ are for Windows"
-    if not (shutil.which("clang") or shutil.which("cc") or WINDOWS):
-        why["cpp"] = "no C compiler"
+    if not WINDOWS_X64 and not shutil.which("dotnet"):
+        why["cs"] = "no .NET SDK (the C# binaries in gate/ are for Windows x86-64)"
+    if not WINDOWS and not (find_tool(CC) and find_tool(CXX)):
+        why["cpp"] = "no C / C++ compiler"
+    elif not shutil.which("rustc"):
+        why["cpp"] = "no rustc (import[cpp-dll] / import[cpp-lib] build a small Rust library)"
     return why
 
 
@@ -318,7 +389,7 @@ class Gate:
             if normal_only and rel.endswith("_error.ar"):
                 continue
             groups = group_of(import_tags(rel), read(os.path.join(GATE, rel)))
-            why = next((self.missing[g] for g in sorted(groups) if g in self.missing), None)
+            why = next((self.missing[g] for g in sorted(groups) if g in self.missing), NOT_HERE.get((sys.platform, rel)))
             if why:
                 skipped.append((rel, why))
             else:
@@ -336,6 +407,12 @@ class Gate:
 
     def gate(self):
         chosen, skipped = self.tests()
+        if not WINDOWS_X64 and any("cpp" in groups for groups in chosen.values()):
+            build_c_probes()
+        if not WINDOWS_X64 and any("cs" in groups for groups in chosen.values()):
+            build_cs_probes()
+        if any(groups & {"js", "cpp"} for groups in chosen.values()):
+            write_config()
         # `import[cpp-lib]` は同じ中継ライブラリを作るので、先に 1 本ずつ走らせる
         serial = [r for r in chosen if "import[cpp-lib]" in read(os.path.join(GATE, r))]
         rest = [r for r in chosen if r not in serial]
@@ -358,13 +435,21 @@ class Gate:
             shutil.copytree(GATE, src, ignore=shutil.ignore_patterns("_tmp_*", "ar_*.dll", "ar_*.so", "ar_*.dylib", "ar_*.syms", "ar_*_shim.*"))
             Program.prepare(self, base, src, n)
             programs = [Program(i, r) for i, r in enumerate(chosen) if r not in bad_ref]
-            parallel(programs, self.a.jobs, lambda p: p.build())
-            shutil.rmtree(os.path.join(base, "src"))
-            for p in programs:
-                p.make_data()
-            # 1 つの Python のテストの 2 回（Python のある環境と無い環境）は同じ作業ディレクトリを使うので、同時に走らせない
-            parallel(programs, self.a.jobs, lambda p: p.run(ref[p.rel][0]))
-            parallel([p for p in programs if p.uses_python], self.a.jobs, lambda p: p.run_without_python())
+            # 全部を一度に置くと数 GB になるので、少しずつ作り、走らせて消す。走らせる間は、元のソースを別の場所へどける
+            away = tempfile.mkdtemp(prefix="arrow_away_")
+            for at in range(0, len(programs), 96):
+                part_of = programs[at:at + 96]
+                parallel(part_of, self.a.jobs, lambda p: p.build())
+                os.rename(os.path.join(base, "src"), os.path.join(away, "src"))
+                for p in part_of:
+                    p.make_data()
+                # 1 つの Python のテストの 2 回（Python のある環境と無い環境）は同じ作業ディレクトリを使うので、同時に走らせない
+                parallel(part_of, self.a.jobs, lambda p: p.run(ref[p.rel][0]))
+                parallel([p for p in part_of if p.uses_python], self.a.jobs, lambda p: p.run_without_python())
+                os.rename(os.path.join(away, "src"), os.path.join(base, "src"))
+                for p in part_of if not self.a.keep else []:
+                    shutil.rmtree(p.dir, ignore_errors=True)
+            shutil.rmtree(away, ignore_errors=True)
         finally:
             if not self.a.keep:
                 shutil.rmtree(base, ignore_errors=True)
@@ -446,6 +531,24 @@ def source_lines(path):
     return found
 
 
+def without_python_files(data):
+    """1 つの exe（目標 2）から、後ろの束（src/bundle.rs）に入れて配る Python のファイルを除いたもの"""
+    if data[-8:] != b"ARBUNDLE":
+        raise ValueError("the exe has no bundle")
+    end = len(data) - 16
+    start = end - struct.unpack_from("<Q", data, end)[0]
+    parts, at = [data[:start]], start + 12
+    for _ in range(struct.unpack_from("<I", data, start + 8)[0]):
+        n, = struct.unpack_from("<I", data, at)
+        name = data[at + 4:at + 4 + n]
+        size, = struct.unpack_from("<Q", data, at + 4 + n)
+        at += 12 + n
+        if not name.endswith((b".py", b".pyi")):
+            parts.append(data[at:at + size])
+        at += size
+    return b"\0".join(parts)
+
+
 class Program:
     """1 つのテストを単独で動く形にしたもの"""
 
@@ -498,7 +601,8 @@ class Program:
         for f in files:
             data = open(f, "rb").read()
             if self.n == 2 or f.endswith((".arc", ".image")):
-                hit = [x for x in needles if x.encode() in data and x.encode() not in self.runtime]
+                text = without_python_files(data) if self.n == 2 else data
+                hit = [x for x in needles if x.encode() in text and x.encode() not in self.runtime]
                 if hit:
                     self.why.append(f"SOURCE: {os.path.basename(f)} holds {len(hit)} source line(s), e.g. {hit[0]}")
             for lib in needed_libraries(data) or []:

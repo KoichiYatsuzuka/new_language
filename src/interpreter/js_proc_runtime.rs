@@ -1,6 +1,6 @@
 // js_proc_runtime.rs — Runtime bridge for import[js-proc].
 //
-// Communication: newline-delimited JSON over a Windows named pipe.
+// Communication: newline-delimited JSON over a named pipe (Linux / macOS: a Unix domain socket).
 // The shared pipe plumbing (spawn handshake, send/recv) lives in
 // `super::proc_bridge`; this module holds only the js-proc request ops and the
 // Value <-> JSON encoding.
@@ -37,7 +37,7 @@ const TAG: &str = "js-proc";
 
 /// Spawn the Node.js host and complete the named-pipe handshake.
 fn launch(node_exe: &Path, bridge_script: &Path, bridge_root: &Path) -> Result<PipeConn, String> {
-    let pipe_name = new_pipe_name("js");
+    let pipe_name = new_pipe_name("js")?;
 
     let child = std::process::Command::new(node_exe)
         .arg(bridge_script)

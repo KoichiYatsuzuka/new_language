@@ -32,6 +32,17 @@ description: Use when the user asks to raise Arrow's version (e.g. "v0.4.1 に�
 | 6 | 動作確認 | `scripts/release_smoke.ps1 -ArrowDir <DeployDir>`: 配布先の exe で 1 行のスクリプトを実行し（`3` が出るか）、同じスクリプトを `--standalone` で一時フォルダにビルドして、PATH を System32 だけにして出来た `<名前>.exe` を走らせる（`3` が出るか）。付属 DLL・起動用 exe が無い・別のビルドのものなら落ちる。`--standalone-exe` で 1 つの exe にもし、そのフォルダに exe だけがあり `3` が出るかを見る（`arrow_standalone_rt.lib` が無い・別のビルドなら落ちる・full_compile_plan.md 6-7）。フォルダを `--bundle` で 1 つの exe にもして、`3` が出るかを見る（`arrow_standalone.exe`・4-1）。単独でも走らせられる（既定は `target/release`） |
 | 7 | タグの push | `git push <Remote> refs/tags/<Tag>:refs/tags/<Tag>`。**タグだけで、ブランチは push しない**。リモートに同じコミットのタグがもうあれば飛ばす。違うコミットのタグがあれば上書きせずに止まる。最後の段なので、ビルドや配置が失敗したときはタグが公開されない。`-NoPushTag` で飛ばせる |
 
+## Linux・Windows AArch64 向け
+
+`release.ps1` が作って置くのは Windows x86-64 のものだけ。ほかの OS・CPU のものは、版を上げた後に手で作る（1 つの向け先で約 8 分）:
+
+```powershell
+python scripts/platforms/cross_build.py linux-x86_64 linux-aarch64 linux-riscv64 windows-aarch64 --package <DeployDir>\platforms
+```
+
+`arrow-<版>-<OS>-<CPU>.tar.gz` が 1 つずつできる。Linux の試験は `scripts/platforms/vm.py` と `platform_gate.py`、macOS と Windows AArch64 の試験は CI
+（`.github/workflows/platforms.yml`・full_compile_plan.md 7-8）。
+
 ## 名前の決まり
 
 - **タグ**: `v<x>_<y>_<z>`（例 `v0_5_0`。2026-11-01 にユーザーの指定。`v0_1_0` と同じ形）。

@@ -6415,8 +6415,9 @@ fn use_box(let n: int) -> int:
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
-    assert!(ir.contains("define dllexport i32 @Box.5bint.5d__get_tl("), "{ir}");
-    assert!(ir.contains("define dllexport i32 @.e4.b8.89.e5.80.8d_tl("), "{ir}");
+    let export = if cfg!(windows) { "define dllexport" } else { "define" };
+    assert!(ir.contains(&format!("{export} i32 @Box.5bint.5d__get_tl(")), "{ir}");
+    assert!(ir.contains(&format!("{export} i32 @.e4.b8.89.e5.80.8d_tl(")), "{ir}");
     assert!(!ir.contains("@Box[int]") && !ir.contains("@三倍"), "{ir}");
 }
 

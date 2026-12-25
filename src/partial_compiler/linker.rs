@@ -4,20 +4,21 @@
 //
 //   モジュールごとのオブジェクト（`module_compiler::compile_to_object`）
 //   main.ll                       記号の表（名前の順）と `main`（ここで作る・読む側は `crate::linked`）
-//   arrow_standalone_rt.lib       実行時の静的ライブラリ（`crates/arrow-standalone`・VM は無い）
+//   arrow_standalone_rt.lib       実行時の静的ライブラリ（`crates/arrow-standalone`・VM は無い。Windows 以外は `libarrow_standalone_rt.a`）
 //
 // リンカーは clang が呼ぶ（`.arc` の DLL を作るときと同じもの）。要る Windows の import ライブラリも、DLL を作るときに要る Windows SDK のもの。
-// ⚠ 今は Windows だけ（ほかの OS は計画書の未起票）。
+// Linux は glibc と `libgcc_s`、macOS は OS のライブラリに頼る（静的には入れない・7-5・U-13）。
 
 use super::module_compiler::{private_temp_dir, run_clang, ModuleObject};
 use crate::linked::MAIN_SYMBOL;
 use std::path::Path;
 
 /// 実行時の静的ライブラリのファイル名。
-pub const RUNTIME_LIB: &str = "arrow_standalone_rt.lib";
+pub const RUNTIME_LIB: &str = if cfg!(windows) { "arrow_standalone_rt.lib" } else { "libarrow_standalone_rt.a" };
 
-/// 静的ライブラリが使う Windows の import ライブラリ。依存を足してリンクが `undefined symbol` で落ちるようになったら、ここに足す。一覧は
-/// `cargo rustc --release -p arrow-standalone --lib -- --print native-static-libs` が出す（`python312.lib` は要らない・`build.rs`）。
+/// 静的ライブラリが使う OS のライブラリ（Windows は import ライブラリ）。依存を足してリンクが `undefined symbol` で落ちるようになったら、ここに足す。一覧は
+/// `cargo rustc --release -p arrow-standalone --lib -- --print native-static-libs` が出す（`python312.lib` / `-lpython3.12` は要らない・`build.rs`）。
+#[cfg(windows)]
 const SYSTEM_LIBS: &[&str] = &[
     "advapi32",
     "bcrypt",
@@ -31,18 +32,33 @@ const SYSTEM_LIBS: &[&str] = &[
     "userenv",
     "ws2_32",
 ];
+// 2.34 より前の glibc は `dlopen`・スレッドなどを別のライブラリに分けている（後の版では中身が空）
+#[cfg(all(unix, not(target_os = "macos")))]
+const SYSTEM_LIBS: &[&str] = &["gcc_s", "util", "rt", "pthread", "m", "dl", "c"];
+#[cfg(target_os = "macos")]
+const SYSTEM_LIBS: &[&str] = &["iconv", "System", "c", "m"];
 
 /// リンカーへの指定。C ランタイムは `arrow.exe` と同じ組み合わせにする（`.cargo/config_template.toml`・D-2）: UCRT は OS のもの、VCRUNTIME は静的。
 /// ⚠ `/OPT:ICF`（中身の同じ関数を 1 つにまとめる）は静的ライブラリの Rust の関数だけに効く。モジュールの関数は関数ごとの節に分けていないので、
 ///   まとめられず、番地で見分けられる（`ar_closures` の表などが番地を鍵にする）。clang に `-ffunction-sections` を足さないこと。
+#[cfg(windows)]
 const LINK_OPTIONS: &[&str] =
     &["-Wl,/NODEFAULTLIB:libucrt.lib", "-Wl,/DEFAULTLIB:ucrt.lib", "-Wl,/OPT:REF", "-Wl,/OPT:ICF"];
+// 使わない関数と、使わないライブラリへの依存を捨て、記号の名前を消す（元の名前を残さない・6-6）。`--no-relax` は `build.rs` の
+// `keep_python_slots` と同じ理由
+#[cfg(all(unix, not(target_os = "macos")))]
+const LINK_OPTIONS: &[&str] = &["-fPIE", "-pie", "-Wl,--gc-sections", "-Wl,--as-needed", "-Wl,-s", "-Wl,--no-relax"];
+#[cfg(target_os = "macos")]
+const LINK_OPTIONS: &[&str] = &["-Wl,-dead_strip", "-Wl,-x"];
+
+/// Python を起動するときに読む OS（`build.rs` の `python_link_flags`）だけの、`libpython` のリンクの指定。
+const PYTHON: Option<&str> = option_env!("ARROW_PY_LINK");
+
+/// 一時フォルダの中の、できた exe の名前。
+const PROGRAM: &str = "program.exe";
 
 /// `objects` を静的ライブラリ `lib` とリンクした exe の中身を返す。
 pub fn link(objects: &[&ModuleObject], lib: &Path) -> Result<Vec<u8>, String> {
-    if !cfg!(windows) {
-        return Err("Error: `--standalone-exe` can link a program only on Windows; use `--standalone`, then `--bundle`".to_string());
-    }
     let lib = crate::module_path::absolute(lib);
     let dir = private_temp_dir("ar_link").map_err(|e| format!("Error: cannot create a temp dir: {e}"))?;
     let result = link_in(&dir, objects, &lib);
@@ -58,22 +74,33 @@ fn link_in(dir: &Path, objects: &[&ModuleObject], lib: &Path) -> Result<Vec<u8>,
     // ⚠ 作業ディレクトリを `dir` にして、短い相対の名前で渡す（モジュールが多くてもコマンドの長さの上限に届かないように）
     let mut inputs = vec!["main.ll".to_string()];
     for (i, o) in objects.iter().enumerate() {
-        let name = format!("m{i}.obj");
+        let name = format!("m{i}.{}", if cfg!(windows) { "obj" } else { "o" });
         write(&name, &o.bytes)?;
         inputs.push(name);
     }
     write("main.ll", main_ir(objects.iter().flat_map(|o| o.symbols.iter().map(String::as_str))).as_bytes())?;
     run_clang(|clang| {
-        clang.current_dir(dir).args(["-O2", "-Wno-override-module", "-o", "program.exe"]).args(&inputs).arg(lib);
+        clang.current_dir(dir).args(["-O2", "-Wno-override-module", "-o", PROGRAM]).args(&inputs).arg(lib);
         clang.args(SYSTEM_LIBS.iter().map(|l| format!("-l{l}"))).args(LINK_OPTIONS);
+        clang.args(PYTHON.unwrap_or_default().split_whitespace());
     })
     .map_err(|e| link_error(&e, lib))?;
-    std::fs::read(dir.join("program.exe")).map_err(|e| format!("Error: cannot read the linked program: {e}"))
+    std::fs::read(dir.join(PROGRAM)).map_err(|e| format!("Error: cannot read the linked program: {e}"))
+}
+
+/// プログラムのファイルを書く（Unix では、誰でも実行できる許可を付ける）。
+pub fn write_program(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, bytes)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    Ok(())
 }
 
 /// リンクの失敗 `e` の説明。`main` が呼ぶ関数が無いのは、静的ライブラリがこの arrow と違うソースから作ったものだから（[`MAIN_SYMBOL`]）。
 fn link_error(e: &str, lib: &Path) -> String {
-    let missing = |l: &str| l.contains(MAIN_SYMBOL) && (l.contains("undefined symbol") || l.contains("unresolved external"));
+    // lld・MSVC の link・GNU ld の言い方
+    let says = ["undefined symbol", "unresolved external", "undefined reference"];
+    let missing = |l: &str| l.contains(MAIN_SYMBOL) && says.iter().any(|s| l.contains(s));
     if e.lines().any(missing) {
         return format!(
             "Error: '{}' was built from different sources or settings than this arrow; \
@@ -121,6 +148,8 @@ mod tests {
     fn an_old_library_is_named_in_the_error() {
         let old = format!("clang failed:\nlld-link: error: undefined symbol: {MAIN_SYMBOL}\n>>> referenced by main.obj");
         assert!(link_error(&old, Path::new("rt.lib")).contains("'rt.lib' was built from different sources"));
+        let gnu = format!("clang failed:\n/usr/bin/ld: /tmp/main-1.o: in function `main':\nmain.ll:(.text+0x10): undefined reference to `{MAIN_SYMBOL}'");
+        assert!(link_error(&gnu, Path::new("rt.a")).contains("'rt.a' was built from different sources"));
         // 静的ライブラリの中の、ほかの記号が足りない
         let other = format!("clang failed:\nlld-link: error: undefined symbol: CreateThing\n>>> referenced by rt.lib(x.o):({MAIN_SYMBOL})");
         assert!(link_error(&other, Path::new("rt.lib")).starts_with("Error: cannot link the program: clang failed"));

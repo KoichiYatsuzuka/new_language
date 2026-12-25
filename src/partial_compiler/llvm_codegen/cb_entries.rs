@@ -327,6 +327,8 @@ table_entries! {
     CB_PUSH_FRAME = push_frame;
     /// (捕まえた `mut` の変数のセルか空) → 持っている参照を手放す（full_compile_plan.md 5-5）
     CB_CELL_DROP = cell_drop;
+    /// `double` → 立方根（Windows 以外・full_compile_plan.md 7-2・[`GenCtx::call_pure_rt`]）
+    CB_CBRT = cbrt;
 }
 
 /// 実行時の表（`ArRuntime`・object_memory_plan.md D-18・3-18）のエントリの通し番号の基。生成コードのエントリの番号は 1 つの番号の配列で、
@@ -438,7 +440,7 @@ pub(super) fn cb_fail(field: usize) -> CbFail {
             | CB_MODULE_STMT
             // 引けなければ「無い」を返す（続く `CB_CALL_EXTERN` がエラーにする・5-8）
             | CB_EXTERN_TYPED
-            | CB_CELL_NEW | CB_CELL_DROP | CB_CELL_HANDLE | CB_STATIC_CELL | CB_LINK_FNS
+            | CB_CBRT | CB_CELL_NEW | CB_CELL_DROP | CB_CELL_HANDLE | CB_STATIC_CELL | CB_LINK_FNS
             // 部分が定数・数・`str` のスロットや領域だけの連結（3-13 の ⅰ・文字列でない値が来ない）
             | CB_STR_CONCAT_INTO
             // 前の値を捨てるだけ（3-21 の ⅷ）
@@ -502,6 +504,7 @@ pub(super) fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_STORE_GLOBAL  => ("i32",    "ptr, ptr, i32, i64, i64, i32"),
         CB_CELL_NEW      => ("ptr",    "i64"),
         CB_CELL_DROP     => ("void",   "ptr"),
+        CB_CBRT          => ("double", "double"),
         CB_CELL_HANDLE   => ("i64",    "ptr"),
         CB_STORE_CELL    => ("i32",    "ptr, i64, i64, i32"),
         CB_STATIC_CELL   => ("ptr",    "ptr, i32, i32, i32"),

@@ -8,6 +8,7 @@
 //   types          — CType / CStructDef の**実行時に依存する**メソッド（定義は `crate::cpp_header::types`）
 //   codegen        — gen_dll_wrapper (generate Rust wrapper source)
 //   compiler       — compile_wrapper / compile_tl_dll / gen_cpp_shim_source / MSVC shim
+//   posix_shim     — the shim with clang / GCC on Linux and macOS
 //
 // ⚠ ヘッダから型の情報を読む部分（types の定義・header_parser・typedef_loader・config）は
 //   `crate::cpp_header` へ切り出した（拡張の wasm でも使うため・editor_import_resolution_plan.md 2-2）。
@@ -16,6 +17,7 @@
 mod types;
 mod codegen;
 mod compiler;
+mod posix_shim;
 
 // ── Public re-exports ─────────────────────────────────────────────────────────
 

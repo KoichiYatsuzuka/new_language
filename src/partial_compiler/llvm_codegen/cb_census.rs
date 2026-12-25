@@ -184,6 +184,7 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_COLL_LEN_AT, "COLL_LEN_AT", Runtime),
     (CB_PUSH_FRAME, "PUSH_FRAME", Runtime),
     (CB_CELL_DROP, "CELL_DROP", Runtime),
+    (CB_CBRT, "CBRT", Runtime),
     (CB_ITER_BEGIN_PINNED, "ITER_BEGIN_PINNED", Handle),
     (CB_MAKE_SEQ_OF, "MAKE_SEQ_OF", Handle),
     (CB_CONSTRUCT_ARGS_BUILT, "CONSTRUCT_ARGS_BUILT", Handle),

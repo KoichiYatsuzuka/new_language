@@ -166,15 +166,14 @@ fn the_nearest_manifest_names_the_entry() {
 /// 写すファイルの中身は見ない（版を照らすのは `RuntimeFiles::beside_this_exe`）ので、ここでは文字列のファイルで代える。
 #[test]
 fn the_launcher_and_the_dll_are_copied_into_the_folder() {
-    let d = project(
-        "runtime",
-        &[("app/hello.ar", "print(1)\n"), ("taken/hello.exe", "mine"), ("bin/launcher", "L1"), ("bin/dll", "D1")],
-    );
+    let program = format!("hello{}", std::env::consts::EXE_SUFFIX);
+    let taken = format!("taken/{program}");
+    let d = project("runtime", &[("app/hello.ar", "print(1)\n"), (&taken, "mine"), ("bin/launcher", "L1"), ("bin/dll", "D1")]);
     let runtime = RuntimeFiles { launcher: d.join("bin/launcher"), dll: d.join("bin/dll") };
     let out = d.join("out");
     let Some(r) = build_with(&d.join("app/hello.ar"), &out, Some(runtime.clone())) else { return };
     r.unwrap();
-    let exe = out.join(format!("hello{}", std::env::consts::EXE_SUFFIX));
+    let exe = out.join(&program);
     let dll = out.join(dll_file_name());
     assert_eq!((std::fs::read_to_string(&exe).unwrap(), std::fs::read_to_string(&dll).unwrap()), ("L1".into(), "D1".into()));
     assert!(out.join(MODULES_DIR).join("hello.arc").is_file());
@@ -184,11 +183,13 @@ fn the_launcher_and_the_dll_are_copied_into_the_folder() {
     assert_eq!(std::fs::read_to_string(&exe).unwrap(), "L2");
     let mut names: Vec<String> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     names.sort();
-    assert_eq!(names, [dll_file_name(), format!("hello{}", std::env::consts::EXE_SUFFIX), MODULES_DIR.to_string()]);
+    let mut expected = [dll_file_name(), program, MODULES_DIR.to_string()];
+    expected.sort();
+    assert_eq!(names, expected);
     // `--standalone` が作っていないフォルダの exe は上書きしない
     let e = build_with(&d.join("app/hello.ar"), &d.join("taken"), Some(runtime)).unwrap().unwrap_err();
     assert!(e.contains("was not made by `--standalone`") && e.contains("hello"), "{e}");
-    assert_eq!(std::fs::read_to_string(d.join("taken/hello.exe")).unwrap(), "mine");
+    assert_eq!(std::fs::read_to_string(d.join(&taken)).unwrap(), "mine");
     assert!(!d.join("taken").join(MODULES_DIR).exists());
     let _ = std::fs::remove_dir_all(&d);
 }

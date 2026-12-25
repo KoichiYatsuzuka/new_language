@@ -191,7 +191,7 @@ pub fn materialize_native_lib(prefix: &str, bytes: &[u8]) -> std::io::Result<std
     Ok(dir.join(name))
 }
 
-/// メモリから読み込んだ `.arc` の DLL（`crate::mem_dll`・full_compile_plan.md 4-3）の名前: `<memory>\{prefix}_{中身のハッシュ}.{ext}`。
+/// メモリから読み込んだ `.arc` の DLL（`crate::mem_dll` / `crate::mem_so`・full_compile_plan.md 4-3・7-4）の名前: `<memory>\{prefix}_{中身のハッシュ}.{ext}`。
 /// 読み込んだ DLL の表（`Interpreter::native_libs`）の鍵とエラーの表示に使う。ファイルは無い。名前の付け方は
 /// [`materialize_native_lib`] と同じで、1 つのプロセスで同じ名前を 2 回返さない（2 回読み込んだ同じ中身を別のものとして持つ）。
 pub fn memory_native_lib_name(prefix: &str, bytes: &[u8]) -> std::path::PathBuf {
@@ -563,6 +563,8 @@ fn compile_native_reporting(
         Purpose::Linked => super::llvm_codegen::public_names::for_linking(&llvm_ir),
         Purpose::Module | Purpose::Standalone => (llvm_ir, Vec::new()),
     };
+    // RISC-V の呼び出し規約の印（ほかの CPU では何もしない・full_compile_plan.md 7-6）
+    let llvm_ir = super::llvm_codegen::int_ext::for_this_cpu(llvm_ir);
     std::fs::write(&ll_path, &llvm_ir)
         .map_err(|e| format!("cannot write LLVM IR: {e}"))?;
 
@@ -606,6 +608,14 @@ fn invoke_clang(ll_path: &Path, out_path: &Path, purpose: Purpose) -> Result<(),
         vec!["-O3".as_ref(), kind.as_ref(), "-o".as_ref(), out_path.as_os_str(), ll_path.as_os_str()];
     #[cfg(not(target_os = "windows"))]
     args.push("-fPIC".as_ref());
+    // `pow`・`exp` などは libm にある。`arrow` が読んでいるものに頼ると、それを読んでいない exe（`--standalone`）で名前が見つからない。
+    // `-z defs`: 足りない名前があれば、読み込むときではなくここで止める
+    #[cfg(not(target_os = "windows"))]
+    if purpose != Purpose::Linked {
+        args.push("-lm".as_ref());
+        #[cfg(not(target_os = "macos"))]
+        args.push("-Wl,-z,defs".as_ref());
+    }
     #[cfg(target_os = "windows")]
     args.push("-Wno-dll-attribute-on-redeclaration".as_ref());
     run_clang(|clang| {

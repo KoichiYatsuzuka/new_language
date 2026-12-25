@@ -66,6 +66,15 @@ mod prof;
 // `.arc` の DLL をファイルに書かずにメモリから読み込む（Windows・full_compile_plan.md 4-3・D-8）。
 #[cfg(all(windows, feature = "native", any(target_arch = "x86_64", target_arch = "aarch64")))]
 mod mem_dll;
+// 同じことを Linux / macOS で（7-4）。
+#[cfg(all(feature = "native", unix))]
+mod mem_so;
+// `.arc` の機械語がどの OS・CPU のものか（7-4）。
+#[cfg(feature = "native")]
+mod native_target;
+// 生成コードと実行時は、64 ビットのポインタとリトルエンディアンの並びを前提にする（文字列のボックス・構造体のブロック・`.arc` の形式）。
+#[cfg(all(feature = "native", not(all(target_pointer_width = "64", target_endian = "little"))))]
+compile_error!("arrow runs only on 64-bit little-endian CPUs (full_compile_plan.md, goal 4)");
 mod partial_compiler;
 mod py_stubs;
 // 「読むだけの関数」の解析（copy_alloc_speed_plan.md 4-1）。
@@ -83,6 +92,9 @@ mod live_tasks;
 // 組み込みの名前の表（パーサ・型検査・評価器が引く）。
 mod builtin_names;
 mod shared_text;
+// 再帰が深すぎてスタックが尽きたことの表示（Rust の `main` を通らないプログラム・full_compile_plan.md 6-7 / 7-5）。
+#[cfg(all(feature = "native", not(feature = "vm")))]
+mod stack_overflow;
 mod token;
 mod type_check;
 mod vm;
@@ -477,7 +489,11 @@ fn run_loaded(args: &[String], load: impl FnOnce() -> Result<Entry, String> + Se
     let child = std::thread::Builder::new()
         .stack_size(INTERP_STACK_SIZE)
         .name("arrow-main".to_string())
-        .spawn(move || run_loaded_on_thread(load, &args));
+        .spawn(move || {
+            #[cfg(all(unix, feature = "native", not(feature = "vm")))]
+            stack_overflow::report_on_this_thread();
+            run_loaded_on_thread(load, &args)
+        });
     let code = match child.map(|c| c.join()) {
         Ok(Ok(code)) => code,
         // ⚠ パニックの内容は子スレッドが既に報告している（`main` と同じ 101）

@@ -1,0 +1,104 @@
+# platforms.yml — Windows x86-64 以外の OS・CPU で arrow をビルドし、gate/ と目標 1・2 を走らせる（full_compile_plan.md 7-8）。
+#
+# 走らせ方: `platforms-` で始まるタグを push したときだけ走る（ふだんの push では走らない）。例: git push <remote> HEAD:refs/tags/platforms-1
+# 結果: 各ジョブの最後の行 `PLATFORM-GATE (<OS>-<CPU>): ...` と、成果物の report_<部分>.txt。
+# ⚠ Windows x86-64 は scripts/gates_every_time.ps1 と scripts/standalone_gate.ps1 で見るので、ここには無い。
+
+name: platforms
+
+on:
+  push:
+    tags: ["platforms-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-24.04 }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm }
+          - { name: windows-aarch64, os: windows-11-arm }
+          - { name: macos-aarch64, os: macos-15 }
+          - { name: macos-x86_64, os: macos-15-intel }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      # Linux は OS の Python 3.12（目標 1・2 は PATH を /usr/bin だけにして走らせるので、OS のものに揃える）
+      - name: Python, clang (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang lld libpython3.12-dev python3-numpy python3-pandas
+
+      - name: Python (Windows, macOS)
+        if: runner.os != 'Linux'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: numpy, pandas (Windows, macOS)
+        if: runner.os != 'Linux'
+        run: python -m pip install --only-binary :all: numpy pandas
+
+      - name: clang, Rust (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          if ! command -v clang; then
+            curl -fsSLo llvm.exe https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.8/LLVM-20.1.8-woa64.exe
+            ./llvm.exe //S
+            echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+          fi
+          if ! command -v cargo; then
+            curl -fsSLo rustup-init.exe https://win.rustup.rs/aarch64
+            ./rustup-init.exe -y --profile minimal
+            echo "$USERPROFILE\\.cargo\\bin" >> "$GITHUB_PATH"
+          fi
+
+      # .cargo/config.toml は機械ごとのファイル（ひな形に Python のパスを入れる）。リポジトリの ar_config.json は Windows x86-64 の開発機の設定なので、
+      # この作業ツリーからだけ消す（gate/ は自分の設定を持ち、JS のテストに要る所は platform_gate.py が書く）
+      - name: Settings of this machine
+        shell: python
+        run: |
+          import os, sys
+          if os.name == "nt":
+              text = open(".cargo/config_template.toml", encoding="utf-8").read()
+              text = text.replace("<python.exe の絶対パス>", sys.executable.replace("\\", "\\\\"))
+              open(".cargo/config.toml", "w", encoding="utf-8").write(text)
+          os.remove("ar_config.json")
+
+      # macOS の arrow は起動するときに Python を読む（7-8）。Python の置き場を exe に書く
+      - name: Where Python is (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          dir=$(python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')
+          echo "RUSTFLAGS=-Clink-arg=-Wl,-rpath,$dir" >> "$GITHUB_ENV"
+          echo "PYO3_PYTHON=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          rustc -vV
+          clang --version
+          cargo build --release -p arrow -p arrow-runtime -p arrow-launcher -p arrow-standalone
+
+      - name: gate/ and the goals
+        run: |
+          py=python; [ "$RUNNER_OS" = Linux ] && py=/usr/bin/python3
+          $py -X utf8 scripts/platforms/platform_gate.py --bin target/release --list-failed 60
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reports-${{ matrix.name }}
+          path: target/platform_gate/report_*.txt
+          if-no-files-found: ignore

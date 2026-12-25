@@ -3093,6 +3093,19 @@ impl<'a> GenCtx<'a> {
         }
     }
 
+    /// 計算だけの実行時の表のエントリ `field` を呼ぶ（ハンドル・エラー・スレッドの状態を使わないので、typed の変種やポインタで呼ぶ変種の中でも
+    /// 呼べる）。戻り値は結果のレジスタ。
+    pub(super) fn call_pure_rt(&mut self, field: usize, args: &str) -> String {
+        let (ret_ty, param_tys) = cb_sig(field);
+        let (table_ty, table, idx) = super::cb_gep(field);
+        let (rt, slot, f, r) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{rt} = load ptr, ptr {table}"));
+        self.ec(&format!("{slot} = getelementptr inbounds {table_ty}, ptr {rt}, i32 0, i32 {idx}"));
+        self.ec(&format!("{f} = load ptr, ptr {slot}"));
+        self.ec(&format!("{r} = call {ret_ty} ({param_tys}) {f}({args})"));
+        r
+    }
+
     /// コールバック `field`（か、それを機械語にした内部の関数・`text_ops.rs`）を呼ぶ箇所の覚え: typed の変種・ポインタで呼ぶ変種を作れない
     /// こと（[`Self::call_cb`] が呼ぶ）。
     pub(super) fn note_cb_use(&mut self, field: usize) {

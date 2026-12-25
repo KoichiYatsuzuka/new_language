@@ -255,13 +255,14 @@ pub(crate) static RUNTIME: ArRuntime = ArRuntime {
     coll_len_at: status::coll_len_at,
     push_frame: exceptions::ar_push_frame,
     cell_drop: ar_cell_drop,
+    cbrt: ar_cbrt,
 };
 
 /// 実行時の表の `obj_malloc`・`obj_free`（生成コードが直接呼ぶボックスの確保と解放・object_memory_plan.md D-25）。mimalloc を使わないビルドは空（表の経路）。
 #[cfg(feature = "fast_alloc")]
 const OBJ_ALLOC_FNS: (Option<crate::alloc::ObjMalloc>, Option<crate::alloc::ObjFree>) = crate::alloc::OBJ_ALLOC_FNS;
 #[cfg(not(feature = "fast_alloc"))]
-const OBJ_ALLOC_FNS: (Option<unsafe extern "C-unwind" fn(usize) -> *mut std::ffi::c_void>, Option<unsafe extern "C-unwind" fn(*mut std::ffi::c_void)>) =
+const OBJ_ALLOC_FNS: (Option<unsafe extern "C" fn(usize) -> *mut std::ffi::c_void>, Option<unsafe extern "C" fn(*mut std::ffi::c_void)>) =
     (None, None);
 
 #[cfg(test)]

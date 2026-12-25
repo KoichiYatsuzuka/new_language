@@ -1,4 +1,5 @@
-// build.rs — `python312.dll` を初めて使うときに読むための、関数の入口と書き換えるスロットを作る（full_compile_plan.md 3-1・D-3）。
+// build.rs — `python312.dll`（Linux は `libpython3.12.so`・7-3）を初めて使うときに読むための、関数の入口と書き換えるスロットを作る
+// （full_compile_plan.md 3-1・D-3）。
 // ビルドの識別子 `ARROW_BUILD_ID` と版 `ARROW_VERSION` も作る（`emit_build_id`・3-4）。
 // VM の無い `crates/arrow-core` も同じソースとこのスクリプトを使う（6-3）。
 //
@@ -11,23 +12,97 @@
 //   `src/interpreter/py_interop/dll.rs` が `LoadLibrary` と `GetProcAddress` で埋める。
 // ⚠ 名前は import ライブラリから読む（pyo3 がリンクするのと同じファイル）。DLL の版が違っても名前が同じなら動き、DLL に無い名前は
 //   呼んだときにその名前を出して止まる（`dll.rs`）。
-// ⚠ Windows で feature `native` のときだけ作る。ほかの OS は今までどおり（Windows 以外のビルドは計画書の未起票の作業）。
+// ⚠ feature `native` のとき、Windows（x86-64・AArch64）と Linux（glibc・`build/py_elf.rs` にアセンブリのある CPU）で作り、cfg `ar_lazy_python` を付ける。
+//   ほかは pyo3 のとおり `libpython` を普通にリンクする（起動するときに読むので、Python が要る）。
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "build/py_elf.rs"]
+mod py_elf;
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=PYO3_PYTHON");
+    println!("cargo:rustc-check-cfg=cfg(ar_lazy_python)");
     emit_build_id();
-    let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
-    if !windows || std::env::var_os("CARGO_FEATURE_NATIVE").is_none() {
+    if std::env::var_os("CARGO_FEATURE_NATIVE").is_none() {
         return;
     }
-    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("x86_64") {
-        panic!("build.rs: the lazy loading of python3XY.dll is written for x86_64 only (full_compile_plan.md 3-1)");
+    let cfg = |name: &str| std::env::var(format!("CARGO_CFG_TARGET_{name}")).unwrap_or_default();
+    let arch = cfg("ARCH");
+    let python = match cfg("OS").as_str() {
+        "windows" => windows_python(&arch),
+        "linux" if cfg("ENV") == "gnu" && py_elf::supported(&arch) => {
+            keep_python_slots();
+            linux_python(&arch)
+        }
+        os => {
+            println!(
+                "cargo:warning=this arrow and the programs it builds will need Python to start, even when they do not use it \
+                 (loading it on first use is not written for {os} {arch}; build/py_elf.rs)"
+            );
+            python_link_flags();
+            return;
+        }
+    };
+    println!("cargo:rerun-if-changed={}", python.lib.display());
+    // Python の版（`3.12`）: DLL が見つからないときに、その版の Python を探す（`import_fs::registered_python_dir`・`py_interop/dll.rs`・3-5）
+    println!("cargo:rustc-env=ARROW_PY_VERSION={}", python.version);
+    println!("cargo:rustc-cfg=ar_lazy_python");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR")).join("py_dll_slots.rs");
+    std::fs::write(&out, slots_source(&python)).unwrap_or_else(|e| panic!("build.rs: cannot write '{}': {e}", out.display()));
+}
+
+/// Python のデータ（`PyExc_ValueError` など）の番地は、位置の表（GOT）の値を、Python を読んだ後に `py_interop/dll.rs` が書き換えて届ける。
+/// リンカーが表を引く命令を番地の計算に直すと（relaxation）書き換えられないので、直させない。
+/// ⚠ この指定はこのパッケージの exe にだけ効く。`arrow-core` をリンクするクレートは、自分の `build.rs` で同じ指定を出す。
+fn keep_python_slots() {
+    println!("cargo:rustc-link-arg=-Wl,--no-relax");
+}
+
+/// Python を起動するときに読む OS（macOS など）: `--standalone-exe` のリンクに要る指定（`partial_compiler::linker` が読む・7-8）。別の機械向けの
+/// ビルドでは分からないので渡さない（そのリンクは「Python の名前が無い」で止まる）。
+fn python_link_flags() {
+    if std::env::var("HOST") != std::env::var("TARGET") {
+        return;
     }
+    let python = std::env::var("PYO3_PYTHON").unwrap_or_else(|_| "python3".to_string());
+    let script = "import sys, sysconfig; d = sysconfig.get_config_var('LIBDIR'); v = '%d.%d' % sys.version_info[:2]; \
+                  print(f'-L{d} -lpython{v} -Wl,-rpath,{d}')";
+    let out = Command::new(&python).args(["-c", script]).output();
+    let Some(out) = out.ok().filter(|o| o.status.success()) else { panic!("build.rs: cannot run '{python}'") };
+    println!("cargo:rustc-env=ARROW_PY_LINK={}", String::from_utf8_lossy(&out.stdout).trim());
+}
+
+/// 初めて使うときに読む Python の DLL と、そのための入口。
+struct LazyPython {
+    /// 名前を読んだファイル（`python312.lib`・`libpython3.12.so`）
+    lib: PathBuf,
+    /// 読むときの名前（`python312.dll`・`libpython3.12.so.1.0`）
+    dll: String,
+    version: String,
+    /// スロットの順の名前（関数が先、データが後）と、関数の数
+    names: Vec<String>,
+    funcs: usize,
+    asm: String,
+    /// `dll.rs` に渡すほかの定数（Rust のソース）
+    consts: String,
+}
+
+/// 名前の順にした関数とデータ（同じ名前は 1 つにする）。
+fn split_imports(imports: &[Import]) -> (Vec<&Import>, Vec<&Import>) {
+    let pick = |data: bool| {
+        let mut v: Vec<&Import> = imports.iter().filter(|i| i.data == data).collect();
+        v.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+        v.dedup_by(|a, b| a.symbol == b.symbol);
+        v
+    };
+    (pick(false), pick(true))
+}
+
+fn windows_python(arch: &str) -> LazyPython {
     // C ランタイム（D-2）は `.cargo/config.toml` の rustflags で決める。このファイルは追跡しない（D-4・ひな形は `.cargo/config_template.toml`）。
     // ファイルが無い・環境変数 RUSTFLAGS があると使われず、exe が VCRUNTIME140.dll に頼る
     let features = std::env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default();
@@ -39,17 +114,30 @@ fn main() {
         );
     }
     let (lib, dll, version) = python_import_lib();
-    println!("cargo:rerun-if-changed={}", lib.display());
-    // Python の版（`3.12`）: `python312.dll` が見つからないときに、登録された Python を探す（`import_fs::registered_python_dir`・3-5）
-    println!("cargo:rustc-env=ARROW_PY_VERSION={version}");
     let bytes = std::fs::read(&lib).unwrap_or_else(|e| panic!("build.rs: cannot read '{}': {e}", lib.display()));
     let imports = read_import_lib(&bytes, &lib);
-    let src = generate(&imports, &dll, &lib);
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR")).join("py_dll_slots.rs");
-    std::fs::write(&out, src).unwrap_or_else(|e| panic!("build.rs: cannot write '{}': {e}", out.display()));
+    let (funcs, datas) = split_imports(&imports);
+    LazyPython {
+        lib,
+        dll,
+        version,
+        names: funcs.iter().chain(&datas).map(|i| i.name.clone()).collect(),
+        funcs: funcs.len(),
+        asm: windows_asm(arch, &funcs, &datas),
+        consts: String::new(),
+    }
 }
 
-/// ビルドの識別子 `ARROW_BUILD_ID`（`arrow::runtime_version` に入る・full_compile_plan.md 3-4）: `src/` の全ファイル・`build.rs`・
+fn linux_python(arch: &str) -> LazyPython {
+    let lib = py_elf::find_libpython();
+    let bytes = std::fs::read(&lib).unwrap_or_else(|e| panic!("build.rs: cannot read '{}': {e}", lib.display()));
+    let (imports, dll, version) = py_elf::read_libpython(&bytes, &lib);
+    let (funcs, datas) = split_imports(&imports);
+    let (asm, consts) = py_elf::generate(arch, &funcs, &datas);
+    LazyPython { lib, dll, version, names: funcs.iter().chain(&datas).map(|i| i.name.clone()).collect(), funcs: funcs.len(), asm, consts }
+}
+
+/// ビルドの識別子 `ARROW_BUILD_ID`（`arrow::runtime_version` に入る・full_compile_plan.md 3-4）: `src/` の全ファイル・`build.rs`・`build/`・
 /// `Cargo.toml`・`Cargo.lock`・有効な feature・プロファイル・ターゲットの FNV-1a（64 bit）。`arrow.exe` と付属 DLL は同じ lib から
 /// 作るので、同じソースから作れば同じになる（VM の無い `arrow-core` から作っても同じ: feature `vm` は混ぜない・6-3）。`--standalone` が付属 DLL の古さを見分け、起動用 exe が `.arc` を作った arrow と DLL を照らす。
 /// ⚠ `src/` の何を変えても、このスクリプトは走り直す（ディレクトリの `rerun-if-changed` は下を全部見る）。
@@ -63,7 +151,7 @@ fn emit_build_id() {
     let mut files = Vec::new();
     collect_files(&root.join("src"), &mut files);
     files.sort();
-    let manifests = ["build.rs", "Cargo.toml", "Cargo.lock", "crates/arrow-core/Cargo.toml"].map(|f| root.join(f));
+    let manifests = ["build.rs", "build/py_elf.rs", "Cargo.toml", "Cargo.lock", "crates/arrow-core/Cargo.toml"].map(|f| root.join(f));
     files.extend(manifests.iter().filter(|p| p.is_file()).cloned());
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut feed = |bytes: &[u8]| {
@@ -116,8 +204,18 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// pyo3 がリンクする import ライブラリ（`<base_prefix>\libs\python3XY.lib`）・DLL の名前（`python3XY.dll`）・版（`3.12`）。
-/// Python は pyo3 と同じく `PYO3_PYTHON`（無ければ PATH の `python`）に尋ねる。
+/// Python は pyo3 と同じく `PYO3_PYTHON`（無ければ PATH の `python`）に尋ねる。別の CPU 向けにビルドするときは、その CPU の import ライブラリを
+/// `ARROW_PY_LIB` に書く（`scripts/platforms/cross_build.py`・7-8）。
 fn python_import_lib() -> (PathBuf, String, String) {
+    println!("cargo:rerun-if-env-changed=ARROW_PY_LIB");
+    if let Some(lib) = std::env::var_os("ARROW_PY_LIB").map(PathBuf::from) {
+        let stem = lib.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
+        let Some((major, minor)) = stem.strip_prefix("python").and_then(|d| d.split_at_checked(1)).filter(|(_, m)| !m.is_empty()) else {
+            panic!("build.rs: ARROW_PY_LIB is '{}', which is not named python3XY.lib", lib.display());
+        };
+        let version = format!("{major}.{minor}");
+        return (lib, format!("{stem}.dll"), version);
+    }
     let python = std::env::var("PYO3_PYTHON").unwrap_or_else(|_| "python".to_string());
     let out = Command::new(&python)
         .args(["-c", "import sys; print(sys.base_prefix); print('%d.%d' % sys.version_info[:2])"])
@@ -201,37 +299,36 @@ fn read_short_import(data: &[u8]) -> Result<Import, String> {
     Ok(Import { symbol, name, data: data_kind })
 }
 
-/// スロットと入口のアセンブリと、名前の表の Rust のソース。
+/// スロットと入口のアセンブリ（Windows）。下は x86-64 の形で、AArch64 は `build/py_elf.rs` と同じレジスタを使う。
 ///
 /// - `__ar_py_slots`: スロットの並び（関数が先、データが後）。関数のスロットは、はじめはその関数の `__ar_py_lazy_<i>` を指す。
 ///   データのスロットははじめ 0（データは関数を呼んで GIL を取った後にしか読まれない）。
 /// - `<名前>`: `jmp [__imp_<名前>]`。`__ar_py_lazy_<i>`: スロットの番地を持って `__ar_py_lazy_common` へ。
 /// - `__ar_py_lazy_common`: 引数のレジスタ（rcx / rdx / r8 / r9・xmm0〜3）を残して `dll.rs` の `__ar_py_lazy_load(スロット)`（`sym` で渡す）を呼び、
 ///   埋まったスロットへ飛び直す。スタックの引数は触らない（可変長の引数の関数も同じ）。
-fn generate(imports: &[Import], dll: &str, lib: &Path) -> String {
-    let mut funcs: Vec<&Import> = imports.iter().filter(|i| !i.data).collect();
-    let mut datas: Vec<&Import> = imports.iter().filter(|i| i.data).collect();
-    funcs.sort_by(|a, b| a.symbol.cmp(&b.symbol));
-    datas.sort_by(|a, b| a.symbol.cmp(&b.symbol));
-    funcs.dedup_by(|a, b| a.symbol == b.symbol);
-    datas.dedup_by(|a, b| a.symbol == b.symbol);
-    let all: Vec<&Import> = funcs.iter().chain(datas.iter()).copied().collect();
-
+fn windows_asm(arch: &str, funcs: &[&Import], datas: &[&Import]) -> String {
     let mut asm = String::new();
     asm.push_str("    .data\n    .p2align 3\n    .globl __ar_py_slots\n__ar_py_slots:\n");
-    for (i, imp) in all.iter().enumerate() {
+    for (i, imp) in funcs.iter().chain(datas).enumerate() {
         let init = if imp.data { "0".to_string() } else { format!("__ar_py_lazy_{i}") };
         let _ = writeln!(asm, "    .globl __imp_{0}\n__imp_{0}:\n    .quad {init}", imp.symbol);
     }
     asm.push_str("    .text\n");
     for (i, imp) in funcs.iter().enumerate() {
-        let _ = writeln!(
-            asm,
-            "    .globl {0}\n    .p2align 4\n{0}:\n    jmp qword ptr [rip + __imp_{0}]\n__ar_py_lazy_{i}:\n    lea rax, [rip + __imp_{0}]\n    jmp __ar_py_lazy_common",
-            imp.symbol
-        );
+        let slot = format!("__imp_{}", imp.symbol);
+        let (jump, lazy) = match arch {
+            "x86_64" => (
+                format!("    jmp qword ptr [rip + {slot}]"),
+                format!("    lea rax, [rip + {slot}]\n    jmp __ar_py_lazy_common"),
+            ),
+            "aarch64" => (
+                format!("    adrp x16, {slot}\n    ldr x16, [x16, :lo12:{slot}]\n    br x16"),
+                format!("    adrp x17, {slot}\n    add x17, x17, :lo12:{slot}\n    b __ar_py_lazy_common"),
+            ),
+            a => panic!("build.rs: loading python3XY.dll on first use is not written for Windows on {a}"),
+        };
+        let _ = writeln!(asm, "    .globl {0}\n    .p2align 4\n{0}:\n{jump}\n__ar_py_lazy_{i}:\n{lazy}", imp.symbol);
     }
-    // 入口で rsp ≡ 8 (mod 16)。5 回積んで 0、96 バイト（呼び出しの影の領域 32 + xmm 4 本 64）引いても 0 のまま。
     asm.push_str(
         "    .p2align 4
     .def __ar_py_lazy_common
@@ -240,7 +337,33 @@ fn generate(imports: &[Import], dll: &str, lib: &Path) -> String {
     .endef
     .seh_proc __ar_py_lazy_common
 __ar_py_lazy_common:
-    push rcx
+",
+    );
+    if arch == "aarch64" {
+        let (save, restore) = (py_elf::aarch64_args("stp"), py_elf::aarch64_args("ldp"));
+        let _ = write!(
+            asm,
+            "    stp x29, x30, [sp, #-224]!
+    .seh_save_fplr_x 224
+    mov x29, sp
+    .seh_set_fp
+    .seh_endprologue
+{save}    mov x0, x17
+    bl {{lazy}}
+{restore}    .seh_startepilogue
+    ldp x29, x30, [sp], #224
+    .seh_save_fplr_x 224
+    .seh_endepilogue
+    ldr x16, [x17]
+    br x16
+    .seh_endproc
+"
+        );
+        return asm;
+    }
+    // 入口で rsp ≡ 8 (mod 16)。5 回積んで 0、96 バイト（呼び出しの影の領域 32 + xmm 4 本 64）引いても 0 のまま。
+    asm.push_str(
+        "    push rcx
     .seh_pushreg rcx
     push rdx
     .seh_pushreg rdx
@@ -273,17 +396,23 @@ __ar_py_lazy_common:
     .seh_endproc
 ",
     );
+    asm
+}
 
+/// `dll.rs` が取り込む Rust のソース（名前の表・定数・入口のアセンブリ）。
+fn slots_source(python: &LazyPython) -> String {
+    let LazyPython { lib, dll, names, funcs, asm, consts, .. } = python;
     let mut src = String::new();
     let _ = writeln!(src, "// build.rs が '{}' から作った（手で直さない）。", lib.display());
     let _ = writeln!(src, "pub(super) const PY_DLL: &str = {dll:?};");
-    let _ = writeln!(src, "/// スロットの数（関数が先の {} 個、データが後の {} 個）。", funcs.len(), datas.len());
-    let _ = writeln!(src, "pub(super) const PY_SLOTS: usize = {};", all.len());
-    let _ = writeln!(src, "pub(super) const PY_FUNCS: usize = {};", funcs.len());
-    let _ = writeln!(src, "/// `GetProcAddress` に渡す名前（スロットと同じ順）。");
+    let _ = writeln!(src, "/// スロットの数（関数が先の {funcs} 個、データが後の {} 個）。", names.len() - funcs);
+    let _ = writeln!(src, "pub(super) const PY_SLOTS: usize = {};", names.len());
+    let _ = writeln!(src, "pub(super) const PY_FUNCS: usize = {funcs};");
+    src.push_str(consts);
+    let _ = writeln!(src, "/// DLL から引く名前（スロットと同じ順）。");
     let _ = writeln!(src, "pub(super) static PY_NAMES: [&::core::ffi::CStr; PY_SLOTS] = [");
-    for imp in &all {
-        let _ = writeln!(src, "    c{:?},", imp.name);
+    for name in names {
+        let _ = writeln!(src, "    c{name:?},");
     }
     src.push_str("];\n");
     // `__ar_py_lazy_load` は名前でなく `sym` で引く: `#[no_mangle]` にすると、付属 DLL（cdylib）が公開してしまう（3-3）

@@ -26,7 +26,8 @@ mng <- async->str:
 mng.wait_for_finish()
 
 # ⚠ 写すときに直した: path.resolve は作業ディレクトリからの絶対パスを返すので、末尾だけを照らす
-emit([str("resolved path ends with examples\\js_proc_test.ar:"), str(str(mng.results[0]).endswith("\\examples\\js_proc_test.ar"))])
+# 区切りは OS で違う（Windows は `\`）ので、`/` に揃える
+emit([str("resolved path ends with examples/js_proc_test.ar:"), str(str(mng.results[0]).replace("\\", "/").endswith("/examples/js_proc_test.ar"))])
 emit([str("cleaned type:"), str(mng.results[1])])
 emit([str("status:"), str(mng.progress_status)])
 emit([str("errors:"), str(mng.error_list)])
@@ -35,7 +36,7 @@ emit([str("done.")])
 # ── 出力を照らす ──
 check_output([
     "=== AsyncManager + js-proc ===",
-    "resolved path ends with examples\\js_proc_test.ar: True",
+    "resolved path ends with examples/js_proc_test.ar: True",
     "cleaned type: Optional[int]",
     "status: [Async.Done, Async.Done]",
     "errors: [None, None]",

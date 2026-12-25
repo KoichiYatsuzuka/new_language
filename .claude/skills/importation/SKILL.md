@@ -297,6 +297,9 @@ where Arrow starts using CPython (`load_py_int_module`, `cast_to_python`) call `
 catchable `RuntimeError`; a new such place must call it too (otherwise a missing DLL ends the process).
 Finding Python (3-5): the DLL is looked up by `LoadLibrary`'s default order (PATH first, as before), then in the folder of the
 Python registered for this build's version (PEP 514, `import_fs::registered_python_dir`, used only when `Lib\os.py` is there).
+On Linux (7-3) `build/py_elf.rs` does the same for `libpython3.12.so.1.0`: functions jump through the same slots, and data symbols (`PyExc_*`, types) are
+fake addresses far from `__ar_py_slots` that `dll.rs::data_refs` replaces in this library's own data after `dlopen`. Search order: `AR_PYTHON_LIB`, the loader's default,
+then the shared library of a `python3.12` / `python3` on PATH. macOS (and any CPU without the assembly) links `libpython` normally, so Python is needed to start.
 The parser's `import_fs::python_lib_dirs` asks `py` / `python` / `python3`, then that registered `python.exe`. When none is
 found, the error says `Python 3.12 was not found …` (runtime and the parser's `cannot find its types`). `AR_PY_NO_REGISTRY=1`
 ignores the registry (tests: a machine without Python).
@@ -549,6 +552,9 @@ functions (7-29).
 **Generated files** (`cpp_bridge/compiler.rs`):
 - `cpp-dll`: the Rust wrapper is rebuilt on every run, placed in `%TEMP%` with `materialize_native_lib` (not rewritten when
   identical), and loads `{stem}.dll` next to the header.
+- Linux / macOS (full_compile_plan.md 7-7, `cpp_bridge/posix_shim.rs`): the same with `clang++` / `c++` / `g++` (`cpp.cxx`, `cpp.cxx_flags`), `lib*.a` beside the
+  header, and the names `ar_{stem}.so`, `ar_{stem}_shim.so`, `ar_{stem}.so.syms`. A shim function without a namespace is exported as `ar_shim_f` (the wrapper looks
+  that name up first), because `f` itself is already in the library. The Windows text of the wrapper must not change: the committed caches carry its hash.
 - `cpp-lib`: the wrapper `ar_{stem}.dll`, the MSVC shim `ar_{stem}_shim.dll` and `ar_{stem}.syms` are written
   **next to the header and reused** (they are committed for `test_modules/vec_math`). The first line of `.syms`
   is a stamp (`cache_stamp`: FNV-1a of the generated shim + wrapper sources and the build config). A stale
@@ -622,7 +628,7 @@ the value rules in `src/interpreter/cs_values.rs` (ffi_value_exchange_plan.md 2-
 
 ### 概要
 
-`import[js-proc]` は Node.js を子プロセスとして起動し、Windows 名前付きパイプ上の NDJSON-RPC で任意の JS モジュールを呼び出します。cs-proc の JS 版に相当します。
+`import[js-proc]` は Node.js を子プロセスとして起動し、名前付きパイプ（Linux / macOS は Unix ドメイン ソケット・`proc_bridge.rs`）上の NDJSON-RPC で任意の JS モジュールを呼び出します。cs-proc の JS 版に相当します。
 
 ### パーサー側 (`src/parser/imports/cs_js_modules.rs` — `load_js_module`)
 

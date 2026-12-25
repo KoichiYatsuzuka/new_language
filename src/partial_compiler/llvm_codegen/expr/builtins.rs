@@ -124,6 +124,10 @@ impl<'a> GenCtx<'a> {
     /// [`Self::gen_math_builtin`] の本体: `double` の引数 `x` から `name` の結果（`double`）を出す。
     fn emit_math_float(&mut self, name: &str, x: &str) -> String {
         const INF: &str = "0x7FF0000000000000";
+        // Windows 以外の C ランタイムの `cbrt` は、インタープリターの `f64::cbrt` と最後の桁が違うことがある（`ar_cbrt`）
+        if name == "cbrt" && !cfg!(windows) {
+            return self.call_pure_rt(CB_CBRT, &format!("double {x}"));
+        }
         // 計算は先に行う（intrinsic は定義域の外でも NaN / inf を返すだけで未定義動作にならない）。
         let r = self.fresh_reg();
         let (callee, bad): (&str, Option<(&str, &str, &str)>) = match name {

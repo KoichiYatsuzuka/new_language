@@ -327,6 +327,9 @@ let mean = np.mean(arr)
 1. `python312.dll` を PATH などの既定の場所（プログラムのフォルダ・System32・PATH）。
 2. python.org のインストーラーが登録した Python 3.12（PATH に足していなくてよい）。
 
+Linux では `libpython3.12.so.1.0` を、環境変数 `AR_PYTHON_LIB`（あればそのパスだけ）・OS のライブラリの場所・PATH の `python3.12` / `python3` が持つ
+共有ライブラリの順に探します（full_compile_plan.md 7-3）。macOS では `arrow` が起動するときに読みます。
+
 どちらにも無ければ `RuntimeError: this program uses Python (import[py] math), but Python 3.12 was not found: …` になります
 （標準ライブラリの型が要る import は、起動前の `cannot find its types …; Python 3.12 was not found …`）。
 `arrow --standalone` で作ったプログラムも同じ規則で探します。プログラムの Python のモジュール（入口のフォルダ・
@@ -616,7 +619,9 @@ import[cpp-lib] .test_modules.vec_math as vm   # 相対（このファイルの�
 ```
 
 `Dir.Name` 形式 → `{探索の起点}/Dir/Name.h` のヘッダを読みます（ドット無しはエントリのディレクトリ、
-相対は書いたファイルのディレクトリから数えた場所）。DLL（`cpp-dll`）はヘッダと同じディレクトリの `Name.dll` です。
+相対は書いたファイルのディレクトリから数えた場所）。DLL（`cpp-dll`）はヘッダと同じディレクトリの `Name.dll`
+（Linux は `Name.so` か `libName.so`、macOS は `Name.dylib` か `libName.dylib`）、静的ライブラリ（`cpp-lib`）は `Name_x64.lib` など
+（Linux / macOS は `libName.a` など、ヘッダと同じディレクトリの `.a`）です。
 `as` が無いときの束縛名はヘッダのファイル名（`Name`）です。
 
 **値の対応**:
@@ -685,7 +690,9 @@ import[cpp-lib] .test_modules.vec_math as vm   # 相対（このファイルの�
 
 **制限**:
 - C++ のオーバーロード・テンプレート・名前マングリングは非対応
-- `ar_config.json` でコンパイラパス・追加フラグを設定する必要があります
+- 中継のライブラリを作るために `rustc` が、`cpp-lib` には C++ のコンパイラも要ります。Windows は MSVC（`ar_config.json` の `cpp.msvc`・
+  `cl_extra_flags`・`link_extra_flags`）、Linux / macOS は PATH の `clang++` / `c++` / `g++`（`cpp.cxx` で名指しでき、`cpp.cxx_flags` で
+  フラグを、`cpp.system_libs` で `-l` に続ける名前を足す）を使います
 
 ---
 
@@ -790,7 +797,7 @@ dotnet publish {Name}.csproj -r win-x64 -c Release --self-contained          # N
 管理 DLL (`{Name}.dll`) は探索の起点（ドット無しはエントリのディレクトリ、相対は書いたファイルから数えた場所）の
 `path/to/{Name}.dll` → `{Name}.dll` → `{Name}/{Name}.dll`（単一セグメントのとき）の順に探し、ドット無しの書き方なら
 最後に `ar_config.json` の `csharp.lib_paths` を探します。
-ネイティブ DLL (`{Name}_native.dll`) は実行時に、同じ探索の起点（ドット無しなら `python.search_paths` も）の
+ネイティブ DLL (`{Name}_native.dll`・Linux は `.so`・macOS は `.dylib`) は実行時に、同じ探索の起点（ドット無しなら `python.search_paths` も）の
 `path/to/{Name}_native.dll` → `{Name}_native.dll` の順に探します。
 
 ### export を手で書く場合
@@ -850,7 +857,7 @@ forms.FormApp.release(todo_h)
 
 ## .NET IPC サブプロセス (`[cs-proc]`)
 
-`import[cs-proc]` は通常の .NET アプリ（NativeAOT 不要）を子プロセスとして起動し、**Windows 名前付きパイプ**経由で JSON-RPC を行います。
+`import[cs-proc]` は通常の .NET アプリ（NativeAOT 不要）を子プロセスとして起動し、**名前付きパイプ**（Linux / macOS は Unix ドメイン ソケット）経由で JSON-RPC を行います。
 
 ```ar
 import[cs-proc] cs_proc_test as svc
@@ -885,7 +892,7 @@ print(tp.word_count())               # 2
 | ファイル | 役割 |
 |----------|------|
 | `{Name}.dll` | 管理 DLL (ECMA-335 メタデータ → 型スタブ生成) |
-| `{Name}_proc.exe` または `{Name}.exe` | 子プロセスホスト (IPC ループ) |
+| `{Name}_proc.exe` または `{Name}.exe`（Linux / macOS は拡張子なし） | 子プロセスホスト (IPC ループ) |
 | `{Name}.runtimeconfig.json` | .NET ランタイム設定 |
 
 Arrow とホストの通信の約束は [impl_info/imports.md](../impl_info/imports.md) の「`[cs-proc]` / `[js-proc]` の通信」。
@@ -965,7 +972,7 @@ Arrow は以下の順で proc ホストと型スタブを探します：
 
 ## Node.js IPC サブプロセス (`[js-proc]`)
 
-`import[js-proc]` は Node.js プロセスを子プロセスとして起動し、**Windows 名前付きパイプ**経由で JSON-RPC を行います。Node.js の任意のモジュール（npm パッケージ・組み込みモジュール・カスタムスクリプト）を Arrow から呼び出せます。
+`import[js-proc]` は Node.js プロセスを子プロセスとして起動し、**名前付きパイプ**（Linux / macOS は Unix ドメイン ソケット）経由で JSON-RPC を行います。Node.js の任意のモジュール（npm パッケージ・組み込みモジュール・カスタムスクリプト）を Arrow から呼び出せます。
 
 ```ar
 import[js-proc] path as js_path

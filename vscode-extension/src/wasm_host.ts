@@ -112,8 +112,9 @@ function queryPythonDirs(): string[] {
         "import os, site, sysconfig; " +
         "u = site.getusersitepackages(); " +
         "user = [u] if site.ENABLE_USER_SITE and os.path.isdir(u) else []; " +
-        "paths = [sysconfig.get_path('stdlib')] + user + [sysconfig.get_path('purelib')]; " +
-        "print('\\n'.join(p for p in paths if p))";
+        "site_dirs = [p for p in site.getsitepackages() if p.endswith('-packages') and os.path.isdir(p)]; " +
+        "paths = [sysconfig.get_path('stdlib')] + user + [sysconfig.get_path('purelib')] + site_dirs; " +
+        "print('\\n'.join(dict.fromkeys(p for p in paths if p)))";
     const candidates = isWindows ? ['py', 'python', 'python3'] : ['python3', 'python'];
     for (const exe of candidates) {
         try {
