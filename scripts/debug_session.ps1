@@ -74,6 +74,9 @@ function Invoke-Debug([string]$script, [string]$inputFile) {
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
+    # 指定しないとコンソールのコードページで読み、`Start-Job` の中（CP932）では日本語のコメントが化けて差分になる
+    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
     $psi.CreateNoWindow = $true
 
     $proc = [System.Diagnostics.Process]::Start($psi)
