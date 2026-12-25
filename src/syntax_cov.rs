@@ -316,6 +316,7 @@ pub const ALL_STMT_KINDS: &[&str] = &[
     "MetaFnDef", "Quote", "MetaDecorated",
     "Import", "FromImport", "AsyncAssign", "BreakPoint", "DebugLet", "EventSubscribe",
     "EventUnsubscribe",
+    "TagDef",
 ];
 
 /// この言語に存在する `Expr` variant 名の全一覧（未カバー判定の母集団）。
@@ -325,6 +326,7 @@ pub const ALL_EXPR_KINDS: &[&str] = &[
     "TraitAccess", "BinOp", "UnaryOp", "Call", "TemplateInstantiate", "Subscript", "Slice", "Dict",
     "Tuple", "Set", "Block", "IfExpr", "ForExpr", "WhileExpr", "MatchExpr", "Cast", "IsType",
     "MustBe", "DebugVar", "LocalVar",
+    "Dep",
 ];
 
 #[cfg(test)]
@@ -342,12 +344,12 @@ mod tests {
         for k in ALL_STMT_KINDS {
             assert!(seen.insert(*k), "duplicate stmt kind: {k}");
         }
-        assert_eq!(ALL_STMT_KINDS.len(), 40, "Stmt variant の数が変わった");
+        assert_eq!(ALL_STMT_KINDS.len(), 44, "Stmt variant の数が変わった");
         let mut seen = std::collections::HashSet::new();
         for k in ALL_EXPR_KINDS {
             assert!(seen.insert(*k), "duplicate expr kind: {k}");
         }
-        assert_eq!(ALL_EXPR_KINDS.len(), 30, "Expr variant の数が変わった");
+        assert_eq!(ALL_EXPR_KINDS.len(), 33, "Expr variant の数が変わった");
     }
 
     /// 走査が「文脈」を正しく付けることの検査（負の対照つき）。
