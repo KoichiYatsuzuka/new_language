@@ -25,6 +25,7 @@ use values::written_values;
 use super::build::At;
 use super::ty::{strip_values, TagRef, Ty, TyCache};
 use crate::ast::{BinOp, DepSig, Expr, FieldKind, Param, Stmt, UnaryOp, ValueParam};
+use crate::module_path::type_module_name;
 use crate::type_check::types::InferredType;
 
 /// 仮引数。
@@ -361,11 +362,11 @@ impl Tables {
         for st in stmts {
             match st {
                 Stmt::Import { bind: Some(b), .. } => {
-                    scope.modules.insert(b.name.clone(), b.module.join("."));
+                    scope.modules.insert(b.name.clone(), type_module_name(&b.module));
                 }
                 Stmt::FromImport { module: path, names, .. } => {
                     for (orig, alias) in names {
-                        scope.names.insert(alias.as_ref().unwrap_or(orig).clone(), format!("{}.{orig}", path.join(".")));
+                        scope.names.insert(alias.as_ref().unwrap_or(orig).clone(), format!("{}.{orig}", type_module_name(path)));
                     }
                 }
                 Stmt::FnDef { name, .. } | Stmt::ClassDef { name, .. } | Stmt::TraitDef { name, .. } | Stmt::ProtocolDef { name, .. } => {

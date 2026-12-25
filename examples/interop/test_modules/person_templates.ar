@@ -1,0 +1,11 @@
+# person_templates.ar — template_foreign_types.ar が import するテンプレート。C# のスタブ（cs_probe）の `Person` と同じ名前のクラスを持つ
+class Person:
+    let v: int
+
+fn first[T](let xs: list[T]) -> T:
+    return xs[0]
+
+class Box[T]:
+    mut value: T
+    fn get(let self) -> T:
+        return self.value

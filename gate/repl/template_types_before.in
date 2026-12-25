@@ -1,0 +1,18 @@
+# template_types_before.in — 対話 REPL: テンプレートに出会うより前のブロックで取り込んだ型を、後のブロックで取り込んだテンプレートへ渡す
+# （open_bugs.md の #107）。
+import gate.modules.template_type_args_mods.labels as l
+##REPL_EXEC##
+from gate.modules.template_type_args_mods.labels import Label as L
+##REPL_EXEC##
+let a = L("early")
+##REPL_EXEC##
+import gate.modules.template_type_args_mods.core as c
+##REPL_EXEC##
+c.first[l.Label]([a]).s
+##REPL_EXEC##
+[c.is_it[L](a), c.is_it[c.Tag](a)]
+##REPL_EXEC##
+let n: int = c.Box[L](a).get().s
+##REPL_EXEC##
+c.Box[l.Label](a) is c.Box[L]
+##REPL_EXEC##

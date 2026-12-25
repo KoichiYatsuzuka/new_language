@@ -3,11 +3,12 @@
 use super::builder::{annotation_names, is_arrow_source_lang, names_types_by_module, qualify_module_body, TypeRegistryBuilder};
 use super::scopes::NameScope;
 use crate::ast::Stmt;
+use crate::module_path::type_module_name;
 use crate::template_imports::{arrow_import, imports_holding_instances, instance_decl_name};
 
 /// `import` 文 `stmt` が束縛する名前を、文脈の表 `scope` に控える（`ModuleScopes::tables` の doc・10-8）。
 ///
-/// `qualified` は型をモジュールの名前で修飾するか（Arrow のソースと `py`・`names_types_by_module`）。
+/// `qualified` は型をモジュールの名前で修飾するか（Arrow のソースと `py`・`names_types_by_module`、`qualified_stubs`）。
 fn note_imported_names(scope: &mut NameScope, stmt: &Stmt, modpath: &str, body: &[Stmt], qualified: bool) {
     // 外部言語のモジュールの別名と、そのスタブのクラスを控える（`NameScope::foreign`・7-6）。
     // ⚠ `py` は修飾名（`zoo.Dog`）で登録するので控えない（控えると `z.Dog` が素の `Dog` を指す）。
@@ -31,7 +32,7 @@ fn note_imported_names(scope: &mut NameScope, stmt: &Stmt, modpath: &str, body: 
             //   `import a.b` は `a` → パッケージ `a`（`a.b.Tag` は `a` を引き直して `a.b.Tag`）。
             Stmt::Import { bind, .. } => {
                 if let Some(b) = bind {
-                    scope.modules.insert(b.name.clone(), b.module.join("."));
+                    scope.modules.insert(b.name.clone(), type_module_name(&b.module));
                 }
             }
             Stmt::FromImport { names, .. } => {
@@ -55,9 +56,9 @@ impl TypeRegistryBuilder {
     /// 実測では import クラスを使う算術が 1 件も型特化されていなかった。
     /// 同一モジュールの二重収集は `fn_sigs` の偽オーバーロードを生むので弾く。
     pub(super) fn collect_import(&mut self, stmt: &Stmt, lang: &str, module: &[String], body: &[Stmt]) {
-        let modpath = module.join(".");
+        let modpath = type_module_name(module);
         let arrow = is_arrow_source_lang(lang);
-        let qualified = names_types_by_module(lang);
+        let qualified = names_types_by_module(lang) || self.qualified_stubs.contains(&modpath);
         note_imported_names(self.reg.scopes.table_mut(self.cur_scope), stmt, &modpath, body, qualified);
         // 具体化（展開器が置いた `Box[int]`）は、集めたものを控える（`seen_instances` の doc）。
         let instances: Vec<Stmt> = body
@@ -72,7 +73,7 @@ impl TypeRegistryBuilder {
         if self.seen_modules.insert((lang.to_string(), module.to_vec())) {
             if qualified {
                 // モジュールの宣言は `tags.X` の名前で登録する（`qualify_module_body`・10-8）。
-                let (qbody, scope) = qualify_module_body(&modpath, body, arrow);
+                let (qbody, scope) = qualify_module_body(&modpath, body, arrow, &self.qualified_stubs);
                 let idx = self.reg.scopes.add_module(modpath.clone(), scope);
                 // `py` は修飾するが外部言語のまま集める（`names_types_by_module` の doc・#27-a）。
                 if !arrow {
@@ -94,8 +95,7 @@ impl TypeRegistryBuilder {
             }
             return;
         }
-        // ⚠ 2 回目以降の `import`: この本体にだけある具体化を集める（タスク 2-16）。このモジュールが取り込んだモジュールの本体に
-        //   あるもの（再エクスポートしたテンプレートの具体化・open_bugs.md の #81）も、そのモジュールの文脈で集める。
+        // ⚠ 2 回目以降の `import`: この本体と、このモジュールが取り込んだモジュールの本体にだけある具体化を集める（2-16・open_bugs.md の #81）
         if arrow {
             if let Some(idx) = self.reg.scopes.index_of(&modpath) {
                 let prev = std::mem::replace(&mut self.cur_scope, idx);

@@ -1,0 +1,11 @@
+# templates.ar — 型引数をそのまま使うテンプレート（ほかの型を宣言しない・取り込まない）
+class Holder[T]:
+    mut value: T
+    fn get(let self) -> T:
+        return self.value
+
+fn first[T](let xs: list[T]) -> T:
+    return xs[0]
+
+fn is_it[T](let x: Any) -> bool:
+    return x is T

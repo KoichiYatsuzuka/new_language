@@ -56,6 +56,10 @@ Plan and decisions: `implementation_logs/IMPORT_RESOLUTION_PLAN.md`. The search 
   An entry-file type whose name some imported module also has is respelled `__mod__.__entry__.Tag` (`TypeNames::clashes`,
   `module_path::CLASHING_ENTRY_SEGMENT`, open_bugs.md #101): the registry finds that spelling in the instance names
   (`registry/entry_types.rs`) and registers only those entry types as `__entry__.Tag`, so the bare `Tag` inside `core` stays `core.Tag`.
+  A type of a foreign stub (C# / JS / C++ / Rust, bare names in the registry) the template's module cannot name is respelled
+  `__mod__.cs_probe.Person` (`TypeNames::absolute_stub`, open_bugs.md #107; a C/C++ header's name is its stem, `module_path::type_module_name`).
+  The registry finds it the same way (`passed_stubs`) and qualifies **every** type of that stub module, as for `import[py]`
+  (`TypeRegistryBuilder::qualified_stubs`); stubs whose types are never passed keep their bare names.
   Messages (`module_path::shown_type`), the refine tables and the finished annotations (`with_written_entry_names`) use the written name.
 - Static errors: `ModuleHasNoMember` / `CannotImportName` (name is no declaration / re-export / submodule —
   members come from `module_member_cache` + `module_children`, built by `TypeChecker::namespace_type`),

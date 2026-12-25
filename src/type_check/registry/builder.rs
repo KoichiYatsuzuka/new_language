@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{Expr, Param, Stmt, TemplateParam};
-use crate::module_path::strip_absolute;
+use crate::module_path::{strip_absolute, type_module_name};
 use crate::parser::py_stub_extract;
 use crate::template_imports::instance_decl_name;
 
@@ -54,6 +54,8 @@ pub(in crate::type_check) struct TypeRegistryBuilder {
     fn_depth: u32,
     /// 今集めている外部言語のスタブの言語タグ（エラーの文で `C# method` / `Rust method` と呼び分ける・2-5）。
     pub(super) foreign_lang: Option<String>,
+    /// 型をモジュールの名前で修飾して登録する、外部言語のスタブのモジュール（`entry_types::passed_stubs`・open_bugs.md の #107）。
+    pub(super) qualified_stubs: HashSet<String>,
     /// 今集めている文が属する文脈（`ModuleScopes::tables` の添字・0 がメイン・フェーズ10 10-8）。
     /// `import` の別名・`from import` した名前をこの文脈の表に控える。
     pub(super) cur_scope: usize,
@@ -61,6 +63,18 @@ pub(in crate::type_check) struct TypeRegistryBuilder {
     module_prefix: Option<String>,
     /// `builtins.ars` の組み込みの型を集めているか（組み込みの protocol を控え、引数を位置だけにする・6-7）。
     collecting_builtins: bool,
+}
+
+/// `import[cs-proc] cs_probe as cp` の文 `st` が取り込むスタブのクラスの、素の名前と修飾名（`Person` → `cs_probe.Person`）。素の名前でも
+/// 書けるので、修飾して登録するスタブ（`stubs`・[`TypeRegistryBuilder::qualified_stubs`]）では、取り込んだ側の表に控える。
+pub(super) fn stub_names(st: &Stmt, stubs: &HashSet<String>) -> Vec<(String, String)> {
+    let Stmt::Import { lang, module, body, .. } = st else { return Vec::new() };
+    let path = type_module_name(module);
+    if names_types_by_module(lang) || !stubs.contains(&path) {
+        return Vec::new();
+    }
+    let class = |st: &Stmt| if let Stmt::ClassDef { name, .. } = st { Some((name.clone(), format!("{path}.{name}"))) } else { None };
+    body.iter().filter_map(class).collect()
 }
 
 /// モジュールの本体を、**宣言を `tags.X` の名前にした写し**にする（フェーズ10 10-8）。
@@ -78,8 +92,9 @@ pub(in crate::type_check) struct TypeRegistryBuilder {
 ///   （`other.Other`・`arrow` のとき）。以前は別名のまま登録していたので、クラスのフィールドとメソッドの型の `t2.Other` が
 ///   **読む側の**別名で引かれ、正しいコードがエラーになっていた（open_bugs.md の #87）。Python のスタブ（`arrow` が偽）は、書いた
 ///   別名のモジュールを Arrow が読み込んでいるとは限らないので置き換えない。
-pub(super) fn qualify_module_body(prefix: &str, body: &[Stmt], arrow: bool) -> (Vec<Stmt>, NameScope) {
+pub(super) fn qualify_module_body(prefix: &str, body: &[Stmt], arrow: bool, stubs: &HashSet<String>) -> (Vec<Stmt>, NameScope) {
     let mut scope = NameScope::default();
+    scope.names.extend(body.iter().flat_map(|st| stub_names(st, stubs)));
     for st in body {
         match st {
             Stmt::ClassDef { name, .. }
@@ -95,8 +110,8 @@ pub(super) fn qualify_module_body(prefix: &str, body: &[Stmt], arrow: bool) -> (
             Stmt::EnumDef { name, .. } => {
                 scope.names.insert(name.clone(), format!("{prefix}.{name}"));
             }
-            Stmt::FromImport { lang, module, names, .. } if names_types_by_module(lang) => {
-                let m = module.join(".");
+            Stmt::FromImport { lang, module, names, .. } if names_types_by_module(lang) || stubs.contains(&type_module_name(module)) => {
+                let m = type_module_name(module);
                 for (orig, alias) in names {
                     scope
                         .names
@@ -104,8 +119,8 @@ pub(super) fn qualify_module_body(prefix: &str, body: &[Stmt], arrow: bool) -> (
                 }
             }
             // ⚠ 束縛名と、そこへ入るモジュールは AST の `bind`（`import a.b` は `a` → パッケージ `a`）。
-            Stmt::Import { lang, bind: Some(b), .. } if names_types_by_module(lang) => {
-                scope.modules.insert(b.name.clone(), b.module.join("."));
+            Stmt::Import { lang, module, bind: Some(b), .. } if names_types_by_module(lang) || stubs.contains(&type_module_name(module)) => {
+                scope.modules.insert(b.name.clone(), type_module_name(&b.module));
             }
             _ => {}
         }
@@ -220,6 +235,7 @@ impl TypeRegistryBuilder {
             foreign_depth: 0,
             fn_depth: 0,
             foreign_lang: None,
+            qualified_stubs: HashSet::new(),
             cur_scope: 0,
             module_prefix: None,
             collecting_builtins: false,

@@ -656,7 +656,11 @@ impl Session {
         }
         // ⚠ 前のブロックでメタ関数・テンプレートに出会っていれば、この先も有効のまま。
         ex.has_metafns = ex.has_metafns || ordinary::mentions_meta(&stmts);
-        ex.mono.enabled = ex.mono.enabled || ex.has_metafns || monomorph::declares_template(&stmts);
+        if !ex.mono.enabled && (ex.has_metafns || monomorph::declares_template(&stmts)) {
+            ex.mono.enabled = true;
+            // テンプレートがまだ無かったブロックの型の名前（先に `import` した型を、後で取り込んだテンプレートへ渡せるように）
+            ex.mono.scan_type_names(previous);
+        }
         expand_body(ex, stmts)
     }
 }

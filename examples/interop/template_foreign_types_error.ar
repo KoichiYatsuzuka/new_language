@@ -1,0 +1,7 @@
+# template_foreign_types_error.ar — 同じ名前でも、C# のクラスと Arrow のモジュールのクラスは別の型（open_bugs.md の #107）
+import[cs-proc] cs_probe as cp
+import test_modules.person_templates as t
+
+let p = t.first[cp.Person]([cp.Probe.make_person("bob")])
+let q: t.Person = p          # エラー: cs_probe.Person は t.Person ではない
+print(p.v)                   # エラー: C# の Person に v は無い

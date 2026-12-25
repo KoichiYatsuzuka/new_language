@@ -1,0 +1,12 @@
+# template_foreign_native.ar — コンパイル済みのモジュールが、C# のスタブの型を、同じ名前のクラスを持つモジュールのテンプレートへ渡す
+# （open_bugs.md の #107）
+import test_modules.template_foreign_native_module as n
+import test_modules.template_person_module as m
+import[cs-proc] cs_probe as cp
+from ..lib.check import check_eq, check_compiled
+
+check_compiled(repr(n.total).startswith("<native"), True, "total is compiled")
+check_eq(n.total(10), 45, "the module's own class")
+check_eq(n.name_of("bob"), "bob", "a C# object through first")
+check_eq(n.boxed("amy"), "amy7", "a C# object in Box")
+check_eq([n.which(m.Person(3)), n.which(cp.Probe.make_person("x")), n.which(1)], [3, -1, 0], "type tests")

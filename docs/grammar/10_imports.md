@@ -238,8 +238,10 @@ print(pkg.core.LABEL)                # サブモジュール（wrapper が読み
   （`Box[Tag]` と `Box[o.Tag]`）も同じです（open_bugs.md の #103）。
   - このファイルで宣言した型も同じです。`t` にも `Tag` があるとき、`t.Box[Tag]` はこのファイルの `Tag` の、`t.Box[t.Tag]` は `t` の `Tag` の
     具体化です（open_bugs.md の #101。以前は `TemplateError` でした）。
-  - ⚠ 外部言語のスタブ（C# / JS / C++ / Rust）の型だけは、テンプレートのモジュールに同じ名前の型があると渡せません（`TemplateError`・
-    open_bugs.md の #107）。どちらかの名前を変えてください。
+  - 外部言語のスタブ（C# / JS / C++ / Rust）の型も渡せます。`import[cs-proc] cs_probe as cp` の `t.Box[cp.Person]` は、`t` にも `Person` が
+    あっても C# の `Person` の具体化です（open_bugs.md の #107。以前は `TemplateError` でした）。エラーの文面では `cs_probe.Person`
+    （C / C++ はヘッダの名前で `geo.Vec2`）と表示することがあります。
+    ⚠ スタブのモジュールと同じ名前のモジュールがほかにあると、書き分けられないので `TemplateError` です。
 - 型の表はプログラム全体で 1 つですが、**このファイルが束縛していないモジュールの型名は書けません**
   （CPython でも束縛していない名前は `NameError`）。別名で束縛していれば、使うべき綴りを案内します。
 - ⚠ 外部言語のスタブ（cpp / cs / js / rs）では、無いメンバーをエラーにしません。

@@ -69,7 +69,7 @@ impl TypeChecker {
         let saved = std::mem::take(&mut self.diags);
         // ⚠ モジュールの本体の名前は**そのモジュールの文脈で**引く（`tags.Tag`・フェーズ10 10-8）。
         //   知らないモジュール（外部言語）では文脈は変わらない。
-        let prev_scope = self.registry.scopes.enter(&module.join("."));
+        let prev_scope = self.registry.scopes.enter(&crate::module_path::type_module_name(module));
         // ⚠⚠ 大域は**組み込みの名前だけ**にする（known_bugs.md の #21 ②）。以前は取り込む側の大域の上に
         //    スコープを積んで検査していたので、取り込む側の `let MAIN_G = 1` がモジュールから見えた
         //    （実行時はモジュールの大域が別なので `NameError`）。モジュールの最上位はそのモジュールを入口に
@@ -194,7 +194,7 @@ impl TypeChecker {
         module: &[String],
         body: &[Stmt],
     ) -> std::collections::HashMap<String, InferredType> {
-        let prev = self.registry.scopes.enter(&module.join("."));
+        let prev = self.registry.scopes.enter(&crate::module_path::type_module_name(module));
         let mut raw = self.collect_module_types(lang, body);
         if lang == "py" {
             self.collect_py_overloads(lang, module, body);

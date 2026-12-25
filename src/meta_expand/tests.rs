@@ -4,6 +4,7 @@ mod code;
 mod modules;
 mod projections;
 mod templates;
+mod type_names;
 
 use super::*;
 use crate::ast::{CodePiece, Expr};

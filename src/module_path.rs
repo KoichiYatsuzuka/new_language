@@ -80,6 +80,18 @@ pub fn absolute_type(module: &str, name: &str) -> String {
     format!("{ABSOLUTE_PREFIX}{module}.{name}")
 }
 
+/// 型の綴り（`cs_probe.Person`）で使う、`import` 文の `module` の名前。C / C++ の `module` はヘッダのパスなので、束縛する名前と同じく
+/// ヘッダの名前にする（拡張子とディレクトリを除く・open_bugs.md の #107）。
+pub fn type_module_name(module: &[String]) -> String {
+    match module {
+        [header] if header.contains(|c: char| !(c.is_alphanumeric() || c == '_')) => {
+            let stem = Path::new(header).file_stem().map_or(header.as_str().into(), |s| s.to_string_lossy());
+            stem.replace(|c: char| !(c.is_alphanumeric() || c == '_'), "_")
+        }
+        _ => module.join("."),
+    }
+}
+
 /// 文字列の中の [`absolute_type`] の綴りを、型レジストリの修飾名（`pkg.util.Tag`・入口のファイルの型は `Tag` か `__entry__.Tag`）にする。
 pub fn strip_absolute(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains(ABSOLUTE_PREFIX) {

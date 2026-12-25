@@ -1,0 +1,22 @@
+# template_foreign_types.ar — 外部言語のスタブの型を、取り込んだモジュールのテンプレートへ渡す（正例・open_bugs.md の #107）
+#
+# テンプレートのモジュールは、スタブを取り込んでおらず、同じ名前の型も持たない。以前は `TemplateError: 'first[cp.Person]' is not
+# instantiated`（実行時）になり、`x is T` は「unknown type 'Person' in type guard」の警告だった。
+from ..lib.check import check_eq
+from ..lib.templates import Holder, first, is_it
+
+import[cs-proc] cs_probe as cp
+import[cpp-lib] test_modules.ffi_probe as fp
+
+let bob = cp.Probe.make_person("bob")
+let q: cp.Person = first[cp.Person]([bob])
+check_eq(q.get_name(), "bob", "a C# object")
+check_eq([is_it[cp.Person](bob), is_it[cp.Person](3), is_it[Person](bob)], [True, False, True], "is T")
+check_eq(Holder[Person](bob).get().get_name(), "bob", "the bare name")
+check_eq(Holder[cp.Person](bob) is Holder[Person], True, "one instantiation for both spellings")
+check_eq(first[dict[str, list[cp.Person]]]([{"a": [bob]}])["a"][0].get_name(), "bob", "inside other types")
+
+let pair = first[fp.Pair]([fp.fp_make_pair(2, 5)])
+check_eq(pair.x + pair.y, 7, "a C++ struct")
+check_eq(fp.fp_pair_sum(Holder[Pair](Pair(3, 4)).get()), 7, "a struct made in Arrow")
+check_eq([is_it[fp.Pair](pair), is_it[fp.Pair](bob), is_it[cp.Person](pair)], [True, False, False], "two languages")

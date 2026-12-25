@@ -1,8 +1,20 @@
-# template_foreign_same_name_error.ar — 外部言語のスタブの型は、同じ名前の型を持つモジュールのテンプレートへ渡せない（open_bugs.md の #107）
-# expect-file: expand TemplateError "TemplateError: type argument 'cp.Person' cannot be passed to a template of module 'test_modules.template_person_module'"
+# template_foreign_same_name_error.ar — 外部言語のスタブの型と、テンプレートのモジュールの同じ名前の型を取り違える（負例・open_bugs.md の #107）
 #
-# 入口のファイルの型は渡せる（gate/modules/template_type_args_same_name.ar）。
+# 渡せるようになった形（template_foreign_same_name.ar）でも、2 つの `Person` は別の型。
 import[cs-proc] cs_probe as cp
+import[cpp-lib] test_modules.ffi_probe as fp
 import test_modules.template_person_module as m
 
-print(m.first[cp.Person])
+let bob = cp.Probe.make_person("bob")
+let q = m.first[cp.Person]([bob])
+let mine: m.Person = q   # expect: static VarTypeMismatch
+let theirs: cp.Person = m.Person(3)   # expect: static VarTypeMismatch
+print(q.v)   # expect: static NoSuchMember
+let n: int = q.get_name()   # expect: static VarTypeMismatch
+print(m.first[cp.Person]([m.Person(3)]))   # expect: static CallArgTypeMismatch
+print(m.first[m.Person]([bob]))   # expect: static CallArgTypeMismatch
+mut b = m.Box[cp.Person](bob)
+b.put(m.Person(1))   # expect: static CallArgTypeMismatch
+b.own = bob   # expect: static FieldTypeMismatch
+let pair = m.first[fp.Pair]([fp.fp_make_pair(2, 5)])
+print(pair.left)   # expect: static NoSuchMember

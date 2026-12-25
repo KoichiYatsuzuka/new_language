@@ -1,0 +1,4 @@
+early
+[True, False]
+[33m<repl:7>:1:32[0m: [31mStaticTypeError[0m: '[1;35mn[0m' is declared '[1;35mint[0m' but initialized with '[1;35mstr[0m'
+True

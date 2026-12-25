@@ -1,6 +1,6 @@
 // ops/typecheck.rs — 型・真偽値の判定: is_truthy / type_name / value_matches_type_ann / check_block_return_type / value_is_type / type_name_of。
 
-use crate::interpreter::{py_interop, ClassValue, InstanceData, Interpreter, Value};
+use crate::interpreter::{py_interop, ClassValue, InstanceData, Interpreter, ModuleState, Value};
 use crate::type_check::MetaKind;
 
 /// 中身ごとに照らす型の綴り（`Union[..]` / `Option[..]` / `Intersection[..]` / `Result[..]`）を、種類と中身に分ける。ほかの型なら `None`。
@@ -426,13 +426,13 @@ impl Interpreter {
                 _ => cls.name == type_name,
             },
             Value::FileObject(_) => type_name == "FileObject",
-            // C# のオブジェクト（cs-dll / cs-proc）。⚠ 以前はこのアームが無く、`x is Person` / `mustbe Person` /
-            //   `case Person:` がどれも偽だった。型スタブが `Option[Person]` を返すようになり（nullable 注釈・
-            //   ffi_value_exchange_plan.md 2-1）、絞り込みに要る。名前空間を通した型名（`cp.Person`）は引いたクラスで見る。
-            Value::CsObject(o) => {
-                o.class.name == type_name
-                    || matches!(&target, Some(Value::Class(t)) if std::rc::Rc::ptr_eq(t.rc(), o.class.rc()) || t.desc == o.class.desc)
-            }
+            // C# のオブジェクト（cs-dll / cs-proc・ffi_value_exchange_plan.md 2-1）。名前で照らすのは、何も指さない名前（`import .. as cp` だけの
+            // ときの素の `Person`）だけ（同じ名前の Arrow のクラスにも真だった・open_bugs.md の #107）。
+            Value::CsObject(o) => match &target {
+                Some(Value::Class(t)) => std::rc::Rc::ptr_eq(t.rc(), o.class.rc()) || t.desc == o.class.desc,
+                Some(_) => false,
+                None => o.class.name == type_name,
+            },
             // Python のオブジェクト（Python のクラスのインスタンス・ffi_value_exchange_plan.md 7-27）: 名前が CPython のクラスを指すなら、
             // CPython の `isinstance` で判定する（pandas_import_plan.md の 1-3）。⚠ 名前と `__module__` の照合だと、再エクスポートした
             // クラス（`pk.Frame` の `__module__` は定義元の `pk.frames`）が偽になっていた
@@ -641,7 +641,8 @@ impl Interpreter {
                 });
             }
         }
-        None
+        // C / C++ のスタブは、ヘッダのパスで読み込んである
+        path.rsplit_once('.').and_then(|(module, name)| ModuleState::stub_class(self, Some(module), name))
     }
 
     /// `a.b`（名前空間を通した名前）が指す値。引けなければ `None`（7-27・Python のモジュールの名前空間を引く）。

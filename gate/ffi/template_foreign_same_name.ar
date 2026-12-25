@@ -1,0 +1,74 @@
+# template_foreign_same_name.ar — 外部言語のスタブの型を、同じ名前の型を持つモジュールのテンプレートへ渡す（正例・open_bugs.md の #107）
+#
+# `m`（template_person_module）には `class Person` と `class Pair` があり、C# のスタブにも `Person`、C++ のヘッダにも `Pair` がある。
+# 以前は `m.first[cp.Person]` が TemplateError（rename one of the two）だった。
+from ..lib.check import check_eq
+
+import[cs-proc] cs_probe as cp
+import[cpp-lib] test_modules.ffi_probe as fp
+import test_modules.template_person_module as m
+import test_modules.template_person_user_module as u
+from test_modules.template_person_module import Box
+
+# ── 関数 ──
+let bob = cp.Probe.make_person("bob")
+let q = m.first[cp.Person]([bob])
+check_eq(q.get_name(), "bob", "a C# object through first")
+let r: cp.Person = q
+let s: Person = q   # スタブのクラスは、`import .. as cp` だけでも素の名前で書ける
+check_eq(r.hello() + s.get_name(), "I am bobbob", "both spellings of the stub's class")
+check_eq([q is cp.Person, q is m.Person], [True, False], "type tests")
+check_eq(m.first[m.Person]([m.own_person(3)]).v, 3, "the module's own class")
+
+# ── 型の照合・ジェネレータ ──
+check_eq([m.is_it[cp.Person](bob), m.is_it[cp.Person](m.Person(1))], [True, False], "is T: the stub's class")
+check_eq([m.is_it[m.Person](bob), m.is_it[m.Person](m.Person(1))], [False, True], "is T: the module's class")
+check_eq(m.need[cp.Person](bob).get_name(), "bob", "mustbe T")
+check_eq(m.need_own(m.Person(9)), 9, "mustbe the module's class")
+mut refused: list[str] = []
+try:
+    m.need_own(bob)
+except TypeError:
+    refused.append("own")
+try:
+    m.need[m.Person](bob)
+except TypeError:
+    refused.append("m.Person")
+try:
+    m.need[cp.Person](m.Person(1))
+except TypeError:
+    refused.append("cp.Person")
+check_eq(refused, ["own", "m.Person", "cp.Person"], "mustbe the other class")
+check_eq([p.get_name() for p in m.each[cp.Person]([bob, cp.Probe.make_person("amy")])], ["bob", "amy"], "a generator")
+
+# ── クラス ──
+mut b = Box[cp.Person](bob)
+check_eq(b.get().get_name(), "bob", "a field of type T")
+check_eq(b.own.v, 7, "the module's class next to T")
+b.put(cp.Probe.make_person("cid"))
+check_eq(b.value.get_name(), "cid", "put")
+check_eq([b.holds(bob), b.holds(m.Person(1))], [True, False], "is T in a method")
+check_eq([b is m.Box[cp.Person], b is m.Box[m.Person]], [True, False], "type tests of an instantiation")
+
+# ── スタブも取り込むモジュール ──
+check_eq(u.pick[cp.Person](bob, u.Person(1)).get_name(), "bob", "a module that imports the stub")
+check_eq(u.pick[u.Person](u.Person(5), u.Person(1)).v, 5, "its own class")
+check_eq(u.name_from_probe("dan"), "dan", "the stub inside that module")
+let made: cp.Person = u.make("eve")
+check_eq(made.get_name(), "eve", "a result of the stub's class")
+
+# ── Option・関数の引数 ──
+fn name_of(let p: Option[cp.Person]) -> str:
+    if p is None:
+        return "nobody"
+    return p.get_name()
+
+check_eq([name_of(cp.Probe.find("amy")), name_of(cp.Probe.find("nobody")), name_of(q)], ["amy", "nobody", "bob"], "Option")
+check_eq(cp.Probe.describe_opt(q), "bob", "an argument of the stub")
+
+# ── C++ の構造体 ──
+let pair = m.first[fp.Pair]([fp.fp_make_pair(2, 5)])
+check_eq([pair.x, pair.y], [2, 5], "a C++ struct through first")
+check_eq(fp.fp_pair_sum(pair), 7, "passed back to C++")
+check_eq(fp.fp_pair_sum(Pair(10, 20)), 30, "built in Arrow")
+check_eq(m.first[m.Pair]([m.Pair("l")]).left, "l", "the module's own class of that name")

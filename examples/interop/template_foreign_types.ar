@@ -1,0 +1,19 @@
+# template_foreign_types.ar — C# のスタブの型を、import したテンプレートの型引数に渡す（open_bugs.md の #107）
+#
+# 対になるエラー: template_foreign_types_error.ar
+# 実行には examples/interop/cs_probe/cs_probe.exe と cs_probe.dll が要る（build_cs_probe.ps1）。
+import[cs-proc] cs_probe as cp
+import test_modules.person_templates as t
+
+let bob = cp.Probe.make_person("bob")
+
+let p = t.first[cp.Person]([bob, cp.Probe.make_person("amy")])
+let name: str = p.get_name()                     # メンバーの型は C# の Person のもの
+print(name)                                      # bob
+
+let b = t.Box[cp.Person](bob)
+print(b.get().hello())                           # I am bob
+
+# person_templates.ar にも `Person` がある。同じ名前でも別の型
+print(t.first[t.Person]([t.Person(3)]).v)        # 3
+print(p is cp.Person, p is t.Person)             # True False

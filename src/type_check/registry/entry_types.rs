@@ -1,21 +1,36 @@
-// type_check/registry/entry_types.rs — 入口のファイルの型のうち、取り込んだモジュールの型と名前がぶつかるものの登録（open_bugs.md の #101）。
+// type_check/registry/entry_types.rs — 入口のファイルの型と外部言語のスタブの型のうち、取り込んだモジュールの型と名前がぶつかるものの登録
+// （open_bugs.md の #101 / #107）。
 //
 // 型レジストリは入口のファイルの型を素の名前で持ち、名前を引くたびに今の文脈で引き直す。`core` にも `Tag` があるとき、入口のファイルの
 // `Tag` を `core.first[Tag](..)` と渡すと、`core` の本体の検査の中では 2 つを書き分けられない。そこで、その型だけを `__entry__.Tag` の名前で
 // 登録し、入口のファイルの `Tag` はそこへ引き直す（`from tags import Tag` した名前が `tags.Tag` を指すのと同じ仕組み）。
 //
 // エラーの文面・注釈テーブル・エディタの表示では、書いた名前に戻す（`module_path::shown_type`）。
+//
+// 外部言語のスタブ（C# / JS / C++ / Rust）の型も、素の名前で持つ。取り込んだモジュールのテンプレートへ `cs_probe` の `Person` を渡したら、
+// そのスタブのモジュールの型は、Python のモジュールの型と同じくモジュールの名前で修飾して（`cs_probe.Person`）登録する。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use super::builder::TypeRegistryBuilder;
+use super::builder::{is_arrow_source_lang, names_types_by_module, stub_names, TypeRegistryBuilder};
 use crate::ast::Stmt;
-use crate::module_path::{clashing_entry_type, strip_absolute};
+use crate::module_path::{clashing_entry_type, strip_absolute, type_module_name, ABSOLUTE_PREFIX, CLASHING_ENTRY_SEGMENT};
 use crate::template_imports::{arrow_import, imports_holding_instances, instance_decl_name};
 use crate::template_subst::{subst_stmts, subst_type};
 
-/// 入口のファイルの文を集める。名前がぶつかる型（[`clashing_entry_types`]）は、別の名前で登録する。
+/// 入口のファイルの文を集める。別の名前で登録する型は [`clashing_entry_types`] と [`passed_stubs`]。
 pub(in crate::type_check) fn collect_entry(builder: &mut TypeRegistryBuilder, stmts: &[Stmt]) {
+    builder.qualified_stubs = passed_stubs(stmts);
+    if !builder.qualified_stubs.is_empty() {
+        let own: HashSet<&str> = stmts.iter().filter_map(declared_type_name).collect();
+        for st in stmts {
+            for (name, q) in stub_names(st, &builder.qualified_stubs) {
+                if !own.contains(name.as_str()) {
+                    builder.reg.scopes.table_mut(0).names.entry(name).or_insert(q);
+                }
+            }
+        }
+    }
     let clashing = clashing_entry_types(stmts);
     if clashing.is_empty() {
         return builder.collect(stmts);
@@ -32,20 +47,66 @@ pub(in crate::type_check) fn collect_entry(builder: &mut TypeRegistryBuilder, st
 /// 展開器が、取り込んだモジュールにも同じ名前の型がある入口のファイルの型をテンプレートへ渡すと、具体化の名前に
 /// `__mod__.__entry__.Tag` と書く（`meta_expand::type_names`）。それを読む。ほかの型は今までどおり素の名前。
 fn clashing_entry_types(stmts: &[Stmt]) -> HashMap<String, String> {
-    fn note(body: &[Stmt], prefix: &str, found: &mut HashMap<String, String>) {
-        for name in body.iter().filter_map(instance_decl_name) {
-            for (at, _) in name.match_indices(prefix) {
-                let word: String = name[at + prefix.len()..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-                found.insert(word.clone(), strip_absolute(&clashing_entry_type(&word)).into_owned());
+    let mut found = HashMap::new();
+    each_absolute_arg(stmts, &mut |path| {
+        if let Some(word) = path.strip_prefix(CLASHING_ENTRY_SEGMENT).and_then(|p| p.strip_prefix('.')) {
+            found.insert(word.to_string(), strip_absolute(&clashing_entry_type(word)).into_owned());
+        }
+    });
+    found
+}
+
+/// 型をモジュールの名前で修飾して登録する、外部言語のスタブのモジュール（open_bugs.md の #107）。展開器が、具体化の名前に
+/// `__mod__.cs_probe.Person` と書いたもの（[`clashing_entry_types`] と同じ）。
+fn passed_stubs(stmts: &[Stmt]) -> HashSet<String> {
+    fn stubs(body: &[Stmt], found: &mut HashSet<String>, seen: &mut HashSet<String>) {
+        for st in body {
+            let (Stmt::Import { lang, module, body, .. } | Stmt::FromImport { lang, module, body, .. }) = st else { continue };
+            if !names_types_by_module(lang) {
+                found.insert(type_module_name(module));
+            } else if is_arrow_source_lang(lang) && seen.insert(module.join(".")) {
+                stubs(body, found, seen);
             }
         }
-        for st in imports_holding_instances(body) {
-            note(arrow_import(st).expect("an Arrow import").2, prefix, found);
+    }
+    let mut named = HashSet::new();
+    each_absolute_arg(stmts, &mut |path| {
+        if let Some((module, _)) = path.rsplit_once('.') {
+            named.insert(module.to_string());
+        }
+    });
+    if named.is_empty() {
+        return named;
+    }
+    let mut found = HashSet::new();
+    stubs(stmts, &mut found, &mut HashSet::new());
+    found.retain(|m| named.contains(m));
+    found
+}
+
+/// 具体化の名前の型引数のうち、どのモジュールからも同じ型を指す綴り（[`ABSOLUTE_PREFIX`]）の続き（`cs_probe.Person`）を順に渡す。
+fn each_absolute_arg(body: &[Stmt], f: &mut impl FnMut(&str)) {
+    for name in body.iter().filter_map(instance_decl_name) {
+        for (at, prefix) in name.match_indices(ABSOLUTE_PREFIX) {
+            let rest = &name[at + prefix.len()..];
+            f(&rest[..rest.find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.'))).unwrap_or(rest.len())]);
         }
     }
-    let mut found = HashMap::new();
-    note(stmts, &clashing_entry_type(""), &mut found);
-    found
+    for st in imports_holding_instances(body) {
+        each_absolute_arg(arrow_import(st).expect("an Arrow import").2, f);
+    }
+}
+
+/// 型の宣言なら、その名前。
+fn declared_type_name(st: &Stmt) -> Option<&str> {
+    match st {
+        Stmt::ClassDef { name, .. }
+        | Stmt::TraitDef { name, .. }
+        | Stmt::ProtocolDef { name, .. }
+        | Stmt::EnumDef { name, .. }
+        | Stmt::NewTypeDef { name, .. } => Some(name),
+        _ => None,
+    }
 }
 
 /// 入口のファイルの文 `stmts` の、宣言と型注釈の中の `clashing` の型を登録する名前にした写し（`builder::qualify_module_body` と同じく、

@@ -9,7 +9,7 @@
 
 use crate::ast::{CallArg, TemplateParam};
 
-use super::{DictData, Interpreter, Value};
+use super::{DictData, Interpreter, ModuleState, Value};
 use crate::interpreter::value::TemplateId;
 
 /// [`TemplateInstances::found`] の表。
@@ -25,6 +25,25 @@ pub(super) struct TemplateInstances {
     ///
     /// ⚠ 大域も鍵に入れる: 同じ綴り `Tag` が、ファイルごとに別のクラスを指す（open_bugs.md の #45）。
     found: std::cell::RefCell<FoundInstances>,
+}
+
+impl ModuleState {
+    /// 読み込み済みの外部言語のスタブ（C# / JS / C++ / Rust）が宣言する、名前 `name` のクラス。`module` は、型の綴りでのスタブの名前
+    /// （C / C++ はヘッダの名前・[`crate::module_path::type_module_name`]）。`import[cs-proc] cs_probe as cp` だけのファイルでも、スタブの
+    /// クラスは素の名前（`Person`）で書けるので、`None` なら全部のスタブから探す（2 つにあって決まらなければ `None`）。
+    pub(crate) fn stub_class(interp: &Interpreter, module: Option<&str>, name: &str) -> Option<Value> {
+        let named = |path: &std::path::Path, want: &str| {
+            crate::module_path::type_module_name(&[path.to_string_lossy().into_owned()]) == want
+        };
+        let mut found = interp.module_cache.iter().filter_map(|((lang, path), state)| match state {
+            _ if crate::module_path::is_arrow_source_lang(lang) || lang == "py" => None,
+            ModuleState::Loaded(ns) if module.is_none_or(|want| named(path, want)) => {
+                interp.namespace_member(ns, name).filter(|v| matches!(v, Value::Class(_)))
+            }
+            _ => None,
+        });
+        found.next().filter(|_| found.next().is_none())
+    }
 }
 
 impl TemplateInstances {
@@ -338,7 +357,7 @@ impl Interpreter {
         let mut out = String::with_capacity(arg.len());
         let mut word = String::new();
         let flush = |word: &mut String, out: &mut String| {
-            let target = if word.is_empty() { None } else { self.type_value_in(globals, word) };
+            let target = if word.is_empty() { None } else { self.type_value_in(globals, word).or_else(|| ModuleState::stub_class(self, None, word)) };
             match target {
                 Some(Value::Class(c)) => out.push_str(&format!("#{}", c.desc.addr())),
                 Some(Value::Trait(t) | Value::Protocol(t)) => out.push_str(&format!("#{}", t.addr())),

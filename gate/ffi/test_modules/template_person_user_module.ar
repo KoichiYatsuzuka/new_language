@@ -1,0 +1,16 @@
+# C# のスタブを取り込み、スタブと同じ名前のクラスも持つ、テンプレートのモジュール（template_foreign_same_name.ar）
+import[cs-proc] cs_probe as probe
+
+class Person:
+    let v: int
+
+fn pick[T](let x: T, let other: Person) -> T:
+    if other.v > 100:
+        raise ValueError("too large")
+    return x
+
+fn name_from_probe(let name: str) -> str:
+    return probe.Probe.make_person(name).get_name()
+
+fn make(let name: str) -> probe.Person:
+    return probe.Probe.make_person(name)
