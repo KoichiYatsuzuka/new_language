@@ -1,0 +1,7 @@
+# js_proc_no_module_error.ar — 型のスタブ（.ars）はあるが、JS のモジュールが無い import[js-proc]（open_bugs.md の #110）
+#
+# 以前は警告を出して、何も入っていないモジュールで続けていた。
+# expect-file: runtime ImportError "import[js-proc] 'js_no_module': "
+import[js-proc] js_no_module as j
+
+print(j.answer())

@@ -1,0 +1,10 @@
+# cs_proc_no_host_error.ar — ホストの exe が無い import[cs-proc] は ImportError（open_bugs.md の #110）
+#
+# 型は ArrowBridge.dll から読めるが、C# を動かすホスト（ArrowBridge_proc.exe か ArrowBridge.exe）が無い。
+# 以前はエラーにならず、C# のメソッドが黙って None を返していた。
+#
+# 期待されるエラー:
+#   ImportError: import[cs-proc] 'cs_interop_test.ArrowBridge': cannot find the host …
+import[cs-proc] cs_interop_test.ArrowBridge as b
+
+print(b.Buffers.Join(["a", "b"]))

@@ -1,0 +1,7 @@
+# cs_dll_no_bridge_error.ar — 型のスタブ（cs_probe.dll）はあるが、ブリッジの DLL が無い import[cs-dll]（open_bugs.md の #110）
+#
+# 以前はスタブをそのまま使い、C# のメソッドが黙って None を返していた。
+# expect-file: runtime ImportError "cannot find the bridge 'cs_probe_native.dll'"
+import[cs-dll] cs_probe.cs_probe as cp
+
+print(cp.Probe.greet())

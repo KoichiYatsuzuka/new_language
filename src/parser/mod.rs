@@ -143,7 +143,7 @@ pub struct Parser {
     source_dir: PathBuf,
     /// `source_dir` が**ファイルのディレクトリとして与えられたか**（`Parser::new` の `Some`）。
     ///
-    /// ⚠ 与えられなかった（REPL・テスト・メタ関数の部分ソース）ときは、import 文に
+    /// ⚠ 与えられなかった（テスト・メタ関数の部分ソース）ときは、import 文に
     ///   探索の起点を**載せない**（`ImportOrigin::base_dir` が `None`）。実行時はそのとき
     ///   登録済みの探索先（`Interpreter::python_search_dirs`）を使う。`.`（CWD）を起点として
     ///   載せると、テストが登録した探索先が使われなくなる。

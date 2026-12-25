@@ -147,7 +147,8 @@ fn run_block(
     history.blocks += 1;
     let file = format!("<repl:{}>", history.blocks);
     let tokens = Lexer::new(code, file.as_str()).tokenize();
-    let mut parser = Parser::new(tokens, None);
+    // import 文の探索の起点はカレントディレクトリ（open_bugs.md の #110。無いと C# のホスト・JS のモジュールを探せない）
+    let mut parser = Parser::new(tokens, Some(".".into()));
     // ⚠ 式の番号（node-id）はブロックをまたいで続ける。関数は初めて呼ぶときにコンパイルするので、前のブロックの関数が後の
     //   ブロックの注釈表で引かれる。番号が 1 から振り直されると、別の式の注釈（「不変の経路」のフラグなど）を取り違えて、
     //   `let self` の複製が省かれるなど誤った結果になっていた（known_bugs.md #50）。

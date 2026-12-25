@@ -817,7 +817,7 @@ dotnet publish {Name}.csproj -r win-x64 -c Release --self-contained          # N
 `path/to/{Name}.dll` → `{Name}.dll` → `{Name}/{Name}.dll`（単一セグメントのとき）の順に探し、ドット無しの書き方なら
 最後に `ar_config.json` の `csharp.lib_paths` を探します。
 ネイティブ DLL (`{Name}_native.dll`・Linux は `.so`・macOS は `.dylib`) は実行時に、同じ探索の起点（ドット無しなら `python.search_paths` も）の
-`path/to/{Name}_native.dll` → `{Name}_native.dll` の順に探します。
+`path/to/{Name}_native.dll` → `{Name}_native.dll` の順に探します。見つからない・読み込めないときは `ImportError` です。
 
 ### export を手で書く場合
 
@@ -986,6 +986,7 @@ Arrow は以下の順で proc ホストと型スタブを探します：
 
 それぞれを `{起点}`（ドット無しなら `python.search_paths` も）の `path/to/` の下 → 直下 →
 `{Name}/` の下（単一セグメント時）の順で探します。⚠ カレントディレクトリは探しません。
+見つからない・起動できないときは `ImportError` です。
 
 ---
 
@@ -1033,7 +1034,7 @@ let err: str = math.renderSVGToFile("\\frac{1}{2}", True, "out/frac.svg", 1.5, "
 | `bridge_root` | モジュール解決のルートディレクトリ。`import[js-proc] a.b` は `{bridge_root}/a/b.js` を探す |
 
 `ar_config.json` は import 文の探索の起点（ドット無しはエントリのディレクトリ）から祖先へ遡って探し、
-見つからなければカレントディレクトリを見ます。
+見つからなければカレントディレクトリを見ます。設定が無い・Node.js を起動できない・モジュールを読めないときは `ImportError` です。
 
 ### モジュール解決
 

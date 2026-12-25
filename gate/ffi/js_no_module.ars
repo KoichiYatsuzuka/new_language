@@ -1,0 +1,3 @@
+# js_no_module.ars — JS のファイルが無いスタブ（js_proc_no_module_error.ar）
+fn answer() -> int:
+    ...

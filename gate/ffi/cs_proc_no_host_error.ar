@@ -1,0 +1,7 @@
+# cs_proc_no_host_error.ar — 型のスタブ（cs_no_host/cs_probe.dll）はあるが、ホストの実行ファイルが無い import[cs-proc]（open_bugs.md の #110）
+#
+# cs_no_host/ にはホストを置かないこと。以前はスタブをそのまま使い、C# のメソッドが黙って None を返していた。
+# expect-file: runtime ImportError "cannot find the host 'cs_probe_proc"
+import[cs-proc] cs_no_host.cs_probe as cp
+
+print(cp.Probe.echo("a"))

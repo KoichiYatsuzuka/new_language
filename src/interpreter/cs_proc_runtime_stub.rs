@@ -18,7 +18,7 @@ fn unavailable(what: &str) -> String {
     )
 }
 
-pub fn launch_proc(_proc_path: &Path, _exists: bool) -> Result<(), String> {
+pub fn launch_proc(_proc_path: &Path) -> Result<(), String> {
     Err(unavailable("launching the .NET bridge process"))
 }
 

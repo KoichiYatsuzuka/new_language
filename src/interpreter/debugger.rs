@@ -345,7 +345,7 @@ impl Interpreter {
     #[cfg(feature = "vm")]
     fn exec_debug_input(&mut self, code: &str) -> Result<(), String> {
         let tokens = Lexer::new(code, "<debugger>").tokenize();
-        let mut parser = Parser::new(tokens, None);
+        let mut parser = Parser::new(tokens, Some(".".into())); // import の起点は REPL と同じ
         parser.use_detached_node_ids();
         let stmts = parser.parse_program().map_err(|e| e.to_string())?;
         let stmt = stmts

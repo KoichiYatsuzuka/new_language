@@ -66,7 +66,8 @@ Plan and decisions: `implementation_logs/IMPORT_RESOLUTION_PLAN.md`. The search 
   `UnimportedModuleType` (a type spelled through a module this file did not bind).
 - Each statement carries `origin: ImportOrigin { level, base_dir, span }`; runtime lookups (py
   `sys.path`, C# bridge/host, js-proc config) use `base_dir` (entry dir for absolute imports). Statements not
-  parsed from a file (REPL, tests) carry `base_dir: None` and use `Interpreter::add_python_search_dir`.
+  parsed from a file: the REPL and the debugger prompt use the current directory (`Some(".")`); tests and synthesized
+  statements carry `base_dir: None` and use `Interpreter::add_python_search_dir`.
 
 ## Module identity
 
@@ -513,7 +514,7 @@ States:
 
 **For `.ar` / `.arc` imports**: runs the body AST in the module's own globals, collects the declared top-level names as `NamespaceData.members`. Names bound by the module's own imports are members too (re-exports, CPython). After loading, `attach_submodule` makes the module an attribute of its parent package; binding follows `Stmt::Import::bind` (a package `a` for `import a.b`).
 
-**Runtime search** (`py`'s `sys.path`, the C# bridge `{Name}_native.dll` / host `{Name}_proc.exe`): `Interpreter::import_search_dirs(origin)` = the statement's search base, plus `python.search_paths` (nearest ancestor `ar_config.json`) for non-relative imports. js-proc looks for `ar_config.json` from the search base upward, and passes a JS file found at the search base to the bridge as an absolute path. ⚠ These used to search the entry file's directory (and the CWD for C#).
+**Runtime search** (`py`'s `sys.path`, the C# bridge `{Name}_native.dll` / host `{Name}_proc.exe`): `Interpreter::import_search_dirs(origin)` = the statement's search base, plus `python.search_paths` (nearest ancestor `ar_config.json`) for non-relative imports. js-proc looks for `ar_config.json` from the search base upward, and passes a JS file found at the search base to the bridge as an absolute path. A bridge / host / JS module that cannot be found or started is an `ImportError` (`host_not_found` / `host_not_started`; returning the stub made every method answer `None`, open_bugs.md #110). ⚠ These used to search the entry file's directory (and the CWD for C#).
 
 **For `rs` and `arc` imports, and `import[ar]` when the entry is a `.arc`** (v1 / v3 are the native `.arc` versions; v3 also records the callback-table size, which `arc_format::parse` checks — known_bugs.md #29): calls `take_native_bytes()` to dequeue the DLL bytes cached by the parser, loads an `arc` DLL from memory on Windows (`src/mem_dll.rs`, no file; full_compile_plan.md 4-3), and an `rs` relay (a Rust DLL with TLS) — or any DLL with `AR_NATIVE_FROM_FILE=1` / off Windows — from a temp file (`materialize_native_lib`: named by content hash, reused when identical — a freshly written DLL costs 0.1–0.8 s to load) via `libloading::Library::new()` (`load_module_dll`). Then for each `FnDef` in the body, looks up the symbol `{fn_name}_tl` in the loaded library and replaces the tree-walk `Value::Function` with a `Value::NativeFnRef`. For each `ClassDef`, registers methods via `register_native_method()`.
 
@@ -737,7 +738,7 @@ fn global_bridges() -> &'static Mutex<HashMap<PathBuf, PipeConn>> {
 C# の登録表も同じくプロセスで 1 つです（`ffi_value_exchange_plan.md` 6-2）: cs-proc のホスト（`cs_proc_runtime::procs`）と
 cs-dll の DLL（`cs_dll_runtime::bridges`）。⚠ 以前はどちらも `thread_local!` で、非同期タスクのワーカーからは見えなかった
 （cs-proc は `bridge not launched`、cs-dll の静的メソッドとコンストラクタは型スタブの本体へ落ちて黙って `None`）。今は
-ブリッジが見つからなければ `RuntimeError: the C# bridge DLL is not loaded for '…'`（cs-proc はホストが無い・起動できない理由つきの `RuntimeError`）。C# のクラスの表（`cs_values::CS_CLASSES`）は
+ブリッジ・ホストが無い・起動できないときは、`import` が `ImportError`（#110）。C# のクラスの表（`cs_values::CS_CLASSES`）は
 クラスが `Rc` なのでスレッドごとのままで、ワーカーは送られてきた値から登録し直す（`cs_values::register_task_classes`）。
 
 #### 公開 API

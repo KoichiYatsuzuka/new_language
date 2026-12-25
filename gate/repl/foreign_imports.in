@@ -1,0 +1,13 @@
+# foreign_imports.in — 対話 REPL: 外部言語の import は、カレントディレクトリから探す（open_bugs.md の #110）。
+import[cs-proc] gate.ffi.cs_probe.cs_probe as cp
+##REPL_EXEC##
+cp.Probe.greet()
+##REPL_EXEC##
+import[js-proc] gate.ffi.js_probe as jp
+##REPL_EXEC##
+jp.half()
+##REPL_EXEC##
+import[cs-dll] gate.ffi.cs_interop_test.ArrowBridge as b
+##REPL_EXEC##
+b.Buffers.Join(["a", "b"])
+##REPL_EXEC##

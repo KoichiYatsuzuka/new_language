@@ -47,7 +47,7 @@ impl Interpreter {
             #[cfg(feature = "native")]
             "cs-proc" => self.import_cs_proc(lang, module, body, origin)?,
             #[cfg(feature = "native")]
-            "js-proc" => self.import_js_proc(lang, module, body, origin)?,
+            "js-proc" => self.import_js_proc(lang, module, origin)?,
             #[cfg(not(feature = "native"))]
             "cpp-dll" | "cpp-lib" | "cs-dll" | "cs-proc" | "js-proc" => {
                 let _ = source_module;
@@ -163,7 +163,8 @@ impl Interpreter {
     /// `import[cs-dll]`。スタブ名前空間を作ってから NativeAOT ブリッジ DLL を探して読み込み、
     /// 見つかった DLL のパスを各クラスへ焼き込む。
     ///
-    /// ⚠ **ブリッジが無い／読み込めない場合はスタブのまま返す**（警告のみ・従来どおり）。
+    /// ⚠ ブリッジが無い／読み込めないときは `ImportError`（スタブの本体は `...` なので、返すとメソッドが黙って `None` になる・
+    ///   open_bugs.md の #110）。[`Self::import_cs_proc`] も同じ。
     // ⚠ FFI 専用。`native` 限定（評価コア切り出し #2）。
     #[cfg(feature = "native")]
     fn import_cs_dll(
@@ -179,13 +180,10 @@ impl Interpreter {
         let sub_dir: PathBuf = module[..module.len().saturating_sub(1)].iter().collect();
 
         let dirs = self.import_search_dirs(origin);
-        let found = Self::find_cs_dll_bridge(&dirs, &sub_dir, &native_dll_name);
-        // ⚠ 無い・読めないときもパスを焼き込む: 呼び出しが「読み込まれていない」エラーになる（以前はスタブの本体 `pass` を実行して黙って `None` を返した）
-        let bp = found.clone().unwrap_or_else(|| PathBuf::from(&native_dll_name));
-        let loaded = found.ok_or_else(|| format!("'{native_dll_name}' was not found"));
-        if let Err(e) = loaded.and_then(|p| crate::interpreter::cs_dll_runtime::load_bridge(&p)) {
-            eprintln!("Warning: cs-dll bridge not loaded: {e}");
-        }
+        let Some(bp) = Self::find_cs_dll_bridge(&dirs, &sub_dir, &native_dll_name) else {
+            return Err(host_not_found(lang, module, origin, &format!("the bridge '{native_dll_name}'"), &dirs));
+        };
+        crate::interpreter::cs_dll_runtime::load_bridge(&bp).map_err(|e| host_not_started(lang, module, origin, &e))?;
         let ns = Self::inject_class_var(&stub_ns, "__cs_bridge_path__", &bp.to_string_lossy());
         // 戻り値のハンドルを `CsObject` に包むときにクラスを引けるようにする（2-1）
         crate::interpreter::cs_values::register_classes(&bp, &ns);
@@ -216,8 +214,6 @@ impl Interpreter {
 
     /// `import[cs-proc]`。スタブ名前空間を作ってからホスト実行ファイルを探して起動し、
     /// そのパスを各クラスへ焼き込む。
-    ///
-    /// ⚠ ホストが無い・起動できない場合は警告し、呼び出しをその理由のエラーにする（以前はスタブの本体 `pass` を実行して黙って `None` を返した）。
     // ⚠ FFI 専用。`native` 限定（評価コア切り出し #2）。
     #[cfg(feature = "native")]
     fn import_cs_proc(
@@ -232,11 +228,12 @@ impl Interpreter {
         let sub_dir: PathBuf = module[..module.len().saturating_sub(1)].iter().collect();
 
         let dirs = self.import_search_dirs(origin);
-        let found = Self::find_cs_proc_host(&dirs, module, managed_name, &sub_dir);
-        let pp = found.clone().unwrap_or_else(|| PathBuf::from(format!("{managed_name}{}", std::env::consts::EXE_SUFFIX)));
-        if let Err(e) = crate::interpreter::cs_proc_runtime::launch_proc(&pp, found.is_some()) {
-            eprintln!("Warning: cs-proc host not started: {e}");
-        }
+        let Some(pp) = Self::find_cs_proc_host(&dirs, module, managed_name, &sub_dir) else {
+            let suffix = std::env::consts::EXE_SUFFIX;
+            let what = format!("the host '{managed_name}_proc{suffix}' or '{managed_name}{suffix}'");
+            return Err(host_not_found(lang, module, origin, &what, &dirs));
+        };
+        crate::interpreter::cs_proc_runtime::launch_proc(&pp).map_err(|e| host_not_started(lang, module, origin, &e))?;
         let ns = Self::inject_class_var(&stub_ns, "__cs_proc_path__", &pp.to_string_lossy());
         // 戻り値のハンドルを `CsObject` に包むときにクラスを引けるようにする（2-1）
         crate::interpreter::cs_values::register_classes(&pp, &ns);
@@ -290,14 +287,13 @@ impl Interpreter {
     /// 2. ブリッジプロセスを起動（キャッシュ済みなら再利用）
     /// 3. `list` 操作でエクスポート関数名を取得し `Value::JsProcFn` として登録
     ///
-    /// ⚠ **設定が無い／起動できない場合はスタブ（`exec_module` の結果）へ落ちる**（従来どおり）。
+    /// ⚠ 設定が無い・起動できない・モジュールを読めないときは `ImportError`（[`Self::import_cs_dll`] と同じ・#110）。
     // ⚠ FFI 専用。`native` 限定（評価コア切り出し #2）。
     #[cfg(feature = "native")]
     fn import_js_proc(
         &mut self,
         lang: &str,
         module: &[String],
-        body: &[Stmt],
         origin: &ImportOrigin,
     ) -> Result<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, String> {
         // `ar_config.json`（`javascript`）は探索の起点から**祖先へ**探す
@@ -310,14 +306,8 @@ impl Interpreter {
                 .collect(),
             None => self.python_search_dirs().cloned().collect(),
         };
-        let (node_exe, bridge_script, bridge_root) = match find_js_config(&search_dirs)
-        {
-            Ok(cfg) => cfg,
-            Err(e) => {
-                eprintln!("Warning: js-proc: {e}");
-                return self.exec_module(lang, module, body, origin);
-            }
-        };
+        let failed = |e: String| host_not_started(lang, module, origin, &e);
+        let (node_exe, bridge_script, bridge_root) = find_js_config(&search_dirs).map_err(failed)?;
         // ⚠ ブリッジの鍵は**起動前**に確定させる（起動の成否に依らず同じ鍵になる）。
         let bridge_key = bridge_script
             .canonicalize()
@@ -325,14 +315,7 @@ impl Interpreter {
             .to_string_lossy()
             .into_owned();
 
-        if let Err(e) = crate::interpreter::js_proc_runtime::launch_proc(
-            &node_exe,
-            &bridge_script,
-            &bridge_root,
-        ) {
-            eprintln!("Warning: js-proc bridge not started: {e}");
-            return self.exec_module(lang, module, body, origin);
-        }
+        crate::interpreter::js_proc_runtime::launch_proc(&node_exe, &bridge_script, &bridge_root).map_err(failed)?;
 
         // JS ファイルの場所（[`crate::module_path`] の規則）:
         // 起点にあればその**絶対パス**をブリッジへ渡す（Node.js の require がそのまま読む）。
@@ -350,10 +333,7 @@ impl Interpreter {
         };
         let fn_names =
             crate::interpreter::js_proc_runtime::list_functions(&bridge_key, &module_name)
-                .unwrap_or_else(|e| {
-                    eprintln!("Warning: js-proc list_functions: {e}");
-                    vec![]
-                });
+                .map_err(failed)?;
 
         let mut members = HashMap::new();
         for fn_name in fn_names {
@@ -1046,8 +1026,17 @@ impl Interpreter {
         }))
     }
 
-    // ---------------------------------------------------------------------------
-    // Block execution helpers
-    // ---------------------------------------------------------------------------
+}
 
+/// 外部言語のホスト・ブリッジ（`what`）が探索先 `dirs` に無いときのエラー（`import[cs-dll]` / `import[cs-proc]`）。
+#[cfg(feature = "native")]
+fn host_not_found(lang: &str, module: &[String], origin: &ImportOrigin, what: &str, dirs: &[PathBuf]) -> String {
+    let dirs: Vec<String> = dirs.iter().map(|d| format!("'{}'", crate::module_path::absolute(d).display())).collect();
+    host_not_started(lang, module, origin, &format!("cannot find {what} (looked in {})", dirs.join(", ")))
+}
+
+/// 外部言語のホスト・ブリッジを使えないときのエラー（`why` は理由）。
+#[cfg(feature = "native")]
+fn host_not_started(lang: &str, module: &[String], origin: &ImportOrigin, why: &str) -> String {
+    format!("ImportError: import[{lang}] '{}': {why}", crate::module_path::written_spelling(origin.level, module))
 }
