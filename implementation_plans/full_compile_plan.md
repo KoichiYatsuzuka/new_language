@@ -35,13 +35,14 @@
 
 | # | 決めること |
 |---|---|
-| U-12 | GitHub Actions（CI）で Windows AArch64 と macOS を走らせるための push をしてよいか（7-8） |
 | U-13 | Linux の C ランタイム: D-2 は「ほかの OS はランタイムを同梱する」だが、glibc は同梱すると Python を読み込めない（同じプロセスに glibc が 2 つになる）。OS の glibc と `libgcc_s` を使う形で作った。これでよいか |
 | U-14 | 別の OS・CPU 向けの exe を手元で作る機能（`--target`）は要るか。フェーズ 7 は、それぞれの機械で `arrow` を動かす形だけ |
 
 ## 3.1 決めたこと
 
 D-1〜D-23 は [full_compile_log.md](../implementation_logs/full_compile_log.md) の「計画書の「決めたこと」」。フェーズ 7 に効くもの: D-2（C ランタイム）・D-3（Python は初めて使うときに読む）・D-6（`recursion_limit` は除く）・D-8（機械語をメモリから読む）・D-23（1 つの exe は clang でリンクする）。
+
+- **D-24**（2026-12-26・U-12 の答え）: Windows AArch64 と macOS は GitHub Actions で確かめる。`full_compile` とタグ `platforms-1` を push して走らせる。
 
 | # | 決めたこと |
 |---|---|
@@ -77,5 +78,5 @@ D-1〜D-23 は [full_compile_log.md](../implementation_logs/full_compile_log.md)
 
 | # | 内容 |
 |---|---|
-| 7-8 | Windows AArch64 と macOS: CI で全部を走らせ、落ちたものを直す（手順は `.github/workflows/platforms.yml`・U-12 の返事待ち）。この PC では、Windows AArch64 はビルドとリンクまで、macOS は型検査まで済んだ |
+| 7-8 | Windows AArch64 と macOS: CI で全部を走らせ、落ちたものを直す（手順は `.github/workflows/platforms.yml`・D-24）。この PC では、Windows AArch64 はビルドとリンクまで、macOS は型検査まで済んだ |
 | 7-10 | macOS で Python を初めて使うときに読む。今は `arrow` とプログラムが、Python を使わなくても起動に Python を要る。案: 無くても起動できる形（weak link）でリンクし、Python を読んだ後に参照の表を書き換える（Linux の 7-3 と同じ考え）。7-8 の CI で確かめながら作る |
