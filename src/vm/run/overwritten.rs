@@ -70,10 +70,12 @@ fn nested_origins(
     ArgOrigins { overwritten, proven, reachable: noted.reachable, ..ArgOrigins::default() }
 }
 
-/// 囲む生成のクラスがどれも、値を格納するだけか（[`NestedOverwrite::classes`]）。
+/// 囲む生成のクラスがどれも、値をフィールドへ入れるだけか（[`NestedOverwrite::classes`]）。
 fn only_store(interp: &Interpreter, buf: &[Value], base: usize, cells: &[Rc<RefCell<Value>>], nested: &NestedOverwrite) -> bool {
-    nested.classes.iter().all(|c| {
-        matches!(root_value(interp, buf, base, cells, c), Some(Value::Class(c)) if Interpreter::construction_only_stores(c.rc()))
+    let reachable = !matches!(nested.place.root, PlaceRoot::Local(_)) || !nested.place.path.is_empty();
+    nested.classes.iter().all(|e| {
+        matches!(root_value(interp, buf, base, cells, &e.class), Some(Value::Class(c))
+            if ArgOrigins::kept_by(c.rc(), e.arg as usize, e.n_args as usize, reachable))
     })
 }
 

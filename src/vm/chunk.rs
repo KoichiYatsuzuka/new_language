@@ -261,9 +261,18 @@ pub struct NestedOverwrite {
     /// その値を中に持つ引数（生成・bit i = 引数 i）か、値（辞書のリテラル・書いた順）。その値そのものを渡す生成の引数は
     /// [`OverwrittenArgs::mask`]。
     pub inside: u32,
-    /// この生成か辞書と、それを囲む生成のクラス。どれも、合成した `__init__` で値を格納するだけのクラスのときに限る（利用者のコードが走ると、
-    /// 文が終わる前に、変数と共有している値が見える）。
-    pub classes: Vec<PlaceRoot>,
+    /// この生成か辞書と、それを囲む生成。どのクラスも、値をフィールドへ入れるだけのときに限る（利用者のコードが走ると、文が終わる前に、変数と共有
+    /// している値が見える・`ArgOrigins::kept_by`）。
+    pub classes: Vec<Enclosing>,
+}
+
+/// 書き換える所の今の値を（中に）持つ引数を受け取る生成 `class(..)`。
+#[derive(Debug, Clone)]
+pub struct Enclosing {
+    pub class: PlaceRoot,
+    /// その引数の番号と、引数の数（積む順）。
+    pub arg: u32,
+    pub n_args: u32,
 }
 
 /// 変数からフィールドをたどった所（`self.table.head` なら `root` = `self`・`path` = `["table", "head"]`）。

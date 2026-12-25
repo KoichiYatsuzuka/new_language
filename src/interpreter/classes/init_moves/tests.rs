@@ -18,7 +18,7 @@ fn moves_of(params: &str, body: &str) -> InitMoves {
 const PARAMS: &str = "let v: int, let next: Option[C]";
 
 fn moves(params: u32, quiet: bool) -> InitMoves {
-    InitMoves { arity: 2, params, quiet, reads: Vec::new() }
+    InitMoves { arity: 2, params, quiet, reads: Vec::new(), closed: true }
 }
 
 #[test]
@@ -38,7 +38,7 @@ fn a_parameter_that_can_be_reached_after_the_store_is_not_moved() {
     // 枝の中の格納（最上位の文でない）
     assert_eq!(moves_of(PARAMS, "self.v = v\nif v > 0:\n    self.next = next"), moves(0, true));
     // `self` を読む: 格納した値にフィールドから届く
-    assert_eq!(moves_of(PARAMS, "self.v = v\nself.next = next\nself.w = self.next"), moves(0, false));
+    assert_eq!(moves_of(PARAMS, "self.v = v\nself.next = next\nself.w = self.next"), InitMoves { closed: false, ..moves(0, false) });
     // 入れ子の関数が取り込む
     let captured = "fn f() -> bool:\n    return next is None\nself.v = v\nself.next = next\nself.w = f";
     assert_eq!(moves_of(PARAMS, captured).params, 0b01);

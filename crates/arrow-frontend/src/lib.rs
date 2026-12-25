@@ -111,6 +111,8 @@ pub mod type_check;
 //   この crate は `native` feature を持たないので、常にスタブ側が選ばれる。
 //   作業分割は implementation_logs/eval_core_extraction_plan.md を参照。
 // 「読むだけの関数」の解析（copy_alloc_speed_plan.md 4-1）。インタープリタが結果の型を持つので要る
+#[path = "../../../src/init_moves.rs"]
+pub mod init_moves;
 #[path = "../../../src/readonly_fns.rs"]
 pub mod readonly_fns;
 #[path = "../../../src/vm/mod.rs"]

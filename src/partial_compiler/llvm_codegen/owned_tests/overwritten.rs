@@ -20,6 +20,7 @@ fn marks(params: &str, body: &str) -> Vec<u32> {
 
 const NODES: &str = "class Node:\n    let v: int\n    let next: Option[Node]\n\nclass Wrap:\n    mut inner: Any\n\nclass Box:\n    mut items: list[Any]\n\n\
                      class Hand:\n    mut inner: Any\n    fn __init__(mut self, let inner: Any) -> None:\n        self.inner = inner\n\n\
+                     class Twice:\n    mut a: Any\n    mut b: Any\n    fn __init__(mut self, let v: Any) -> None:\n        self.a = v\n        self.b = v\n\n\
                      fn note() -> int:\n    return 1\n\n";
 
 /// [`NODES`] に続けて `func` を書いたモジュールの、関数 `f` の IR。
@@ -153,8 +154,14 @@ fn a_literal_that_may_share_another_value_is_not_marked() {
     // 2 回使う・ほかの要素が数や文字列と分からない（参照が 2 つの要素を、変数の値と取り違える）
     assert_eq!(nested("x = Box([x, x])").0, [(0b1, 0)]);
     assert_eq!(nested("x = Box([x, h])").0, [(0b1, 0)]);
-    // 手で書いた `__init__` のクラスは、中の生成（1 つ目）へ知らせない（open_bugs.md の #105）
-    assert_eq!(nested("x = Wrap(Hand([x]))").0, [(0b1, 0), (0b1, 0b1)]);
+    // `__init__` が引数を 2 回入れるクラスは、中の生成（1 つ目）へ知らせない
+    assert_eq!(nested("x = Wrap(Twice([x]))").0[0], (0b1, 0));
+}
+
+#[test]
+fn a_class_whose_init_only_stores_the_argument_is_marked() {
+    // 手で書いた `__init__` でも、引数をフィールドへ入れるだけなら、合成した `__init__` と同じ（open_bugs.md の #105）
+    assert_eq!(nested("x = Wrap(Hand([x]))").0, [(0b1, 0b1)]);
 }
 
 #[test]

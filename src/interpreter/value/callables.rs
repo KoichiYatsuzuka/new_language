@@ -5,7 +5,7 @@ use {
     crate::ast::{Accessibility, Param, Stmt},
 };
 use super::*;
-use crate::interpreter::classes::InitMoves;
+use crate::init_moves::InitMoves;
 
 
 // ---------------------------------------------------------------------------
@@ -1272,7 +1272,7 @@ impl ClassValue {
                     && !self.field_index.contains_key("errno")
                     && (self.name == "BaseException" || self.bases.iter().any(|b| b == "BaseException")),
                 auto_init: crate::interpreter::Interpreter::build_auto_init_plan(self),
-                init_moves: InitMoves::of(self),
+                init_moves: crate::interpreter::classes::init_moves_of(self),
             })
         })
     }

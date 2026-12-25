@@ -6,12 +6,12 @@
 //
 // 控えてよいのは、`x` を読んでから代入が終わるまで、変数の値に触れるコードが走らないとき:
 // - `x` は右辺に 1 回だけ現れ、右辺に文を持つ式（ブロック式など）が無い
-// - 囲む生成は、合成した `__init__` で値を格納するだけのクラス（コンパイル時には分からないので、実行時に確かめる・`vm/run/overwritten.rs`）
+// - 囲む生成は、値をフィールドへ入れるだけのクラス（コンパイル時には分からないので、実行時に確かめる・`vm/run/overwritten.rs`）
 // - 局所変数でなければ（呼んだ関数からも届く。フィールドも）、ほかの部分式はどれも数・文字列のリテラルか名前
 
 use crate::ast::{CallArg, DictEntry, Expr, SeqEntry};
 use crate::expr_walk::SubPart;
-use crate::vm::chunk::{FieldPlace, NestedOverwrite, OverwrittenArgs, PlaceRoot};
+use crate::vm::chunk::{Enclosing, FieldPlace, NestedOverwrite, OverwrittenArgs, PlaceRoot};
 
 use super::super::kinds::{as_const_lit, static_plain};
 use super::super::names::Storage;
@@ -20,8 +20,8 @@ use super::{is_place, Target};
 
 /// 右辺から `x` までの経路の 1 段（外から）。
 enum Step<'e> {
-    /// 生成 `class(..)` の、積む順で `arg` 番目の引数の中
-    Call { node_id: u32, class: &'e str, arg: usize },
+    /// 生成 `class(..)` の、積む順で `arg` 番目の引数の中（引数は `n_args` 個）
+    Call { node_id: u32, class: &'e str, arg: usize, n_args: usize },
     /// 辞書のリテラルの `value` 番目の値の中
     Dict { entries: &'e [DictEntry], value: usize },
     /// リスト・タプルのリテラルの要素の中（組み立ては写さないので、控えるものは無い）
@@ -64,9 +64,9 @@ impl Compiler {
         for (depth, step) in steps.into_iter().enumerate() {
             match step {
                 Step::Seq => {}
-                Step::Call { node_id, class, arg } => {
+                Step::Call { node_id, class, arg, n_args } => {
                     let Some(class) = self.place_root(class).filter(|c| matches!(c, PlaceRoot::Global(_) | PlaceRoot::Name(_))) else { return };
-                    classes.push(class);
+                    classes.push(Enclosing { class, arg: arg as u32, n_args: n_args as u32 });
                     let bit = 1u32 << arg;
                     let (mask, inside) = if depth == last { (bit, 0) } else { (0, bit) };
                     let nested = Some(Box::new(NestedOverwrite { place: place.clone(), inside, classes: classes.clone() }));
@@ -113,7 +113,7 @@ impl Compiler {
                     return false;
                 }
                 others.extend(pushed.iter().enumerate().filter(|(i, _)| *i != arg).filter_map(|(_, a)| *a));
-                (pushed[arg].expect("the argument was found by its expression"), Step::Call { node_id: *node_id, class, arg })
+                (pushed[arg].expect("the argument was found by its expression"), Step::Call { node_id: *node_id, class, arg, n_args: pushed.len() })
             }
             Expr::Dict(entries, _) if entries.iter().all(|e| matches!(e, DictEntry::Pair(..))) => {
                 let mut found = None;

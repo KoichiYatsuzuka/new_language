@@ -18,6 +18,7 @@
 
 use crate::ast::{CallArg, Expr, Param, Stmt};
 use crate::expr_walk::SubPart;
+use crate::init_moves::InitMoves;
 use crate::stmt_walk::StmtPart;
 use crate::type_check::InferredType as T;
 use std::collections::{HashMap, HashSet};
@@ -236,7 +237,7 @@ impl GenCtx<'_> {
 
     /// 右辺の中の式 `e`（代入先の今の値が 1 回だけ現れる）から、値までの経路を控える。`inside` は、右辺そのものでないか。値を写さずに渡せない形
     /// なら偽:
-    /// - 囲む生成は、このモジュールの、合成した `__init__` で値を格納するだけのクラス（右辺そのものの生成が値を直接取るなら、どのクラスでもよい）
+    /// - 囲む生成は、このモジュールの、値をフィールドへ入れるだけのクラス（[`Self::keeps_arg`]。右辺そのものの生成が値を直接取るなら、どのクラスでもよい）
     /// - リテラルのほかの部分は、数・文字列（実行時に、参照カウント 2 の要素を代入先の値とみなす・`Interpreter::is_literal_of_overwritten`）
     /// - フィールドは利用者のほかのコードから届くので、ほかの部分の評価が利用者のコードを走らせない
     fn note_nested_value(&self, e: &Expr, inside: bool, now: &mut Now) -> bool {
@@ -251,7 +252,7 @@ impl GenCtx<'_> {
                     now.direct = Some(list);
                     return true;
                 }
-                if !ident_name(func).is_some_and(|c| self.only_stores(c)) {
+                if !ident_name(func).is_some_and(|c| self.keeps_arg(c, at, args.len(), field)) {
                     return false;
                 }
                 if field && !args.iter().enumerate().all(|(i, a)| i == at || self.effect_free_value(a.expr())) {
@@ -296,12 +297,12 @@ impl GenCtx<'_> {
         self.note_nested_value(at, true, now)
     }
 
-    /// `class` が、このモジュールの、合成した `__init__` で値を格納するだけのクラスか（束縛でも利用者のコードが走らない。引数を `__cast__` で変える
-    /// 呼び出しを持つ関数はコンパイルしない・`ARG_CAST`）。
-    fn only_stores(&self, class: &str) -> bool {
-        self.is_module_construct(class)
-            && !self.copy_hook_classes.contains(class)
-            && self.slot_classes.get(class).is_some_and(|sc| sc.auto_init.is_some())
+    /// `class` が、このモジュールの、引数 `arg`（全部で `n_args` 個）をフィールドへ入れるだけのクラスか: 合成した `__init__` か、手で書いた
+    /// `__init__` がその仮引数を格納するだけのもの（`InitMoves::keeps`・open_bugs.md の #105。`reachable` は、代入先に利用者のほかのコードから
+    /// 届くか）。束縛でも利用者のコードは走らない（引数を `__cast__` で変える呼び出しを持つ関数はコンパイルしない・`ARG_CAST`）。
+    fn keeps_arg(&self, class: &str, arg: usize, n_args: usize, reachable: bool) -> bool {
+        let Some(sc) = self.slot_classes.get(class).filter(|_| self.is_module_construct(class) && !self.copy_hook_classes.contains(class)) else { return false };
+        sc.auto_init.is_some() || InitMoves::pick(&sc.init_moves, n_args).is_some_and(|m| m.keeps(arg, reachable))
     }
 
     /// リテラルの部分 `items`（評価済みの `vals`）の中に、代入先のフィールドの今の値を読んだものがあれば、リテラルを作るコールバックがスロットから

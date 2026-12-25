@@ -1668,6 +1668,8 @@ pub struct StaticSlotClass {
     /// （2 つの trait が同じ名前を持つクラスはスロットのレイアウトを持たない・上の規則）。生成コードが `x::T.f` をポインタで読み書きするのに使う
     /// （object_memory_plan.md 3-24 の ⅹ）。
     pub trait_fields: Vec<(String, String)>,
+    /// `__init__` の定義ごとの、写さずにフィールドへ入れてよい仮引数（実行時の `ClassSlots::init_moves` と同じ解析・open_bugs.md の #105）。
+    pub(crate) init_moves: Vec<crate::init_moves::InitMoves>,
 }
 
 /// フィールドの型の名前が、クラスを定義する時点で何に束縛されているか（[`static_slot_layout`] がスロットの種類を決めるのに使う）。
@@ -1806,14 +1808,10 @@ pub fn static_slot_layout(
         })
         .collect();
     let init = if bases.iter().any(|b| b == "Error") { None } else { static_auto_init(body, &fields) };
-    let init = init.filter(|(_, calcs)| {
-        let mut known: Vec<(usize, i64)> = Vec::with_capacity(calcs.len());
-        calcs.iter().all(|(idx, c)| {
-            slots[*idx].kind == SlotKind::I64 && c.reads_lists(&slots) && c.bound(&known).map(|b| known.push((*idx, b))).is_some()
-        })
-    });
+    let init = init.filter(|(_, calcs)| super::init_calc::all_bounded(calcs, &slots));
     let (auto_init, calcs) = init.map_or((None, Vec::new()), |(order, calcs)| (Some(order), calcs));
-    Some(StaticSlotClass { fields, slots, inst_types, auto_init, calcs, trait_fields: qualified })
+    let init_moves = crate::init_moves::InitMoves::of_class_body(body, &|n| fields.iter().any(|(f, _)| f == n));
+    Some(StaticSlotClass { fields, slots, inst_types, auto_init, calcs, trait_fields: qualified, init_moves })
 }
 
 /// 宣言の型 `type_ann` のフィールドのスロットの種類と `list` の要素の配列（[`static_slot_layout`] と [`static_exception_desc`] の 1 つの定義）。

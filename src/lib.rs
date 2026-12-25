@@ -81,6 +81,8 @@ mod native_target;
 compile_error!("arrow runs only on 64-bit little-endian CPUs (full_compile_plan.md, goal 4)");
 mod partial_compiler;
 mod py_stubs;
+// 手で書いた `__init__` が写さずに受け取れる仮引数の解析（open_bugs.md の #58 / #105）。
+mod init_moves;
 // 「読むだけの関数」の解析（copy_alloc_speed_plan.md 4-1）。
 mod readonly_fns;
 #[cfg(feature = "vm")]

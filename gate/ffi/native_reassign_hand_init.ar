@@ -1,0 +1,26 @@
+# native_reassign_hand_init.ar — コンパイル済みのモジュールで、代入先の今の値を手で書いた `__init__` のクラスへ入れ子で渡す代入（open_bugs.md の #105）
+#
+# VM の同じ試験は gate/lang/variables/reassign_hand_init.ar。
+import test_modules.native_reassign_hand_init_module as M
+from ..lib.check import check_eq, check_compiled
+
+let N = 20000
+for _ in range(2):
+    check_eq([M.local_list(N), M.local_auto(N), M.local_deep(N), M.local_dict(N)], [10, 10, 10, 10], "long chains of a local")
+    check_eq(M.local_nodes(N), N * 2, "t = Node(Node(t, -i), i)")
+    check_eq([M.field_chain(k, N) for k in range(4)], [10, 10, 10, 10], "long chains of a field")
+
+check_eq(M.shared_values(), [[1], [1, 2], [1], [1, 3], [1], [1, 4], [1, 4, 5]], "other holders")
+check_eq(M.held_by_param(), [[1, 9], [1]], "the caller's value")
+check_eq(M.stopped(), [1, 2, 3, 50, 4, 5, 6, 7], "after a failure (a `mut` parameter shares the element of `[b]`)")
+check_eq(M.used_otherwise(), [[1], [1, 2], [1, 50], [1, 3], [1], [1, 70]], "an __init__ that uses its parameter in another way")
+check_eq(M.global_poked(), [[1], [1]], "an __init__ that calls a function that reaches the variable")
+check_eq(M.field_poked(), [5], "an __init__ that calls a function")
+check_eq(M.stored_fresh(), [[1, 3], [1], [0, 4], [0], [0], [1, 2], [0]], "new values in a collection and in another construction")
+
+check_compiled(repr(M.local_list), "<native function 'local_list'>", "local_list is compiled")
+check_compiled(repr(M.local_deep), "<native function 'local_deep'>", "local_deep is compiled")
+check_compiled(repr(M.shared_values), "<native function 'shared_values'>", "shared_values is compiled")
+check_compiled(repr(M.stopped), "<native function 'stopped'>", "stopped is compiled")
+check_compiled(repr(M.used_otherwise), "<native function 'used_otherwise'>", "used_otherwise is compiled")
+check_compiled(repr(M.fresh_items), "<native function 'fresh_items'>", "fresh_items is compiled")

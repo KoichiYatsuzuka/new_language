@@ -260,7 +260,7 @@ pub(crate) struct ArgOrigins {
 
 impl ArgOrigins {
     /// 引数 `i` の値 `v` が、入れ子の値まで誰とも共有していないと出どころから分かるか（生成の結果か、VM が確かめたもの）。
-    fn is_built_unshared(self, i: usize, v: &Value) -> bool {
+    pub(super) fn is_built_unshared(self, i: usize, v: &Value) -> bool {
         let built = |v| Interpreter::is_fresh_construct_unshared(v) || Interpreter::is_literal_of_overwritten(v);
         i < 32 && (self.proven & (1 << i) != 0 || self.built & (1 << i) != 0 && built(v))
     }
@@ -309,6 +309,14 @@ fn eval_calc(calc: &InitCalc, inst: &InstanceData) -> Result<i64, String> {
             if *minus { l.checked_sub(r) } else { l.checked_add(r) }.ok_or_else(|| int_overflow(usize::from(*minus)))
         }
     }
+}
+
+/// 生成が `__init__` を呼ぶだけの、ふつうのクラスか（例外の階層でも C# のブリッジでもない）。
+pub(super) fn is_ordinary_class(class: &ClassValue) -> bool {
+    class.builtin == crate::interpreter::BuiltinClass::Ordinary
+        && !Interpreter::in_exception_hierarchy(class)
+        && !class.class_vars.contains_key("__cs_bridge_path__")
+        && !class.class_vars.contains_key("__cs_proc_path__")
 }
 
 /// 合成した `__init__` の直接格納の計画（クラスごとに 1 回作る・クラスの [`crate::interpreter::value::ClassSlots`] が持つ）。
@@ -380,10 +388,7 @@ impl Interpreter {
             })
             .collect::<Option<Box<[ComputedSlot]>>>()?;
         let calc_mark = crate::interpreter::value::init_calc_mark(computed.iter().map(|c| (c.idx, &c.value)));
-        let direct = class.builtin == crate::interpreter::BuiltinClass::Ordinary
-            && !Self::in_exception_hierarchy(class)
-            && !class.class_vars.contains_key("__cs_bridge_path__")
-            && !class.class_vars.contains_key("__cs_proc_path__");
+        let direct = is_ordinary_class(class);
         let fresh_unshared = direct && class.field_defaults.iter().all(|(_, v, _)| Self::is_plain_scalar(v));
         let mut mut_words = vec![(0u64, 0u64); if class.raw_layout.is_some() { 0 } else { class.field_count.div_ceil(64) }];
         for s in &slots {
@@ -400,13 +405,15 @@ impl Interpreter {
     /// `v` が、生成の式の結果をそのまま受け取ったインスタンスとして、入れ子の値まで誰とも共有していないか（3-1 の ⅳ の ①）。
     /// 呼ぶ側（コンパイル済みコードの `xs.append(C(..))`・`C(.., D(..), ..)`）は、値が生成の結果だと生成コードから知らされて
     /// いるときだけ呼ぶ。ここでは、いちばん外の参照がその 1 つだけで、クラスが合成した `__init__` の直接格納で作るもの
-    /// （[`AutoInitPlan::fresh_unshared`]）かを確かめる。真なら [`Self::is_unshared`] の入れ子の走査を省いてよい（同じ答え）。
+    /// （[`AutoInitPlan::fresh_unshared`]）か、手で書いた `__init__` が何も分け合わないもの（`init_moves::is_closed`）かを確かめる。真なら [`Self::is_unshared`] の入れ子の走査を省いてよい（同じ答え）。
     /// ⚠ 生成の結果でない値（関数の戻り値など）に使わないこと（外の参照が 1 つでも、入れ子の値を共有しうる）。
     pub(crate) fn is_fresh_construct_unshared(v: &Value) -> bool {
         match v {
             Value::Instance(rc) => {
                 rc.strong_count() == 1
-                    && rc.try_borrow().is_ok_and(|inst| Self::auto_init_plan(inst.class()).is_some_and(|p| p.fresh_unshared))
+                    && rc.try_borrow().is_ok_and(|inst| {
+                        Self::auto_init_plan(inst.class()).is_some_and(|p| p.fresh_unshared) || super::init_moves::is_closed(inst.class())
+                    })
             }
             _ => false,
         }

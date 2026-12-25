@@ -1,0 +1,364 @@
+# native_reassign_hand_init_module.ar — native_reassign_hand_init.ar のコンパイル済みモジュール（gate/arc_modules.txt）
+
+let START = [0]
+
+class Leaf:
+    mut xs: list[int]
+
+class Auto:
+    mut w: Any
+
+# 格納するだけ
+class Wrap:
+    mut inner: Any
+    fn __init__(mut self, let inner: Any) -> None:
+        self.inner = inner
+
+# 確かめてから格納し、利用者の関数も呼ぶ
+class Size:
+    mut inner: Any
+    mut n: int
+    fn __init__(mut self, let inner: Any, let n: int) -> None:
+        if n < 0:
+            raise ValueError("negative")
+        self.inner = inner
+        self.n = twice(n)
+
+class Node:
+    mut next: Option[Node]
+    mut n: int
+    fn __init__(mut self, let next: Option[Node], let n: int) -> None:
+        self.next = next
+        self.n = n
+
+# 仮引数の中の値も格納する
+class Part:
+    mut whole: Wrap
+    mut part: Any
+    fn __init__(mut self, let whole: Wrap) -> None:
+        self.part = whole.inner
+        self.whole = whole
+
+# 仮引数の中を書き換えてから格納する
+class Grow:
+    mut inner: Any
+    fn __init__(mut self, mut inner: Any, let stop: bool) -> None:
+        add(inner, 50)
+        self.inner = inner
+        if stop:
+            raise ValueError("stop")
+
+# 2 か所へ格納する
+class Twice:
+    mut a: Any
+    mut b: Any
+    fn __init__(mut self, let v: Any) -> None:
+        self.a = v
+        self.b = v
+
+# 作りかけのインスタンスのフィールドを書き換える
+class Own:
+    mut inner: Any
+    fn __init__(mut self, let inner: Any, let stop: bool) -> None:
+        self.inner = inner
+        add(self.inner, 70)
+        if stop:
+            raise ValueError("stop")
+
+# 格納の後で、大域の変数の値を書き換える関数を呼ぶ
+class Poke:
+    mut inner: Any
+    mut n: int
+    fn __init__(mut self, let inner: Any) -> None:
+        self.inner = inner
+        self.n = poke()
+
+# 大域のリストの写しも持つ
+class Listed:
+    mut inner: Any
+    mut log: list[int]
+    fn __init__(mut self, let inner: Any) -> None:
+        self.inner = inner
+        self.log = START
+
+class Hold:
+    mut d: Any
+
+    fn chain(mut self, let how: int, let n: int) -> int:
+        if how == 0:
+            for i in range(n):
+                self.d = Wrap([self.d])
+        elif how == 1:
+            for i in range(n):
+                self.d = Auto(Wrap(self.d))
+        elif how == 2:
+            for i in range(n):
+                self.d = Wrap({"k": Auto(self.d)})
+        else:
+            for i in range(n):
+                self.d = {"k": Wrap(self.d)}
+        return links(self.d, 10)
+
+    fn poked(mut self) -> None:
+        self.d = Auto(Poke(self.d))
+
+mut shared: Any = Leaf([1])
+
+fn poke() -> int:
+    add(shared, 90)
+    return 1
+
+fn twice(let n: int) -> int:
+    return n * 2
+
+fn next_of(mut v: Any) -> Any:
+    if v is Auto:
+        return v.w
+    if v is Wrap:
+        return v.inner
+    if v is Size:
+        return v.inner
+    if v is Part:
+        return v.whole
+    if v is Grow:
+        return v.inner
+    if v is Twice:
+        return v.a
+    if v is Own:
+        return v.inner
+    if v is Poke:
+        return v.inner
+    if v is Listed:
+        return v.inner
+    if v is dict:
+        return v["k"]
+    if v is list:
+        return v[0]
+    return None
+
+# 入れ子の段数（`limit` 段まで）
+fn links(let v: Any, let limit: int) -> int:
+    mut n = 0
+    mut cur = v
+    while n < limit:
+        if cur is Auto:
+            cur = cur.w
+        elif cur is Wrap:
+            cur = cur.inner
+        elif cur is Size:
+            cur = cur.inner
+        elif cur is dict:
+            cur = cur["k"]
+        elif cur is list:
+            cur = cur[0]
+        else:
+            return n
+        n += 1
+    return n
+
+# いちばん奥の Leaf のリストへ足す・読む
+fn add(mut v: Any, let n: int) -> None:
+    if v is Leaf:
+        v.xs.append(n)
+    elif v is Auto:
+        add(v.w, n)
+    elif v is Wrap:
+        add(v.inner, n)
+    elif v is Size:
+        add(v.inner, n)
+    elif v is Part:
+        add(v.whole, n)
+    elif v is Grow:
+        add(v.inner, n)
+    elif v is Twice:
+        add(v.a, n)
+    elif v is Own:
+        add(v.inner, n)
+    elif v is Poke:
+        add(v.inner, n)
+    elif v is Listed:
+        add(v.inner, n)
+    elif v is dict:
+        add(v["k"], n)
+    elif v is list:
+        add(v[0], n)
+
+fn nums(let v: Any) -> list[int]:
+    if v is Leaf:
+        return v.xs
+    if v is Auto:
+        return nums(v.w)
+    if v is Wrap:
+        return nums(v.inner)
+    if v is Size:
+        return nums(v.inner)
+    if v is Part:
+        return nums(v.whole)
+    if v is Grow:
+        return nums(v.inner)
+    if v is Twice:
+        return nums(v.a)
+    if v is Own:
+        return nums(v.inner)
+    if v is Poke:
+        return nums(v.inner)
+    if v is Listed:
+        return nums(v.inner)
+    if v is dict:
+        return nums(v["k"])
+    if v is list:
+        return nums(v[0])
+    return [-1]
+
+# ── 長くつなぐ（以前は、つなぐたびに全体を写した）──
+fn local_list(let n: int) -> int:
+    mut b: Any = 0
+    for i in range(n):
+        b = Wrap([b])
+    return links(b, 10)
+
+fn local_auto(let n: int) -> int:
+    mut b: Any = 0
+    for i in range(n):
+        b = Auto(Wrap(b))
+    return links(b, 10)
+
+fn local_deep(let n: int) -> int:
+    mut b: Any = 0
+    for i in range(n):
+        b = Size([{"k": Wrap(Auto(b))}], i)
+    return links(b, 10)
+
+fn local_dict(let n: int) -> int:
+    mut b: Any = 0
+    for i in range(n):
+        b = {"i": i, "k": Wrap(b)}
+    return links(b, 10)
+
+fn local_nodes(let n: int) -> int:
+    mut t: Option[Node] = None
+    for i in range(n):
+        t = Node(Node(t, -i), i)
+    mut count = 0
+    mut cur = t
+    while cur is not None:
+        count += 1
+        cur = cur.next
+    return count
+
+fn field_chain(let how: int, let n: int) -> int:
+    mut h = Hold(0)
+    return h.chain(how, n)
+
+# ── ほかの持ち主がいる値は写す ──
+fn shared_values() -> list[list[int]]:
+    mut a: Any = Leaf([1])
+    let held: list[Any] = [a]
+    mut same = Wrap(Leaf([1]))
+    mut b: Any = same
+    a = Wrap([a])
+    add(a, 2)
+    b = Auto(Size(b, 1))
+    add(b, 3)
+    mut h = Hold(Leaf([1]))
+    mut x = h.d
+    h.d = Wrap(Auto(h.d))
+    add(h.d, 4)
+    mut y = h.d
+    h.d = {"k": Wrap(h.d)}
+    add(h.d, 5)
+    return [nums(held[0]), nums(a), nums(same), nums(b), nums(x), nums(y), nums(h.d)]
+
+fn through_param(mut p: Any) -> list[int]:
+    p = Wrap([p])
+    add(p, 9)
+    return nums(p)
+
+fn held_by_param() -> list[list[int]]:
+    mut mine = Leaf([1])
+    return [through_param(mine), mine.xs]
+
+# ── 途中で失敗したら、元の値のまま ──
+fn stopped() -> list[int]:
+    mut b: Any = Leaf([1])
+    try:
+        b = Size([b], -1)
+    except ValueError:
+        add(b, 2)
+    try:
+        b = Size(Wrap(b), -1)
+    except ValueError:
+        add(b, 3)
+    try:
+        b = Grow([b], True)
+    except ValueError:
+        add(b, 4)
+    try:
+        b = Grow(Wrap(b), True)
+    except ValueError:
+        add(b, 5)
+    try:
+        b = Own([b], True)
+    except ValueError:
+        add(b, 6)
+    try:
+        b = Own(Auto(b), True)
+    except ValueError:
+        add(b, 7)
+    return nums(b)
+
+# ── `__init__` が仮引数を格納のほかにも使う ──
+fn used_otherwise() -> list[list[int]]:
+    mut out: list[list[int]] = []
+    mut p: Any = Leaf([1])
+    p = Part(Wrap(p))
+    add(p, 2)
+    if p is Part:
+        out.append(nums(p.part))
+        out.append(nums(p.whole))
+    mut g: Any = Leaf([1])
+    g = Grow([g], False)
+    out.append(nums(g))
+    mut t: Any = Leaf([1])
+    t = Twice([t])
+    add(t, 3)
+    if t is Twice:
+        out.append(nums(t.a))
+        out.append(nums(t.b))
+    mut o: Any = Leaf([1])
+    o = Own(Wrap(o), False)
+    out.append(nums(o))
+    return out
+
+# ── 大域の変数・フィールドに、`__init__` の呼ぶ関数から届く ──
+fn global_poked() -> list[list[int]]:
+    shared = Leaf([1])
+    shared = Auto(Poke(shared))
+    let first = nums(shared)
+    shared = Poke([shared])
+    return [first, nums(shared)]
+
+fn field_poked() -> list[int]:
+    shared = Leaf([1])
+    mut h = Hold(Leaf([5]))
+    h.poked()
+    return nums(h.d)
+
+# ── 作りたての値をコレクションと、ほかの生成へ入れる ──
+fn fresh_items(mut leaf: Leaf) -> list[Any]:
+    mut xs: list[Any] = []
+    xs.append(Wrap(leaf))
+    xs.append(Listed(leaf))
+    xs.append(Listed(Listed(leaf)))
+    leaf.xs.append(2)
+    return xs
+
+fn stored_fresh() -> list[Any]:
+    mut leaf = Leaf([1])
+    mut xs = fresh_items(leaf)
+    add(xs[0], 3)
+    mut second = xs[1] mustbe Listed
+    second.log.append(4)
+    let third = xs[2] mustbe Listed
+    let deep = third.inner mustbe Listed
+    return [nums(xs[0]), nums(xs[1]), second.log, third.log, deep.log, leaf.xs, Listed(0).log]

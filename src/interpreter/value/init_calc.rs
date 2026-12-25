@@ -48,6 +48,14 @@ impl InitCalc {
     }
 }
 
+/// `calcs`（番号, 計算）が、どれも `int` のスロットに入り、あふれを見ずに 64 ビットで計算できるか。
+pub(super) fn all_bounded(calcs: &[(usize, InitCalc)], slots: &[SlotDesc]) -> bool {
+    let mut known: Vec<(usize, i64)> = Vec::with_capacity(calcs.len());
+    calcs.iter().all(|(idx, c)| {
+        slots[*idx].kind == SlotKind::I64 && c.reads_lists(slots) && c.bound(&known).map(|b| known.push((*idx, b))).is_some()
+    })
+}
+
 /// 計算するフィールドの並び（番号, 計算）の印。生成コードの格納の順の表の、先頭の項目の上の 32 ビットに入れる（無ければ 0）。
 /// 実行時のクラスが、生成コードの知っているクラスと同じ計算をするかを照らす（`Interpreter::auto_init_direct_ok`）。
 pub fn init_calc_mark<'a>(calcs: impl Iterator<Item = (usize, &'a InitCalc)>) -> i64 {

@@ -1,0 +1,156 @@
+class Leaf:
+    mut xs: list[int]
+    fn __init__(mut self, mut xs: list[int]) -> None:
+        ...
+
+
+class Auto:
+    mut w: Any
+    fn __init__(mut self, mut w: Any) -> None:
+        ...
+
+
+class Wrap:
+    mut inner: Any
+    fn __init__(mut self, inner: Any) -> None:
+        ...
+
+
+class Size:
+    mut inner: Any
+    mut n: int
+    fn __init__(mut self, inner: Any, n: int) -> None:
+        ...
+
+
+class Node:
+    mut next: Option[Node]
+    mut n: int
+    fn __init__(mut self, next: Option[Node], n: int) -> None:
+        ...
+
+
+class Part:
+    mut whole: Wrap
+    mut part: Any
+    fn __init__(mut self, whole: Wrap) -> None:
+        ...
+    fn __init__(mut self, mut whole: Wrap, mut part: Any) -> None:
+        ...
+
+
+class Grow:
+    mut inner: Any
+    fn __init__(mut self, mut inner: Any, stop: bool) -> None:
+        ...
+    fn __init__(mut self, mut inner: Any) -> None:
+        ...
+
+
+class Twice:
+    mut a: Any
+    mut b: Any
+    fn __init__(mut self, v: Any) -> None:
+        ...
+    fn __init__(mut self, mut a: Any, mut b: Any) -> None:
+        ...
+
+
+class Own:
+    mut inner: Any
+    fn __init__(mut self, inner: Any, stop: bool) -> None:
+        ...
+    fn __init__(mut self, mut inner: Any) -> None:
+        ...
+
+
+class Poke:
+    mut inner: Any
+    mut n: int
+    fn __init__(mut self, inner: Any) -> None:
+        ...
+    fn __init__(mut self, mut inner: Any, mut n: int) -> None:
+        ...
+
+
+class Listed:
+    mut inner: Any
+    mut log: list[int]
+    fn __init__(mut self, inner: Any) -> None:
+        ...
+    fn __init__(mut self, mut inner: Any, mut log: list[int]) -> None:
+        ...
+
+
+class Hold:
+    mut d: Any
+    fn chain(mut self, how: int, n: int) -> int:
+        ...
+    fn poked(mut self) -> None:
+        ...
+    fn __init__(mut self, mut d: Any) -> None:
+        ...
+
+
+fn poke() -> int:
+    ...
+
+fn twice(n: int) -> int:
+    ...
+
+fn next_of(mut v: Any) -> Any:
+    ...
+
+fn links(v: Any, limit: int) -> int:
+    ...
+
+fn add(mut v: Any, n: int) -> None:
+    ...
+
+fn nums(v: Any) -> list[int]:
+    ...
+
+fn local_list(n: int) -> int:
+    ...
+
+fn local_auto(n: int) -> int:
+    ...
+
+fn local_deep(n: int) -> int:
+    ...
+
+fn local_dict(n: int) -> int:
+    ...
+
+fn local_nodes(n: int) -> int:
+    ...
+
+fn field_chain(how: int, n: int) -> int:
+    ...
+
+fn shared_values() -> list[list[int]]:
+    ...
+
+fn through_param(mut p: Any) -> list[int]:
+    ...
+
+fn held_by_param() -> list[list[int]]:
+    ...
+
+fn stopped() -> list[int]:
+    ...
+
+fn used_otherwise() -> list[list[int]]:
+    ...
+
+fn global_poked() -> list[list[int]]:
+    ...
+
+fn field_poked() -> list[int]:
+    ...
+
+fn fresh_items(mut leaf: Leaf) -> list[Any]:
+    ...
+
+fn stored_fresh() -> list[Any]:
+    ...

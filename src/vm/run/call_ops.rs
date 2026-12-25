@@ -501,7 +501,7 @@ fn construct_from_stack_op(
     let origins = overwritten::arg_origins(interp, chunk, buf, base, cells, split, node_id);
     let r = match interp.construct_from_stack(cls.rc(), &mut buf[split..], mut_mask, origins) {
         Some(r) => r,
-        None if origins.overwritten == 0 => return Ok(false),
+        None if origins.overwritten | origins.proven == 0 => return Ok(false),
         // 手で書いた `__init__`: 引数の出どころを渡して、汎用の経路と同じ手順で呼ぶ（open_bugs.md の #58）
         None => {
             let mut evaled = interp.take_evaled_buf();
