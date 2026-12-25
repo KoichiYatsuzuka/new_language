@@ -328,14 +328,19 @@ impl Compiler {
                 //   展開して番兵を消す（ツリーウォークと同じ `expand_spread_into` を通る）。
                 //   ⚠ 既存の `CallKw` 経路にそのまま乗るので、バイトコードの形は変わらない。
                 CallArg::Spread(e) => {
+                    // 展開した要素が `mut` の値かは、展開元と同じ（`expand_spread_into`）
+                    if self.arg_is_mutable(e) {
+                        mask |= mut_arg_bit(i);
+                    }
                     self.compile_expr(e)?;
-                    mask |= mut_arg_bit(i); // 展開した要素は保守的に mutable 扱い
                     names.push(Some(SPREAD_ARG_KEY.to_string()));
                     any_named = true;
                 }
                 CallArg::KwSpread(e) => {
+                    if self.arg_is_mutable(e) {
+                        mask |= mut_arg_bit(i);
+                    }
                     self.compile_expr(e)?;
-                    mask |= mut_arg_bit(i);
                     names.push(Some(KW_SPREAD_ARG_KEY.to_string()));
                     any_named = true;
                 }

@@ -16,6 +16,8 @@ pub(crate) struct ProtocolDef {
     name: String,
     /// 必須メンバー（フィールドとメソッド）の名前
     members: Vec<String>,
+    /// 宣言したメソッドの名前と、仮引数（`self` を含む）が `mut` か。同じ名前の宣言が複数ならその数だけ
+    methods: Vec<(String, Vec<bool>)>,
 }
 
 /// protocol の型テストが引く表。タスクへも送る。
@@ -34,7 +36,11 @@ impl ProtocolDef {
             Stmt::Field { name, .. } | Stmt::FnDef { name, .. } => Some(name.clone()),
             _ => None,
         });
-        ProtocolDef { name, members: members.collect() }
+        let methods = body.iter().filter_map(|s| match s {
+            Stmt::FnDef { name, params, .. } => Some((name.clone(), params.iter().map(|p| p.mutable).collect())),
+            _ => None,
+        });
+        ProtocolDef { name, members: members.collect(), methods: methods.collect() }
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -43,7 +49,17 @@ impl ProtocolDef {
 
     /// クラス `class` のインスタンスが、必須メンバーを全部持つか。
     pub(crate) fn has_members(&self, class: &ClassValue) -> bool {
-        self.members.iter().all(|m| class.has_member(m))
+        self.members.iter().all(|m| class.has_member(m)) && !self.breaks_let(class)
+    }
+
+    /// 宣言が `let` とする引数・`self` を、クラスのメソッドが `mut` で受けるか。型検査と同じく、そのクラスは protocol を満たさない
+    /// （`if r is Reader:` の後の `r.read(xs)` が `let` の値を書き換える・open_bugs.md の #48）。
+    fn breaks_let(&self, class: &ClassValue) -> bool {
+        let takes_more = |own: &[crate::ast::Param], declared: &[bool]| own.iter().zip(declared).any(|(p, d)| p.mutable && !d);
+        self.methods.iter().any(|(name, _)| match class.methods.get(name) {
+            Some(own) => own.iter().any(|f| self.methods.iter().filter(|(n, _)| n == name).all(|(_, muts)| takes_more(&f.params, muts))),
+            None => false,
+        })
     }
 }
 

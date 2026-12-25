@@ -296,13 +296,14 @@ impl TypeRegistryBuilder {
                     return_type,
                     body,
                     template_params,
+                    decorators,
                     ..
                 } => {
                     let ret = return_type
                         .as_deref()
                         .and_then(InferredType::from_ann)
                         .map(|t| self.resolve_protocol_type(t));
-                    let sig = self.sig_of(params, ret);
+                    let sig = FnSig { decorated: !decorators.is_empty(), ..self.sig_of(params, ret) };
                     self.register_fn(name, sig, template_params, body);
                 }
                 // ⚠⚠ **`gen` も関数と同じく登録する**（フェーズ10 10-7）。以前は登録が無く、

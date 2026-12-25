@@ -1,0 +1,29 @@
+# let_mut_function_type.ar — 関数の型の `let` / `mut`
+#
+# `let` / `mut` は関数のシグネチャの一部。`mut` と書いた関数の型には、`let` の仮引数の関数も入る（書き換えないだけ）。
+# 型が `function` だけの値は `mut` の仮引数を持つか分からないので、呼んだときに確かめる。`let` の値が `mut` の仮引数へ
+# 渡るなら TypeError で、値は変わらない。逆の代入は let_mut_function_type_error.ar。
+
+fn size(let xs: list[int]) -> int:
+    return len(xs)
+
+fn shorten(mut xs: list[int]) -> int:
+    return xs.pop()
+
+# `mut` と書いた型には、どちらも入る
+fn apply(let f: function[mut list[int]]->int, mut xs: list[int]) -> int:
+    return f(xs)
+
+mut ys = [1, 2, 3]
+print(apply(size, ys), ys)       # 3 [1, 2, 3]
+print(apply(shorten, ys), ys)    # 3 [1, 2]
+
+# `function` だけの値は、呼んだときに確かめる
+let f: function = shorten
+let xs = [1, 2, 3]
+try:
+    f(xs)
+except TypeError as e:
+    print(e)                     # parameter 'xs' of 'shorten' expects a mutable argument, but got an immutable value
+print(xs)                        # [1, 2, 3]
+print(f(ys), ys)                 # 2 [1]

@@ -25,7 +25,7 @@ class E3(A, B):
 
 # 書き換える実装
 trait Q:
-    fn add(let self, let x: int) {x > 0} -> int:
+    fn add(mut self, let x: int) {x > 0} -> int:
         ...
 
 class QQ(Q):

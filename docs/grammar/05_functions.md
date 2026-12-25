@@ -56,7 +56,8 @@ fn greet(name: str, greeting: str = "Hello") -> None:
 - `let` の仮引数へ `let` の値を渡すと、写さずに共有します（変わらないことが保証されているため）。`mut` の値を渡すと**写し**を渡し、
   呼び出し元の値は関数の中の操作で変わりません。
 - `mut` の仮引数には、書き換えられる値（`mut` の変数・一時値）を渡します。`let` の変数を渡すと静的なエラーです
-  （関数でもメソッドでも同じ。クラスの生成だけは写してから渡します）。
+  （関数でもメソッドでも同じ。クラスの生成だけは写してから渡します）。関数の値を通して呼ぶときの規則は、下の
+  「関数型の注釈」にあります。
 - 数・文字列・`bool` / `None` は、どちらでも値として渡ります。
 
 ### 既定値と名前つき引数
@@ -218,14 +219,15 @@ area(P2(2.0))     # "V2"（`P2` を取る候補があれば、書いた順に関
 見分けられなければなりません。ある実引数の配列が 2 つの候補の両方に合いうるなら、後の定義がエラーです（書いた順で先の候補が
 選ばれ、後の候補はその実引数では呼ばれないため）。次はどれもエラーです。
 
-- 仮引数の型が同じで、名前・`let` / `mut`・戻り値の型だけが違う
+- 仮引数の型が同じで、名前・`let` / `mut`（`self` と `mut self` も）・戻り値の型だけが違う
 - 既定値で個数が重なる（`fn f(x: int)` と `fn f(x: int, y: int = 0)`）
 - 型が部分型で重なる（`fn f(x: Sized)` と `fn f(x: list[int])`・2 つの trait を両方実装するクラスがある trait どうし）
 - 要素の型だけが違う容器（`list[int]` と `list[str]`。空のリストはどちらにも合い、実行時の照合は外側しか見ない）
 - `Union` の片方が重なる（`Union[int, str]` と `str`）
 
 `int` と `float`・別々のクラス・別の種類の容器（`list[int]` と `dict[str, int]`）は見分けられます。クラスのメソッドも同じ規則
-（`self` は比べない）。フィールドから合成する `__init__` と利用者の `__init__` が重なるときもエラーです（利用者の `__init__` が既定値で
+（`self` は比べない）で、trait / protocol の宣言も同じです。`gen`・テンプレート・デコレータつきの定義は、仮引数の型が全部同じ組を
+エラーにします。フィールドから合成する `__init__` と利用者の `__init__` が重なるときもエラーです（利用者の `__init__` が既定値で
 フィールドの `__init__` と同じ呼び出しを受けるなら、合成しません）。Python のスタブの `@overload` は Python の決まり（書いた順）です。
 
 **静的型検査**: オーバーロードが存在する関数呼び出しでは、引数の数が合わなければ `NoMatchingOverload`、引数の型に合う候補が
@@ -286,6 +288,36 @@ apply(square, 10)                        # 100
 | `function{let name: T}->R` | 名前つきで呼べる関数（`f(name=..)`） |
 
 シグネチャの合わない関数を渡すと静的なエラーです。
+
+**`let` / `mut` もシグネチャの一部です。** `mut` と書いた型には `let` の仮引数の関数も入りますが、逆は静的なエラーです。
+`let` と書いた型の関数は `let` の値を渡して呼べるので、`mut` の仮引数の関数が入ると `let` の値が書き換わってしまうためです。
+
+```ar
+fn size(let xs: list[int]) -> int:
+    return len(xs)
+
+fn shorten(mut xs: list[int]) -> int:
+    return xs.pop()
+
+let a: function[mut list[int]]->int = size       # よい（書き換えないだけ）
+let b: function[let list[int]]->int = shorten    # 静的エラー
+```
+
+型が `function` / `Any` / `type` だけの値と、デコレータが差し替えた関数は、`mut` の仮引数を持つかが実行の前には分かりません。
+呼んだときに確かめ、`let` の値が `mut` の仮引数へ渡るなら `TypeError` です（値は変わりません）。
+
+```ar
+let f: function = shorten
+let xs = [1, 2, 3]
+f(xs)       # TypeError: parameter 'xs' of 'shorten' expects a mutable argument, but got an immutable value
+mut ys = [1, 2, 3]
+f(ys)       # 3（ys は [1, 2] になる）
+```
+
+- `f(*xss)` / `f(**d)` で展開した値は、もとの容器が `let` なら `let` の値です。
+- ⚠ 組み込み関数へ渡した関数（`map(f, xs)`・`sorted(xs, key=f)` など）は、まだ確かめません（open_bugs.md の #102）。
+
+例: `examples/typing/let_mut_function_type.ar`・`let_mut_function_type_error.ar`。
 
 ### 関数の名前と docstring（`__name__` / `__qualname__` / `__doc__`）
 
@@ -394,6 +426,7 @@ square(3)       # call 3 / 9
 
 - `@式` は**実行時**のデコレータです。定義を実行するときに、デコレータを関数（またはクラス）に適用し、戻り値をその名前に束縛します。
 - 付けられるのは `fn` と `class` です。複数書くと**下から上へ**（内側から）適用します。
+- 呼び出しは、差し替えた後の関数の仮引数に従います（既定値・名前つき引数の名前・`let` / `mut`）。
 - デコレータは「関数を受けて関数を返す」か「型を受けて型を返す」ものでなければなりません。合わなければ静的なエラー `InvalidDecorator` です。
 - 宣言そのもの（シグネチャ・フィールド）を書き換えたいときは、展開時の `!装飾子`（[14_metafunctions.md](14_metafunctions.md) の「装飾子」）を使います。
 
@@ -472,6 +505,8 @@ let h = MathHelper.create()
 | 既定値の無い仮引数を既定値のある仮引数の後に置く | `ParseError` |
 | 名前つき引数の後の位置引数（`k(b=1, 2)`） | `ParseError` |
 | 不変の仮引数を書き換える / `mut` の仮引数に `let` の変数を渡す | 静的 |
+| `mut` の仮引数の関数を、`let` と書いた関数の型へ入れる | 静的（代入・引数・戻り値の型の不一致） |
+| 関数の値を通して、`let` の値を `mut` の仮引数へ渡す | 実行時 `TypeError` |
 | 存在しない名前つき引数 | 静的 |
 | 引数の個数・型が合わない | 静的 `CallArgCountMismatch` / `CallArgTypeMismatch` |
 | `*` / `**` に展開できない値 | 静的 `SpreadArgNotIterable` など |

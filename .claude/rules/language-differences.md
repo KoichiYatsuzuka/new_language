@@ -83,6 +83,15 @@
 - Static type checking occurs after parsing and before execution
 - Supports templates
 - Mutable arguments must explicitly use `mut`
+- **`let` / `mut` is part of a function's signature** (open_bugs.md #47 / #48, decided 2026-12-25). A `let` value never reaches a `mut`
+  parameter, also through values:
+  - `function[mut T]->R` accepts a function whose parameter is `let`; a `mut` parameter where the type says `let` is a static error.
+  - A value typed only `function` / `Any` / `type` and a function replaced by a decorator are checked when called: `TypeError`.
+  - A trait / protocol method declared with a `let` parameter or `self` cannot be implemented with `mut` / `mut self`
+    (`TraitConformanceFailed` / `ProtocolConformanceFailed`); the other way is allowed. Declare `mut self` in the trait when an
+    implementation may change the instance.
+  - Overloads that differ only in `let` / `mut` or the return type are `OverloadNotDistinguishable`, `gen` / templates / decorated
+    definitions included.
 - Empty collections require explicit typing
   - ⚠ **Not enforced yet** (`let xs = []` currently passes). The redesign decides this:
     `[]` infers as `list[⊥]` (upcasts to any `list[T]`), and an unannotated `let xs = []`

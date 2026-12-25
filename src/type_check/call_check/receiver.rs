@@ -117,7 +117,7 @@ impl TypeChecker {
             // （`Cls.m()`・静的メソッド）も同じく見る（10-6）。
             self.check_member_access_static(&cls_name, attr, Some(span.clone()));
             // 変更できないレシーバへの `mut self` メソッド（10-15）。
-            if is_instance {
+            if is_instance || recv.protocol.is_some() {
                 self.check_mut_self_method_receiver(object, &cls_name, attr, span);
             }
             recv.is_instance = is_instance;

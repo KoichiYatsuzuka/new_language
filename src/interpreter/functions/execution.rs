@@ -964,13 +964,17 @@ impl Interpreter {
         );
         let (chunk, plain) = match self.trivial_bind_chunk(&fv, &buf[split..], 0, mut_mask) {
             Some(c) => (c, PLAIN_NO_BIND),
-            None => match Self::plain_chunk(&fv, &self.annotations, &buf[split..], 0) {
-                Some((c, no_bind)) => (c, if no_bind { PLAIN_NO_BIND } else { PLAIN }),
-                None => match self.direct_chunk(&fv, &buf[split..], 0) {
-                    Some(c) => (c, NOT_PLAIN),
-                    None => return Ok(EnterCall::NotTaken),
-                },
-            },
+            None => {
+                // 実行時に決まった呼び先が `let` の値を `mut` で受けないか（束縛で何もしない呼び出しは、呼び先が静的に決まっている）
+                Self::check_let_stack_args(&fv.name, &fv.params, &buf[split..], mut_mask)?;
+                match Self::plain_chunk(&fv, &self.annotations, &buf[split..], 0) {
+                    Some((c, no_bind)) => (c, if no_bind { PLAIN_NO_BIND } else { PLAIN }),
+                    None => match self.direct_chunk(&fv, &buf[split..], 0) {
+                        Some(c) => (c, NOT_PLAIN),
+                        None => return Ok(EnterCall::NotTaken),
+                    },
+                }
+            }
         };
         // クラスの文脈は張らない（段から決まる・`class_context`・call_speed_plan.md 5-5）。⚠ クラス経由の呼び出しの文脈
         // （`class_call_ctx`）は `exec_fn_evaled` が入口で取るので、ここへ来るときはいつも空
@@ -1109,6 +1113,10 @@ impl Interpreter {
         let fv = Rc::clone(fv.rc());
         // ここから先は引き返さない
         let (mask, missing) = Self::apply_shape(buf, split, argc, fv.params.len(), &order, mut_mask, kw.is_none());
+        if let Err(e) = Self::check_let_stack_args(&fv.name, &fv.params, &buf[split..], mask) {
+            buf.truncate(split);
+            return Err(e);
+        }
         // 汎用の経路（`exec_fn_evaled_recv`）と同じ大域。クラスの文脈は張らない（`vm_enter_fn_owned` と同じ）
         debug_assert!(self.class_call_ctx.is_none());
         let prev_globals = self.switch_globals(fv.globals);
@@ -1526,6 +1534,7 @@ impl Interpreter {
         call_span: &Span,
     ) -> Result<Option<Value>, String> {
         let Some(chunk) = self.direct_chunk(fn_val, args, 0) else { return Ok(None) };
+        Self::check_let_stack_args(&fn_val.name, &fn_val.params, args, mut_mask)?;
         // ここから先は汎用の経路と同じ（`exec_fn_evaled_recv` のクラスの文脈・大域）
         let owner = match self.class_call_ctx.take() {
             Some(c) => Some(c),
@@ -2678,7 +2687,12 @@ impl Interpreter {
         call_span: Option<Span>,
     ) -> Result<Value, String> {
         let evaled = self.eval_call_args(call_args)?;
-        self.exec_fn_evaled(fn_val, &evaled, self_val, call_span)
+        let callee = Value::Function(crate::interpreter::PtRef::new(fn_val));
+        if self_val.is_none() {
+            self.check_let_args(&callee, &evaled)?;
+        }
+        let Value::Function(fn_val) = callee else { unreachable!("built above") };
+        self.exec_fn_evaled(fn_val.rc().clone(), &evaled, self_val, call_span)
     }
 
     /// 評価済み引数でジェネレータメソッドを実行する（VM の CallMethod 用）。`exec_generator_evaled` の本体。

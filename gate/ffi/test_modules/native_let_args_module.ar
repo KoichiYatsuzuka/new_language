@@ -1,0 +1,48 @@
+# native_let_args_module.ar — `let` の値が、関数の値を通して `mut` の仮引数へ渡らないこと（コンパイル済み・open_bugs.md #47）
+fn total(mut ys: list[int]) -> int:
+    ys.pop()
+    return len(ys)
+
+fn size(let ys: list[int]) -> int:
+    return len(ys)
+
+fn zero() -> int:
+    return 7
+
+fn swap(let g: function) -> function:
+    return total
+
+fn to_zero(let g: function) -> function:
+    return zero
+
+@swap
+fn plain(let ys: list[int]) -> int:
+    return len(ys)
+
+@to_zero
+fn defaulted(let x: int = 1) -> int:
+    return x
+
+class Holder:
+    let cb: function
+
+fn call_decorated(let xs: list[int]) -> int:
+    return plain(xs)
+
+fn call_decorated_mut(mut xs: list[int]) -> int:
+    return plain(xs)
+
+fn call_defaulted() -> int:
+    return defaulted()
+
+fn call_value(let g: function, let xs: list[int]) -> Any:
+    return g(xs)
+
+fn call_value_mut(let g: function, mut xs: list[int]) -> Any:
+    return g(xs)
+
+fn call_field(let h: Holder, let xs: list[int]) -> Any:
+    return h.cb(xs)
+
+fn call_typed(let g: function[mut list[int]]->int, mut xs: list[int]) -> int:
+    return g(xs)

@@ -1,0 +1,40 @@
+# let_mut_method_impl_error.ar — trait / protocol が `let` と宣言した仮引数・`self` を `mut` で実装するのはエラー（open_bugs.md #48）
+# 通すと、trait / protocol を通した呼び出しが `let` の値を書き換えてしまう。
+
+trait Reader:
+    fn read(self, let xs: list[int]) -> int:
+        ...
+
+class Popper(Reader):  # expect: static TraitConformanceFailed "takes `xs` as `mut`"
+    fn read(self, mut xs: list[int]) -> int:
+        return xs.pop()
+
+trait Counter:
+    fn count(self) -> int:
+        ...
+
+class Up(Counter):  # expect: static TraitConformanceFailed "takes `mut self`"
+    mut n: int
+
+    fn count(mut self) -> int:
+        self.n += 1
+        return self.n
+
+trait Named:
+    fn name(self) -> str:
+        return "a"
+
+class Renamed(Named):  # expect: static TraitConformanceFailed "takes `mut self`"
+    mut n: int
+
+    fn name(mut self) -> str:
+        self.n += 1
+        return "b"
+
+# `mut self` と宣言したメソッドは、`let` の値からは呼べない
+trait Stepper:
+    fn step(mut self) -> int:
+        ...
+
+fn advance(let s: Stepper) -> int:
+    return s.step()  # expect: static MutatingMethodOnImmutable

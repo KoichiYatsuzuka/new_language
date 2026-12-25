@@ -196,6 +196,10 @@ pub(super) fn call_value_masked(
 ) -> i64 {
     use std::sync::atomic::Ordering;
 
+    if !let_args_allowed(&fn_val, interp_ptr, args_ptr, n_args, mut_mask) {
+        return TL_NONE;
+    }
+
     // コンパイル済みモジュールの関数の値（モジュールの大域から読んだもの）は、その入口を呼ぶ（2-12）。
     // ⚠ 以前は本体を VM で走らせていた（1 回 約 190 ns）。個数が合わない呼び出し（既定値）は今までどおり宣言どおりに束縛する。
     let fn_val = match &fn_val {
@@ -336,6 +340,37 @@ pub(super) fn call_value_masked(
     )
 }
 
+/// 関数の値 `fn_val` を呼ぶ前に、`let` の値の引数（`mut_mask` のビットが 0）が `mut` の仮引数へ渡らないことを確かめる（VM の呼び出しの命令と
+/// 同じ `Interpreter::check_let_args`・open_bugs.md の #47）。渡るなら `TypeError` を積んで偽。
+#[inline(always)]
+fn let_args_allowed(fn_val: &Value, interp_ptr: *mut crate::interpreter::Interpreter, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> bool {
+    // 検査の要らない呼び先（ほとんど）は、引数を写さずに抜ける
+    if mut_mask == u32::MAX || crate::interpreter::functions::takes_only_let(fn_val) {
+        return true;
+    }
+    let_args_allowed_slow(fn_val, interp_ptr, args_ptr, n_args, mut_mask)
+}
+
+#[inline(never)]
+fn let_args_allowed_slow(fn_val: &Value, interp_ptr: *mut crate::interpreter::Interpreter, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> bool {
+    if interp_ptr.is_null() {
+        set_native_error("NativeError: interpreter not set for call_fn".to_string());
+        return false;
+    }
+    let evaled: Vec<(Option<String>, Value, bool)> = (0..n_args as usize)
+        // SAFETY: 生成コードは `n_args` 個のハンドルの配列を渡す
+        .map(|i| (None, clone_value_at(unsafe { *args_ptr.add(i) }), arg_is_mut(mut_mask, i)))
+        .collect();
+    // SAFETY: 呼び出しの間、インタープリターは生きている
+    match unsafe { &*interp_ptr }.check_let_args(fn_val, &evaled) {
+        Ok(()) => true,
+        Err(e) => {
+            set_native_error(e);
+            false
+        }
+    }
+}
+
 /// `fn_typed_ptr`（speed_plan.md 2-12）: 関数の値の typed 変種のポインタ。形が違う・コンパイル済みでない・エラーが積まれているなら 0。
 pub(super) extern "C-unwind" fn ar_fn_typed_ptr(fn_h: i64, shape: i64) -> usize {
     with_state(|s| {
@@ -343,7 +378,13 @@ pub(super) extern "C-unwind" fn ar_fn_typed_ptr(fn_h: i64, shape: i64) -> usize 
         if st.error.is_some() {
             return 0;
         }
-        st.arena.get(fn_h as usize).map_or(0, |f| typed_entry(f, shape))
+        // `mut` の仮引数を持つ関数は、`let` の値が渡らないかを確かめる経路（`call_fn_let`）で呼ぶ
+        let takes_mut = |f: &Value| match f {
+            Value::Function(f) => f.params.iter().any(|p| p.mutable),
+            Value::NativeFunction(r) => r.param_mutabilities.contains(&true),
+            _ => false,
+        };
+        st.arena.get(fn_h as usize).filter(|f| !takes_mut(f)).map_or(0, |f| typed_entry(f, shape))
     })
 }
 
@@ -1211,7 +1252,8 @@ pub(super) fn call_method_common(
     let evaled: Vec<(Option<String>, Value, bool)> = (0..n_args as usize)
         .map(|i| (None, arg_value(args_ptr, i, fresh), mask_arg_is_mut(mut_mask, i)))
         .collect();
-    match call_method_evaled(interp, obj, name, evaled, mut_mask & 1 != 0, ffi) {
+    let allowed = interp.check_let_method_args(&obj, name, &evaled);
+    match allowed.and_then(|()| call_method_evaled(interp, obj, name, evaled, mut_mask & 1 != 0, ffi)) {
         Ok(v) => push_handle(v),
         Err(e) => {
             with_state(|s| s.borrow_mut().error.set(e));

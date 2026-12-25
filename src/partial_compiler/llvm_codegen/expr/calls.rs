@@ -816,6 +816,13 @@ impl<'a> GenCtx<'a> {
         (self.gen_call(func, args, site), Ty::Handle)
     }
 
+    /// 関数の値の呼び出しの `mut` の引数の印。どの引数も `mut` の値なら `None`。`let` の値があれば、呼び先は `mut` の仮引数へ渡らないかを確かめ
+    /// （open_bugs.md の #47・VM の呼び出しの命令と同じ検査）、`let` の仮引数へは写さずに渡せる（full_compile_plan.md 2-2）。
+    fn let_arg_mask(&self, args: &[CallArg]) -> Option<u32> {
+        let mask = self.method_mut_mask_args(args);
+        (0..args.len().min(31)).any(|i| mask >> (i + 1) & 1 == 0).then_some(mask)
+    }
+
     /// ローカルの関数の値の呼び出しで、型検査の型が「数の仮引数・数の戻り値」なら、値の typed 変種（zero-TLS）のポインタを取って呼ぶ
     /// （speed_plan.md 2-12）。ポインタが取れない値（VM の関数・クロージャ・形の違う関数）は今までの `CB_CALL_FN`。当てはまらなければ
     /// 何も評価せずに `None`。
@@ -866,7 +873,7 @@ impl<'a> GenCtx<'a> {
             },
             |c, handles| {
                 let arr = c.spill_handle_array(handles, "fvargs");
-                c.emit_fn_value_call(func, &fn_h, &format!("ptr {arr}"), handles, None, site)
+                c.emit_fn_value_call(func, &fn_h, &format!("ptr {arr}"), handles, c.let_arg_mask(args), site)
             },
         );
         Some((r, ret))
@@ -1200,13 +1207,9 @@ impl<'a> GenCtx<'a> {
         if handles.is_empty() {
             self.emit_fn_value_call(func, &fn_h, "ptr null", &[], None, site)
         } else {
-            let n   = handles.len();
             let arr = self.spill_handle_array(&handles, "cargs");
-            // `mut` でないオブジェクトの引数があるときだけ、どれが `mut` かを渡す（`let` 仮引数へ写さずに渡せる・full_compile_plan.md 2-2）
-            let mask = self.method_mut_mask_args(args);
-            let shares = args.len() == n
-                && arg_exprs.iter().enumerate().any(|(i, (_, vt))| !matches!(vt, Ty::Int | Ty::Float) && i < 31 && mask >> (i + 1) & 1 == 0);
-            self.emit_fn_value_call(func, &fn_h, &format!("ptr {arr}"), &handles, shares.then_some(mask), site)
+            let mask = self.let_arg_mask(args);
+            self.emit_fn_value_call(func, &fn_h, &format!("ptr {arr}"), &handles, mask, site)
         }
     }
 

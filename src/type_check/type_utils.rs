@@ -715,9 +715,11 @@ impl TypeChecker {
                             return false;
                         }
                         // 引数は**反変**なので `expected → arg` の向きで照合する
+                        // ⚠ `mut` の仮引数を取る関数は、`let` の仮引数の関数の型へ入れない（呼ぶ側は `let` の値を渡せるので、
+                        //   渡した値が書き換わる）。逆の `let` の関数を `mut` の型へ入れるのは安全（open_bugs.md の #47・利用者の決定 2026-12-25）
                         a.iter()
                             .zip(e.iter())
-                            .all(|(ap, ep)| self.type_matches_exact(&ep.ty, &ap.ty))
+                            .all(|(ap, ep)| (!ap.mutable || ep.mutable) && self.type_matches_exact(&ep.ty, &ap.ty))
                     }
                 };
             }

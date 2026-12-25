@@ -1,0 +1,28 @@
+# let_mut_method_impl.ar — trait / protocol のメソッドの `let` / `mut` と、その実装
+#
+# trait / protocol が `mut` と宣言した仮引数は `let` で、`mut self` と宣言したメソッドは `self` で実装してもよい（書き換えないだけ）。
+# 逆は、`let` の値を書き換えてしまうのでエラー（let_mut_method_impl_error.ar）。
+
+trait Counter:
+    fn step(mut self) -> int:            # インスタンスを書き換える実装を許す
+        ...
+
+class Up(Counter):
+    mut n: int
+
+    fn step(mut self) -> int:
+        self.n += 1
+        return self.n
+
+class Fixed(Counter):
+    let n: int
+
+    fn step(self) -> int:                # 書き換えない実装もよい
+        return self.n
+
+fn twice(mut c: Counter) -> int:         # `mut self` のメソッドを呼ぶので `mut` で受ける
+    c.step()
+    return c.step()
+
+print(twice(Up(0)))       # 2
+print(twice(Fixed(5)))    # 5

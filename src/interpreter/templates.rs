@@ -170,6 +170,9 @@ impl Interpreter {
                     return Err(Self::not_instantiated(&tmpl.name, type_args));
                 };
                 let evaled = call_args.into_evaled(self)?;
+                let callee = Value::Function(fn_val);
+                self.check_let_args(&callee, &evaled)?;
+                let Value::Function(fn_val) = callee else { unreachable!("built above") };
                 self.exec_fn_evaled(fn_val.rc().clone(), &evaled, None, None)
             }
             Value::TemplateClass(tmpl) => {

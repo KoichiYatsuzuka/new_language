@@ -1,0 +1,170 @@
+# let_mut_function_value.ar — 関数の値を通しても、`let` の値は `mut` の仮引数へ渡らない（open_bugs.md #47）
+# 正常系: `mut` と書いた関数の型には `let` の仮引数の関数も入る。型が `function` / `Any` / `type` だけの値は、呼んだときに確かめて
+# `TypeError` になり、`let` の値は変わらない。
+from ...lib.check import check, check_eq
+
+fn total(mut ys: list[int]) -> int:
+    ys.pop()
+    return len(ys)
+
+fn size(let ys: list[int]) -> int:
+    return len(ys)
+
+fn swap(let g: function) -> function:
+    return total
+
+@swap
+fn plain(let ys: list[int]) -> int:
+    return len(ys)
+
+class Holder:
+    let cb: function
+
+class Eater:
+    mut n: int
+
+    fn __init__(mut self, mut ys: list[int]) -> None:
+        self.n = ys.pop()
+
+class Machine:
+    mut n: int
+
+    fn eat(self, mut ys: list[int]) -> int:
+        return ys.pop()
+
+    fn __call__(self, mut ys: list[int]) -> int:
+        return ys.pop()
+
+fn over(let n: int) -> int:
+    return n
+fn over(mut ys: list[int]) -> int:
+    return ys.pop()
+
+fn last[T](mut ys: list[T]) -> T:
+    return ys.pop()
+
+gen drain(let ys: list[int]) -> int:
+    for y in ys:
+        yield y
+
+let MESSAGE = "parameter 'ys' of 'total' expects a mutable argument, but got an immutable value"
+
+# ── 1. 関数の型。`mut` の仮引数の型には、`let` の仮引数の関数も入る
+let f1: function[mut list[int]]->int = size
+let f2: function[mut list[int]]->int = total
+fn apply_mut(let g: function[mut list[int]]->int, mut xs: list[int]) -> int:
+    return g(xs)
+mut m = [1, 2, 3]
+check_eq([f1(m), f2(m), len(m)], [3, 2, 2], "function[mut ..] takes both")
+check_eq([apply_mut(size, m), apply_mut(total, m), len(m)], [2, 1, 1], "function[mut ..] parameter takes both")
+
+# ── 2. `function` だけの値。`let` の値は TypeError・`mut` の値と一時値は通る
+fn call_value(let g: function, let xs: list[int]) -> str:
+    try:
+        g(xs)
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+fn call_any(let g: Any, let xs: list[int]) -> str:
+    try:
+        g(xs)
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+fn call_type(let g: type, let xs: list[int]) -> str:
+    try:
+        g(xs)
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+fn call_kw(let g: function, let xs: list[int]) -> str:
+    try:
+        g(ys=xs)
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+fn call_spread(let g: function, let xss: list[list[int]]) -> str:
+    try:
+        g(*xss)
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+fn call_dict(let g: function, let d: dict[str, list[int]]) -> str:
+    try:
+        g(**d)
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+let xs = [1, 2, 3]
+let machine = Machine(1)
+let ends = "expects a mutable argument, but got an immutable value"
+
+mut round = 0
+while round < 3:
+    check_eq(call_value(total, xs), MESSAGE, "function value")
+    check_eq(call_any(total, xs), MESSAGE, "Any value")
+    check_eq(call_kw(total, xs), MESSAGE, "keyword argument")
+    check_eq(call_spread(total, [xs]), MESSAGE, "spread of a let list")
+    check_eq(call_dict(total, {"ys": xs}), MESSAGE, "spread of a let dict")
+    check_eq(call_value(plain, xs), MESSAGE, "decorated function as a value")
+    check_eq([call_type(Eater, xs), call_any(Eater, xs)], ["no error", "no error"], "a class copies the arguments of __init__")
+    check(call_value(machine.eat, xs).endswith(ends), "bound method")
+    check(call_any(machine, xs).endswith(ends), "instance with __call__")
+    check(call_value(over, xs).endswith(ends), "overloaded function")
+    check(call_value(last[int], xs).endswith(ends), "template function")
+    check_eq(call_value(size, xs), "no error", "a let parameter takes a let value")
+    check_eq(call_value(drain, xs), "no error", "a generator function takes a let value")
+    round += 1
+check_eq(xs, [1, 2, 3], "the let list is unchanged")
+
+# ── 3. デコレータが差し替えた関数を、名前で呼ぶ
+mut raised = 0
+try:
+    plain(xs)
+except TypeError as e:
+    raised += 1
+    check_eq(str(e), MESSAGE, "decorated function by name")
+try:
+    plain(ys=xs)
+except TypeError as e:
+    raised += 1
+    check_eq(str(e), MESSAGE, "decorated function with a keyword")
+check_eq(raised, 2, "decorated calls raise")
+
+# クラス経由の呼び出し（先頭がレシーバ）: `let` のレシーバと `mut` の引数を取り違えない
+mut es = [1, 2, 3]
+check_eq([Machine.eat(machine, es), len(es)], [3, 2], "a call through the class")
+
+# ── 4. 容器とフィールドに入れた関数の値
+let fs: list[function] = [total]
+let d: dict[str, function] = {"a": total}
+let h = Holder(total)
+raised = 0
+try:
+    fs[0](xs)
+except TypeError:
+    raised += 1
+try:
+    d["a"](xs)
+except TypeError:
+    raised += 1
+try:
+    h.cb(xs)
+except TypeError:
+    raised += 1
+check_eq(raised, 3, "functions kept in a list, a dict and a field")
+check_eq(xs, [1, 2, 3], "still unchanged")
+
+# ── 5. `mut` の値と一時値は渡せて、`mut` の値は共有される
+let g: function = total
+mut ms = [1, 2, 3, 4, 5]
+check_eq([g(ms), len(ms)], [4, 4], "a mut value is shared")
+check_eq([plain(ms), len(ms)], [3, 3], "a mut value through a decorated function")
+check_eq([g(*[ms]), g([7, 8])], [2, 1], "a spread literal and a temporary")
+check_eq([fs[0](ms), h.cb(ms), len(ms)], [1, 0, 0], "a mut value through a list and a field")

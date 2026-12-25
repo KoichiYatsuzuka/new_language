@@ -253,6 +253,11 @@ trait Named:
 
 - 本体が `...` のメソッドは、実装するクラスが必ず定義します（無ければ `ParseError: class .. must override virtual method ..`）。
   シグネチャが合わなければ `TraitConformanceFailed` です。
+- **`let` / `mut` もシグネチャの一部です。** trait が `let` と宣言した仮引数を `mut` で、`self` と宣言したメソッドを `mut self` で
+  実装すると `TraitConformanceFailed` です（trait を通した呼び出しが `let` の値を書き換えてしまうため）。逆（`mut` の宣言を `let` で、
+  `mut self` の宣言を `self` で実装する）はできます。インスタンスを書き換える実装がありうるメソッドは、trait で `mut self` と
+  宣言します。`mut self` と宣言したメソッドは、`let` の値からは呼べません。
+  例: `examples/classes/let_mut_method_impl.ar`・`let_mut_method_impl_error.ar`。
 - 既定の実装を持つメソッド（`gen` も）は、クラスがそのまま受け継ぎます（上書きもできます。`examples/classes/trait_gen_default.ar`）。2 つの trait が同じ名前の既定の実装を持つときは、
   クラスで上書きしなければなりません（`ParseError`）。
 - trait の型の値（`let s: Shape`）から使えるのは、trait が宣言したメンバーだけです。ほかの名前の読み書き・呼び出しは静的なエラー
@@ -319,7 +324,7 @@ protocol Drawable:
         ...
 
 protocol Resizable:
-    fn resize(self, factor: float) -> None:
+    fn resize(mut self, factor: float) -> None:   # インスタンスを書き換える実装を許す
         ...
 ```
 
@@ -339,7 +344,8 @@ protocol Resizable:
 
 メソッドは**部分型**で照合します（pandas_import_plan.md の 6-5）。戻り値は要求より狭くてよく（`-> Option[int]` の要求を
 `-> int` のメソッドで満たせる）、引数は要求より広くてよい（`x: int` の要求を `x: Option[int]` のメソッドで満たせる）。
-引数の名前と数は同じでなければならない。フィールドは読みも書きもできるので、型が同じでなければならない。
+引数の名前と数は同じでなければならない。`let` / `mut` は trait と同じ規則で、`let` と宣言した仮引数を `mut` で、`self` と宣言した
+メソッドを `mut self` で受けるクラスは適合しない（逆は適合する）。フィールドは読みも書きもできるので、型が同じでなければならない。
 ⚠ 以前はメソッドの型も完全に同じでなければならなかった。
 メソッドに前提条件 `{ }` や結果の長さがあれば、それも照らす（[15_dependent_types.md 3.3](15_dependent_types.md#33-protocol)）。
 
@@ -506,7 +512,8 @@ if c is Drawable:
 
 **静的型チェック**: 条件分岐内で変数型を `Protocol(name)` に絞り込みます。
 **実行時**: 値が protocol の全必須メンバー名を持っているか確認します（インスタンスはクラスのメンバー、組み込みの値は上の表、
-CPython のオブジェクトは `inspect.getattr_static`）。
+CPython のオブジェクトは `inspect.getattr_static`）。`let` / `mut` の合わないメソッド（protocol が `let` と宣言した仮引数を `mut` で
+受けるなど）を持つインスタンスは偽です。
 
 ---
 
@@ -611,8 +618,7 @@ print(s is Stack[int])      # True
 - 型テストは具体化の名前で書けます（`x is Stack[int]` / `match` の `is Stack[int]:`）。
 - クラスの `const` の初期化は、具体化ごとではなく、クラスを定義した時点で 1 回だけ走ります。
 - 型引数が制約を満たさなければ、展開時の `TemplateError` です。
-- ⚠ コンストラクタの引数の**型**は静的に照らしますが、**個数**は照らしません（`Stack[int]()` は実行時の `TypeError`・
-  open_bugs.md の #47）。
+- コンストラクタの引数は、型も個数も静的に照らします（`Stack[int]()` は `CallArgCountMismatch`）。
 - trait もテンプレートにできます（`trait Container[T]:`・`class IntBox(Container[int]):`）。
 - 具体化の仕組みは [14_metafunctions.md](14_metafunctions.md) の「テンプレートとの関係」。
 

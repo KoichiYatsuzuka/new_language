@@ -276,10 +276,10 @@ impl CallError {
                     format!("the one at line {other_line}")
                 };
                 format!(
-                    "this overload of {} cannot be told apart from {other}: some arguments match both, and the earlier one is \
-                     always chosen (overloads must differ in the number of arguments or in argument types that no value has in \
-                     common)",
-                    hl_q(func_name)
+                    "this overload of {} cannot be told apart from {other}: some arguments match both (overloads must differ in \
+                     the number of arguments or in argument types that no value has in common; {} / {} and the return type do \
+                     not count)",
+                    hl_q(func_name), hl_bt("let"), hl_bt("mut")
                 )
             }
             Self::NotCallable { ty } => {

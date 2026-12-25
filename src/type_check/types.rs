@@ -752,6 +752,8 @@ pub(crate) struct ProtocolMethod {
     pub(crate) name: String,
     /// (param_name, is_mutable, type) ─ self を含まない
     pub(crate) params: Vec<(String, bool, InferredType)>,
+    /// `mut self` で宣言しているか。
+    pub(crate) mut_receiver: bool,
     pub(crate) return_type: InferredType,
 }
 
@@ -787,9 +789,19 @@ pub(crate) struct FnSig {
     /// 各パラメータの既定値が数・真偽値の文字どおりの値ならその値（`params` と同じ順序。空なら分からない）。呼び出しで省いた既定値を
     /// 呼ぶ側に焼き入れる（`AstAnnotations::baked_defaults`・call_speed_plan.md 5-1）。
     pub(crate) literal_defaults: Vec<Option<crate::ast::ConstLit>>,
+    /// `params` に `self` を含まない protocol の要求が `mut self` か（[`Self::takes_mut_self`] で読む）。ほかのシグネチャは偽。
+    pub(crate) mut_receiver: bool,
+    /// デコレータ付きの定義か。実行時の値はデコレータが返した関数で、仮引数の名前・既定値・`let` / `mut` がこのシグネチャと違いうるので、
+    /// 呼ぶ側に焼き入れない（`bake_literal_defaults` など）。
+    pub(crate) decorated: bool,
 }
 
 impl FnSig {
+    /// レシーバを書き換える（`mut self` の）メソッドか。
+    pub(crate) fn takes_mut_self(&self) -> bool {
+        self.mut_receiver || (self.params.first().is_some_and(|(n, _)| n == "self") && self.param_mutable.first() == Some(&true))
+    }
+
     /// 型の中の名前（型変数・`Self`）を表 `map` で置き換えたシグネチャ。
     pub(crate) fn subst(&self, map: &HashMap<String, InferredType>) -> FnSig {
         let sub = |t: &InferredType| crate::type_check::type_subst::subst_type_params(t, map);

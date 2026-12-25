@@ -11,8 +11,11 @@
 //   両方を満たすクラスがある（2 つの trait を実装する・2 つの protocol を満たす）、実行時の照合で同じ種類になる組み込みの型。
 //   ⚠ 実行時の照合（`Interpreter::overload_param_matches`）は容器の外側の種類しか見ない（値に要素の型は無い）。空の容器は
 //   どの要素型にも合うので、`list[int]` と `list[str]` は重なる（実行時に見分けられない）。
-// - 組: 同じブロック（文の配列・クラスの本体）の同名の `fn`。実行時の `ChunkFnDef::merge`（#42）と同じ。`gen` は組にならない。
-//   テンプレート（`fn f[T]`）と装飾子つきの定義は対象外（具体化・装飾子が呼ばれるオブジェクトを変える）。
+// - 組: 同じブロック（文の配列・クラスの本体）の同名の `fn`。実行時の `ChunkFnDef::merge`（#42）と同じ。
+// - `let` / `mut`・`self` の `mut`・戻り値の型だけが違う定義は、オーバーロードにならない（利用者の決定 2026-12-25・open_bugs.md の #48）。
+//   ふつうの `fn` の組は上の比べ方がそのまま止める（どれも見ない）。`gen`・テンプレート（`fn f[T]`）・装飾子つきの定義は、実行時に
+//   組にならない（具体化・装飾子が呼ばれるオブジェクトを変える）ので型の重なりは見ず、**仮引数の型が全部同じ**定義だけをエラーにする
+//   （[`same_param_types`]）。⚠ 以前はこの 3 つを見ていなかったので、後の定義が黙って前の定義に代わった。
 // - ⚠ `import[py]` のスタブの `@overload` は Python の決まり（書いた順）なので対象外（`select_py_overload`）。
 
 use crate::ast::Stmt;
@@ -24,18 +27,37 @@ use super::{CallError, InferredType, StaticTypeError, TypeChecker, TypeErrorKind
 impl TypeChecker {
     /// `stmts`（1 つのブロック）のオーバーロードの組を比べ、前の候補と重なる定義をエラーにする（[モジュールの doc](self)）。
     pub(super) fn check_overload_groups(&mut self, stmts: &[Stmt]) {
-        // (名前, シグネチャ, 定義の位置・合成した `__init__` は `None`)
-        let mut seen: Vec<(&str, FnSig, Option<&crate::token::Span>)> = Vec::new();
+        // 定義の位置は、合成した `__init__` なら `None`
+        struct Def<'a> {
+            name: &'a str,
+            /// `__cast__[T]` の変換先
+            cast_to: Option<&'a str>,
+            sig: FnSig,
+            /// ふつうの `fn`（実行時に引数で選ばれる）か
+            plain: bool,
+            at: Option<&'a crate::token::Span>,
+        }
+        let mut seen: Vec<Def<'_>> = Vec::new();
         for stmt in stmts {
-            let Stmt::FnDef { name, params, return_type, template_params, decorators, .. } = stmt else { continue };
-            if !template_params.is_empty() || !decorators.is_empty() {
-                continue;
-            }
-            let ret = return_type.as_deref().and_then(InferredType::from_ann);
-            let sig = self.registry.sig_of(params, ret);
+            let (name, params, template_params, plain) = match stmt {
+                Stmt::FnDef { name, params, template_params, decorators, .. } => {
+                    (name, params, template_params, template_params.is_empty() && decorators.is_empty())
+                }
+                Stmt::GenDef { name, params, template_params, .. } => (name, params, template_params, false),
+                _ => continue,
+            };
+            // 型変数の名前だけが違うテンプレートは同じ（宣言の順の番号に読み替える）。⚠ `__cast__[T]` の `[ ]` は型変数ではなく変換先の型なので、
+            // 変換先ごとに別の名前の定義とする
+            let cast_to = (name == "__cast__").then(|| template_params.first().map(|p| p.name.as_str())).flatten();
+            let numbered = template_params.iter().enumerate().map(|(i, p)| (p.name.clone(), InferredType::NamedInstance(format!("${i}"))));
+            let sig = self.registry.sig_of(params, None).subst(&numbered.collect());
             let here = stmt.position();
-            let earlier = seen.iter().find(|(n, s, _)| *n == name.as_str() && self.overloads_overlap(s, &sig));
-            if let Some(&(_, _, there)) = earlier {
+            let clashes = |d: &&Def<'_>| {
+                d.name == name.as_str()
+                    && d.cast_to == cast_to
+                    && if plain && d.plain { self.overloads_overlap(&d.sig, &sig) } else { same_param_types(&d.sig, &sig) }
+            };
+            if let Some(there) = seen.iter().find(clashes).map(|d| d.at) {
                 // 後の定義の位置に出す。後の定義がフィールドから合成した `__init__`（位置が無い・クラスの本体の末尾に足される）なら、
                 // 利用者の定義の位置に出す（`other_line` 0 は合成した `__init__`）
                 let (at, other) = match here {
@@ -50,7 +72,7 @@ impl TypeChecker {
                     span: at.cloned(),
                 });
             }
-            seen.push((name.as_str(), sig, here));
+            seen.push(Def { name, cast_to, sig, plain, at: here });
         }
     }
 
@@ -66,7 +88,7 @@ impl TypeChecker {
     }
 
     /// 1 つの値が、仮引数の型 `a` と `b` の両方に合いうるか（`None` は注釈の無い仮引数で、何でも受ける）。
-    fn param_types_overlap(&self, a: Option<&InferredType>, b: Option<&InferredType>) -> bool {
+    pub(in crate::type_check) fn param_types_overlap(&self, a: Option<&InferredType>, b: Option<&InferredType>) -> bool {
         use InferredType as IT;
         let (Some(a), Some(b)) = (a, b) else { return true };
         match (a, b) {
@@ -89,6 +111,12 @@ impl TypeChecker {
             self.types_compatible(&t, a, Site::Other) && self.types_compatible(&t, b, Site::Other)
         })
     }
+}
+
+/// 仮引数の型が全部同じか（`self` を除く。名前・`let` / `mut`・既定値・戻り値の型は見ない）。
+fn same_param_types(a: &FnSig, b: &FnSig) -> bool {
+    let ((a, _), (b, _)) = (positional(a), positional(b));
+    a.len() == b.len() && a.iter().zip(b).all(|((_, x), (_, y))| x == y)
 }
 
 /// `self` を除いた位置の仮引数と、必須の数。

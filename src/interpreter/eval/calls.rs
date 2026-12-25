@@ -270,6 +270,7 @@ impl Interpreter {
             // `call_type_constructor_evaled`（キーワード名を保持）を用意して寄せた。
             other => {
                 let evaled = self.eval_call_args(args)?;
+                self.check_let_args(&other, &evaled)?;
                 self.call_value_evaled(
                     other,
                     evaled,

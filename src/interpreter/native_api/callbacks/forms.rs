@@ -204,6 +204,7 @@ fn call_form(interp: &mut Interpreter, form: i32, aux: i32, text: &str, vals: Ve
     match (form, head) {
         (code::FORM_CALL, Some(callee)) => {
             let evaled = expand(interp, evaled)?;
+            interp.check_let_args(&callee, &evaled)?;
             let c_fn = match &callee {
                 Value::NativeFunction(f) if aux != 0 && f.has_writeback() => Some(f.clone()),
                 _ => None,
@@ -212,6 +213,7 @@ fn call_form(interp: &mut Interpreter, form: i32, aux: i32, text: &str, vals: Ve
         }
         (code::FORM_METHOD, Some(obj)) => {
             let evaled = expand(interp, evaled)?;
+            interp.check_let_method_args(&obj, extra, &evaled)?;
             let c_fn = if aux == 0 { None } else { Interpreter::vm_namespace_writeback_fn(&obj, extra) };
             with_written(interp, aux as u32, c_fn, evaled, |interp, evaled| call_method_evaled(interp, obj, extra, evaled, recv_mut, info))
         }

@@ -116,7 +116,7 @@ impl TypeChecker {
 
     /// 呼び出しで省いた仮引数の既定値が文字どおりの値なら、呼ぶ側に焼き入れる値を記録する（`AstAnnotations::baked_defaults`・
     /// call_speed_plan.md 5-1）。呼び先が 1 つに決まる関数（多重定義・テンプレート・可変長でない）・引数が位置引数だけのときだけ。
-    /// ⚠ 呼び先の名前が付け替えられる束縛（`mut` の変数）なら載せない（実行時に別の関数が来うる）。
+    /// ⚠ 呼び先の名前が付け替えられる束縛（`mut` の変数）・デコレータ付きの定義なら載せない（実行時に別の関数が来うる）。
     pub(in crate::type_check) fn bake_literal_defaults(&mut self, fname: &str, args: &[CallArg], node_id: u32) {
         if node_id == 0 || args.iter().any(|a| !matches!(a, CallArg::Positional(_))) {
             return;
@@ -129,7 +129,7 @@ impl TypeChecker {
         let Some(sigs) = self.visible_fn_sigs(fname) else { return };
         let [sig] = sigs.as_slice() else { return };
         let n = sig.params.len();
-        if sig.variadic_type.is_some() || args.len() >= n || sig.literal_defaults.len() != n || args.len() < sig.required_count {
+        if sig.decorated || sig.variadic_type.is_some() || args.len() >= n || sig.literal_defaults.len() != n || args.len() < sig.required_count {
             return;
         }
         let Some(values) = sig.literal_defaults[args.len()..].iter().cloned().collect::<Option<Vec<_>>>() else { return };
@@ -168,7 +168,7 @@ impl TypeChecker {
         let Some(sigs) = self.visible_fn_sigs(fname) else { return };
         let [sig] = sigs.as_slice() else { return };
         let n = sig.params.len();
-        if sig.variadic_type.is_some() || n >= 30 || args.len() > n {
+        if sig.decorated || sig.variadic_type.is_some() || n >= 30 || args.len() > n {
             return;
         }
         // 仮引数 i に渡す、書いた引数の番号
@@ -257,7 +257,7 @@ impl TypeChecker {
         }
         let Some(sigs) = self.visible_fn_sigs(fname) else { return };
         let [sig] = sigs.as_slice() else { return };
-        if sig.variadic_type.is_some() || args.len() > sig.params.len() {
+        if sig.decorated || sig.variadic_type.is_some() || args.len() > sig.params.len() {
             return;
         }
         let baked = self.annotations.baked_defaults(node_id).map_or(0, |b| b.len());

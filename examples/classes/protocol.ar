@@ -7,7 +7,7 @@ protocol Drawable:
         ...
 
 protocol Resizable:
-    fn resize(self, factor: float) -> None:
+    fn resize(mut self, factor: float) -> None:
         ...
 
 class Circle:

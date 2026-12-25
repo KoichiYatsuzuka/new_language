@@ -35,8 +35,8 @@ impl Interpreter {
         let mut out = Vec::with_capacity(evaled.len());
         for (k, v, m) in evaled {
             match k.as_deref() {
-                Some(crate::ast::SPREAD_ARG_KEY) => self.expand_spread_into(v, false, &mut out)?,
-                Some(crate::ast::KW_SPREAD_ARG_KEY) => self.expand_spread_into(v, true, &mut out)?,
+                Some(crate::ast::SPREAD_ARG_KEY) => self.expand_spread_into(v, m, false, &mut out)?,
+                Some(crate::ast::KW_SPREAD_ARG_KEY) => self.expand_spread_into(v, m, true, &mut out)?,
                 _ => out.push((k, v, m)),
             }
         }
@@ -52,11 +52,13 @@ impl Interpreter {
     /// - `kw == true`（`**d`）… 辞書の各エントリを**キーワード引数**として並べる。
     ///   ⚠ キーが `str` でなければエラー（Python と同じ）。
     ///
-    /// ⚠ 展開した値は `is_mutable = true` にする。元のコンテナから取り出した要素なので
-    /// 「`let` 変数そのもの」ではなく、`Variadic` が保守的に `true` にしているのと同じ扱い。
+    /// 展開した値が `mut` の値かは、展開元 `v` が `mut` の値か（`src_mut`）と同じ: `let` のコンテナの要素は書き換えられない（`f(xs[0])` と
+    /// 同じ）。⚠ 以前はいつも真にしていたので、`let xss` の要素が `f(*xss)` で `mut` の仮引数へ渡って書き換わった（open_bugs.md の #47）。
+    /// ⚠ コンテナでないもの（ジェネレータなどのイテレータ）の要素は、だれが持つか分からないので真（保守的に写す）。
     pub(crate) fn expand_spread_into(
         &mut self,
         v: Value,
+        src_mut: bool,
         kw: bool,
         out: &mut Vec<(Option<String>, Value, bool)>,
     ) -> Result<(), String> {
@@ -76,55 +78,58 @@ impl Interpreter {
                         self.type_name(&k)
                     ));
                 };
-                out.push((Some(name.to_string()), val, true));
+                out.push((Some(name.to_string()), val, src_mut));
             }
         } else {
             // ⚠ `drain_iterable` を通すので list / tuple / set / str / range /
             //   ジェネレータのどれでも展開できる（Python の `*` と同じ広さ）。
+            let is_container = matches!(
+                v,
+                Value::List(_) | Value::FrozenList { .. } | Value::Tuple(_) | Value::Dict(_) | Value::Set(_) | Value::FrozenSet(_)
+            );
             for item in self.drain_iterable(v)? {
-                out.push((None, item, true));
+                out.push((None, item, src_mut || !is_container));
             }
         }
         Ok(())
+    }
+
+    /// 引数の式が `mut` の値か: `let` の変数の名前だけが偽、ほかの式は保守的に真（VM の `arg_is_mutable` のツリーウォーク版）。
+    fn arg_is_mutable(&self, e: &crate::ast::Expr) -> bool {
+        match e {
+            crate::ast::Expr::Ident { name, .. } => self.get_var(name).is_none_or(|v| v.is_mutable()),
+            _ => true,
+        }
     }
 
     pub(crate) fn eval_call_args(
         &mut self,
         call_args: &[CallArg],
     ) -> Result<Vec<(Option<String>, Value, bool)>, String> {
-        use crate::ast::Expr;
         let mut result = Vec::new();
         for arg in call_args {
             match arg {
                 CallArg::Positional(e) => {
                     // Ident が let 変数を指す場合のみ is_mutable = false（コピー省略可）
-                    let is_mutable = match e {
-                        Expr::Ident { name, .. } => self.get_var(name)
-                            .map(|v| v.is_mutable())
-                            .unwrap_or(true),
-                        _ => true,
-                    };
+                    let is_mutable = self.arg_is_mutable(e);
                     result.push((None, self.eval(e)?, is_mutable));
                 }
                 CallArg::Keyword { name, value } => {
-                    let is_mutable = match value {
-                        Expr::Ident { name: vname, .. } => self.get_var(vname)
-                            .map(|v| v.is_mutable())
-                            .unwrap_or(true),
-                        _ => true,
-                    };
+                    let is_mutable = self.arg_is_mutable(value);
                     result.push((Some(name.clone()), self.eval(value)?, is_mutable));
                 }
                 // ★ `f(*xs)` — `xs` の各要素を**その位置に**位置引数として並べる。
                 //   ⚠ 展開は `expand_spread_into` に集約する（VM 側も同じ関数を通す）。
                 CallArg::Spread(e) => {
+                    let is_mutable = self.arg_is_mutable(e);
                     let v = self.eval(e)?;
-                    self.expand_spread_into(v, false, &mut result)?;
+                    self.expand_spread_into(v, is_mutable, false, &mut result)?;
                 }
                 // ★ `f(**d)` — `d` の各エントリを**その位置に**キーワード引数として並べる。
                 CallArg::KwSpread(e) => {
+                    let is_mutable = self.arg_is_mutable(e);
                     let v = self.eval(e)?;
-                    self.expand_spread_into(v, true, &mut result)?;
+                    self.expand_spread_into(v, is_mutable, true, &mut result)?;
                 }
                 // 可変長引数: 各要素を評価してリストに集約し、特殊キー "..." で渡す
                 CallArg::Variadic(exprs) => {

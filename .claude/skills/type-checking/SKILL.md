@@ -642,6 +642,16 @@ When calling a `function[mut x:T]->R` variable, the argument for the `mut` param
 calls of functions (`check_call_args`) and methods (`check_method_mut_args`, open_bugs.md #95) follow the same rule through `check_mut_param_arg`;
 a constructor call copies instead. `C.method(obj, ..)` is checked with the receiver as the first argument (`check_unbound_method_call`, #93).
 
+`let` / `mut` is part of a signature (open_bugs.md #47 / #48, decided 2026-12-25):
+- **Function types**: a function with a `mut` parameter does not go where the type says `let`; the other way does (`compatible` in
+  `type_utils.rs`). A value typed only `function` / `Any` / `type` and a decorated function are checked when called
+  (`interpreter/functions/let_args.rs`, `TypeError`).
+- **Traits / protocols**: a declared `let` parameter implemented as `mut`, or `self` as `mut self`, is `TraitConformanceFailed` /
+  `ProtocolConformanceFailed` (`mut_breach` in `stmt/protocol.rs`, `FnSig::mut_receiver`); the other way is accepted. `x is P` at run
+  time gives false for such an instance (`interpreter/protocols.rs::breaks_let`).
+- **Overloads** may not differ only in `let` / `mut` or the return type, `gen` / template / decorated definitions included.
+- `FnSig::decorated`: the decorator may replace the function, so calls do not get defaults, keyword order or trivial binds baked in.
+
 ---
 
 ## Overload Resolution
@@ -768,7 +778,7 @@ position change shows up there as an intended diff.
 | `NegativeUInt { value }` | a negative integer constant (`-1`, `-(2)`) placed where `uint` is expected: `uint(-1)`, declarations, reassignment, `return`, arguments, default values, fields, elements, `->uint` expression values, and the elements of list / dict / set / tuple literals and `Option[uint]` (`negative_into_uint` in `infer.rs`, open_bugs.md #62). Non-constant negatives are a runtime `OverflowError` from `uint()` |
 | `UnknownKeywordArg { func_name, arg_name }` | Keyword argument name not found in the signature |
 | `NoMatchingOverload { func_name, got, available }` | Overload call — no overload has a matching argument count |
-| `OverloadNotDistinguishable { func_name, other_line }` | Two `fn` of the same name in one block that some argument list matches both (`overload_groups.rs`; `other_line` 0 = the `__init__` generated from the fields) — known_bugs.md #67 |
+| `OverloadNotDistinguishable { func_name, other_line }` | Two `fn` (`gen` / template / decorated: same parameter types) of the same name in one block that some argument list matches both (`overload_groups.rs`; `other_line` 0 = the `__init__` generated from the fields) — known_bugs.md #67 |
 | `SelfTypeMismatch { method, param_name, expected_class, got_class }` | `Self`-typed parameter receives an instance of the wrong class |
 | `OperationOnAny { op }` | Any binary/unary op or attribute access on `Any` — explicit downcast required |
 | `OperationOnUnion { union_type, op }` | Same as above but on a `Union` type. Also `len()` / `for` iteration (statement and expression) / subscript of a value whose `Union` has a `None` member (`check_not_optional` in `infer.rs`, open_bugs.md #57; e.g. `len(local::args)`). `if x is not None:` narrows — `local::args` too (`detect_type_guard`) |

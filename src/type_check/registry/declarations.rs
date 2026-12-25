@@ -173,6 +173,8 @@ pub(super) fn trait_members(body: &[Stmt], arrow_source: bool) -> TraitMembers {
                     return_type: return_type.as_deref().and_then(InferredType::from_ann),
                     variadic_type: variadic_param.and_then(|p| p.type_ann.as_deref().and_then(InferredType::from_ann)),
                     variadic_keyword_only: arrow_source,
+                    mut_receiver: false,
+                    decorated: false,
                 };
                 out.methods.entry(mname.clone()).or_default().push(sig);
             }
@@ -231,6 +233,7 @@ pub(super) fn protocol_info(body: &[Stmt], positional_only: bool) -> ProtocolInf
                 methods.push(ProtocolMethod {
                     name: mname.clone(),
                     params: method_params,
+                    mut_receiver: params.first().is_some_and(|p| p.name == "self" && p.mutable),
                     return_type: ret,
                 });
             }

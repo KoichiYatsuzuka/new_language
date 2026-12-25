@@ -1,0 +1,42 @@
+# let_mut_function_value_error.ar — `mut` の仮引数を持つ関数は、その仮引数を `let` と書いた関数の型へ入らない（open_bugs.md #47）
+# 入ると、`let` の値を渡した呼び出しが、その値を書き換えてしまう。逆（`mut` と書いた型へ `let` の関数）は通る。
+
+fn total(mut ys: list[int]) -> int:
+    ys.pop()
+    return len(ys)
+
+fn size(let ys: list[int]) -> int:
+    return len(ys)
+
+fn apply(let g: function[let list[int]]->int, let xs: list[int]) -> int:
+    return g(xs)
+
+class Holder:
+    let cb: function[let list[int]]->int
+
+class Machine:
+    mut n: int
+
+    fn eat(self, mut ys: list[int]) -> int:
+        return ys.pop()
+
+fn pick() -> function[let list[int]]->int:
+    return total  # expect: static ReturnTypeMismatch
+
+let ok: function[mut list[int]]->int = size
+let xs = [1, 2, 3]
+let f: function[let list[int]]->int = total  # expect: static VarTypeMismatch
+apply(total, xs)  # expect: static CallArgTypeMismatch
+Holder(total)  # expect: static CallArgTypeMismatch
+apply(Machine(1).eat, xs)  # expect: static CallArgTypeMismatch
+let fs: list[function[let list[int]]->int] = [total]  # expect: static VarTypeMismatch
+mut t = size
+t = total  # expect: static VarTypeMismatch
+fn nested(let g: function[let function[mut list[int]]->int]->int) -> int:
+    return 0
+fn takes_let(let g: function[let list[int]]->int) -> int:
+    return g([1])
+fn takes_mut(let g: function[mut list[int]]->int) -> int:
+    return g([1])
+nested(takes_mut)
+nested(takes_let)  # expect: static CallArgTypeMismatch

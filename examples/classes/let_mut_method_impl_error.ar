@@ -1,0 +1,21 @@
+# let_mut_method_impl_error.ar — trait が `let` / `self` と宣言したものを `mut` / `mut self` で実装するのは静的なエラー
+#
+# 通すと、`total(r, xs)` のように trait を通した呼び出しが、変わらないはずの `xs` や `r` を書き換えてしまう。
+
+trait Reader:
+    fn read(self, let xs: list[int]) -> int:
+        ...
+
+class Popper(Reader):                         # 静的エラー: `read` takes `xs` as `mut`, not as `let`
+    fn read(self, mut xs: list[int]) -> int:
+        return xs.pop()
+
+class Counting(Reader):                       # 静的エラー: `read` takes `mut self`, not `self`
+    mut n: int
+
+    fn read(mut self, let xs: list[int]) -> int:
+        self.n += 1
+        return len(xs)
+
+fn total(let r: Reader, let xs: list[int]) -> int:
+    return r.read(xs)

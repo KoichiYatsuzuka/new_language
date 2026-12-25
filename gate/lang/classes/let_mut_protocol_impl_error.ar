@@ -1,0 +1,31 @@
+# let_mut_protocol_impl_error.ar — protocol が `let` と宣言した仮引数・`self` を `mut` で受けるクラスは、protocol を満たさない（open_bugs.md #48）
+
+protocol Reader:
+    fn read(self, let xs: list[int]) -> int:
+        ...
+
+protocol Counter:
+    fn count(self) -> int:
+        ...
+
+class Popper:
+    fn read(self, mut xs: list[int]) -> int:
+        return xs.pop()
+
+class Up:
+    mut n: int
+
+    fn count(mut self) -> int:
+        self.n += 1
+        return self.n
+
+fn use(let r: Reader, let xs: list[int]) -> int:
+    return r.read(xs)
+
+fn count(let c: Counter) -> int:
+    return c.count()
+
+let xs = [1, 2, 3]
+use(Popper(), xs)  # expect: static CallArgTypeMismatch; static ProtocolConformanceFailed "takes `xs` as `mut`"
+count(Up(0))  # expect: static CallArgTypeMismatch; static ProtocolConformanceFailed "takes `mut self`"
+let r: Reader = Popper()  # expect: static ProtocolConformanceFailed

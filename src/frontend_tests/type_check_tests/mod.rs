@@ -50,6 +50,7 @@ mod union_types;
 mod guards_fntype;
 mod decorators_generics;
 mod generators;
+mod let_mut;
 mod modules;
 mod py_collections;
 mod protocols;

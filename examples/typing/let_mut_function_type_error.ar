@@ -1,0 +1,10 @@
+# let_mut_function_type_error.ar — `mut` の仮引数の関数は、`let` と書いた関数の型へ入らない（静的なエラー）
+#
+# `let` と書いた型の関数は `let` の値を渡して呼べる。`shorten` が入ると、下の `f(xs)` が変わらないはずの `xs` を書き換える。
+
+fn shorten(mut xs: list[int]) -> int:
+    return xs.pop()
+
+let f: function[let list[int]]->int = shorten    # 静的エラー
+let xs = [1, 2, 3]
+print(f(xs))

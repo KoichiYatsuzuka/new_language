@@ -72,6 +72,8 @@ pub(super) fn sig_from(
             .and_then(|p| p.type_ann.as_deref().and_then(InferredType::from_ann))
             .or(if open_arity { Some(InferredType::Any) } else { None }),
         variadic_keyword_only: arrow_source,
+        mut_receiver: false,
+        decorated: false,
         literal_defaults: params
             .iter()
             .filter(|p| is_normal_param(p))

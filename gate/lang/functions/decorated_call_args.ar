@@ -1,0 +1,41 @@
+# decorated_call_args.ar — デコレータが差し替えた関数は、差し替えた後の関数の仮引数で呼ばれる（既定値・名前つき引数）
+# 以前は、元の定義の既定値と仮引数の並びが呼び出しに焼き込まれ、引数の無い関数へ 1 つ渡すなどしていた。
+from ...lib.check import check, check_eq
+
+fn zero() -> int:
+    return 7
+
+fn minus(let p: int, let q: int = 5) -> int:
+    return p * 10 - q
+
+fn to_zero(let g: function) -> function:
+    return zero
+
+fn to_minus(let g: function) -> function:
+    return minus
+
+@to_zero
+fn f(let x: int = 1) -> int:
+    return x
+
+@to_minus
+fn h(let a: int, let b: int = 100) -> int:
+    return a + b
+
+@to_minus
+fn k(let q: int, let p: int) -> int:
+    return p + q
+
+mut raised = False
+mut round = 0
+while round < 3:
+    check_eq(f(), 7, "the original default is not passed")
+    check_eq(h(2), 15, "the default of the replacing function")
+    check_eq(k(q=1, p=2), 19, "keywords go by the names of the replacing function")
+    round += 1
+try:
+    h(b=1, a=2)
+except TypeError as e:
+    raised = True
+    check("unexpected keyword argument" in str(e), "names of the original function")
+check(raised, "the replacing function has no parameter 'a'")

@@ -68,11 +68,12 @@ impl TypeChecker {
     /// ⚠ 組の外の名前は今までどおり定義の時点のスコープで引く（D-1 = (a)）。
     fn predeclare_fn_group(&mut self, group: &[Stmt]) {
         for st in group {
-            let (name, params, ret) = match st {
-                Stmt::FnDef { name, params, return_type, template_params, .. } if template_params.is_empty() => (
+            let (name, params, ret, decorated) = match st {
+                Stmt::FnDef { name, params, return_type, template_params, decorators, .. } if template_params.is_empty() => (
                     name,
                     params,
                     return_type.as_deref().and_then(InferredType::from_ann).map(|t| self.registry.resolve_protocol_ann(t)),
+                    !decorators.is_empty(),
                 ),
                 Stmt::GenDef { name, params, yield_type, template_params, .. } if template_params.is_empty() => (
                     name,
@@ -81,11 +82,12 @@ impl TypeChecker {
                         .as_deref()
                         .and_then(InferredType::from_ann)
                         .map(|t| InferredType::IteratorOf(Box::new(self.registry.resolve_protocol_ann(t)))),
+                    false,
                 ),
                 _ => continue,
             };
             if self.state.in_deferred_body() {
-                let sig = self.resolve_self_in_sig(self.registry.sig_of(params, ret));
+                let sig = crate::type_check::types::FnSig { decorated, ..self.resolve_self_in_sig(self.registry.sig_of(params, ret)) };
                 self.state.declare_local_fn(name.clone(), sig);
             }
             self.group_predeclared.push(name.clone());
@@ -201,6 +203,7 @@ impl TypeChecker {
             Stmt::TraitDef { name, template_params, body, .. } => self.check_trait_def(name, template_params, body),
             Stmt::ProtocolDef { name, template_params, body } => {
                 self.check_protocol_conditions(name, template_params, body);
+                self.check_overload_groups(body);
                 // プロトコルは型値としてスコープに登録する（インスタンス化試行を検出するため）
                 self.declare(
                     name.clone(),

@@ -208,6 +208,7 @@ fn exec_rare_call(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>,
             // ★ メソッド呼び出しの `o.m(*xs)` / `o.m(**d)` も同じ規則で広げる。
             let evaled = interp.expand_spread_args(evaled)?;
             let name = &chunk.names[kw.name_idx as usize];
+            interp.check_let_method_args(&obj, name, &evaled)?;
             let r = if matches!(obj, Value::Instance(_)) {
                 interp.call_instance_method_evaled(
                     obj,
@@ -235,6 +236,7 @@ fn exec_rare_call(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>,
                 .collect();
             // ★ `f(*xs)` / `f(**d)` の番兵を実際の引数列へ広げる（ツリーウォークと同じ規則）。
             let evaled = interp.expand_spread_args(evaled)?;
+            interp.check_let_args(&callee, &evaled)?;
             let r = interp.call_value_evaled(
                 callee,
                 evaled,

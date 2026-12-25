@@ -260,6 +260,7 @@ fn create(cls: type[MyClass]) -> MyClass:
 ### `function` 型
 
 `function[let int]->int` などの関数の型です。書き方は [05_functions.md](05_functions.md) の「関数型の注釈」を見てください。
+`let` / `mut` も型の一部で、`function[let T]->R` へ `mut` の仮引数の関数は入りません（逆は入ります）。
 
 ### `Self` 型
 
@@ -471,7 +472,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `CallMutParamWithImmutableArg` | `mut` の仮引数に `let` / `const` の変数を渡した |
 | `SpreadArgNotIterable` / `DictSpreadNotADict` | `*xs` に反復できない値、`**d`・辞書リテラルの `**` に辞書でない値 |
 | `NoMatchingOverload` / `NoOverloadForArgTypes` | オーバーロードのどれにも引数の個数・型が合わない |
-| `OverloadNotDistinguishable` | 同じブロックの同名の `fn` が実引数で見分けられない |
+| `OverloadNotDistinguishable` | 同じブロックの同名の `fn` / `gen` が実引数で見分けられない（`let` / `mut`・戻り値の型だけが違う組も） |
 | `TemplateMissingTypeArgs` | テンプレートを型引数なしで呼んだ |
 | `InvalidDecorator` | `@` デコレータの型が合わない |
 | `StaticMethodOnInstance` | `static fn` / `class_method fn` をインスタンスから呼んだ・読んだ |

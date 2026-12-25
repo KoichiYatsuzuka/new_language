@@ -183,6 +183,31 @@ impl Interpreter {
         Ok((f.clone(), evaled))
     }
 
+    /// [`Self::select_overload`] が選ぶ候補（値は変えない）。合う候補が無ければ `None`。
+    pub(super) fn overload_for<'a>(
+        &self,
+        candidates: &'a [Rc<FnValue>],
+        evaled: &[(Option<String>, Value, bool)],
+        has_self: bool,
+    ) -> Option<&'a Rc<FnValue>> {
+        let call_count = evaled.iter().filter(|(k, _, _)| k.as_deref() != Some("...")).count();
+        let by_count: Vec<&Rc<FnValue>> = candidates
+            .iter()
+            .filter(|f| {
+                let (req, max) = overload_param_range(f, has_self);
+                (req..=max).contains(&call_count)
+            })
+            .collect();
+        match by_count.as_slice() {
+            [only] => Some(*only),
+            many => many
+                .iter()
+                .find(|f| self.overload_types_match(f, evaled, has_self))
+                .or_else(|| many.iter().find(|f| self.overload_fits(f, evaled, has_self).is_some()))
+                .copied(),
+        }
+    }
+
     /// 候補 `fn_val` へ実引数を渡す形（引数ごと・`evaled` の順）。どれか 1 つでも、変えても合わなければ `None`。
     fn overload_fits(&self, fn_val: &FnValue, evaled: &[(Option<String>, Value, bool)], has_self: bool) -> Option<Vec<ArgFit>> {
         let params = || overload_params(fn_val, has_self).iter().filter(|p| !p.variadic);

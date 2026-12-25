@@ -74,7 +74,8 @@ impl<'a> Flow<'a> {
 
     /// 仮引数ごとに、呼び先が書き換えうるか。
     ///
-    /// ⚠ trait・protocol の宣言が `let` でも、実装する側は `mut` で受け取れる（open_bugs.md #48）ので、走りうるメソッドの全部を見る。
+    /// trait・protocol のメソッドは、走りうるメソッドの全部を見る。宣言が `let` の仮引数は `mut` で実装できない（open_bugs.md #48・
+    /// 2026-12-25）ので宣言だけでも決まるが、実装の分からない呼び先は、今も全部を書き換えうるとみなす。
     fn written_params(&self, f: &FnInfo) -> Vec<bool> {
         let mut out: Vec<bool> = f.params.iter().map(|p| p.mutable).collect();
         if f.open {

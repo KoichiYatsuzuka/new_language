@@ -178,7 +178,7 @@ impl TypeChecker {
         //    が黙って通っていた。引数・戻り値は `fn_sigs` に揃っている。
         //    ⚠ `fn_value_type` が `None` を返す場合（オーバーロード・テンプレート関数）は
         //    従来どおり `Unresolved`。関数値としての型が 1 つに決まらないため。
-        self.declare_fn_value(name, params, template_params, |c| {
+        self.declare_fn_value(name, params, template_params, !decorators.is_empty(), |c| {
             return_type.and_then(InferredType::from_ann).map(|t| c.registry.resolve_protocol_ann(t))
         });
         self.push_scope();
@@ -317,7 +317,7 @@ impl TypeChecker {
         //   結果の型は `generator[T]`。以前は `Unresolved` だったので、入れ子の `gen` を呼んだ結果に
         //   型が付かなかった。
         // 結果の型はジェネレータ（`registry/builder.rs` の `GenDef` と同じ）。
-        self.declare_fn_value(name, params, template_params, |c| {
+        self.declare_fn_value(name, params, template_params, false, |c| {
             yield_type.and_then(InferredType::from_ann).map(|t| InferredType::IteratorOf(Box::new(c.registry.resolve_protocol_ann(t))))
         });
         self.push_scope();
@@ -384,6 +384,7 @@ impl TypeChecker {
         name: &str,
         params: &[Param],
         template_params: &[crate::ast::TemplateParam],
+        decorated: bool,
         result: impl FnOnce(&Self) -> Option<InferredType>,
     ) {
         if let Some(i) = self.group_predeclared.iter().position(|n| n == name) {
@@ -393,7 +394,7 @@ impl TypeChecker {
             // 入れ子の関数のシグネチャは、ここでこのスコープへ積む（name_scope_plan.md の 1-7・`CheckState::declare_local_fn`）。
             if self.state.in_deferred_body() && template_params.is_empty() {
                 let ret = result(self);
-                let sig = self.resolve_self_in_sig(self.registry.sig_of(params, ret));
+                let sig = crate::type_check::types::FnSig { decorated, ..self.resolve_self_in_sig(self.registry.sig_of(params, ret)) };
                 self.state.declare_local_fn(name.to_string(), sig);
             }
             let self_ty = self.fn_value_type(name).unwrap_or(InferredType::Unresolved);

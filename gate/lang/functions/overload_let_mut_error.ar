@@ -1,0 +1,44 @@
+# overload_let_mut_error.ar — `let` / `mut`・戻り値の型だけが違うオーバーロードは、どの種類の定義でもエラー（open_bugs.md #47 / #48）
+# 普通の `fn` とメソッドは overload_distinguishable_error.ar。ここは `gen`・テンプレート・デコレータつきの定義・trait / protocol の宣言。
+
+# テンプレート
+fn first[T](let xs: list[T]) -> int:
+    return 1
+fn first[T](mut xs: list[T]) -> int:  # expect: static OverloadNotDistinguishable
+    return 2
+
+# `gen`
+gen each(let xs: list[int]) -> int:
+    yield 1
+gen each(let xs: list[int]) -> str:  # expect: static OverloadNotDistinguishable
+    yield "a"
+
+class C:
+    mut n: int
+
+    fn get(self) -> int:
+        return 1
+    fn get(mut self) -> int:  # expect: static OverloadNotDistinguishable
+        return 2
+
+    static fn make(let xs: list[int]) -> int:
+        return 1
+    static fn make(mut xs: list[int]) -> int:  # expect: static OverloadNotDistinguishable
+        return 2
+
+    fn cast[T](self, let x: T) -> int:
+        return 1
+    fn cast[T](mut self, let x: T) -> int:  # expect: static OverloadNotDistinguishable
+        return 2
+
+trait T1:
+    fn f(self) -> int:
+        ...
+    fn f(mut self) -> int:  # expect: static OverloadNotDistinguishable
+        ...
+
+protocol P1:
+    fn f(self) -> int:
+        ...
+    fn f(self) -> str:  # expect: static OverloadNotDistinguishable
+        ...

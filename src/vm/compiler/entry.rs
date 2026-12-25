@@ -357,9 +357,8 @@ pub fn compile_async_body(body: &[Stmt], annotations: Rc<AstAnnotations>, captur
     names.promote_captured(body)?;
     // ⚠ **空でないと `reads_by_name` が偽になり `LoadGlobal` へ落ちる**。名前の中身は
     // 書き込み判定にしか使わないので、捕捉名を入れておけば足りる（`CompileMode` の doc）。
-    // ⚠ 捕捉名の可変性はここでは判らないので**保守的に可変**とする
-    // （`arg_is_mutable` の既定と同じ側。C・H 修正でも挙動を変えない）。
-    names.toplevel_globals = captures.iter().map(|(n, _)| (n.clone(), true)).collect();
+    // 可変性は送り出した側の変数のもの（open_bugs.md #47）
+    names.toplevel_globals = captures.iter().cloned().collect();
     // 捕捉した `mut` の変数も入れ子の `fn` と 1 つのセルを共有する。値は slot に届くので、入口で写す（`compile_fn_body` の B3）。
     // ⚠ 以前は入れ子の `fn` が写しを持ち、書き込みが本体に見えなかった（known_bugs.md #141）
     let capture_cells: Vec<(u16, u16)> =

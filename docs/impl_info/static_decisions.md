@@ -67,6 +67,7 @@ Arrow の値どうしの受け渡しは、型検査が通した時点で正し�
 | Python のオブジェクトから読んだ値 | `Op::CheckPyRead` / `Op::CheckPyAttr` / `Op::GetIterChecked` | 型検査が `py_reads` / `py_iters` に載せた宣言の型 |
 | 他言語の関数の戻り値 | `check_ffi_return` | 型検査が呼び出しのノードに載せた型（`resolved`） |
 | 多重定義の選択 | `overload_param_matches` | 仮引数の注釈（6 節） |
+| `let` の値を `mut` の仮引数へ（呼び先が実行時に決まる呼び出し） | 呼び出しの命令の `mut_mask` を `functions/let_args.rs` が見る（コンパイル済みは `CB_CHECK_LET_ARGS`） | 呼び先の仮引数の `mut` |
 | `let` のレシーバへの `mut self` のメソッド | インスタンスの `INST_IMMUTABLE` のフラグ | — |
 
 ### 型で命令を選ぶ
@@ -174,7 +175,8 @@ VM はフィールドの位置を、コンパイルのときには決めませ�
 ### 型検査
 
 - **組の検査**（`check_overload_groups`）: 1 つの実引数の配列が 2 つの候補の両方に合いうるなら、後の定義を
-  `OverloadNotDistinguishable` にします。このため、実行時に合う候補はふつう 1 つです。
+  `OverloadNotDistinguishable` にします。このため、実行時に合う候補はふつう 1 つです。`let` / `mut` と戻り値の型は見分けに使いません。
+  `gen`・テンプレート・デコレータつきの定義は、仮引数の型が全部同じ組だけをエラーにします。
 - **呼び出しの検査**（`narrow_overloads_by_arg_types`）: 引数の数で候補を絞り、さらに型で絞ります。
 
   | 残った候補 | 検査 |

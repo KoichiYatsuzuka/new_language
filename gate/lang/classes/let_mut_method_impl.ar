@@ -1,0 +1,75 @@
+# let_mut_method_impl.ar — trait / protocol のメソッドの `let` / `mut` と実装（open_bugs.md #48）
+# `mut` と宣言した仮引数・`mut self` は、`let` で実装してもよい（呼び出しは `mut` の値しか渡さないので、書き換えないだけ）。
+# `let` と宣言したものを `mut` で実装した値は、実行時の `is P` でも偽。
+from ...lib.check import check, check_eq
+
+trait Reader:
+    fn read(self, mut xs: list[int]) -> int:
+        ...
+
+class Popper(Reader):
+    fn read(self, mut xs: list[int]) -> int:
+        return xs.pop()
+
+class Len(Reader):
+    fn read(self, let xs: list[int]) -> int:
+        return len(xs)
+
+protocol Counter:
+    fn count(mut self) -> int:
+        ...
+
+class Up:
+    mut n: int
+
+    fn count(mut self) -> int:
+        self.n += 1
+        return self.n
+
+class Fixed:
+    let n: int
+
+    fn count(self) -> int:
+        return self.n
+
+protocol Looker:
+    fn look(self, let xs: list[int]) -> int:
+        ...
+
+class Looks:
+    fn look(self, let xs: list[int]) -> int:
+        return xs[0]
+
+class Takes:
+    fn look(self, mut xs: list[int]) -> int:
+        return xs.pop()
+
+class TakesSelf:
+    mut n: int
+
+    fn look(mut self, let xs: list[int]) -> int:
+        self.n += 1
+        return self.n
+
+fn use(let r: Reader, mut xs: list[int]) -> int:
+    return r.read(xs)
+
+fn twice(mut c: Counter) -> int:
+    c.count()
+    return c.count()
+
+fn look(let v: Any, let xs: list[int]) -> int:
+    if v is Looker:
+        return v.look(xs)
+    return -1
+
+mut round = 0
+while round < 3:
+    mut m = [1, 2, 3]
+    check_eq([use(Len(), m), use(Popper(), m), len(m)], [3, 3, 2], "a trait's mut parameter")
+    check_eq([twice(Up(0)), twice(Fixed(5))], [2, 5], "a protocol's mut self")
+    let xs = [4, 5]
+    let t = TakesSelf(0)
+    check_eq([look(Looks(), xs), look(Takes(), xs), look(t, xs)], [4, -1, -1], "`is` at run time")
+    check_eq([len(xs), t.n], [2, 0], "nothing was changed")
+    round += 1

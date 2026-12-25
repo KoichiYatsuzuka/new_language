@@ -186,6 +186,13 @@ Whether a class has `__copy__` / `__freeze__` is answered by `ClassValue::has_co
 
 Each definition of an overloaded name is compiled separately (open_bugs.md #3): `FnValue::native` holds its native entry (attached by `exec/native_module.rs`), and calling the chosen function value runs it.
 
+### `let` values and `mut` parameters (`functions/let_args.rs`)
+
+The static check stops a `let` value reaching a `mut` parameter when the callee is known. When it is not (a value typed `function` /
+`Any` / `type`, a decorated function, `f(*xs)`), the entry of each call op checks the op's `mut_mask` against the callee's parameters and
+raises `TypeError` (open_bugs.md #47). ⚠ It is not in the binding code: built-ins (`map`, `sorted(key=)`), special methods and Python pass
+`false` meaning "no copy needed", so a new way of calling from a written call must call `check_let_args` itself.
+
 ### Auto-cast
 
 If a `let` parameter has a type annotation and the argument is an instance of a different class that defines `__cast__[TypeName]`, the interpreter automatically calls the cast method before binding.

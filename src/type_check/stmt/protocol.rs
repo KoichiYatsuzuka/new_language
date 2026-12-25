@@ -195,6 +195,8 @@ impl TypeChecker {
                     return_type: Some(sub(&m.return_type)),
                     variadic_type: None,
                     variadic_keyword_only: false,
+                    mut_receiver: m.mut_receiver,
+                    decorated: false,
                 };
                 (m.name.clone(), vec![sig])
             })
@@ -314,15 +316,23 @@ impl TypeChecker {
                     .iter()
                     .map(|(n, m, t)| (n.clone(), *m, crate::type_check::type_subst::subst_type_params(t, subst)))
                     .collect(),
+                mut_receiver: req.mut_receiver,
                 return_type: crate::type_check::type_subst::subst_type_params(&req.return_type, subst),
             };
-            match methods.get(&req.name) {
-                None => misses.push(miss(format!("missing method `{}`", req.name))),
-                // オーバーロードは 1 つでも一致すればよい
-                Some(sigs) if !sigs.iter().any(|sig| self.method_sig_matches_protocol(sig, &req_sig)) => misses.push(
-                    miss(format!("method `{}` signature does not match protocol requirement", req.name)),
-                ),
-                Some(_) => {}
+            let Some(sigs) = methods.get(&req.name) else {
+                misses.push(miss(format!("missing method `{}`", req.name)));
+                continue;
+            };
+            // オーバーロードは 1 つでも一致すればよい
+            let fits: Vec<&FnSig> = sigs.iter().filter(|sig| self.method_sig_matches_protocol(sig, &req_sig)).collect();
+            if fits.is_empty() {
+                misses.push(miss(format!("method `{}` signature does not match protocol requirement", req.name)));
+                continue;
+            }
+            // 要求が `let` と言う引数・レシーバを `mut` で受けるメソッドは満たさない（open_bugs.md の #48）
+            let req_mut: Vec<bool> = req_sig.params.iter().map(|(_, m, _)| *m).collect();
+            if let Some(what) = fits.iter().find_map(|sig| mut_breach(sig, req_sig.mut_receiver, &req_mut)) {
+                misses.push(miss(format!("method `{}` {what} the protocol declares", req.name)));
             }
         }
         Some(misses)
@@ -543,9 +553,32 @@ impl TypeChecker {
                 let reason =
                     format!("method `{mname}` signature does not match the trait declaration");
                 self.report_trait_error(class_name, trait_name, reason);
+                continue;
+            }
+            // trait の宣言の呼び出しを受けうる定義が、`let` の引数・`self` を `mut` で受けるなら、宣言し直しになっていない
+            // （`let` / `mut` だけが違う定義はオーバーロードにもならない・open_bugs.md の #48・利用者の決定 2026-12-25）。
+            // ⚠ 上の照合と違い、trait の宣言と定義の組を全部見る（1 組が合っても、別の組が `let` の値を書き換えうる）
+            let breach = req_sigs.iter().find_map(|req| {
+                let req_mut = &req.param_mutable[req_skip(req)..];
+                own_sigs
+                    .iter()
+                    .filter(|own| self.may_take_calls_of(own, req))
+                    .find_map(|own| mut_breach(own, req.takes_mut_self(), req_mut))
+            });
+            if let Some(what) = breach {
+                self.report_trait_error(class_name, trait_name, format!("method `{mname}` {what} the trait declares"));
             }
         }
         self.state.pop_type_params(saved_tp);
+    }
+
+    /// trait の宣言 `req` に合う呼び出しを、クラスの定義 `own` が受けうるか（名前は見ない。型変数を含む型はどの型とも合いうる）。
+    fn may_take_calls_of(&self, own: &FnSig, req: &FnSig) -> bool {
+        let (o, r) = (&own.params[req_skip(own)..], &req.params[req_skip(req)..]);
+        let unknown = |t: &Option<InferredType>| t.as_ref().is_none_or(|t| self.mentions_type_param(t));
+        own.required_count.saturating_sub(req_skip(own)) <= r.len()
+            && o.len() >= r.len()
+            && o.iter().zip(r).all(|((_, ot), (_, rt))| unknown(ot) || unknown(rt) || self.param_types_overlap(ot.as_ref(), rt.as_ref()))
     }
 
     fn report_trait_error(&mut self, class_name: &str, trait_name: &str, reason: String) {
@@ -561,7 +594,7 @@ impl TypeChecker {
 
     /// クラス側の実装 `own` が trait の宣言 `req` を満たすか。
     ///
-    /// ⚠ `self` は比較しない（レシーバの可変性はクラス側の都合で決まる）。
+    /// ⚠ 引数と `self` の `let` / `mut` はここでは見ない（[`mut_breach`] が別に見て、違いを名指しする）。
     /// ⚠ 型が取れない側（注釈が解釈できない・型変数）は**照合を見送る**。
     ///   厳しくするより、判らないものを通す方が偽陽性を生まない。
     fn trait_sig_matches(&self, own: &FnSig, req: &FnSig) -> bool {
@@ -602,4 +635,24 @@ impl TypeChecker {
             _ => true, // どちらかに注釈が無ければ見送る
         }
     }
+}
+
+/// `self` の仮引数の数（0 か 1）。
+fn req_skip(sig: &FnSig) -> usize {
+    usize::from(sig.params.first().is_some_and(|(n, _)| n == "self"))
+}
+
+/// 定義 `own` が、宣言が `let` とする引数・レシーバを `mut` で受けるなら、その違いの説明（後ろに `the trait declares` などが続く）。
+/// `req_mut` は宣言の引数（`self` を除く）が `mut` か。逆の、`mut` と宣言した所を `let` で受ける定義は値を書き換えないので合う。
+///
+/// 例: 宣言 `fn read(self, let xs: list[int])` に対する `fn read(self, mut xs: list[int])`
+fn mut_breach(own: &FnSig, req_mut_self: bool, req_mut: &[bool]) -> Option<String> {
+    if own.takes_mut_self() && !req_mut_self {
+        return Some("takes `mut self`, not `self` as".to_string());
+    }
+    let skip = req_skip(own);
+    let taken = own.params.iter().zip(&own.param_mutable).skip(skip);
+    taken.zip(req_mut).find(|((_, own_mut), req_mut)| **own_mut && !**req_mut).map(|(((name, _), _), _)| {
+        format!("takes `{name}` as `mut`, not as `let` as")
+    })
 }

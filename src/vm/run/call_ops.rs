@@ -188,6 +188,7 @@ pub(super) fn call_method_op<const FRAMES: bool>(
     };
     // メソッドはツリーウォークと同じく call_span=None（degraded フレームで一致）。
     let name = &chunk.names[name_idx as usize];
+    interp.check_let_method_args(&obj, name, &evaled)?;
     let r = if matches!(obj, Value::Instance(_)) {
         interp.call_instance_method_evaled(
             obj, name, evaled,
@@ -300,6 +301,7 @@ pub(super) fn call_type_slow(
     let mut evaled = interp.take_evaled_buf();
     evaled.push((None, arg, mut_mask & 1 == 1));
     let _disjoint = note_disjoint_args(interp, mut_mask, &evaled, node_id);
+    interp.check_let_args(&callee, &evaled)?;
     let r = match &callee {
         Value::NativeFunction(fn_ref) => {
             let fn_ref = fn_ref.clone();
@@ -443,6 +445,7 @@ fn call_general(
         Some(c) => c,
         None => buf.pop().unwrap(),
     };
+    interp.check_let_args(&callee, &evaled)?;
     let _disjoint = note_disjoint_args(interp, mut_mask, &evaled, *node_id);
     // native の `mut` ポインタ書き戻し（#48）。
     //

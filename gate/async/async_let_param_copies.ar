@@ -1,0 +1,32 @@
+# async_let_param_copies.ar — タスクの本体でも、`mut` で共有した値を `let` で受けると写す（open_bugs.md #47 のときに直した）
+# 以前は、タスクが取り込んだ変数を全部不変とみなし、`let` の仮引数へ渡しても `let q = xs` でも写さずに共有していた。
+# 送り出した側の `let` の変数は、タスクの中でも関数の値を通して `mut` の仮引数へ渡らない。
+from ..lib.check import check_eq
+
+fn last_after(let snapshot: list[int], mut source: list[int]) -> int:
+    source.append(99)
+    return snapshot[-1]
+
+fn total(mut ys: list[int]) -> int:
+    ys.pop()
+    return len(ys)
+
+let f: function = total
+mut xs = [1, 2, 3]
+let fixed = [4, 5, 6]
+
+mut mng = AsyncManager(num_thread=1)
+mng <- async->list[Any]:
+    let seen = last_after(xs, xs)
+    let kept = xs
+    xs.append(100)
+    mut message = "no error"
+    try:
+        f(fixed)
+    except TypeError as e:
+        message = str(e)
+    block_return [seen, kept, f(xs), fixed, message]
+mng.wait_for_finish()
+check_eq(mng.error_list, [None], "no task error")
+check_eq(mng.results, [[3, [1, 2, 3, 99], 4, [4, 5, 6], "parameter 'ys' of 'total' expects a mutable argument, but got an immutable value"]], "copies")
+check_eq(xs, [1, 2, 3, 99], "the caller sees the task's changes")

@@ -597,10 +597,16 @@ impl TypeChecker {
         method: &str,
         span: &Span,
     ) {
-        let Some(sigs) = self.registry.class_methods(class_name).and_then(|m| m.get(method)) else {
-            return;
+        // trait・protocol の型の値は、宣言が `mut self` なら書き換わりうる（実装するクラスは `self` の宣言を `mut self` で
+        // 実装できないので、宣言だけで決まる・open_bugs.md の #48）
+        let mutates = match self.registry.class_methods(class_name).or_else(|| self.registry.trait_methods(class_name)) {
+            Some(methods) => methods.get(method).is_some_and(|sigs| Self::all_sigs_mutate_self(sigs)),
+            None => self
+                .registry
+                .protocol(class_name)
+                .is_some_and(|p| p.methods.iter().any(|m| m.name == method) && p.methods.iter().filter(|m| m.name == method).all(|m| m.mut_receiver)),
         };
-        if Self::all_sigs_mutate_self(sigs) {
+        if mutates {
             self.report_mut_self_receiver(object, method, span);
         }
     }
@@ -635,11 +641,9 @@ impl TypeChecker {
     pub(super) fn all_sigs_mutate_self(sigs: &[super::types::FnSig]) -> bool {
         !sigs.is_empty()
             && sigs.iter().all(|sig| {
-                let takes_mut_self = sig.params.first().is_some_and(|(n, _)| n == "self")
-                    && sig.param_mutable.first() == Some(&true);
                 let is_gen = matches!(&sig.return_type, Some(InferredType::IteratorOf(_)))
                     || matches!(&sig.return_type, Some(InferredType::NamedInstance(n)) if n == "generator");
-                takes_mut_self && !is_gen
+                sig.takes_mut_self() && !is_gen
             })
     }
 

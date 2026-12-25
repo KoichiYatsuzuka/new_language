@@ -29,7 +29,7 @@ pub(super) struct FormSite {
     aux: i32,
     /// 種類ごとの文字列（同）
     text: String,
-    /// 渡す値がどれでも `mut` とみなす引数の印（bit i+1 = 引数 i・展開と可変長の引数）
+    /// 渡す値がどれでも `mut` とみなす引数の印（bit i+1 = 引数 i・可変長の引数。展開した要素は展開元と同じ・`expand_spread_into`）
     force_mut: u32,
     /// この所を持つ関数を VM に残す理由
     pub(super) vm: Option<String>,
@@ -368,8 +368,8 @@ impl Forms<'_> {
             let (name, value, force) = match a {
                 CallArg::Positional(x) => (String::new(), x, false),
                 CallArg::Keyword { name, value } => (name, value, false),
-                CallArg::Spread(x) => (crate::ast::SPREAD_ARG_KEY.to_string(), x, true),
-                CallArg::KwSpread(x) => (crate::ast::KW_SPREAD_ARG_KEY.to_string(), x, true),
+                CallArg::Spread(x) => (crate::ast::SPREAD_ARG_KEY.to_string(), x, false),
+                CallArg::KwSpread(x) => (crate::ast::KW_SPREAD_ARG_KEY.to_string(), x, false),
                 CallArg::Variadic(xs) => {
                     ("...".to_string(), Expr::List(xs.into_iter().map(SeqEntry::Item).collect(), Default::default()), true)
                 }
