@@ -955,7 +955,7 @@ fn cs_object_attr(obj: &Value, obj_data: &crate::interpreter::value::CsObjectDat
                 &param_types, ret_type.as_deref(),
             ).map_err(|e| crate::interpreter::cs_values::tag_error(
                 &format!("CsDll: property '{attr}' on '{class_name}'"), e)),
-            None => Err(format!("CsDll: bridge DLL not loaded for '{class_name}'")),
+            None => Err(format!("RuntimeError: the C# bridge DLL is not loaded for '{class_name}'")),
         }
     }
 }

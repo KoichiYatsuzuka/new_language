@@ -1,0 +1,28 @@
+# cs_proc_no_host.ar — ホスト（.exe）の無い import[cs-proc] を呼ぶと、捕まえられる RuntimeError になる（full_compile_plan.md 7-8）
+#
+# cs_no_host/ には型を読むための cs_probe.dll だけを置き、ホストの cs_probe.exe は置かない（足さないこと）。
+# import は警告（stderr）を出して続き、C# を呼んだところでホストが無いという理由のエラーになる。
+# ⚠ 7-8 より前は、型スタブの本体を実行して黙って None を返した。
+from ..lib.check import check_eq, check_output, emit
+
+import[cs-proc] cs_no_host.cs_probe as cp
+
+# 静的メソッド
+mut message = ""
+try:
+    emit([cp.Probe.echo("a")])
+except RuntimeError as e:
+    message = e.message
+check_eq("cs_probe" in message and "was not found" in message, True, "the reason names the missing host")
+
+# コンストラクタ
+mut caught = False
+try:
+    let p = cp.Person("x", 3)
+    emit(["unreachable"])
+except Exception:
+    caught = True
+check_eq(caught, True, "the constructor raises too")
+
+emit(["done"])
+check_output(["done", ""], "cs_proc_no_host")

@@ -140,7 +140,7 @@ where
     let mut map = global_bridges().lock()
         .map_err(|e| format!("{TAG}: bridge lock poisoned: {e}"))?;
     let bridge = map.get_mut(&key).ok_or_else(|| {
-        format!("{TAG}: bridge not launched for '{bridge_key}'")
+        format!("RuntimeError: {TAG}: the bridge is not started for '{bridge_key}'")
     })?;
     f(bridge)
 }

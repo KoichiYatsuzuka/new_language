@@ -44,7 +44,7 @@ impl Interpreter {
             let (param_types, ret_type) = crate::interpreter::cs_values::method_types(&cls, method_name);
             // ⚠ ブリッジが無ければエラー（6-2。以前はスタブの本体 `pass` へ落ちて黙って None を返した）
             let Some(bridge) = crate::interpreter::cs_dll_runtime::get_bridge(&bp_path) else {
-                return Err(format!("CsDll: bridge DLL not loaded for '{class_name}'"));
+                return Err(format!("RuntimeError: the C# bridge DLL is not loaded for '{class_name}'"));
             };
             {
                 let arg_vals: Vec<Value> = evaled.into_iter().map(|(_, v, _)| v).collect();

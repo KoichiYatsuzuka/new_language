@@ -136,7 +136,7 @@ impl Interpreter {
             // ⚠ ブリッジが無ければエラー（6-2。以前は Arrow のスタブの `__init__` へ落ちて、C# のオブジェクトでない
             //   インスタンスを黙って作った）
             let Some(bridge) = crate::interpreter::cs_dll_runtime::get_bridge(&bp_path) else {
-                return Err(format!("CsDll: bridge DLL not loaded for '{class_name}'"));
+                return Err(format!("RuntimeError: the C# bridge DLL is not loaded for '{class_name}'"));
             };
             {
                 let handle = crate::interpreter::cs_values::ctor_types(&class, arg_vals.len())

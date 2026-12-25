@@ -501,7 +501,7 @@ fn call_cs_method(
                 &bridge, &class_name, handle, method_name, &arg_vals,
                 &param_types, ret_type.as_deref(),
             ).map_err(|e| crate::interpreter::cs_values::tag_error("CsDll", e)),
-            None => Err(format!("CsDll: bridge DLL not loaded for '{class_name}'")),
+            None => Err(format!("RuntimeError: the C# bridge DLL is not loaded for '{class_name}'")),
         }
     }
 }

@@ -151,9 +151,9 @@ where
         .unwrap_or_else(|_| proc_path.to_path_buf());
     let mut map = procs().lock().map_err(|_| format!("{TAG}: the host registry is poisoned"))?;
     let bridge = map.get_mut(&canon).ok_or_else(|| {
-        format!("{TAG}: bridge not launched for '{}'", proc_path.display())
+        format!("RuntimeError: {TAG}: the host is not started for '{}'", proc_path.display())
     })?;
-    f(bridge.as_mut().map_err(|e| e.clone())?)
+    f(bridge.as_mut().map_err(|e| format!("RuntimeError: {e}"))?)
 }
 
 // ── Encoding / decoding ──────────────────────────────────────────────────────
