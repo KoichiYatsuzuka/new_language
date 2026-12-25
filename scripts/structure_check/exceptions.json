@@ -59,6 +59,10 @@
   "src/partial_compiler/llvm_codegen/tests.rs": {
    "max": 6881,
    "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +6。自分の `fn` を直接呼ぶテストで +29（open_bugs.md の #135・2026-12-26）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+  },
+  "src/interpreter/exec/modules.rs": {
+   "max": 1057,
+   "reason": "フェーズ 7: full_compile が触る範囲。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   }
  },
  "fn": {

@@ -1409,7 +1409,7 @@ import したテンプレートの型引数が、書いた所の型を指すよ�
 
 - 試験そのものの確かめ: Windows の `target/release` で一部を走らせ、`gates_every_time` / `standalone_gate` と同じ結果（`recursion_limit` だけが落ちる）。
 
-## 7-2〜7-9 Linux・Windows AArch64・macOS（2026-12-25・D-24）
+## 7-2〜7-10 Linux・Windows AArch64・macOS（2026-12-25〜26・D-24）
 
 ### 件数
 | OS・CPU | 動かした所 | `.arc` の作成 | `gate/` | 目標 1 | 目標 2 |
@@ -1467,17 +1467,45 @@ import したテンプレートの型引数が、書いた所の型を指すよ�
 - JS と C#（`cs-proc`）は名前付きパイプでつないでいた。Windows 以外では、自分だけが入れる一時フォルダの Unix ドメイン ソケットを使う。
 - C#（`cs-dll`）は `<名前>_native.so` を探す。
 
-### 7-8 Windows AArch64 と macOS（CI で走らせるまで済みにしない・U-12）
-- Windows AArch64 は、この PC でビルドとリンクまで通った。4 つの exe / DLL は、Python の DLL にも VC++ 再頒布可能パッケージにも頼らない（PE の import を
-  見た）。**動かしてはいない**: AArch64 の仮想マシンの中の Wine で試したが、Wine の準備（`wineboot`）が 15 分たっても終わらず、`arrow.exe` まで
-  進めなかった。
-- macOS は型検査まで（`arrow` の全部。mimalloc だけは macOS の SDK が無いので除く）。型検査で、mimalloc を使わないビルドが通らない誤りを見つけて直した
-  （`OBJ_ALLOC_FNS` の空の形の型・`fast_alloc` を外したときだけ）。
-- ⚠ macOS では、`arrow` とプログラムが、Python を使わなくても起動に Python を要る（目標 1・2 の条件に届いていない・7-10）。
-- CI の手順は `.github/workflows/platforms.yml`。`platforms-*` のタグを push したときだけ走る。
+### 7-8 Windows AArch64 と macOS（2026-12-26・CI・D-25）
+手順は `.github/workflows/platforms.yml`（`platforms-*` のタグを push したときだけ走る）。ログはサインインしないと読めないので、落ちたテストと理由を
+`ci_annotate.py` が注釈に出す。4 回目の件数（コミット bcb21d13・7-10 を含む）:
+
+| OS・CPU | `.arc` の作成 | `gate/` | 目標 1 | 目標 2 |
+|---|---|---|---|---|
+| Windows AArch64 | 252 / 252 | 1,347 / 1,347 | 843 / 844 | 843 / 844 |
+| macOS AArch64 | 252 / 252 | 1,347 / 1,347 | 842 / 844 | 843 / 844 |
+| macOS x86-64 | 252 / 252 | 1,347 / 1,347 | 842 / 844 | 843 / 844 |
+| Linux AArch64 | 252 / 252 | 1,346 / 1,346 | 842 / 844 | 843 / 844 |
+| Linux x86-64 | 252 / 252 | 1,346 / 1,346 | 842 / 844 | 843 / 844 |
+
+目標 1・2 で落ちるのは、ほかの OS と同じ `recursion_limit` と `modules.ar`（Windows には無い）だけ。直したもの（2 回目の結果から）:
+
+- **Windows（どの CPU でも）: 1 つの exe のリンクに `synchronization.lib` が要る。** Rust 1.100 からの標準ライブラリが `WaitOnAddress` をこのライブラリから
+  取る（1.99 までは自分で import を持っていた）。CI の Rust が新しかったので、目標 2 が全部落ちた。
+- **Windows: VC++ の環境の場所。** 決まった場所の一覧に無いとき、`vswhere.exe` に尋ねる。
+- **Python を 2 つ以上入れた機械で、実行に使う版と違う Python の site-packages を見ていた**（`import_fs::found_python`）。ビルドに使った版と同じものを先に
+  選ぶ。VS Code の拡張には同じ問題が残る（open_bugs.md #159）。
+- **macOS: mimalloc の v3 は、スレッドごとの値を決まった番号の場所に置く**ので、`arrow` と付属ライブラリの 2 つが互いの値を壊した（付属ライブラリの版が
+  0 の並びとして読め、目標 1 が全部落ちた）。macOS だけ v2 にした。
+- **C#（`cs-proc`）のホストが無い・起動できないとき、呼び出しが黙って `None` を返していた。** 理由つきの `RuntimeError` にした
+  （`gate/ffi/cs_proc_no_host.ar`）。js-proc の同じ誤りは open_bugs.md #160。
+- 試験の側: 作った .NET のホストに .NET の場所（`DOTNET_ROOT`）を渡す（macOS）。CI の Python をレジストリに登録する（Windows）。
+- 2 回目の Linux x86-64 で 1 件だけ落ちたのは、複数のスレッドで共有した値の借用の誤りだった（known_bugs.md の #9）。
 
 ### 7-9 文書とリリース
 - `README.md` に OS と CPU の表・ビルドの手順を書いた。`cross_build.py --package` が、OS と CPU ごとの配る物（`.tar.gz`）を作る（`release` スキル）。
+
+### 7-10 Python を初めて使うときに読む（macOS・2026-12-26）
+- 関数は Linux（7-3）と同じ（スロットの中の番地へ飛ぶ入口・`build/py_macho.rs`）。
+- データ（`PyExc_*`・型のオブジェクト）は、Linux の「仮の番地」が使えない: macOS のリンカーは、同じファイルで定義した名前なら、番地の表を引く命令を
+  番地の計算に直し、止める指定も無い。そこで、名前だけを書いた空のライブラリ（`.tbd`）に弱くリンクする。そのライブラリはどこにも無いので、OS は表に
+  0 を入れて起動を続ける。Python を読んだ後に、`dll.rs` が表を名前で引いて書き換える。
+- pyo3 は macOS だけ feature `extension-module` にして、`libpython` をリンクさせない。
+- Python の探し方: `AR_PYTHON_LIB`・PATH の `python3.12`・python.org と Homebrew の決まった場所・PATH の `python3` / `python`。
+- 表を通さない参照（Rust の `static` の初期値）は書き換えられない。今は 1 つも無く、`platform_gate.py` が `dyld_info` で確かめる（`files` と目標 2）。
+- この PC での確かめ方（SDK は無い）: Linux の `libpython` の名前から偽の `libpython3.12.dylib` を作り、clang と `ld64.lld` で `arrow` をリンクして、参照の
+  一覧を見た（26 個、すべて番地の表の中）。実行は CI。
 
 ### ゲート
 - `gates_every_time`: 1,346 / 1,346（最終のソースから作った exe）。`standalone_gate`: 上の表（Rust の中継の `c_char` と単体テストを直す前の exe。どちらも
@@ -1488,3 +1516,6 @@ import したテンプレートの型引数が、書いた所の型を指すよ�
   `arrow-standalone` は 14 / 14。
 - Linux x86-64 の単体テスト: 1,818 件のうち 3 件が落ちた。どれもテストが Windows の名前や文面を決め打ちしていたので直した（直した後は Windows だけで
   走らせた）。
+- 7-8 と 7-10 の後（2026-12-26・Windows x86-64）: `gates_every_time` 1,347 / 1,347、`standalone_gate` は目標 1・2 とも 697 / 698・Python 146 / 146、
+  `cargo test` は 1,823 件が通り `test_real_dxlib_header_structs` だけが落ちる、`arrow-runtime`・`arrow-launcher`・`arrow-standalone` は 14 / 14、
+  `structure_check`・`stale_doc_refs`: OK。
