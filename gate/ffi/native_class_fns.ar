@@ -1,8 +1,8 @@
 # native_class_fns.ar — クラスの関数（`static` / `class_method`）を機械語で動かす（open_bugs.md の #70・2026-12-23）
 #
 # ⚠ 以前は、コンパイル済みのモジュールでもクラスの関数だけは VM で動いていた。ここは、どこから呼んでも（コンパイル済みの関数・VM の関数・
-#   取り込んだ側・`new_type`・関数の値）結果が VM と同じことを見る。直接の呼び出しになったかは `llvm_codegen` の単体テスト
-#   `class_functions_are_called_directly_and_decorated_functions_by_name` が見る。
+#   取り込んだ側・`new_type`・関数の値）結果が VM と同じことを見る。コンパイル済みの関数からの呼び出しは、
+#   今は実行時にクラスから引く（open_bugs.md の #159）。
 import test_modules.native_class_fns_module as m
 from test_modules.native_class_fns_module import C
 from ..lib.check import check_eq, check_compiled

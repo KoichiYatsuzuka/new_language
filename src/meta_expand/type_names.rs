@@ -226,7 +226,8 @@ impl TypeNames {
     /// ファイルの型（[`Self::clashes`]・open_bugs.md の #101）と、`to` から見えないスタブの型（[`Self::absolute_stub`]・#107）は、別の名前で
     /// 登録する。
     ///
-    /// `Err`: その名前で書き分けられないとき。スタブのモジュールの名前が、ほかのモジュールと同じ（`import[cs-proc] probe` と `import probe`）。
+    /// `Err`: その名前で書き分けられないとき。スタブのモジュールの名前が、ほかのモジュールと同じ（`import[cs-proc] probe` と `import probe`）か、
+    /// 組み込みの型・関数の中の `enum` と同じ名前の型が `to` にある（[`Self::unknown_word`]）。
     pub(super) fn translate(&self, arg: &str, from: &str, to: &str) -> Result<String, String> {
         let mut failed = None;
         let out = map_words(arg, |word| {
@@ -253,7 +254,7 @@ impl TypeNames {
     }
 
     fn spell(&self, word: &str, from: &str, to: &str) -> Result<String, String> {
-        let Some(target) = self.resolve(from, word) else { return Ok(word.to_string()) };
+        let Some(target) = self.resolve(from, word) else { return self.unknown_word(word, to) };
         match &target.home {
             // 入口のファイルに置く具体化は、書いたままの名前で引ける
             Home::Foreign(m) if !to.is_empty() && self.stub_clashes(m, &target.name) => return self.absolute_stub(m, &target.name, word, to),
@@ -281,6 +282,19 @@ impl TypeNames {
             Home::Foreign(m) => return self.absolute_stub(&m, &target.name, word, to),
             Home::Module(m) => absolute_type(&m, &target.name),
         })
+    }
+
+    /// 書いたファイルの最上位の型でない名前 `word`（組み込みの型・関数の中の `enum`）を、モジュール `to` の本体に置く綴り。`to` に同じ名前の
+    /// 型があると、そちらを指してしまうので `Err`（組み込みの型の分は open_bugs.md の #160）。
+    fn unknown_word(&self, word: &str, to: &str) -> Result<String, String> {
+        if to.is_empty() || word.contains('.') || self.resolve(to, word).is_none() {
+            return Ok(word.to_string());
+        }
+        let why = match crate::type_check::names::is_runtime_global_name(word) {
+            true => format!("that module has its own type named `{word}`, which hides the built-in `{word}` there"),
+            false => format!("that module also has a type named `{word}`, and `{word}` is not a top-level type here"),
+        };
+        Err(format!("TemplateError: the type argument `{word}` cannot be passed to a template of module `{to}`, because {why}; rename one of them"))
     }
 
     /// 入口のファイルの型 `name` と同じ名前の型が、取り込んだモジュールのどれかで見えるか。どのテンプレートへ渡すときも同じ答えにする

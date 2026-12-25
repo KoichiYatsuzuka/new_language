@@ -15,7 +15,7 @@
 // ⚠ 具体化は、モジュールを最初に読み込んだときに全部定義する（そろえなければ、2 回目からの `import` で足りないものを定義する・
 //   `define_missing_instances`）。
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::ast::Stmt;
 use crate::module_path::is_arrow_source_lang;
@@ -25,8 +25,6 @@ use crate::module_path::is_arrow_source_lang;
 pub struct SharedInstances {
     /// 具体化の宣言（`import` 文をたどった順・名前は 1 回ずつ）。モジュール自身の具体化も、本体の末尾にあれば入る
     pub decls: Vec<Stmt>,
-    /// 型引数の名前がどのクラスを指すか、名前だけでは決まらない具体化: `l.Box[Dog]` を書いた側と `l` の両方が `Dog` を宣言している
-    pub ambiguous: HashSet<String>,
 }
 
 /// 名前に型引数を持つ宣言（展開器が置いた具体化）なら、その名前。
@@ -41,29 +39,6 @@ pub fn instance_name(st: &Stmt) -> Option<&str> {
         }
         _ => None,
     }
-}
-
-/// 具体化の名前の型引数に現れる名前（`Box[dict[str, Dog]]` の `dict` / `str` / `Dog`）。
-pub fn type_arg_names(instance: &str) -> BTreeSet<&str> {
-    let args = instance.find('[').map_or("", |i| &instance[i..]);
-    args.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|n| !n.is_empty()).collect()
-}
-
-/// `stmts` の最上位で宣言した型の名前（import した名前と具体化は入れない）。
-pub fn declared_types(stmts: &[Stmt]) -> HashSet<&str> {
-    stmts
-        .iter()
-        .filter_map(|s| match s {
-            Stmt::ClassDef { name, .. }
-            | Stmt::TraitDef { name, .. }
-            | Stmt::ProtocolDef { name, .. }
-            | Stmt::EnumDef { name, .. }
-            | Stmt::NewTypeDef { name, .. }
-            | Stmt::TagDef { name, .. } => Some(name.as_str()),
-            _ => None,
-        })
-        .filter(|n| !n.ends_with(']'))
-        .collect()
 }
 
 /// 展開したプログラム `stmts` の、全部の `import` 文の本体をそろえる。戻り値は、モジュールの名前（`.` でつないだもの）→ 末尾の具体化。
@@ -94,24 +69,15 @@ fn arrow_import(st: &Stmt) -> Option<(String, &[Stmt])> {
 
 /// `importer`（入口のファイルかモジュールの本体）の `import` 文から具体化を集める。
 fn collect(importer: &[Stmt], found: &mut HashMap<String, SharedInstances>) {
-    let imports: Vec<_> = importer.iter().filter_map(arrow_import).collect();
-    if imports.is_empty() {
-        return;
-    }
-    let mine = declared_types(importer);
-    for (module, body) in imports {
+    for (module, body) in importer.iter().filter_map(arrow_import) {
         collect(body, found);
-        let (own, tail) = body.split_at(tail_start(body));
+        let tail = &body[tail_start(body)..];
         if tail.is_empty() {
             continue;
         }
-        let theirs = declared_types(own);
         let shared = found.entry(module).or_default();
         for decl in tail {
             let Some(name) = instance_name(decl) else { continue };
-            if type_arg_names(name).iter().any(|n| mine.contains(n) && theirs.contains(n)) {
-                shared.ambiguous.insert(name.to_string());
-            }
             if !shared.decls.iter().any(|d| instance_name(d) == Some(name)) {
                 shared.decls.push(decl.clone());
             }
@@ -165,7 +131,6 @@ mod tests {
         assert_eq!(names(&stmts[2]), ["Box", "Dog", "Box[str]", "Box[int]", "Box[Dog]"]);
         let (_, n_body) = arrow_import(&stmts[1]).expect("an import");
         assert_eq!(names(&n_body[1]), ["Box", "Dog", "Box[str]", "Box[int]", "Box[Dog]"]);
-        assert_eq!(found["m"].ambiguous, HashSet::from(["Box[Dog]".to_string()]));
         assert!(!found.contains_key("n"));
     }
 

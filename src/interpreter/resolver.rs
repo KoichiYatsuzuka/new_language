@@ -604,6 +604,5 @@ fn rewrite_expr(expr: &mut Expr, base: &HashMap<String, u32>,
     crate::walk_mut::each_expr_part_mut(expr, &mut |part| match part {
         crate::walk_mut::PartMut::Expr(e) => rewrite_expr(e, base, globals),
         crate::walk_mut::PartMut::Body(b) => rewrite_stmts(b, base, globals),
-        crate::walk_mut::PartMut::Type(_) => {}
     });
 }

@@ -459,8 +459,8 @@ Fields are declared with `let`, `mut`, or `const`:
 ### `__cast__` method
 
 A class `C` with method `__cast__[T]` can be passed wherever `T` is expected. The template parameter name (e.g. `T`) maps to the storage key `__cast__[T]` in `class_method_sigs`.
-`user_cast_method` finds it by the spelling, or by the same bare name whose declared return type resolves to the expected type (`__cast__[Point]`
-for `shapes.Point`). At a `let` parameter the checker flags the argument expression (`AstAnnotations::arg_casts`: node_id → method name,
+`user_cast_method` / `cast_among` find it by the spelling for types that are not classes, and by the declared return type for classes
+(`__cast__[Point]` of a class in `shapes` gives `shapes.Point`, not the entry's `Point`; open_bugs.md #161); `=>` uses the same rule. At a `let` parameter the checker flags the argument expression (`AstAnnotations::arg_casts`: node_id → method name,
 `mark_arg_cast`); the VM and the tree walk call the method right after evaluating the expression, and native codegen leaves a function that
 contains such an argument in the VM (open_bugs.md #65 / #66, 2026-12-23). Values whose type is unknown are converted at the binding
 (`Interpreter::cast_for_param`).
@@ -701,11 +701,11 @@ When a module is imported, `collect_module_types` does a shallow scan of the mod
 - `FnDef` → `Function { params: Some([...]), return_type }` built from the function's annotations
 - `Let`, `Mut`, `Const`, `Static`, tuple targets → `Unresolved`
 
-**Placed names** (open_bugs.md #145): an instance of an imported template is placed at the end of the template's module, and its type
-arguments are spelled so that they mean the same type there (`meta_expand/type_homes.rs`, `module_path::placed_name`):
-`__main__.Dog` (the entry's class), `__module__.m.Cow` (module `m`'s), `__builtins__.KeyError` (a built-in name the module
-redeclares); the template module's own class stays bare. `TypeRegistry::unplaced` turns such a name back into the registry's key,
-and `module_path::shown_type` strips the heads in messages.
+**Type arguments of an imported template's instance** (open_bugs.md #45 / #101 / #107): the instance is placed at the end of the
+template's module, and its type arguments are spelled so that they mean the same type there (`meta_expand/type_names.rs`):
+`__mod__.m.Cow` (module `m`'s class), `__mod__.__main__.Dog` (the entry's), `__mod__.__entry__.Tag` (the entry's, when another module
+declares the same name); the template module's own class stays bare. `module_path::strip_absolute` turns such a name back into the
+registry's key, also for messages.
 
 The resulting `HashMap<String, InferredType>` is stored as `InferredType::Namespace(map)` under the module's binding name. Member access on a `Namespace` returns the recorded type directly.
 

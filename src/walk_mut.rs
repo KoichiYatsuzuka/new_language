@@ -1,8 +1,7 @@
-// walk_mut.rs — 「この式・文の**直下**には何がぶら下がっているか」を、書き換えられる参照で列挙する（open_bugs.md の #70・2026-12-23）。
+// walk_mut.rs — 「この式の**直下**には何がぶら下がっているか」を、書き換えられる参照で列挙する（open_bugs.md の #70・2026-12-23）。
 //
-// `expr_walk` / `stmt_walk`（読むだけの走査の唯一の定義）の、AST を書き換える処理のためのもの。使う側は 2 つ:
-// - リゾルバ（`interpreter::resolver`）: 名前の読みに解決の結果を書く
-// - ネイティブ codegen（`llvm_codegen::class_fns`）: `static` / `class_method` の呼び出しを最上位の関数の呼び出しに書き換える
+// `expr_walk`（読むだけの走査の唯一の定義）の、AST を書き換える処理のためのもの。使うのはリゾルバ（`interpreter::resolver`・名前の読みに
+// 解決の結果を書く）。型の名前は渡さない（書き換える側が無い）。
 //
 // 仕掛けは `expr_walk` と同じ 2 段: 列挙の `match` は exhaustive（variant を足すとここが止まる）、[`PartMut`] は使う側が exhaustive に
 // match する。⚠ `_ => {}` を書き足さないこと。
@@ -15,17 +14,9 @@ pub(crate) enum PartMut<'a> {
     Expr(&'a mut Expr),
     /// 同じフレームの文の本体。
     Body(&'a mut Vec<Stmt>),
-    /// 型の名前（注釈・`is` / `mustbe` / `=>` の型・`except` の型・テンプレートの型引数）。
-    Type(&'a mut String),
 }
 
 type P<'a> = PartMut<'a>;
-
-fn opt_type(t: &mut Option<String>, f: &mut impl FnMut(PartMut<'_>)) {
-    if let Some(t) = t {
-        f(P::Type(t));
-    }
-}
 
 fn opt_body(b: &mut Option<Vec<Stmt>>, f: &mut impl FnMut(PartMut<'_>)) {
     if let Some(b) = b {
@@ -44,7 +35,7 @@ fn arms_parts(arms: &mut [MatchArm], f: &mut impl FnMut(PartMut<'_>)) {
     for arm in arms {
         match &mut arm.pattern {
             MatchPattern::Case(e) => f(P::Expr(e)),
-            MatchPattern::IsType(t) => f(P::Type(t)),
+            MatchPattern::IsType(_) => {}
         }
         f(P::Body(&mut arm.body));
     }
@@ -64,22 +55,18 @@ pub(crate) fn each_expr_part_mut(expr: &mut Expr, f: &mut impl FnMut(PartMut<'_>
         Expr::MetaInfo(e) | Expr::UnaryOp { operand: e, .. } | Expr::Attr { object: e, .. } | Expr::TraitAccess { object: e, .. } => {
             f(P::Expr(e))
         }
-        Expr::Block { stmts, return_type } => {
-            opt_type(return_type, f);
+        Expr::Block { stmts, return_type: _ } => {
             f(P::Body(stmts));
         }
-        Expr::IfExpr { branches, else_body, return_type } => {
-            opt_type(return_type, f);
+        Expr::IfExpr { branches, else_body, return_type: _ } => {
             branches_parts(branches, f);
             opt_body(else_body, f);
         }
-        Expr::MatchExpr { subject, arms, return_type } => {
-            opt_type(return_type, f);
+        Expr::MatchExpr { subject, arms, return_type: _ } => {
             f(P::Expr(subject));
             arms_parts(arms, f);
         }
-        Expr::ForExpr { iter: head, body, return_type, .. } | Expr::WhileExpr { cond: head, body, return_type } => {
-            opt_type(return_type, f);
+        Expr::ForExpr { iter: head, body, .. } | Expr::WhileExpr { cond: head, body, return_type: _ } => {
             f(P::Expr(head));
             f(P::Body(body));
         }
@@ -114,16 +101,8 @@ pub(crate) fn each_expr_part_mut(expr: &mut Expr, f: &mut impl FnMut(PartMut<'_>
                 }
             }
         }
-        Expr::TemplateInstantiate { base, type_args } => {
-            f(P::Expr(base));
-            type_args.iter_mut().for_each(|t| f(P::Type(t)));
-        }
-        Expr::IsType { expr: e, type_name: t, .. }
-        | Expr::MustBe { expr: e, guard_type: t, .. }
-        | Expr::Cast { object: e, type_name: t, .. } => {
-            f(P::Expr(e));
-            f(P::Type(t));
-        }
+        Expr::TemplateInstantiate { base, type_args: _ } => f(P::Expr(base)),
+        Expr::IsType { expr: e, .. } | Expr::MustBe { expr: e, .. } | Expr::Cast { object: e, .. } => f(P::Expr(e)),
         // 依存型の式（型検査の前に消える・`type_check::refine::lower`）
         Expr::Dep(d) => match &mut **d {
             DepExpr::ValueArgs { base, values } => {
@@ -136,80 +115,5 @@ pub(crate) fn each_expr_part_mut(expr: &mut Expr, f: &mut impl FnMut(PartMut<'_>
         // ── 直下に何も持たないもの（リテラルと名前）──
         Expr::Int(_) | Expr::Float(_) | Expr::ImaginaryLit(_) | Expr::Str(_) | Expr::Bool(_) | Expr::None | Expr::Undefined => {}
         Expr::Ident { .. } | Expr::DebugVar(_) | Expr::LocalVar(_) => {}
-    }
-}
-
-/// 関数の本体の文 `stmt` の直下の部分を列挙する。⚠ `match` は exhaustive（`_` を書かない）。
-///
-/// 入れ子の `fn` / `gen` は別のフレームなので、本体を渡さない（名前の見え方が変わる）。使う側が先に見て、仮引数と一緒に扱う。
-#[cfg_attr(not(feature = "native"), allow(dead_code))]
-pub(crate) fn each_stmt_part_mut(stmt: &mut Stmt, f: &mut impl FnMut(PartMut<'_>)) {
-    match stmt {
-        Stmt::Let(_, ann, e, _) | Stmt::Const(_, ann, e, _) | Stmt::Mut(_, ann, e, _) | Stmt::Static(_, ann, e, _) => {
-            opt_type(ann, f);
-            f(P::Expr(e));
-        }
-        Stmt::Expr(e, _)
-        | Stmt::BlockReturn(e, _)
-        | Stmt::LoopYield(e, _)
-        | Stmt::Yield(e, _)
-        | Stmt::DebugLet(_, e)
-        | Stmt::Quote(e)
-        | Stmt::LetTuple { value: e, .. }
-        | Stmt::Assign { value: e, .. }
-        | Stmt::CompoundAssign { value: e, .. } => f(P::Expr(e)),
-        Stmt::Return(e, _) | Stmt::Raise { exc: e, .. } => {
-            if let Some(e) = e {
-                f(P::Expr(e));
-            }
-        }
-        Stmt::AttrAssign { target: a, value: b, .. }
-        | Stmt::AttrCompoundAssign { target: a, value: b, .. }
-        | Stmt::EventSubscribe { source: a, handler: b, .. }
-        | Stmt::EventUnsubscribe { source: a, handler: b, .. } => {
-            f(P::Expr(a));
-            f(P::Expr(b));
-        }
-        Stmt::If { branches, else_body, .. } => {
-            branches_parts(branches, f);
-            opt_body(else_body, f);
-        }
-        Stmt::While { cond: head, body, .. } | Stmt::For { iter: head, body, .. } => {
-            f(P::Expr(head));
-            f(P::Body(body));
-        }
-        Stmt::Match { subject, arms, .. } => {
-            f(P::Expr(subject));
-            arms_parts(arms, f);
-        }
-        Stmt::Block(body) => f(P::Body(body)),
-        Stmt::Try { body, handlers, finally_body, .. } => {
-            f(P::Body(body));
-            for h in handlers {
-                opt_type(&mut h.exc_type, f);
-                f(P::Body(&mut h.body));
-            }
-            opt_body(finally_body, f);
-        }
-        Stmt::AsyncAssign { return_type, stmts, .. } => {
-            opt_type(return_type, f);
-            f(P::Body(stmts));
-        }
-        Stmt::EnumDef { variants, .. } => variants.iter_mut().filter_map(|(_, e)| e.as_mut()).for_each(|e| f(P::Expr(e))),
-
-        // ── 別のフレーム（この関数の doc）──
-        Stmt::FnDef { .. } | Stmt::GenDef { .. } | Stmt::MetaFnDef { .. } => {}
-        // ── 関数の本体には書けない定義（`class` などと `import` は最上位だけ・`!装飾子` は展開で消える）──
-        Stmt::ClassDef { .. }
-        | Stmt::TraitDef { .. }
-        | Stmt::ProtocolDef { .. }
-        | Stmt::Field { .. }
-        | Stmt::NewTypeDef { .. }
-        | Stmt::TagDef { .. }
-        | Stmt::MetaDecorated { .. }
-        | Stmt::Import { .. }
-        | Stmt::FromImport { .. } => {}
-        // ── 直下に何も持たない文 ──
-        Stmt::Break(_) | Stmt::Continue(_) | Stmt::Pass | Stmt::BreakPoint { .. } | Stmt::Freeze(..) => {}
     }
 }

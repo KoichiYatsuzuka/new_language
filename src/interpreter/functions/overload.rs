@@ -32,8 +32,8 @@ enum ArgFit {
     Float,
     /// `new_type` の値の部分を渡す（`Interpreter::new_type_value` の段数）。
     Base(u8),
-    /// `__cast__[T]` の結果を渡す（メソッドの名前）。
-    Cast(String),
+    /// `__cast__[T]` の結果を渡す（呼ぶメソッド）。
+    Cast(Vec<Rc<FnValue>>),
 }
 
 impl Interpreter {
@@ -177,7 +177,7 @@ impl Interpreter {
                 ArgFit::Same => old,
                 ArgFit::Float => crate::interpreter::exec::vars::coerce_binding(Some("float"), old),
                 ArgFit::Base(steps) => self.new_type_value(old, steps)?,
-                ArgFit::Cast(method) => self.eval_method_call_evaled(old, &method, Vec::new())?,
+                ArgFit::Cast(method) => self.call_cast(method, old)?,
             };
         }
         Ok((f.clone(), evaled))
@@ -220,13 +220,13 @@ impl Interpreter {
                     Some(name) => params().find(|p| p.name == name),
                     None => positional.next(),
                 }?;
-                self.overload_arg_fit(val, param)
+                self.overload_arg_fit(val, param, fn_val.globals)
             })
             .collect()
     }
 
     /// 値 `val` を仮引数 `param` へ渡す形。`new_type` の値の部分と `__cast__` は `let` 仮引数だけ（`mut` は呼び出し元と値を共有する）。
-    fn overload_arg_fit(&self, val: &Value, param: &Param) -> Option<ArgFit> {
+    fn overload_arg_fit(&self, val: &Value, param: &Param, globals: u32) -> Option<ArgFit> {
         let Some(ann) = param.type_ann.as_deref() else { return Some(ArgFit::Same) };
         if self.overload_param_matches(val, ann) {
             return Some(ArgFit::Same);
@@ -238,8 +238,7 @@ impl Interpreter {
                     return Some(ArgFit::Base(steps));
                 }
                 let class = inst.borrow().class().clone();
-                let method = format!("__cast__[{ann}]");
-                (class.has_cast_method() && class.methods.contains_key(&method)).then_some(ArgFit::Cast(method))
+                self.cast_method(&class, ann, globals).map(ArgFit::Cast)
             }
             _ => None,
         }

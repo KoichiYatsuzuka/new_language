@@ -12,10 +12,12 @@ fn range_down_to_the_limit() -> int:
 
 class Partial:
     mut x: int
+    mut missing: str
+    mut only_x: int
     mut y: int
     fn __init__(mut self, x: int) -> None:
         ...
-    fn __init__(mut self, mut x: int, mut y: int) -> None:
+    fn __init__(mut self, mut x: int, mut missing: str, mut only_x: int, mut y: int) -> None:
         ...
 
 

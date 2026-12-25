@@ -348,7 +348,7 @@ impl Interpreter {
             None if structural => Value::Type(original.to_string()),
             None => return Err(format!("NameError: type '{original}' is not defined")),
         };
-        // どのモジュールの型か（`o is nt.Meter` を、同じ名前の別の `new_type` と区別する・`names_another_class`）
+        // どのモジュールの型か（`o is nt.Meter` を、同じ名前の別の `new_type` と区別する・`type_target`）
         let module_name = self.global_module_names.get(self.cur_globals as usize).cloned().flatten();
         match orig_val {
             Value::Class(orig_cls) => {

@@ -199,6 +199,7 @@ the real `mut_mask` through `Op::CallBuiltinKw` only when an iterated argument i
 ### Auto-cast
 
 If a `let` parameter has a type annotation and the argument is an instance of a different class that defines `__cast__[TypeName]`, the interpreter automatically calls the cast method before binding.
+`Interpreter::cast_method` picks the method for `=>`, binding and overload selection: a class named in `__cast__[T]` is looked up in the globals of the module that declares the method and compared by type descriptor (open_bugs.md #161).
 
 ---
 

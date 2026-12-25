@@ -1,6 +1,6 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use super::types::InferredType;
+use super::types::{FnSig, InferredType};
 use super::TypeChecker;
 
 /// 整合性検査を行う**地点**（タスク 3.3 で導入・4.3 で拡張）。
@@ -450,22 +450,25 @@ impl TypeChecker {
     ///   静的なエラーだった（open_bugs.md の #65・2026-12-23）。
     pub(super) fn user_cast_method(&self, got: &InferredType, expected: &InferredType) -> Option<String> {
         let InferredType::NamedInstance(class_name) = got else { return None };
-        let methods = self.registry.class_methods(class_name.as_str())?;
+        self.cast_among(self.registry.class_methods(class_name.as_str())?, expected)
+    }
+
+    /// メソッド `methods` のうち、`expected` への変換（`__cast__[T]`）の名前（[`Self::user_cast_method`]）。
+    pub(super) fn cast_among(&self, methods: &HashMap<String, Vec<FnSig>>, expected: &InferredType) -> Option<String> {
         let written = format!("__cast__[{expected}]");
-        if methods.contains_key(&written) {
-            return Some(written);
-        }
-        let InferredType::NamedInstance(want) = expected else { return None };
-        let bare = |name: &str| name.rsplit('.').next().unwrap_or(name).to_string();
+        let InferredType::NamedInstance(_) = expected else { return methods.contains_key(&written).then_some(written) };
         methods
             .iter()
-            .filter(|(name, _)| {
-                name.strip_prefix("__cast__[").and_then(|t| t.strip_suffix(']')).is_some_and(|t| bare(t) == bare(want))
-            })
+            .filter(|(name, _)| name.starts_with("__cast__["))
             .find(|(_, sigs)| {
                 sigs.iter().any(|s| s.return_type.as_ref().is_some_and(|t| self.canon_type(t) == self.canon_type(expected)))
             })
             .map(|(name, _)| name.clone())
+            // 戻り値の型でクラスが分からない変換（注釈の無い `fn __cast__[Dog](let self)`）は、綴りで決める
+            .or_else(|| {
+                let named = |s: &FnSig| matches!(s.return_type, Some(InferredType::NamedInstance(_)));
+                methods.get(&written).is_some_and(|sigs| !sigs.iter().any(named)).then_some(written)
+            })
     }
 
     /// `let` 仮引数（型 `expected`）へ渡す引数の式 `at`（型 `got`）が、`__cast__` でだけ入るなら、変えてから渡すフラグ

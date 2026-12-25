@@ -73,8 +73,8 @@ check_eq([isit[Color](Color.BLUE), isit[Color](shop.Color.RED), isit[shop.Color]
 check_eq([isit[Meter](Meter(1)), isit[Meter](shop.Meter(1.0)), isit[shop.Meter](shop.Meter(1.0))], [True, False, True], "a new_type")
 let any_m: Any = shop.Meter(1.0)
 check_eq([any_m is shop.Meter, any_m is Meter], [True, False], "a new_type of the same name")
-check_eq([isit[KeyError](KeyError("k")), isit[KeyError](shop.KeyError(1)), isit[shop.KeyError](shop.KeyError(1))], [True, False, True],
-    "a built-in exception whose name the module declares")
+check_eq([isit[shop.KeyError](shop.KeyError(1)), isit[shop.KeyError](KeyError("k"))], [True, False],
+    "a class with the name of a built-in exception (the built-in one: template_arg_home_builtin_error.ar)")
 
 # 非同期タスク（テンプレートの値が写される）
 fn in_task() -> list[Any]:

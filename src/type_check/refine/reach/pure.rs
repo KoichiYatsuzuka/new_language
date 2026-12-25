@@ -19,6 +19,7 @@ use super::super::sigs::{ClassInfo, FnInfo, Iface, qualify};
 use crate::ast::{BinOp, CallArg, DepExpr, Expr, FieldKind, Stmt};
 use crate::dep_syntax::shown;
 use crate::expr_walk::{self, SubPart};
+use crate::module_path::shown_type;
 use crate::stmt_walk::{self, StmtPart};
 use crate::type_check::names;
 use crate::type_check::types::InferredType as T;
@@ -130,7 +131,7 @@ impl<'a> Reach<'a> {
             }
             T::Intersection(ts) => ts.iter().find_map(|t| self.unclear(t)),
             T::NamedInstance(n) if self.reg.enum_members(n).is_some() => {
-                let mut values: Vec<i128> = self.tables.enums.get(n).into_iter().flat_map(|m| m.values().copied()).collect();
+                let mut values: Vec<i128> = self.tables.enums.get(&*shown_type(n)).into_iter().flat_map(|m| m.values().copied()).collect();
                 let all = values.len();
                 values.sort_unstable();
                 values.dedup();
@@ -441,7 +442,7 @@ impl Scan<'_, '_> {
             let ok = self.reach.reg.enum_members(&n).is_some()
                 || names::is_builtin_exception(&n)
                 || self.reach.reg.new_type_original(&n).and_then(T::from_ann).is_some_and(|t| !matches!(t, T::NamedInstance(_)))
-                || self.reach.tables.classes.get(&n).is_some_and(shows);
+                || self.reach.tables.classes.get(&*shown_type(&n)).is_some_and(shows);
             if !ok {
                 return self.no(format!("the text of a `{n}` shows its address (define `__repr__`)"));
             }
@@ -456,7 +457,7 @@ impl Scan<'_, '_> {
         let mut all = Vec::new();
         t.collect_type_names(&mut all);
         for n in all {
-            if let Some(c) = self.reach.tables.classes.get(&n) {
+            if let Some(c) = self.reach.tables.classes.get(&*shown_type(&n)) {
                 self.specials(c);
             } else if self.reach.reg.is_known_trait(&n) || self.reach.reg.is_protocol(&n) {
                 self.any_class();

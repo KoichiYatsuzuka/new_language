@@ -169,15 +169,16 @@ impl Tables {
                     let ty = self.ty_in(type_ann, module, None);
                     fields.inherit(&qualified, name, FieldInfo { kind: kind.clone(), ann: type_ann.clone(), ty });
                 }
-                Stmt::FnDef { name, .. } => {
-                    let info = FnInfo { open: true, ..self.fn_info(s, module, Some(&qualified)) };
-                    methods.entry(name.clone()).or_default().push(Rc::new(info));
+                Stmt::FnDef { name: method, .. } => {
+                    let info = FnInfo { open: true, ..self.fn_info(s, module, Some((&qualified, name))) };
+                    methods.entry(method.clone()).or_default().push(Rc::new(info));
                 }
                 _ => {}
             }
         }
         let info = ClassInfo {
             name: Rc::from(qualified.as_str()),
+            written: Rc::from(name.as_str()),
             values,
             fields,
             methods,
@@ -192,6 +193,8 @@ impl Tables {
 
     /// trait・protocol `q`（修飾名。`Picker[int]` なら、型引数を入れたもの）の表。
     pub(crate) fn iface(&self, q: &str) -> Option<Rc<ClassInfo>> {
+        // 型レジストリの綴りで引かれる（`class_named` と同じ）
+        let q = &*crate::module_path::shown_type(q);
         let base = &q[..q.find('[').unwrap_or(q.len())];
         let c = self.ifaces.get(base)?;
         let Some((params, (_, args))) = self.templates.get(base).zip(split_instance_name(q)) else { return Some(Rc::clone(c)) };
@@ -249,6 +252,7 @@ impl Tables {
         }
         ClassInfo {
             name: Rc::clone(&c.name),
+            written: Rc::clone(&c.written),
             values: self.values_with(&c.values, &c.module, types),
             fields,
             methods: c.methods.iter().map(|(n, fs)| (n.clone(), fs.iter().map(method).collect())).collect(),

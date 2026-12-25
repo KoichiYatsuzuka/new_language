@@ -29,6 +29,31 @@ impl Interpreter {
         None
     }
 
+    /// `class` が持つ、大域 `globals` で書いた型 `ty` への変換（`__cast__[T]`）。
+    ///
+    /// メソッドの名前の `T` は、クラスを宣言したモジュールで書いた綴りなので、クラスは綴りではなく指すクラスで比べる（`a.ar` の `__cast__[Dog]` は
+    /// 入口から `x => a.Dog` と書いて呼べ、入口の別の `Dog` への変換ではない）。クラスでない型（`int`・`list[int]`・trait）は綴りで比べる。
+    pub(crate) fn cast_method(&self, class: &Rc<ClassValue>, ty: &str, globals: u32) -> Option<Vec<Rc<FnValue>>> {
+        if !class.has_cast_method() {
+            return None;
+        }
+        let class_in = |globals: u32, name: &str| {
+            let globals = if globals == crate::interpreter::value::GLOBALS_OF_CALLER { self.cur_globals } else { globals };
+            match self.type_value_in(globals, name) {
+                Some(Value::Class(c)) => Some(c),
+                _ => None,
+            }
+        };
+        let want = class_in(globals, ty);
+        let mut casts = class.methods.iter().filter_map(|(key, fns)| Some((key.strip_prefix("__cast__[")?.strip_suffix(']')?, fns)));
+        let found = casts.find(|(name, fns)| match (&want, fns.first().and_then(|f| class_in(f.globals, name))) {
+            (Some(a), Some(b)) => a.desc == b.desc,
+            (None, None) => *name == ty,
+            _ => false,
+        });
+        found.map(|(_, fns)| fns.clone())
+    }
+
     /// `const` クラス変数をクラスの `class_vars` から検索する。
     ///
     /// 現在はクラス変数の継承（基底クラスへの遡及検索）は未実装。

@@ -48,6 +48,9 @@ pub(in crate::type_check) fn collect_entry(builder: &mut TypeRegistryBuilder, st
 /// `__mod__.__entry__.Tag` と書く（`meta_expand::type_names`）。それを読む。ほかの型は今までどおり素の名前。
 fn clashing_entry_types(stmts: &[Stmt]) -> HashMap<String, String> {
     let mut found = HashMap::new();
+    if crate::module_path::entry_is_module() {
+        return found;
+    }
     each_absolute_arg(stmts, &mut |path| {
         if let Some(word) = path.strip_prefix(CLASHING_ENTRY_SEGMENT).and_then(|p| p.strip_prefix('.')) {
             found.insert(word.to_string(), strip_absolute(&clashing_entry_type(word)).into_owned());

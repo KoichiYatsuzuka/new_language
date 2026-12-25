@@ -333,6 +333,7 @@ impl Interpreter {
         if self.value_matches_type_ann(val, ann) {
             return Ok(());
         }
+        let ann = crate::module_path::shown_type(ann);
         Err(format!("TypeError: block_return value has type '{}', but '{ann}' was expected", self.type_name(val)))
     }
 
@@ -351,8 +352,8 @@ impl Interpreter {
         Err(format!(
             "TypeError: loop_yield value has type '{}', but element type '{}' was expected (from ->{})",
             self.type_name(val),
-            elem_type,
-            ann
+            crate::module_path::shown_type(elem_type),
+            crate::module_path::shown_type(ann)
         ))
     }
 

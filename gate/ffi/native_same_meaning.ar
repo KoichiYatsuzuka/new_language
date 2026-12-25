@@ -12,8 +12,8 @@ check_eq(m.range_to_the_limit(), [0, 3, 6], "a range that ends near the largest 
 check_eq(m.range_down_to_the_limit(), 2, "a range that ends near the smallest int")
 
 # フィールド: まだ代入していないフィールドは、読んだ所でエラーになる（関数の入口で先に読まない）
-check_eq(m.read_missing(m.Partial(3)), "error", "an unset field read inside try")
-check_eq(m.reads_only_x(m.Partial(3), False), 3, "an unset field that is not read")
+check_eq(m.Partial(3).missing, "error", "an unset field read inside try")
+check_eq(m.Partial(3).only_x, 3, "an unset field that is not read")
 
 # 値
 check_eq(m.complexes(), "[(1+2j), 3j]", "complex literals")

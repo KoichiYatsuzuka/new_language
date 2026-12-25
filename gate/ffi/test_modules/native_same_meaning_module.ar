@@ -37,12 +37,18 @@ fn range_down_to_the_limit() -> int:
     return n
 
 # ── フィールド ──
+# `__init__` は全部のフィールドに代入するので（open_bugs.md #21）、まだ値の無いフィールドは `__init__` の途中にだけある
 class Partial:
     mut x: int
+    mut missing: str
+    mut only_x: int
     mut y: int
 
     fn __init__(mut self, let x: int) -> None:
         self.x = x
+        self.missing = read_missing(self)
+        self.only_x = reads_only_x(self, False)
+        self.y = 0
 
 fn read_missing(let p: Partial) -> str:
     try:

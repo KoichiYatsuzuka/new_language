@@ -1,0 +1,11 @@
+# cast_home_error.ar — `kennel.Conv` が持つのは `kennel.Dog` への変換で、入口の `Dog` への変換ではない（open_bugs.md #161）
+import cast_home_mods.kennel as kennel
+
+class Dog:
+    let name: str
+
+fn name(let d: Dog) -> str:
+    return d.name
+
+let a = kennel.Conv(1) => Dog   # expect: static CastCanNeverSucceed
+let b = name(kennel.Conv(1))   # expect: static CallArgTypeMismatch

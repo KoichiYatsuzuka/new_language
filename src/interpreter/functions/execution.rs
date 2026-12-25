@@ -2080,16 +2080,24 @@ impl Interpreter {
     /// `let` 仮引数 `p` へ束縛する値。型注釈とクラスの違うインスタンスが `__cast__[型]` を持てば、それを呼んだ結果（`mut` の仮引数は変換しない）。
     /// VM の束縛（`exec_fn_bound`）とコンパイル済みの関数・メソッドの束縛（[`Self::bind_native_args`]）の唯一の規則。
     /// ⚠ 静的に決まる引数は、型検査が呼ぶ前に変えるフラグを付ける（`AstAnnotations::arg_cast`）。ここで変えるのは型の分からない引数だけ。
-    pub(crate) fn cast_for_param(&mut self, p: &crate::ast::Param, v: Value) -> Result<Value, String> {
+    /// `globals`: 仮引数を宣言した関数の大域（型注釈の名前を引く）。
+    pub(crate) fn cast_for_param(&mut self, p: &crate::ast::Param, v: Value, globals: u32) -> Result<Value, String> {
         if !Self::may_cast_on_bind(p, &v) {
             return Ok(v);
         }
         let (Value::Instance(rc), Some(ann)) = (&v, p.type_ann.as_deref()) else { return Ok(v) };
         let class = rc.borrow().class().clone();
-        match self.lookup_method_in_class(&class, &format!("__cast__[{ann}]")) {
-            Some(ov) if ov.len() == 1 => self.exec_fn(ov[0].clone(), &[], Some(v), None),
-            Some(ov) => self.dispatch_overload(ov, &[], Some(v), None),
+        match self.cast_method(&class, ann, globals) {
+            Some(ov) => self.call_cast(ov, v),
             None => Ok(v),
+        }
+    }
+
+    /// [`Self::cast_method`] で引いた変換を値 `v` で呼ぶ。
+    pub(crate) fn call_cast(&mut self, cast: Vec<Rc<FnValue>>, v: Value) -> Result<Value, String> {
+        match cast.as_slice() {
+            [one] => self.exec_fn(one.clone(), &[], Some(v), None),
+            _ => self.dispatch_overload(cast, &[], Some(v), None),
         }
     }
 
@@ -2264,7 +2272,7 @@ impl Interpreter {
                 }
                 // 評価済みの引数の配列（`evaled`）が持つ 1 個は数えない（`bind_param_value` と同じ・2-2）
                 let bound = if !p.mutable && *arg_mut && !skip_copy { self.copy_value_held(v.clone(), 1)? } else { v.clone() };
-                out.push(if has_cast_methods() { self.cast_for_param(p, bound)? } else { bound });
+                out.push(if has_cast_methods() { self.cast_for_param(p, bound, globals)? } else { bound });
             }
             return Ok(out);
         }
@@ -2279,7 +2287,7 @@ impl Interpreter {
             // `exec_fn_evaled` の一般経路の複製ループと同じ規則
             let bound = if !param_mutable && name != "self" && arg_is_mutable { self.copy_value(val)? } else { val };
             out.push(match params.iter().find(|p| p.name == name) {
-                Some(p) if has_cast_methods() && name != "self" => self.cast_for_param(p, bound)?,
+                Some(p) if has_cast_methods() && name != "self" => self.cast_for_param(p, bound, globals)?,
                 _ => bound,
             });
         }
@@ -2592,7 +2600,7 @@ impl Interpreter {
                 }
                 if let Some(p) = fn_val.params.iter().find(|p| &p.name == name) {
                     let taken = std::mem::replace(val, Value::None);
-                    *val = self.cast_for_param(p, taken)?;
+                    *val = self.cast_for_param(p, taken, fn_val.globals)?;
                 }
             }
         }

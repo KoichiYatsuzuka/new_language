@@ -33,6 +33,7 @@ impl Interpreter {
             return Ok(val);
         }
         let actual = self.type_name_of(&val);
+        let guard_type = &*crate::module_path::shown_type(guard_type);
         // 名前が同じ別のクラス（モジュールの `V` と本体の `V`・known_bugs.md #30）。クラスの名前は修飾しない（利用者の決定）
         // ので、`expected `V`, got `V`` だけでは分からない。どこで定義したクラスかを添える。
         let same_name_note = match &val {
@@ -44,7 +45,7 @@ impl Interpreter {
         };
         let msg = format!(
             "TypeError: mustbe assertion failed at {}: expected `{}`, got `{}`{}",
-            span, crate::module_path::shown_type(guard_type), actual, same_name_note
+            span, guard_type, actual, same_name_note
         );
         if let Some(raised) = self.make_internal_raised_error(&msg) {
             self.current_exception = Some(raised);

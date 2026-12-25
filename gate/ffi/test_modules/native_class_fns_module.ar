@@ -1,7 +1,7 @@
 # native_class_fns_module.ar — gate/ffi/native_class_fns.ar のコンパイル済みモジュール（open_bugs.md の #70）
 #
-# クラスの関数（`static` / `class_method`・1 つでもオーバーロードでも）は、最上位の関数 `C.名前` としてコンパイルし、名前で決まる呼び出しは
-# 直接呼ぶ（`llvm_codegen/class_fns.rs`）。
+# クラスの関数（`static` / `class_method`・1 つでもオーバーロードでも）は、最上位の関数 `C.名前` としてコンパイルする。呼び出しは、名前で決まるものも
+# 直接呼ばず、実行時にクラスから引く（引いた先は機械語・open_bugs.md の #159）。
 
 class D:
     let v: int

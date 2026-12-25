@@ -380,7 +380,7 @@ impl<'a> Reach<'a> {
                 };
                 if !decorators(s).is_empty() {
                     each_declared_name(s, &mut |n, _, _| {
-                        decorated.insert(qualify(module, n));
+                        decorated.insert(self.tables.declared_name(module, n));
                     });
                 }
                 match s {
@@ -464,14 +464,14 @@ impl<'a> Reach<'a> {
         for s in body {
             match s {
                 Stmt::FnDef { name, .. } => {
-                    let q = qualify(module, name);
+                    let q = tables.declared_name(module, name);
                     let k = nth.entry(q.clone()).or_default();
                     let info = tables.fns.get(&q).and_then(|fs| fs.get(*k));
                     *k += 1;
                     self.function(module, s, info);
                 }
                 Stmt::ClassDef { name, body, .. } => {
-                    let class = tables.classes.get(&qualify(module, name));
+                    let class = tables.classes.get(&tables.declared_name(module, name));
                     for m in body {
                         if let Stmt::FnDef { name: method, .. } = m {
                             let k = nth.entry(format!("{name}::{method}")).or_default();

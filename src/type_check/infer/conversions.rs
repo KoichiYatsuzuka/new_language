@@ -165,7 +165,7 @@ impl TypeChecker {
         if let Some((cls, _)) = self.class_and_subst(src_ty) {
             // ⚠ テンプレートクラスなどで置換表が作れない場合も名前で引ければ十分。
             let key = format!("__cast__[{target_name}]");
-            if self.collect_class_method_sigs(cls.as_str()).contains_key(&key) {
+            if self.cast_among(&self.collect_class_method_sigs(cls.as_str()), target_ty).is_some() {
                 return;
             }
             self.report_error(StaticTypeError {

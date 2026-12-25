@@ -1,0 +1,48 @@
+# cast_home.ar — `__cast__[Dog]` の `Dog` は、クラスを宣言したモジュールの `Dog` を指す（open_bugs.md #161）
+#
+# 以前は綴りだけで引いたので、`Conv(1) => kennel.Dog` は静的なエラー、`Any` の値の `=> Dog` は別の `Dog` に変えていた。
+# 対になる禁止の形: cast_home_error.ar
+from ..lib.check import check_eq
+
+import cast_home_mods.kennel as kennel
+from cast_home_mods.kennel import Conv, Dog as KennelDog
+
+class Dog:
+    let name: str
+
+class Mine:
+    let k: int
+
+    fn __cast__[Dog](let self) -> Dog:
+        return Dog("mine " + str(self.k))
+
+    fn __cast__[kennel.Dog](let self) -> kennel.Dog:
+        return kennel.Dog(self.k + 100)
+
+check_eq((Conv(1) => kennel.Dog).n, 1, "the class of the module, by the import alias")
+check_eq((Conv(2) => KennelDog).n, 2, "the class of the module, by a renamed import")
+check_eq(Conv(3) => int, 3, "a built-in type")
+check_eq((Mine(4) => Dog).name, "mine 4", "the class of the entry")
+check_eq((Mine(5) => kennel.Dog).n, 105, "the class of another module")
+check_eq((kennel.into_dog(Conv(6)).n, kennel.into_dog(Mine(7)).n), (6, 107), "a cast inside the module")
+
+# 引数の自動キャスト
+fn number(let d: kennel.Dog) -> int:
+    return d.n
+
+fn name(let d: Dog) -> str:
+    return d.name
+check_eq((number(Conv(8)), number(Mine(9)), name(Mine(9))), (8, 109, "mine 9"), "an argument")
+let call: function = number
+check_eq(call(Mine(10)), 110, "an argument whose type is known at run time")
+
+# 型の分からない値: 同じ名前の別のクラスへは変えない
+let unknown: Any = Conv(11)
+fn to_entry_dog() -> str:
+    try:
+        let d = unknown => Dog
+        return "passed"
+    except TypeError as e:
+        return "TypeError"
+check_eq(to_entry_dog(), "TypeError", "not another class of the same name")
+check_eq((unknown => kennel.Dog).n, 11, "the class the method names")

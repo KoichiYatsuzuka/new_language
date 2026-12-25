@@ -84,6 +84,9 @@ enum Place {
     Local(String),
     /// ふつうのフィールド（[`GenCtx::plain_field_path`] の文字列）
     Field(String),
+    /// 置き場のある変数（最上位の変数・捕まえた変数・`static mut`・[`GenCtx::place_of`]）。フィールドと同じく、読むたびに値を新しいスロットへ積み、
+    /// 利用者のほかのコードからも届く
+    Global(String),
 }
 
 /// 本体を走査して集めたもの（[`overwritten_candidates`] の材料）。
@@ -201,6 +204,15 @@ impl GenCtx<'_> {
         }
     }
 
+    /// 置き場のある変数への代入 `name = value` の値を出す（[`Self::gen_assigned_value`] の、最上位の変数・捕まえた変数・`static mut` の版）。
+    pub(super) fn gen_global_assigned_value(&mut self, name: &str, value: &Expr) -> (String, Ty) {
+        self.overwritten.now = None;
+        self.note_overwritten(Place::Global(name.to_string()), value);
+        let r = self.gen_expr(value);
+        self.overwritten.now = None;
+        r
+    }
+
     /// 代入 `place = value` の、代入先の今の値を渡す所を控える（当てはまらなければ何も控えない）。
     fn note_overwritten(&mut self, place: Place, value: &Expr) {
         if self.typed_mode || self.blk_mode {
@@ -220,7 +232,7 @@ impl GenCtx<'_> {
     /// 式 `e` が、代入先 `place` の今の値を読むだけの式か。
     fn is_place_value(&self, e: &Expr, place: &Place) -> bool {
         match place {
-            Place::Local(name) => ident_name(e) == Some(name.as_str()),
+            Place::Local(name) | Place::Global(name) => ident_name(e) == Some(name.as_str()),
             Place::Field(p) => self.plain_field_path(e).as_deref() == Some(p),
         }
     }
@@ -239,10 +251,10 @@ impl GenCtx<'_> {
     /// なら偽:
     /// - 囲む生成は、このモジュールの、値をフィールドへ入れるだけのクラス（[`Self::keeps_arg`]。右辺そのものの生成が値を直接取るなら、どのクラスでもよい）
     /// - リテラルのほかの部分は、数・文字列（実行時に、参照カウント 2 の要素を代入先の値とみなす・`Interpreter::is_literal_of_overwritten`）
-    /// - フィールドは利用者のほかのコードから届くので、ほかの部分の評価が利用者のコードを走らせない
+    /// - フィールドと置き場のある変数は利用者のほかのコードから届くので、ほかの部分の評価が利用者のコードを走らせない
     fn note_nested_value(&self, e: &Expr, inside: bool, now: &mut Now) -> bool {
         use crate::ast::{DictEntry, SeqEntry};
-        let field = matches!(now.place, Place::Field(_));
+        let reachable = !matches!(now.place, Place::Local(_));
         match e {
             Expr::Call { func, args, .. } if args.iter().all(|a| matches!(a, CallArg::Positional(_))) => {
                 let Some(at) = args.iter().position(|a| self.value_uses(a.expr(), &now.place) > 0) else { return false };
@@ -252,10 +264,10 @@ impl GenCtx<'_> {
                     now.direct = Some(list);
                     return true;
                 }
-                if !ident_name(func).is_some_and(|c| self.keeps_arg(c, at, args.len(), field)) {
+                if !ident_name(func).is_some_and(|c| self.keeps_arg(c, at, args.len(), reachable)) {
                     return false;
                 }
-                if field && !args.iter().enumerate().all(|(i, a)| i == at || self.effect_free_value(a.expr())) {
+                if reachable && !args.iter().enumerate().all(|(i, a)| i == at || self.effect_free_value(a.expr())) {
                     return false;
                 }
                 if direct {
@@ -331,10 +343,11 @@ impl GenCtx<'_> {
         Some(format!("{root}.{attr}"))
     }
 
-    /// 代入 `r.f = C(..)` の右辺を出している間に、`CB_GET_ATTR_IC` がフィールドの値を積んだレジスタ `r` を控える。値は新しいスロットにあり、
+    /// 代入 `r.f = C(..)` の右辺を出している間に、`CB_GET_ATTR_IC` がフィールドの値を積んだレジスタ `r`（置き場のある変数への代入なら、変数の値を
+    /// 積んだもの）を控える。値は新しいスロットにあり、
     /// 生成コードはほかの所でそのスロットを読まない（引数の式ごとに読み直す）ので、生成のコールバックが取り出してよい。
     pub(super) fn note_field_value(&mut self, r: &str) {
-        if matches!(self.overwritten.now, Some(Now { place: Place::Field(_), .. })) {
+        if matches!(self.overwritten.now, Some(Now { place: Place::Field(_) | Place::Global(_), .. })) {
             self.overwritten.fields.insert(r.to_string(), false);
         }
     }
@@ -376,6 +389,13 @@ impl GenCtx<'_> {
                     None if self.effect_free_value(e) => {}
                     None => return,
                 },
+                Place::Global(name) if ident_name(e) == Some(name.as_str()) => {
+                    if let Some(taken) = self.overwritten.fields.get_mut(v).filter(|_| instance) {
+                        *taken = true;
+                    }
+                }
+                Place::Global(_) if self.effect_free_value(e) => {}
+                Place::Global(_) => return,
             }
         }
     }

@@ -3,6 +3,7 @@
 
 use crate::interpreter::InstRef;
 use crate::ast::Resolution;
+use crate::module_path::shown_type;
 use {
     std::rc::Rc, std::sync::Arc,
     crate::ast::{CallArg, Expr},
@@ -316,7 +317,7 @@ impl Interpreter {
 
         // --- new_type へのダウンキャスト: TypeName(obj) と等価 ---
         // obj 自身が new_type インスタンスの場合は内部値を渡してネストを防ぐ
-        if let Some(target_val) = self_class.clone().map(Value::class).or_else(|| self.get_val(type_name)) {
+        if let Some(target_val) = self_class.clone().map(Value::class).or_else(|| self.get_val(type_name).or_else(|| self.type_value_in(self.cur_globals, type_name))) {
             if let Value::Class(ref cls) = target_val {
                 if cls.new_type_base.is_some() {
                     let cls_rc = cls.clone();
@@ -397,26 +398,21 @@ impl Interpreter {
                     }
                 }
 
-                let method_key = format!("__cast__[{}]", type_name);
                 let overloads = self
-                    .lookup_method_in_class(&class, &method_key)
+                    .cast_method(&class, type_name, self.cur_globals)
                     .ok_or_else(|| {
                         format!(
                         "TypeError: '{}' is not castable to '{}' (no __cast__[{}] method defined)",
-                        class.name, type_name, type_name
+                        class.name, shown_type(type_name), shown_type(type_name)
                     )
                     })?;
-                if overloads.len() == 1 {
-                    self.exec_fn(overloads[0].clone(), &[], Some(obj), None)
-                } else {
-                    self.dispatch_overload(overloads, &[], Some(obj), None)
-                }
+                self.call_cast(overloads, obj)
             }
             other => Err(format!(
                 "TypeError: cast operator '=>' requires an instance or new_type target, \
                  got '{}' cast to '{}'",
                 self.type_name(other),
-                type_name
+                shown_type(type_name)
             )),
         }
     }

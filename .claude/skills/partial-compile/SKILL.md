@@ -261,10 +261,11 @@ find the same modules under the same names. It also copies the launcher next to 
   (`standalone.rs` `used_instances` → `check_with_instances`) appends that list to the module before checking and compiling it, and
   the start-up statements get the same function (at build time in the program image; in `prepare` when `arrow` runs the folder's
   `.arc`), so the statement lists agree (`ar_module_body` checks labels).
-  - Type arguments of other modules are spelled with their home (`Box[__main__.Cat]`, `Box[__module__.n.Cow]`; open_bugs.md #145,
-    `meta_expand/type_homes.rs`, see `type-checking`). The module's source does not know those types, so
+  - Type arguments the module cannot see are spelled from the module that declares them (`Box[__mod__.__main__.Cat]`,
+    `Box[__mod__.n.Cow]`; `meta_expand/type_names.rs`, see `type-checking`). The module's source does not know those types, so
     `TypeChecker::check_module_with_instances` first checks a synthetic `import __main__` that binds nothing and whose body is the entry's
-    type declarations and imports (`types_of_program`), then drops its annotations. Errors inside instance bodies are not reported there;
+    type declarations and imports (`types_of_program`), then drops its annotations. In that check a bare name is the module's own type, so
+    the entry's types are registered as module `__main__` (`module_path::with_entry_as_module`). Errors inside instance bodies are not reported there;
     the entry's check already covered them.
   - `arrow --compile` does not know the program: instances requested by other modules still run in the VM there.
 - A standalone module without machine code is an error (`NativeLoadError: the module '..' has no compiled code`), never a silent VM run.

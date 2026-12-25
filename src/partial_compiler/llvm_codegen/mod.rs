@@ -418,12 +418,13 @@ fn class_fields_with_traits(
     out
 }
 
-/// `class_fields_ord` から、`__init__` が値を入れずに終わりうるフィールドを除く。残りは、読んでも `AttributeError` にならない。
+/// `class_fields_ord` から、`__init__` の外の本体が値の無いまま読みうるフィールドを除く: `__init__` が値を入れずに終わりうるものと、`self` を
+/// 外へ渡した後で値を入れるもの。残りは、読んでも `AttributeError` にならない。
 ///
 /// 先読み（`param_prereadable`）と平たくした引数（`_fast`・`_blk`）は、本体が読まない経路でもフィールドを読むので、未初期化のフィールドを含めると、
 /// 起きないはずの例外が関数の入口で起き、本体の `try` も捕まえられない（full_compile_plan.md 2-2）。
 ///
-/// 例: `class P: mut x: int; mut y: int; fn __init__(mut self, let x: int): self.x = x` の `P` は `x` だけが残る
+/// 例: `class P: mut x: int; mut y: int; fn __init__(mut self, let x: int): self.x = x; show(self); self.y = 0` の `P` は `x` だけが残る
 fn initialized_fields(
     stmts: &[Stmt],
     mut class_fields_ord: HashMap<String, Vec<(String, Ty)>>,
@@ -432,7 +433,7 @@ fn initialized_fields(
         let Stmt::ClassDef { name, body, .. } = s else { continue };
         let Some(fields) = class_fields_ord.get_mut(name) else { continue };
         let inits = body.iter().filter_map(|m| match m {
-            Stmt::FnDef { name, body, .. } if name == "__init__" => Some(assigned_self_fields(body)),
+            Stmt::FnDef { name, body: init, .. } if name == "__init__" => Some(assigned_self_fields(init, body)),
             _ => None,
         });
         for assigned in inits {
@@ -450,8 +451,19 @@ fn initialized_fields(
     class_fields_ord
 }
 
-/// `__init__` の本体 `body` が必ず値を入れる `self` のフィールド（本体の直下の `self.f = ..`。`return` しうる文から先は数えない）。
-fn assigned_self_fields(body: &[Stmt]) -> HashSet<&str> {
+/// `__init__` の本体 `body` が、`self` を外へ渡す前に必ず値を入れるフィールド（本体の直下の `self.f = ..`。`return` しうる文と、`self` を
+/// 値として使う文・`self` のメソッドを呼ぶ文から先は数えない）。`class`: クラスの本体（フィールドの宣言）。
+fn assigned_self_fields<'a>(body: &'a [Stmt], class: &[Stmt]) -> HashSet<&'a str> {
+    fn field_of(s: &Stmt) -> Option<&str> {
+        match s {
+            Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, .. } if ident_name(object) == Some("self") => Some(attr),
+            _ => None,
+        }
+    }
+    // trait のフィールドは `class` に無いので、代入している名前もフィールドとみなす
+    let is_field = |n: &str| class.iter().any(|m| matches!(m, Stmt::Field { name, .. } if name == n)) || body.iter().any(|s| field_of(s) == Some(n));
+    // フィールドでない `self.m` の読みは、束縛メソッド（`self` を持つ値）
+    let gives_self = |s: &Stmt| param_field_uses(std::slice::from_ref(s), "self").is_none_or(|used| !used.iter().all(|n| is_field(n)));
     fn may_return(s: &Stmt) -> bool {
         use crate::stmt_walk::StmtPart;
         if matches!(s, Stmt::Return(..)) {
@@ -465,15 +477,7 @@ fn assigned_self_fields(body: &[Stmt]) -> HashSet<&str> {
         });
         found
     }
-    let mut out = HashSet::new();
-    for s in body.iter().take_while(|s| !may_return(s)) {
-        if let Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, .. } = s {
-            if ident_name(object) == Some("self") {
-                out.insert(attr.as_str());
-            }
-        }
-    }
-    out
+    body.iter().take_while(|s| !may_return(s) && !gives_self(s)).filter_map(field_of).collect()
 }
 
 /// このモジュールで宣言した、インスタンスのフィールドを持たない trait（object_memory_plan.md 3-4 の ⅱ）: 同じ名前の宣言がどれも型引数を
@@ -1857,14 +1861,6 @@ fn report_nested(outer: &str, frame: Option<&lift::Frame>, report: &mut Vec<FnSt
     }
 }
 
-/// 最上位の定義 `name` が、型引数の指すクラスの決まらない具体化でないか（`AstAnnotations::is_ambiguous_instance`）。
-fn type_args_known(annotations: &AstAnnotations, name: &str) -> Elig {
-    if annotations.is_ambiguous_instance(name) {
-        return Err(format!("a type argument of `{name}` names a class of both the importing module and this one"));
-    }
-    Ok(())
-}
-
 /// 機械語にする定義 1 つ（最上位の `fn` / `gen` と、クラスのメソッド）。
 struct Unit<'s> {
     def: &'s Stmt,
@@ -2278,10 +2274,7 @@ fn generate_lowered<'s>(
     let init_ok: Vec<Elig> = init
         .bodies()
         .zip(&init_frames)
-        .zip(init.owners())
-        .map(|((body, frame), owner)| {
-            // `class Box[Dog]` の `Box[Dog]`
-            type_args_known(annotations, owner.split_once(' ').map_or("", |(_, name)| name))?;
+        .map(|(body, frame)| {
             body_eligible(body, &mut EligScope::new(&[], body, &plain_fns, &globals).with_frame(frame_ref(frame)))?;
             vm_only.check_body(body)
         })
@@ -2294,11 +2287,6 @@ fn generate_lowered<'s>(
     let mut judge = |u: &Unit<'s>, eligible: &mut Vec<_>, report: &mut Vec<FnStatus>| {
         let frame = frames.get(&(u.def as *const Stmt)).map_or(Ok(None), frame_ref);
         let mut nested = Vec::new();
-        let owner = u.class_name.or_else(|| crate::nested_defs::def_name(u.def)).unwrap_or_default();
-        if let Err(why) = type_args_known(annotations, owner) {
-            report.push(FnStatus { name: u.shown.clone(), outcome: FnOutcome::Interpreted(why) });
-            return;
-        }
         let outcome = match eligible_fn(u, &plain_fns, &globals, frame) {
             Err(None) => return,
             Err(Some(o)) => o,

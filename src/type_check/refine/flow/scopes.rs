@@ -254,7 +254,7 @@ impl<'a> Flow<'a> {
         for s in body {
             if let Stmt::FnDef { name, .. } = s {
                 let k = nth.entry(name.as_str()).or_default();
-                let info = self.tables.fns.get(&super::super::sigs::qualify(&self.module, name)).and_then(|fs| fs.get(*k));
+                let info = self.tables.fns.get(&self.tables.declared_name(&self.module, name)).and_then(|fs| fs.get(*k));
                 self.top_fns.extend(info.map(|i| (std::ptr::from_ref(s), Rc::clone(i))));
                 *k += 1;
             }

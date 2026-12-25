@@ -17,28 +17,57 @@ pub(super) struct Scope {
 #[derive(Default)]
 pub(super) struct NameTable(pub(super) HashMap<String, Scope>);
 
-/// 修飾名（`module` が空ならメインのプログラム）。具体化の名前の型引数は、どのモジュールからも同じ型を指す綴りを修飾名にする
-/// （`first[__mod__.a.Tag]` → `m.first[a.Tag]`・open_bugs.md の #45）。
+/// 修飾名（`module` が空ならメインのプログラム）。具体化の名前は [`NameTable::declared_name`]。
 pub(crate) fn qualify(module: &str, name: &str) -> String {
     let name = crate::module_path::shown_type(name);
     if module.is_empty() { name.to_string() } else { format!("{module}.{name}") }
 }
 
-impl NameTable {
-    /// モジュール `module` の中で `written`（`Mat`・`m.Mat`・`Mat[m.Tag]`）と書いた名前の修飾名。
-    pub(super) fn resolve_in(&self, module: &str, written: &str) -> String {
-        let mut out = String::with_capacity(written.len());
-        let mut rest = written;
-        while !rest.is_empty() {
-            let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).unwrap_or(rest.len());
-            if end > 0 {
-                out.push_str(&self.resolve_word(module, &rest[..end]));
-            }
-            let next = rest[end..].chars().next().map_or(0, char::len_utf8);
-            out.push_str(&rest[end..end + next]);
-            rest = &rest[end + next..];
+/// `Mat[m.Tag]` を、`Mat` と `[m.Tag]` に分ける（型引数が無ければ後ろは空）。
+fn split_args(name: &str) -> (&str, &str) {
+    name.split_at(name.find('[').unwrap_or(name.len()))
+}
+
+/// 型の綴り `written` の中の名前（`.` でつないだものは 1 つ）を `f` の答えに置き換える。
+fn map_words(written: &str, f: impl Fn(&str) -> String) -> String {
+    let mut out = String::with_capacity(written.len());
+    let mut rest = written;
+    while !rest.is_empty() {
+        let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).unwrap_or(rest.len());
+        if end > 0 {
+            out.push_str(&f(&rest[..end]));
         }
-        out
+        let next = rest[end..].chars().next().map_or(0, char::len_utf8);
+        out.push_str(&rest[end..end + next]);
+        rest = &rest[end + next..];
+    }
+    out
+}
+
+impl NameTable {
+    /// モジュール `module` の中で `written`（`Mat`・`m.Mat`・`Mat[m.Tag]`）と書いた名前の修飾名。型引数は、宣言した名前だけを修飾名にする
+    /// （`m.Mat[m.Tag]`・`m.Mat[int]`）。
+    pub(super) fn resolve_in(&self, module: &str, written: &str) -> String {
+        let (base, args) = split_args(written);
+        map_words(base, |w| self.resolve_word(module, w)) + &self.resolve_args(module, args)
+    }
+
+    /// モジュール `module` が最上位で宣言した `name` の修飾名。具体化の型引数は [`Self::resolve_in`] と同じ綴りにするので、`m` が自分の
+    /// `Tag` で作った `Mat[Tag]`（`m.Mat[m.Tag]`）と、入口の `Tag` で作った `Mat[__mod__.__entry__.Tag]`（`m.Mat[Tag]`）は別の名前になる。
+    pub(super) fn declared_name(&self, module: &str, name: &str) -> String {
+        let (base, args) = split_args(name);
+        qualify(module, base) + &self.resolve_args(module, args)
+    }
+
+    fn resolve_args(&self, module: &str, args: &str) -> String {
+        let known = |w: &str| w.starts_with(crate::module_path::ABSOLUTE_PREFIX) || self.declares(module, w);
+        map_words(args, |w| if known(w) { self.resolve_word(module, w) } else { w.to_string() })
+    }
+
+    /// `word`（`Tag`・`m.Tag`）の頭が、モジュール `module` の宣言した名前か、取り込んだ名前か。
+    fn declares(&self, module: &str, word: &str) -> bool {
+        let head = word.split('.').next().unwrap_or(word);
+        self.0.get(module).is_some_and(|s| s.names.contains_key(head) || s.modules.contains_key(head))
     }
 
     fn resolve_word(&self, module: &str, word: &str) -> String {
@@ -78,13 +107,9 @@ impl NameTable {
     /// 型 `ann` の中の名前のうち、モジュール `from` と `to` で違うものを指すもの。
     pub(super) fn other_type_names(&self, ann: &str, from: &str, to: &str) -> Option<String> {
         let words = ann.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).filter(|w| !w.is_empty());
-        let declared = |m: &str, w: &str| {
-            let head = w.split('.').next().unwrap_or(w);
-            self.0.get(m).is_some_and(|s| s.names.contains_key(head) || s.modules.contains_key(head))
-        };
         words
             .filter(|_| from != to)
-            .filter(|w| declared(from, w) || declared(to, w))
+            .filter(|w| self.declares(from, w) || self.declares(to, w))
             .find(|w| self.resolve_in(from, w) != self.resolve_in(to, w))
             .map(str::to_string)
     }

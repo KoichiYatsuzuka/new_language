@@ -23,7 +23,7 @@ impl Flow<'_> {
         if self.quiet > 0 {
             return;
         }
-        let Some(ci) = self.tables.classes.get(&qualify(&self.module, name)).cloned() else { return };
+        let Some(ci) = self.tables.classes.get(&self.tables.declared_name(&self.module, name)).cloned() else { return };
         if ci.decorated && ci.refined() {
             self.lost(name, "cannot be decorated with `@` (the decorator receives it as a plain class)", def.position());
         }

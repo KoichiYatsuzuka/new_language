@@ -254,6 +254,10 @@ describe[MyInt](MyInt(1))
   （[14_metafunctions.md](14_metafunctions.md) の「テンプレートとの関係」）。
 - 型引数が制約を満たさなければ、展開時の `TemplateError` で止まります。組み込みの型（`int` など）は trait を実装しないので、
   trait の制約を持つ型パラメータには渡せません。
+- 型引数の名前は、**書いたファイルで見える型**を指します。import したモジュールのテンプレートに、そのモジュールが知らない型
+  （呼び出し側のクラス・ほかのモジュールや Python のクラス）を渡せます（`core.Box[Tag]`・`core.Box[o.Tag]`）。`core` が同じ名前の
+  別の `Tag` を宣言していても取り違えません。
+  ただし、組み込みの型と関数の中で宣言した `enum` は、`core` が同じ名前の型を宣言していると渡せません（`TemplateError`。どちらかの名前を変えます）。
 - `gen` もテンプレートにできます。テンプレートクラスは [07_classes_traits.md](07_classes_traits.md)。
 
 ---

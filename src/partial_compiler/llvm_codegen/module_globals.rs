@@ -269,8 +269,14 @@ impl GenCtx<'_> {
         r
     }
 
-    /// 最上位の名前 `name` の値のハンドル。
+    /// 最上位の名前 `name` の値のハンドル（読むたびに新しいスロット）。
     pub(super) fn emit_get_global(&mut self, name: &str) -> String {
+        let h = self.emit_get_global_value(name);
+        self.note_field_value(&h);
+        h
+    }
+
+    fn emit_get_global_value(&mut self, name: &str) -> String {
         let i = match self.place_of(name) {
             Some(Place::Global(i)) => i,
             Some(p @ Place::Cell(_)) => {
@@ -382,7 +388,7 @@ impl GenCtx<'_> {
             return;
         }
         let save = self.save_for_global_copy(value);
-        let (v, vt) = self.gen_expr(value);
+        let (v, vt) = self.gen_global_assigned_value(name, value);
         let at = self.open_place(&place);
         let save = save.filter(|_| !self.plain_seqs.contains(&v));
         self.emit_store_global(name, &at, &v, vt, save.as_deref());

@@ -25,6 +25,7 @@ pub mod chunk {
     /// バイトコード。⚠ `never` があるので値は作れない。ほかのスロットは、VM の外のコードが読む名前だけ。
     pub struct Chunk {
         pub(super) never: Infallible,
+        pub fn_name: String,
         pub n_locals: usize,
         pub local_names: Vec<String>,
         pub captured_slots: Vec<(String, u16)>,
@@ -63,8 +64,15 @@ pub mod run {
     /// VM のコールスタックの段。積むのは VM だけなので、値は作れない。
     pub(crate) struct CallFrame {
         pub(crate) self_val: Option<Value>,
-        pub(crate) name: *const str,
+        pub(crate) callee: Rc<Chunk>,
         never: Infallible,
+    }
+
+    /// 呼び出しの段を積めたか。積むのは VM だけなので、値は使われない。
+    #[allow(dead_code)]
+    pub(crate) enum EnterCall {
+        Entered,
+        NotTaken,
     }
 
     /// 例外の処理の中のフラグ（VM のフレームが持つ）。

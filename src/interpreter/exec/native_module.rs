@@ -302,6 +302,10 @@ mod bound {
             let Some(defs) = self.native_defs_here() else { return };
             // 装飾子がクラスでない値に置き換えたときは登録しない（メソッドはインタープリタで走る・値は同じ）
             let Some(Value::Class(cls)) = self.scopes[0].get(class_name).map(|v| v.get_value()) else { return };
+            // 別のクラスに置き換えたときも（登録すると、そのクラスのメソッドとしてこのクラスの機械語が走る）
+            if cls.instance_name.as_deref().unwrap_or(&cls.name) != class_name.replace(' ', "") {
+                return;
+            }
             for method in body {
                 let Stmt::FnDef { name: mname, .. } = method else { continue };
                 // DLL の記号は書けない文字を変えた名前（`Box[int]__get` → `Box.5bint.5d__get`・3-25 の ⅲ）

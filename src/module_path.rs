@@ -54,6 +54,30 @@ pub const ENTRY_SEGMENT: &str = "__main__";
 /// 引き直すので、`core` の本体の検査の中では `core.Tag` と書き分けられない。この綴りの型だけは `__entry__.Tag` の名前で登録する。
 pub const CLASHING_ENTRY_SEGMENT: &str = "__entry__";
 
+thread_local! {
+    /// 入口のファイルを、型レジストリに 1 つのモジュール（[`ENTRY_SEGMENT`]）として登録しているか（[`with_entry_as_module`]）。
+    static ENTRY_IS_MODULE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 入口のファイルをモジュール `__main__` として登録した型レジストリで `f` を走らせる: `__mod__.__main__.Tag` と `__mod__.__entry__.Tag` は、
+/// 素の名前でなく `__main__.Tag` になる。単独で動くプログラムのモジュールを 1 つずつ検査するとき、素の名前はそのモジュール自身の型なので使う
+/// （`TypeChecker::check_module_with_instances`）。
+pub fn with_entry_as_module<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ENTRY_IS_MODULE.set(self.0);
+        }
+    }
+    let _restore = Restore(ENTRY_IS_MODULE.replace(true));
+    f()
+}
+
+/// [`with_entry_as_module`] の中か。
+pub fn entry_is_module() -> bool {
+    ENTRY_IS_MODULE.get()
+}
+
 /// 入口のファイルの、名前がほかのモジュールとぶつかる型 `name` の綴り（[`CLASHING_ENTRY_SEGMENT`]）。
 pub fn clashing_entry_type(name: &str) -> String {
     absolute_type(CLASHING_ENTRY_SEGMENT, name)
@@ -96,6 +120,10 @@ pub fn type_module_name(module: &[String]) -> String {
 pub fn strip_absolute(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains(ABSOLUTE_PREFIX) {
         return std::borrow::Cow::Borrowed(text);
+    }
+    if entry_is_module() {
+        let clashing = format!("{ABSOLUTE_PREFIX}{CLASHING_ENTRY_SEGMENT}.");
+        return std::borrow::Cow::Owned(text.replace(&clashing, &format!("{ENTRY_SEGMENT}.")).replace(ABSOLUTE_PREFIX, ""));
     }
     let entry = format!("{ABSOLUTE_PREFIX}{ENTRY_SEGMENT}.");
     std::borrow::Cow::Owned(text.replace(&entry, "").replace(ABSOLUTE_PREFIX, ""))

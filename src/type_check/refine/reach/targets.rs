@@ -5,7 +5,7 @@ use std::rc::Rc;
 use super::{Event, Key, Reach, Target, Use, arg_exprs, builtin_value, callee_expr, decorators, field_inits, frames, inert, into_mut, mutating, pars, receiver, written_inits};
 use super::super::effects::{MUTATING_BUILTINS, YIELDS, is_builtin};
 use super::super::eval::{dotted, template_spelling};
-use super::super::sigs::{ClassInfo, qualify};
+use super::super::sigs::ClassInfo;
 use crate::ast::{CallArg, DictEntry, Expr, SeqEntry, Stmt, UnaryOp};
 use crate::expr_walk::{self, SubPart};
 use crate::stmt_walk::{self, StmtPart};
@@ -50,7 +50,7 @@ impl<'a> Reach<'a> {
         match callee_expr(func) {
             f @ Expr::Ident { name, .. } => {
                 let q = self.tables.resolve_in(module, name);
-                if self.decorated.contains(&q) || self.decorated.contains(&qualify(module, name)) {
+                if self.decorated.contains(&q) || self.decorated.contains(&self.tables.declared_name(module, name)) {
                     return Target::Value;
                 }
                 // 同じ名前の変数や入れ子の関数があると、どれを呼ぶのか決まらない
@@ -145,8 +145,8 @@ impl<'a> Reach<'a> {
 
     pub(super) fn class_of(&self, t: &T) -> Option<&'a Rc<ClassInfo>> {
         match t {
-            T::NamedInstance(n) => self.tables.classes.get(n),
-            t @ T::GenericInstance { .. } => self.tables.classes.get(&t.to_string()),
+            T::NamedInstance(n) => self.tables.classes.get(&*crate::module_path::shown_type(n)),
+            t @ T::GenericInstance { .. } => self.tables.classes.get(&*crate::module_path::shown_type(&t.to_string())),
             _ => None,
         }
     }

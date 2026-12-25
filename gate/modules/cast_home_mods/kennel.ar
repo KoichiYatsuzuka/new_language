@@ -1,0 +1,15 @@
+# cast_home.ar が使うモジュール: 入口と同じ名前の `Dog` と、それへの変換を宣言する
+class Dog:
+    let n: int
+
+class Conv:
+    let k: int
+
+    fn __cast__[Dog](let self) -> Dog:
+        return Dog(self.k)
+
+    fn __cast__[int](let self) -> int:
+        return self.k
+
+fn into_dog(let o: Any) -> Dog:
+    return o => Dog
