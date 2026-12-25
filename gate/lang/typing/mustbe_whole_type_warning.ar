@@ -1,0 +1,90 @@
+# mustbe_whole_type_warning.ar — `mustbe` は書いた型の全体で照らす（open_bugs.md の #106）
+#
+# 以前は `[` より前の名前だけで照らしたので、`Box[int]` の値が `mustbe Box[str]` を通り、`1 mustbe Option[int]` は必ず失敗した。
+from ...lib.check import check_eq
+
+class Box[T]:
+    mut v: T
+
+class Plain:
+    let v: int
+
+    fn get(self) -> int:
+        return self.v
+
+protocol Holder[T]:
+    fn get(self) -> T:
+        ...
+
+fn as_box[T](let v: Any) -> Box[T]:
+    return v mustbe Box[T]
+
+fn as_text(let v: Any) -> str:
+    try:
+        return (v mustbe Box[str]).v
+    except TypeError as e:
+        return str(e).split(": ")[1]
+
+fn as_scalar(let v: Any) -> str:
+    try:
+        let r = v mustbe Union[int, str, Box[int]]
+        return "ok"
+    except TypeError as e:
+        return str(e).split(": ")[1]
+
+# テンプレートの具体化
+let b: Any = Box[int](1)
+check_eq((b mustbe Box[int]).v, 1, "the same instantiation")
+check_eq((b mustbe Box).v, 1, "the bare name takes any instantiation")
+check_eq(as_text(b), "expected `Box[str]`, got `Box[int]`", "another instantiation")
+check_eq(as_text(Box[str]("s")), "s", "Box[str]")
+check_eq(as_box[int](b).v, 1, "through a template")
+mut n = 0
+try:
+    let r = as_box[str](b)
+except TypeError:
+    n = 1
+check_eq(n, 1, "through a template: another instantiation")
+
+# Union / Option / Intersection
+check_eq([as_scalar(1), as_scalar("s"), as_scalar(b)], ["ok", "ok", "ok"], "Union")
+check_eq(as_scalar(1.5), "expected `Union[int,str,Box[int]]`, got `float`", "none of the members")
+check_eq(as_scalar(Box[str]("s")), "expected `Union[int,str,Box[int]]`, got `Box[str]`", "another instantiation in a Union")
+let one: Any = 1
+let nothing: Any = None
+check_eq([one mustbe Option[int], nothing mustbe Option[int]], [1, None], "Option")
+let xs: Any = [1, 2]
+check_eq(xs mustbe Option[list[int]], [1, 2], "Option of a list")   # expect: warning MustBeElemTypeUnchecked
+check_eq(len(xs mustbe Intersection[list[int], Sized]), 2, "Intersection")   # expect: warning MustBeElemTypeUnchecked
+
+# protocol の型引数は、名前だけで照らす（メンバーがあるかだけ）
+mut total = 0
+for x in xs mustbe Iterable[int]:   # expect: warning MustBeElemTypeUnchecked
+    total += x
+check_eq(total, 3, "a built-in protocol")
+let p: Any = Plain(7)
+check_eq((p mustbe Holder[int]).get(), 7, "a user protocol")   # expect: warning MustBeElemTypeUnchecked
+
+# Result は、Ok / Err の中の値まで照らす
+fn divide(let a: int, let b: int) -> Result[int, str]:
+    if b == 0:
+        return Err("zero")
+    return Ok(a // b)
+let ok: Any = divide(6, 3)
+let err: Any = divide(1, 0)
+check_eq([(ok mustbe Result[int, str]).is_OK(), (err mustbe Result[int, str]).is_OK()], [True, False], "Result")
+mut wrong = 0
+for r in [ok, err]:
+    try:
+        let w = r mustbe Result[str, int]
+    except TypeError:
+        wrong += 1
+check_eq(wrong, 2, "a Result of other types")
+
+# ブロック式の値も同じ規則で照らす
+let half = block ->Result[int, str]:
+    block_return divide(4, 2)
+check_eq(half.is_OK(), True, "block ->Result")
+let it = block ->Iterable[int]:
+    block_return [1, 2]
+check_eq([x for x in it], [1, 2], "block ->Iterable[int]")

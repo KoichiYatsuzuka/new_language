@@ -3,6 +3,20 @@
 use crate::interpreter::{py_interop, ClassValue, InstanceData, Interpreter, Value};
 use crate::type_check::MetaKind;
 
+/// 中身ごとに照らす型の綴り（`Union[..]` / `Option[..]` / `Intersection[..]` / `Result[..]`）を、種類と中身に分ける。ほかの型なら `None`。
+///
+/// ⚠ 中身は最後の `]` を 1 つだけ外し、括弧の外のカンマで分ける。以前は `]` を全部外してどのカンマでも切ったので、
+///   `Option[Box[int]]` の `Box[int]` が `Box[int` になり、テンプレートの具体化のインスタンスがどの型にも合わなかった
+///   （オーバーロードの選択と `block_return` の照合・open_bugs.md の #63・2026-12-23）
+fn type_parts(ann: &str) -> Option<(&str, Vec<&str>)> {
+    let (kind, rest) = ann.split_once('[')?;
+    if !matches!(kind, "Union" | "Option" | "Optional" | "Intersection" | "Result") {
+        return None;
+    }
+    let parts = crate::type_check::split_top_level_commas(rest.strip_suffix(']')?);
+    Some((kind, parts.into_iter().map(str::trim).collect()))
+}
+
 /// `"list[T]"` からアイテム型 `"T"` を取り出す。`"list"` や他の型は `None` を返す。
 fn extract_list_elem_type(ann: &str) -> Option<&str> {
     let inner = ann.strip_prefix("list[")?.strip_suffix(']')?;
@@ -285,13 +299,12 @@ impl Interpreter {
         runtime_type_name(val)
     }
 
-    /// ランタイム値が型アノテーション文字列に一致するかを判定する（block_return/loop_yield の型チェック用）。
+    /// ランタイム値が型アノテーション文字列に一致するかを判定する（`mustbe` / block_return / loop_yield / オーバーロードの選択）。
     ///
-    /// - `Any` は常に true。
-    /// - `list[T]`, `dict[K,V]` 等はアウター型のみチェック（`list` として扱う）。
-    /// - `Optional[T]` / `Option[T]` は None またはインナー型を受け入れる。
-    /// - `Union[T,U,...]` は各候補のいずれかにマッチすれば true。
-    /// - クラス名・トレイト名は `value_is_type` に委譲する。
+    /// - `Any` は常に true。`list[T]`, `dict[K,V]` 等はアウター型のみチェック（`list` として扱う）。
+    /// - `Optional[T]` / `Option[T]` は None またはインナー型、`Union[T,U,...]` は各候補のいずれか、`Intersection[T,U,...]` は全部、
+    ///   `Result[T, E]` は `Ok` の値なら T・`Err` の値なら E。
+    /// - クラス名（テンプレートの具体化 `Box[int]` は綴りの全体）・トレイト名は `value_is_type` に委譲する。
     pub(crate) fn value_matches_type_ann(&self, val: &Value, ann: &str) -> bool {
         // C ABI 型（int32 等）は基底型（int/float）の別名として扱う
         let ann = crate::ast::c_abi_base_type(ann).unwrap_or(ann);
@@ -300,32 +313,27 @@ impl Interpreter {
         if let Some(r) = primitive_ann_matches(ann, val) {
             return r;
         }
-        // ⚠ 中身は最後の `]` を 1 つだけ外し、括弧の外のカンマで分ける。以前は `]` を全部外してどのカンマでも切ったので、
-        //   `Option[Box[int]]` の `Box[int]` が `Box[int` になり、テンプレートの具体化のインスタンスがどの型にも合わなかった
-        //   （オーバーロードの選択と `block_return` の照合・open_bugs.md の #63・2026-12-23）
-        let inner = |prefix: &str| ann.strip_prefix(prefix).and_then(|s| s.strip_suffix(']'));
-        if let Some(inner) = inner("Optional[").or_else(|| inner("Option[")) {
-            return matches!(val, Value::None) || self.value_matches_type_ann(val, inner.trim());
+        if let Some((kind, parts)) = type_parts(ann) {
+            let ok = |t: &&str| self.value_matches_type_ann(val, t);
+            return match kind {
+                "Union" => parts.iter().any(ok),
+                "Intersection" => parts.iter().all(ok),
+                "Result" => matches!(val, Value::ResultVal { ok, inner }
+                    if parts.get(usize::from(!*ok)).is_some_and(|t| self.value_matches_type_ann(inner, t))),
+                _ => matches!(val, Value::None) || parts.iter().all(ok), // Option / Optional
+            };
         }
-        if let Some(inner) = inner("Union[") {
-            let members = crate::type_check::split_top_level_commas(inner);
-            return members.iter().any(|t| self.value_matches_type_ann(val, t.trim()));
-        }
-        self.value_is_type(val, ann)
+        // protocol の型引数は確かめようが無い（メンバーがあるかだけを見る）ので、名前だけで照らす（`Iterable[int]`・open_bugs.md の #106）
+        let outer = ann.find('[').map(|i| &ann[..i]).filter(|o| matches!(self.type_target(o), Some(Value::Protocol(_))));
+        self.value_is_type(val, outer.unwrap_or(ann))
     }
 
-    /// `block_return` の値の型をアノテーション文字列に対してチェックする。
-    /// 不一致の場合は `Err(TypeError: ...)` を返す。
+    /// `block_return` の値の型をアノテーション文字列に対してチェックする。不一致の場合は `Err(TypeError: ...)` を返す。
     pub(crate) fn check_block_return_type(&self, val: &Value, ann: &str) -> Result<(), String> {
         if self.value_matches_type_ann(val, ann) {
-            Ok(())
-        } else {
-            Err(format!(
-                "TypeError: block_return value has type '{}', but '{}' was expected",
-                self.type_name(val),
-                ann
-            ))
+            return Ok(());
         }
+        Err(format!("TypeError: block_return value has type '{}', but '{ann}' was expected", self.type_name(val)))
     }
 
     /// `loop_yield` の値の型を、for/while 式の `->list[T]` アノテーションに対して検査する（#35）。
@@ -686,7 +694,11 @@ impl Interpreter {
             Value::NativeFunction(n) => format!("function({})", n.fn_name),
             Value::Ptr(p) => format!("Ptr[{}]", p.elem_type()),
             Value::Class(c) => format!("class({})", c.name),
-            Value::Instance(i) => i.borrow().class().name.clone(),
+            // テンプレートの具体化は型引数まで（`Box[int]`・`mustbe Box[str]` の失敗で違いが分かるように）
+            Value::Instance(i) => {
+                let class = i.borrow().class().clone();
+                crate::module_path::shown_type(class.instance_name.as_deref().unwrap_or(&class.name)).into_owned()
+            }
             Value::CsObject(o) => o.class_name.clone(),
             Value::Slice(_) => "slice".to_string(),
             // Python のオブジェクトはそのクラスの名前（`mustbe` のエラーに出す・7-27）
@@ -695,6 +707,7 @@ impl Interpreter {
                 .first()
                 .map(|(_, n)| n.clone())
                 .unwrap_or_else(|| "object".to_string()),
+            Value::ResultVal { ok, inner } => format!("{}({})", if *ok { "Ok" } else { "Err" }, self.type_name_of(inner)),
             _ => "unknown".to_string(),
         }
     }

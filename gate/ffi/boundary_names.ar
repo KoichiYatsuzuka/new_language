@@ -89,7 +89,7 @@ check_eq(call(dog, Cat("tom")), " is declared `Dog` but is `Cat`", "another clas
 check_eq(call(dog, 5), " is declared `Dog` but is `int`", "not an instance")
 check_eq(call(animal, Cat("tom")), " is declared `Animal` but is `Cat`", "a class without the trait")
 check_eq(call(maybe, Cat("tom")), " is declared `Option[Dog]` but is `Cat`", "a union")
-check_eq(call(boxed, Box[str]("a")), " is declared `Box[int]` but is `Box`", "another instantiation")
+check_eq(call(boxed, Box[str]("a")), " is declared `Box[int]` but is `Box[str]`", "another instantiation")
 check_eq(call(pair, (Cat("tom"), 1)), " is declared `tuple[Dog, int]` but is `tuple`", "inside a tuple")
 
 # ── フィールド ──

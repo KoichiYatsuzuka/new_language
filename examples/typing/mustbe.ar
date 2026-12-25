@@ -46,3 +46,17 @@ class Point:
 
 let pt = Point(1.0, 2.0)
 let printable_pt = pt mustbe Printable  # passes: has print_info method
+
+# The whole type is checked for template classes, Union / Option and Result
+class Box[T]:
+    mut v: T
+
+let boxed: Any = Box[int](7)
+print((boxed mustbe Box[int]).v)         # 7
+let maybe: Any = 5
+print(maybe mustbe Option[int])          # 5
+print(maybe mustbe Union[int, str])      # 5
+try:
+    print((boxed mustbe Box[str]).v)     # Box[int] is not Box[str]
+except TypeError as e:
+    print("TypeError")

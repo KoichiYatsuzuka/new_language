@@ -14,3 +14,10 @@
 # Fails: value is str, not int
 let s = "hello"
 let n = s mustbe int
+
+# Fails: Box[int] is not Box[str]
+class Box[T]:
+    mut v: T
+
+let b = Box[int](1)
+let c = b mustbe Box[str]

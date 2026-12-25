@@ -1,0 +1,14 @@
+# mustbe_whole_type_error.ar — テンプレートの別の具体化になる `mustbe` は、決して成功しない（open_bugs.md の #106）
+class Box[T]:
+    mut v: T
+
+protocol Holder[T]:
+    fn get(self) -> T:
+        ...
+
+let b = Box[int](1)
+let same = b mustbe Box[int]
+let other = b mustbe Box[str]   # expect: static MustBeCanNeverSucceed
+
+fn f(let h: Holder[int]) -> Holder[str]:
+    return h mustbe Holder[str]   # expect: warning MustBeElemTypeUnchecked

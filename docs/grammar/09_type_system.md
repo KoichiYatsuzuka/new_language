@@ -316,7 +316,10 @@ let m = s mustbe int     # TypeError: mustbe assertion failed at ..: expected `i
 | コレクション（`list[T]` / `dict[K, V]` / `set[T]` / `tuple[..]`） | **外側の種類だけ**（要素の型は見ない・警告 `MustBeElemTypeUnchecked`） |
 | `function` / `function[..]->R` | 呼べるかだけ（シグネチャは見ない・警告 `MustBeFunctionSignatureUnchecked`） |
 | クラス名 | そのクラス（か、その trait を実装したクラス）のインスタンスか |
-| protocol 名 | protocol が求めるメンバーがすべてあるか |
+| テンプレートの具体化（`Box[int]`） | 型引数まで同じ具体化か（`Box[int]` の値は `Box[str]` に合わない。`Box` だけなら、どの具体化にも合う） |
+| protocol 名 | protocol が求めるメンバーがすべてあるか（`Iterable[int]` の型引数は見ない・警告 `MustBeElemTypeUnchecked`） |
+| `Union[T, U]` / `Option[T]` / `Intersection[T, U]` | どれか 1 つに合うか / `None` か T に合うか / 全部に合うか（中身はこの表のとおり） |
+| `Result[T, E]` | `Ok` の値が T に、`Err` の値が E に合うか |
 
 ```ar
 fn greet() -> int:
@@ -332,7 +335,7 @@ let r = g()                          # 静的な型: int
 - 数は求めた型に変えて返します。`mustbe int` に来た `uint` は `int` に、`mustbe float` に来た `int` / `uint` は `float` になります
   （`3 mustbe float` は `3.0`）。`bool` は数とみなさず `TypeError`、`float` を `int` にはしません。`int` に収まらない `uint`（2^63 以上）を
   `mustbe int` で受けると `OverflowError` です。`is` は変換しません（`3 is float` は `False`）。
-- 決して成功しない `mustbe`（`"s" mustbe int` のように型が分かっていて合わない）は静的なエラー `MustBeCanNeverSucceed` です。
+- 決して成功しない `mustbe`（`"s" mustbe int` や、`Box[int]` の値の `mustbe Box[str]` のように、型が分かっていて合わない）は静的なエラー `MustBeCanNeverSucceed` です。
 
 ---
 

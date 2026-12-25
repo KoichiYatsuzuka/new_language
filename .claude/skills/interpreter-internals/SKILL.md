@@ -305,6 +305,8 @@ Built-in classes get one class descriptor per name for the whole process (`value
 2. Any other name is looked up by `type_target` (the current globals `scopes[0]` only, never local frames; dotted names through namespaces; `Box[int]` of an imported template). A class matches the same class or a descendant (`class_is_subclass`: `same_class`, or the class descriptor's ancestor array), a trait matches when it is in the ancestor array, a protocol when the value has all its members (`ClassPtr::protocol_members`, one process-wide table keyed by the protocol's descriptor, so tasks and same-named protocols work), a template when the class is an instantiation, a CPython class by `isinstance`.
 3. A name bound to nothing (an `enum` inside a function, a class of a foreign language) is matched by the class's own name.
 
+A type with parts is judged by `value_matches_type_ann` (`mustbe`, `block_return` / `loop_yield`, overload selection): `Union` / `Option` / `Intersection` / `Result` member by member, a template instance (`Box[int]`) as a whole through `type_answer`, a protocol with type arguments (`Iterable[int]`) by its name only. `mustbe` used to compare only the name before `[` (open_bugs.md #106).
+
 `isinstance` / `issubclass` and `except T:` (`vm_exc_matches`) use the same descriptors. Names used to be compared as strings, so `from m import Tag as T` → `x is T` was always false and a same-named trait of another module matched.
 - Shortcut: the lookup is skipped when the class was defined in the current globals' module (`global_module_names`), unless it is a built-in class.
 - Async workers receive the module names (`TaskEnv::module_names`) so that this shortcut stays correct.

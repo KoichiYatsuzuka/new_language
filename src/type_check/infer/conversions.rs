@@ -28,6 +28,15 @@ impl TypeChecker {
         target_ty: &InferredType,
         span: &Span,
     ) {
+        // テンプレートのクラスの具体化は、型引数ごとに別のクラス（継承できるのは trait だけなので、`Box[int]` の値が `Box[str]` になることは
+        // 無い・open_bugs.md の #106）
+        if let (InferredType::GenericInstance { name: a, args: from }, InferredType::GenericInstance { name: b, args: to }) = (src_ty, target_ty) {
+            let known = from.iter().chain(to).all(|t| !matches!(t, InferredType::Unresolved));
+            if a == b && known && !self.registry.is_protocol(a) && !self.type_matches(src_ty, target_ty) && !self.type_matches(target_ty, src_ty) {
+                self.report_mustbe_never(src_ty, target_ty, span);
+            }
+            return;
+        }
         let (Some(a), Some(b)) = (
             Self::runtime_kind_name(src_ty),
             Self::runtime_kind_name(target_ty),
@@ -44,11 +53,12 @@ impl TypeChecker {
         if (a == b || widens) && !ptr_mismatch {
             return;
         }
+        self.report_mustbe_never(src_ty, target_ty, span);
+    }
+
+    fn report_mustbe_never(&mut self, from: &InferredType, to: &InferredType, span: &Span) {
         self.report_error(StaticTypeError {
-            kind: TypeErrorKind::Operation(OperationError::MustBeCanNeverSucceed {
-                from: src_ty.clone(),
-                to: target_ty.clone(),
-            }),
+            kind: TypeErrorKind::Operation(OperationError::MustBeCanNeverSucceed { from: from.clone(), to: to.clone() }),
             span: Some(span.clone()),
         });
     }
@@ -265,53 +275,38 @@ impl TypeChecker {
         self.annotations.set_resolved(node_id, resolved.clone());
         self.annotations
             .set_directive(node_id, crate::type_check::annotations::Directive::CheckBefore(tid));
-        // コレクション型パラメータ・関数シグネチャは実行時に未チェック → 警告
-        let warn_kind = match &resolved {
-            InferredType::ListOf(_) => Some(TypeWarningKind::MustBeElemTypeUnchecked {
-                guard_type: guard_type.to_string(),
-                outer_type: "list".to_string(),
-            }),
-            InferredType::FixedListOf(_) => Some(TypeWarningKind::MustBeElemTypeUnchecked {
-                guard_type: guard_type.to_string(),
-                outer_type: "fixed_list".to_string(),
-            }),
-            InferredType::ListLikeOf(_) => Some(TypeWarningKind::MustBeElemTypeUnchecked {
-                guard_type: guard_type.to_string(),
-                outer_type: "list_like".to_string(),
-            }),
-            InferredType::SetOf(_) => Some(TypeWarningKind::MustBeElemTypeUnchecked {
-                guard_type: guard_type.to_string(),
-                outer_type: "set".to_string(),
-            }),
-            InferredType::FrozenSetOf(_) => Some(TypeWarningKind::MustBeElemTypeUnchecked {
-                guard_type: guard_type.to_string(),
-                outer_type: "frozenset".to_string(),
-            }),
-            InferredType::DictOf(_, _) => Some(TypeWarningKind::MustBeElemTypeUnchecked {
-                guard_type: guard_type.to_string(),
-                outer_type: "dict".to_string(),
-            }),
-            InferredType::Tuple(_) => Some(TypeWarningKind::MustBeElemTypeUnchecked {
-                guard_type: guard_type.to_string(),
-                outer_type: "tuple".to_string(),
-            }),
-            InferredType::Function { params, return_type, .. } => {
-                let has_params = params.as_ref().is_some_and(|p| !p.is_empty());
-                let has_ret = **return_type != InferredType::Any;
-                if has_params || has_ret {
-                    Some(TypeWarningKind::MustBeFunctionSignatureUnchecked {
-                        guard_type: guard_type.to_string(),
-                    })
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        };
-        if let Some(kind) = warn_kind {
+        if let Some(kind) = self.mustbe_unchecked(&resolved, guard_type) {
             self.report_warning(StaticTypeWarning { kind, span: Some(span.clone()) });
         }
         resolved
+    }
+
+    /// `mustbe guard_type` が実行時に確かめない部分（コレクションの要素・protocol の型引数・関数のシグネチャ）があれば、その警告。
+    /// `Union` / `Option` / `Intersection` / `Result` は、どれか 1 つのメンバーにあれば出す。
+    fn mustbe_unchecked(&self, resolved: &InferredType, guard_type: &str) -> Option<TypeWarningKind> {
+        use InferredType as T;
+        let guard_type = guard_type.to_string();
+        let elem = |outer: &str| Some(TypeWarningKind::MustBeElemTypeUnchecked { guard_type: guard_type.clone(), outer_type: outer.to_string() });
+        match resolved {
+            T::ListOf(_) => elem("list"),
+            T::FixedListOf(_) => elem("fixed_list"),
+            T::ListLikeOf(_) => elem("list_like"),
+            T::SetOf(_) => elem("set"),
+            T::FrozenSetOf(_) => elem("frozenset"),
+            T::DictOf(_, _) => elem("dict"),
+            T::Tuple(_) => elem("tuple"),
+            T::IteratorOf(_) => elem("generator"),
+            T::Protocol(name, args) if !args.is_empty() => elem(name),
+            T::GenericInstance { name, .. } if self.registry.is_protocol(name) => elem(name),
+            T::Function { params, return_type, .. } => {
+                let has_signature = params.as_ref().is_some_and(|p| !p.is_empty()) || **return_type != T::Any;
+                has_signature.then_some(TypeWarningKind::MustBeFunctionSignatureUnchecked { guard_type })
+            }
+            T::Union(members) | T::Intersection(members) => members.iter().find_map(|m| self.mustbe_unchecked(m, &guard_type)),
+            T::Result(ok, err) => self.mustbe_unchecked(ok, &guard_type).or_else(|| self.mustbe_unchecked(err, &guard_type)),
+            // 残りは、実行時に確かめられる型（基本型・クラス・テンプレートの具体化・`Ptr[T]`）か、読むたびに確かめる型（`py_list[T]`）
+            _ => None,
+        }
     }
 
     /// キャスト `object => type_name` の型。

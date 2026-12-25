@@ -24,18 +24,19 @@ impl Interpreter {
         guard_type: &str,
         span: &dyn std::fmt::Display,
     ) -> Result<Value, String> {
-        let outer = mustbe_outer_type(guard_type);
-        if let Some(n) = self.mustbe_num(&val, &outer) {
+        if let Some(n) = self.mustbe_num(&val, guard_type) {
             return n;
         }
-        if self.value_is_type(&val, &outer) {
+        // ⚠ 以前は `[` より前の名前だけで照らしたので、`Box[int]` の値が `mustbe Box[str]` を通り、`1 mustbe Option[int]` は必ず
+        //   失敗した（open_bugs.md の #106）
+        if self.value_matches_type_ann(&val, guard_type) {
             return Ok(val);
         }
         let actual = self.type_name_of(&val);
         // 名前が同じ別のクラス（モジュールの `V` と本体の `V`・known_bugs.md #30）。クラスの名前は修飾しない（利用者の決定）
         // ので、`expected `V`, got `V`` だけでは分からない。どこで定義したクラスかを添える。
         let same_name_note = match &val {
-            Value::Instance(inst) if actual == outer => match inst.borrow().class().module_name.as_deref() {
+            Value::Instance(inst) if [actual.as_str(), &inst.borrow().class().name].contains(&guard_type) => match inst.borrow().class().module_name.as_deref() {
                 Some(m) => format!(" (another class of the same name, defined in module `{m}`)"),
                 None => " (another class of the same name, defined in the main program)".to_string(),
             },
@@ -43,7 +44,7 @@ impl Interpreter {
         };
         let msg = format!(
             "TypeError: mustbe assertion failed at {}: expected `{}`, got `{}`{}",
-            span, guard_type, actual, same_name_note
+            span, crate::module_path::shown_type(guard_type), actual, same_name_note
         );
         if let Some(raised) = self.make_internal_raised_error(&msg) {
             self.current_exception = Some(raised);
@@ -59,8 +60,8 @@ impl Interpreter {
     /// 例: `uint(5) mustbe int` → `5`（`int`）・`3 mustbe float` → `3.0`・`True mustbe float` → `None`（`bool` は数とみなさず `TypeError`）
     /// ⚠ `int` に収まらない `uint` は `OverflowError`（[`Self::uint_to_int`]）。`float` は組み込みの `float(n)` と同じ丸め。
     /// ⚠ `is` は変換しない（`3 is float` は偽のまま）。
-    fn mustbe_num(&self, val: &Value, outer: &str) -> Option<Result<Value, String>> {
-        match (val, crate::ast::c_abi_base_type(outer).unwrap_or(outer)) {
+    fn mustbe_num(&self, val: &Value, guard_type: &str) -> Option<Result<Value, String>> {
+        match (val, crate::ast::c_abi_base_type(guard_type).unwrap_or(guard_type)) {
             (Value::UInt(_), "int") => Some(self.uint_to_int(val.clone())),
             (Value::Int(n), "float") => Some(Ok(Value::Float(*n as f64))),
             (Value::UInt(n), "float") => Some(Ok(Value::Float(*n as f64))),
