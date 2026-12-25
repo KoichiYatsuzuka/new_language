@@ -328,7 +328,8 @@ let mean = np.mean(arr)
 2. python.org のインストーラーが登録した Python 3.12（PATH に足していなくてよい）。
 
 Linux では `libpython3.12.so.1.0` を、環境変数 `AR_PYTHON_LIB`（あればそのパスだけ）・OS のライブラリの場所・PATH の `python3.12` / `python3` が持つ
-共有ライブラリの順に探します（full_compile_plan.md 7-3）。macOS では `arrow` が起動するときに読みます。
+共有ライブラリの順に探します（full_compile_plan.md 7-3）。macOS では、環境変数 `AR_PYTHON_LIB`・
+PATH の `python3.12`・python.org と Homebrew の決まった場所・PATH の `python3` / `python` の順です（7-10）。
 
 どちらにも無ければ `RuntimeError: this program uses Python (import[py] math), but Python 3.12 was not found: …` になります
 （標準ライブラリの型が要る import は、起動前の `cannot find its types …; Python 3.12 was not found …`）。

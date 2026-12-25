@@ -26,8 +26,8 @@
 | OS | CPU | 確かめる場所 |
 |---|---|---|
 | Linux（glibc） | x86-64・AArch64・RISC-V 64 | この PC の仮想マシン（QEMU） |
-| Windows | AArch64（x86-64 は済み） | この PC ではビルドまで。実行は CI |
-| macOS | AArch64・x86-64 | この PC では型検査まで。ビルドと実行は CI |
+| Windows | AArch64（x86-64 は済み） | CI |
+| macOS | AArch64・x86-64 | CI |
 
 ほかの 64 bit リトルエンディアンの CPU は、CPU ごとのコードが要らない形にして止めない（確かめない）。32 bit とビッグエンディアンはビルドのエラーにする。
 
@@ -42,16 +42,16 @@
 
 D-1〜D-23 は [full_compile_log.md](../implementation_logs/full_compile_log.md) の「計画書の「決めたこと」」。フェーズ 7 に効くもの: D-2（C ランタイム）・D-3（Python は初めて使うときに読む）・D-6（`recursion_limit` は除く）・D-8（機械語をメモリから読む）・D-23（1 つの exe は clang でリンクする）。
 
-- **D-24**（2026-12-26・U-12 の答え）: Windows AArch64 と macOS は GitHub Actions で確かめる。`full_compile` とタグ `platforms-1` を push して走らせる。Windows AArch64 と macOS の試験が通るまで、`full_compile` の通常の push とタグの付け替えを繰り返してよい（利用者の返事）。
+- **D-25**（2026-12-26・U-12 の答え）: Windows AArch64 と macOS は GitHub Actions で確かめる。`full_compile` とタグ `platforms-1` を push して走らせる。Windows AArch64 と macOS の試験が通るまで、`full_compile` の通常の push とタグの付け替えを繰り返してよい（利用者の返事）。2026-12-26 の 4 回目で全部通ったので、この許可は終わった。
 
 | # | 決めたこと |
 |---|---|
 | D-24 | 目標 4 の対象は §2 の表。CPU は、Rust の標準ライブラリ・CPython 3.12・LLVM がそろい、値の並び（ポインタ 8 バイト・リトルエンディアン）が今のコードと同じもの（実装で決めた・2026-12-25） |
 
-## 4. 今の状態（2026-12-25）
+## 4. 今の状態（2026-12-26）
 
-- 目標 1〜3 は Windows x86-64 と Linux（x86-64・AArch64・RISC-V 64）で達した（下の表）。macOS は届いていない（7-10）。
-- 生成コードの IR は CPU によらず同じ（RISC-V 64 だけ、32 bit の整数に符号拡張の印を付ける）。OS と CPU に頼る所は、Python を読む入口（`build.rs`・`build/py_elf.rs`）・機械語をメモリから読む所（`mem_dll.rs`・`mem_so.rs`）・リンク（`linker.rs`）・C++ の中継（MSVC・`posix_shim.rs`）。
+- 目標 1〜4 の条件に届いた: §2 の表の OS と CPU の全部で通った（下の表）。残っているのは §3 の未決事項だけ。
+- 生成コードの IR は CPU によらず同じ（RISC-V 64 だけ、32 bit の整数に符号拡張の印を付ける）。OS と CPU に頼る所は、Python を読む入口（`build.rs`・`build/py_elf.rs`・`build/py_macho.rs`）・機械語をメモリから読む所（`mem_dll.rs`・`mem_so.rs`）・リンク（`linker.rs`）・C++ の中継（MSVC・`posix_shim.rs`）。
 - 最上位の定義文は、まだ構文木をたどって進める。import したクラスの作成とメソッドの呼び出しは、まだ名前で引く（5-8）。
 
 ## 5. タスク
@@ -66,17 +66,16 @@ D-1〜D-23 は [full_compile_log.md](../implementation_logs/full_compile_log.md)
 ### フェーズ 7: Windows 以外の OS と、CPU ごとの対応（目標 4）
 
 試験は `scripts/platforms/platform_gate.py`（どの OS でも走る）。Linux 向けのビルドは `cross_build.py`、仮想マシンは `vm.py`（同じフォルダ）。
-済んだタスク（7-1〜7-7・7-9・2026-12-25）の内容は [full_compile_log.md](../implementation_logs/full_compile_log.md) の「7-2〜7-9」。
+タスク 7-1〜7-10 は済んだ（2026-12-25〜26）。内容は [full_compile_log.md](../implementation_logs/full_compile_log.md) の「7-2〜7-10」。
 
 | OS・CPU | `gate/` | 目標 1 | 目標 2 |
 |---|---|---|---|
-| Linux x86-64 | 1,345 / 1,345 | 842 / 844 | 843 / 844 |
-| Linux AArch64 | 1,327 / 1,327 | 842 / 844 | 843 / 844 |
+| Linux x86-64 | 1,346 / 1,346 | 842 / 844 | 843 / 844 |
+| Linux AArch64 | 1,346 / 1,346 | 842 / 844 | 843 / 844 |
 | Linux RISC-V 64 | 1,327 / 1,327 | 842 / 844 | 843 / 844 |
+| Windows AArch64 | 1,347 / 1,347 | 843 / 844 | 843 / 844 |
+| macOS AArch64 | 1,347 / 1,347 | 842 / 844 | 843 / 844 |
+| macOS x86-64 | 1,347 / 1,347 | 842 / 844 | 843 / 844 |
 
 目標 1・2 で落ちるのは `recursion_limit`（D-6）と、目標 1 の `modules.ar`（プログラムとフォルダ `modules/` の名前が重なる。理由を書いたエラーにした）だけ。
-
-| # | 内容 |
-|---|---|
-| 7-8 | Windows AArch64 と macOS: CI で全部を走らせ、落ちたものを直す（手順は `.github/workflows/platforms.yml`・D-24）。この PC では、Windows AArch64 はビルドとリンクまで、macOS は型検査まで済んだ |
-| 7-10 | macOS で Python を初めて使うときに読む。今は `arrow` とプログラムが、Python を使わなくても起動に Python を要る。案: 無くても起動できる形（weak link）でリンクし、Python を読んだ後に参照の表を書き換える（Linux の 7-3 と同じ考え）。7-8 の CI で確かめながら作る |
+RISC-V 64 は 7-7 までのソースの件数（仮想マシン・CI には無い）。ほかは 7-10 までのソースを CI で走らせた件数（2026-12-26）。

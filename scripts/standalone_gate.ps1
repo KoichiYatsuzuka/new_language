@@ -474,7 +474,11 @@ if ($buildAvailable -and -not $MockBuild) {
 }
 
 # ── 4. 写したソースを消す（モックは写しを走らせるので残す）──────────────────────
-if (-not $MockBuild) { Remove-Item -LiteralPath $srcRoot -Recurse -Force }
+# ⚠ 書いたばかりのファイルを、ほかのプロセスが少しの間つかんでいることがある（2026-12-26 に 1 回・後で見ると放していた）。10 秒まで待つ
+for ($try = 1; -not $MockBuild -and (Test-Path -LiteralPath $srcRoot); $try++) {
+    try { Remove-Item -LiteralPath $srcRoot -Recurse -Force -ErrorAction Stop }
+    catch { if ($try -ge 20) { throw }; Start-Sleep -Milliseconds 500 }
+}
 
 # ── 5. 出力のフォルダを確かめる ──────────────────────────────────────────────
 $sys32 = Join-Path $env:SystemRoot 'System32'

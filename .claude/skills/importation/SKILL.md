@@ -299,7 +299,10 @@ Finding Python (3-5): the DLL is looked up by `LoadLibrary`'s default order (PAT
 Python registered for this build's version (PEP 514, `import_fs::registered_python_dir`, used only when `Lib\os.py` is there).
 On Linux (7-3) `build/py_elf.rs` does the same for `libpython3.12.so.1.0`: functions jump through the same slots, and data symbols (`PyExc_*`, types) are
 fake addresses far from `__ar_py_slots` that `dll.rs::data_refs` replaces in this library's own data after `dlopen`. Search order: `AR_PYTHON_LIB`, the loader's default,
-then the shared library of a `python3.12` / `python3` on PATH. macOS (and any CPU without the assembly) links `libpython` normally, so Python is needed to start.
+then the shared library of a `python3.12` / `python3` on PATH. On macOS (7-10) `build/py_macho.rs`
+makes the same function entries; data symbols are linked weakly to a library that exists nowhere (`python_data.tbd`), so they start as 0 and
+`data_refs` fills this image's `__got` by symbol name. pyo3 has the feature `extension-module` there, so it does not link `libpython`. Search order:
+`AR_PYTHON_LIB`, `python3.12` on PATH, python.org's and Homebrew's folders, `python3` / `python` on PATH. A CPU without the assembly links `libpython` normally.
 The parser's `import_fs::python_lib_dirs` asks `py` / `python` / `python3`, then that registered `python.exe`. When none is
 found, the error says `Python 3.12 was not found …` (runtime and the parser's `cannot find its types`). `AR_PY_NO_REGISTRY=1`
 ignores the registry (tests: a machine without Python).
