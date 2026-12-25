@@ -327,6 +327,22 @@ impl AstAnnotations {
         }
     }
 
+    /// 表の型の、入口のファイルの型の登録名（`__entry__.Tag`・open_bugs.md の #101）を、書いた名前（`Tag`）にする。検査が全部終わってから
+    /// 呼ぶ: 型を消費する側（VM・コンパイル）は、入口のファイルのクラスを書いた名前で引く。
+    pub(crate) fn with_written_entry_names(mut self) -> Self {
+        let shown = |name: &mut String| {
+            if let std::borrow::Cow::Owned(written) = crate::module_path::shown_type(name) {
+                *name = written;
+            }
+        };
+        self.intern.iter_mut().for_each(|t| t.for_each_name_mut(&mut { shown }));
+        self.calls.values_mut().filter_map(|c| c.callee.as_mut()).for_each(shown);
+        for names in [&mut self.arrow_classes, &mut self.cpython_classes, &mut self.cast_classes] {
+            *names = std::mem::take(names).into_iter().map(|mut n| { shown(&mut n); n }).collect();
+        }
+        self
+    }
+
     /// `TypeId` から `InferredType` を引く。
     pub fn type_of(&self, id: TypeId) -> Option<&InferredType> {
         self.intern.get(id.0 as usize)

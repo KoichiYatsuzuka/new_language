@@ -1,0 +1,6 @@
+# C# のスタブ（cs_probe）の `Person` と同じ名前のクラスを持つ、テンプレートのモジュール（template_foreign_same_name_error.ar）
+class Person:
+    let v: int
+
+fn first[T](let xs: list[T]) -> T:
+    return xs[0]

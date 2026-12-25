@@ -1,10 +1,20 @@
-# template_type_args_same_name_error.ar — 入口のファイルの型を、同じ名前の型を持つモジュールのテンプレートへは渡せない（open_bugs.md の #45 / #101）
-# expect-file: expand TemplateError "TemplateError: type argument 'Tag' cannot be passed to a template of module 'template_type_args_mods.core'"
-#
-# ⚠ 以前は黙って、テンプレートのモジュールの `Tag` を指していた（`c.is_it[Tag](Tag(1))` が `False`）。
+# template_type_args_same_name_error.ar — 入口のファイルの型と、テンプレートのモジュールの同じ名前の型は別の型（open_bugs.md の #101）
 import template_type_args_mods.core as c
+import template_type_args_mods.conditions as cond
 
 class Tag:
     let q: int
 
-print(c.is_it[Tag](Tag(1)))
+fn want(let t: Tag) -> int:
+    return t.q
+
+let a = c.Box[Tag](c.Tag(1))  # expect: static CallArgTypeMismatch
+let b = c.Box[c.Tag](Tag(1))  # expect: static CallArgTypeMismatch
+let s: c.Box[c.Tag] = c.Box[Tag](Tag(1))  # expect: static VarTypeMismatch
+let n = c.first[Tag]([Tag(1)]).v  # expect: static NoSuchMember
+let m = Tag(1).v  # expect: static NoSuchMember
+let k: str = c.first[Tag]([Tag(1)]).q  # expect: static VarTypeMismatch
+let w = want(c.first[c.Tag]([c.Tag(1)]))  # expect: static CallArgTypeMismatch
+let v: int = want(c.first[Tag]([Tag(1)]))
+let h = cond.head[Tag]([])  # expect: static ConditionFalse
+let t = cond.Row[Tag]<|1|>([Tag(1)]).at(1)  # expect: static ConditionFalse

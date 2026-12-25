@@ -1,0 +1,18 @@
+# template_same_name_native.ar — コンパイル済みのモジュールが、自分のクラスを、同じ名前のクラスを持つモジュールのテンプレートへ渡す
+# （open_bugs.md の #101）
+import test_modules.template_same_name_native_module as m
+import ..modules.template_type_args_mods.core as c
+from ..lib.check import check_eq, check_compiled
+
+# 入口のファイルにも同じ名前のクラスがある（3 つとも別のクラス）
+class Tag:
+    let z: str
+
+check_compiled(repr(m.go).startswith("<native"), True, "go is compiled")
+check_compiled(repr(m.loop).startswith("<native"), True, "loop is compiled")
+check_eq(m.go(3), 21145, "values through the templates")
+check_eq(m.loop(10), 95.0, "fields of its own class")
+check_eq([m.which(m.make(2)), m.which(c.Tag(3)), m.which(Tag("a"))], [2, -3, 0], "type tests")
+check_eq([m.own(m.make(1)), m.own(c.Tag(1)), m.own(Tag("a"))], [True, False, False], "is T")
+check_eq(c.Box[Tag](Tag("entry")).get().z, "entry", "the entry's own class")
+check_eq([c.is_it[Tag](m.make(1)), c.is_it[m.Tag](m.make(1)), c.is_it[Tag](Tag("b"))], [False, True, True], "three classes")

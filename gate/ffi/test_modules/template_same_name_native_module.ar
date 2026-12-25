@@ -1,0 +1,42 @@
+# template_same_name_native_module.ar — template_same_name_native.ar のコンパイル済みモジュール: 自分のクラスを、同じ名前のクラスを持つ
+# モジュールのテンプレートへ渡す。コンパイルするときは、このファイルが入口になる。
+import ...modules.template_type_args_mods.core as c
+
+class Tag:
+    mut q: int
+    mut f: float
+
+    fn twice(self) -> int:
+        return self.q * 2
+
+fn make(let q: int) -> Tag:
+    return Tag(q, 0.5)
+
+fn total(let xs: list[Tag]) -> int:
+    mut n = 0
+    for x in xs:
+        n += x.twice() + x.q
+    return n
+
+fn loop(let n: int) -> float:
+    mut t = Tag(0, 0.0)
+    for i in range(n):
+        t.q += i
+        t.f = t.f + 0.5
+    return t.f + float(t.twice())
+
+fn go(let n: int) -> int:
+    let xs = [make(n), make(4)]
+    let b = c.Box[Tag](make(7))
+    let k = c.Box[c.Tag](c.Tag(5))
+    return total(c.first[list[Tag]]([xs])) * 1000 + b.get().twice() * 10 + k.get().v
+
+fn which(let x: Any) -> int:
+    if x is Tag:
+        return x.q
+    if x is c.Tag:
+        return -x.v
+    return 0
+
+fn own(let x: Any) -> bool:
+    return c.is_it[Tag](x)

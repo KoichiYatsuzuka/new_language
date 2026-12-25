@@ -53,6 +53,10 @@ Plan and decisions: `implementation_logs/IMPORT_RESOLUTION_PLAN.md`. The search 
   decided by what its arguments name (`TypeNames::identity`), so `Box[l.Label]` and `Box[Label]` make one class (the first spelling is kept).
   The type registry registers every instance under its resolved name (`Box[labels.Label]`, `TypeRegistryBuilder::collect_instance`, after all
   imports are collected), because every lookup resolves names first (open_bugs.md #103).
+  An entry-file type whose name some imported module also has is respelled `__mod__.__entry__.Tag` (`TypeNames::clashes`,
+  `module_path::CLASHING_ENTRY_SEGMENT`, open_bugs.md #101): the registry finds that spelling in the instance names
+  (`registry/entry_types.rs`) and registers only those entry types as `__entry__.Tag`, so the bare `Tag` inside `core` stays `core.Tag`.
+  Messages (`module_path::shown_type`), the refine tables and the finished annotations (`with_written_entry_names`) use the written name.
 - Static errors: `ModuleHasNoMember` / `CannotImportName` (name is no declaration / re-export / submodule —
   members come from `module_member_cache` + `module_children`, built by `TypeChecker::namespace_type`),
   `UnimportedModuleType` (a type spelled through a module this file did not bind).

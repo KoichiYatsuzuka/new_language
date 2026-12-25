@@ -82,17 +82,21 @@ impl Interpreter {
 
     /// 名前空間のメンバーを読む（フェーズ10 10-11）。モジュールの `mut` 変数は、コピーではなく
     /// **モジュールの大域の今の値**を返す（`NamespaceData::live` の doc）。
-    pub(crate) fn namespace_member(
-        &self,
-        ns: &crate::interpreter::value::NamespaceData,
-        name: &str,
-    ) -> Option<Value> {
+    pub(crate) fn namespace_member(&self, ns: &crate::interpreter::value::NamespaceData, name: &str) -> Option<Value> {
         if let Some(crate::interpreter::value::NsLive::Python(module)) = &ns.live {
             // `import[py]` のモジュール: 今の属性を読んで Arrow の値にする（`NsLive::Python`）。⚠ 読めない名前は
             // `None`（呼び出し側が `AttributeError` にする）。Python が投げた例外（`__getattr__` の中など）も同じ
             return crate::interpreter::py_interop::py_getattr(module, name)
                 .ok()
                 .or_else(|| self.submodules.get(&ns.name).and_then(|m| m.get(name)).cloned());
+        }
+        // テンプレートの具体化（`c.Box[Tag]`・open_bugs.md の #81）は、型引数の指すクラスで引く。⚠ 以前はモジュールの大域を綴りのまま先に
+        // 引いたので、`c` にも `Tag` があり `c.Box[c.Tag]`（`c` の中では `Box[Tag]`）が作ってあると、それを返していた（#101）
+        if let Some((base, args)) = name.ends_with(']').then(|| crate::template_subst::split_instance_name(name)).flatten() {
+            let template = self.namespace_member(ns, base);
+            if let Some(t @ (Value::TemplateClass(_) | Value::TemplateFn(_) | Value::TemplateGenFn(_))) = &template {
+                return self.template_instance(t, args);
+            }
         }
         if let Some(crate::interpreter::value::NsLive::Globals(globals, names)) = &ns.live {
             if let Some(v) = names.contains(name).then(|| self.global_value_in(*globals, name)).flatten() {
@@ -104,12 +108,6 @@ impl Interpreter {
             .cloned()
             // サブモジュール（`import a.b` の後の `a.b`・CPython と同じ・`attach_submodule`）。
             .or_else(|| self.submodules.get(&ns.name).and_then(|m| m.get(name)).cloned())
-            // テンプレートの具体化（`c.Box[int]`・この名前空間が再エクスポートしたテンプレートと、名前空間を作った後で
-            // 足した具体化・open_bugs.md の #81）
-            .or_else(|| {
-                let (base, args) = name.ends_with(']').then(|| crate::template_subst::split_instance_name(name))??;
-                self.template_instance(&self.namespace_member(ns, base)?, args)
-            })
     }
 
     // ── ディスクリプタのプロトコル（python_builtins_plan.md のタスク 1-12）────────────────────────

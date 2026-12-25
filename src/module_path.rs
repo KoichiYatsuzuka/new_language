@@ -49,13 +49,38 @@ pub const ABSOLUTE_PREFIX: &str = "__mod__.";
 /// [`ABSOLUTE_PREFIX`] の後で、入口のファイルを表すモジュール名。
 pub const ENTRY_SEGMENT: &str = "__main__";
 
+/// 入口のファイルの型のうち、取り込んだモジュールにも同じ名前の型があるもの（`Tag`）の、[`ABSOLUTE_PREFIX`] の後のモジュール名
+/// （`__mod__.__entry__.Tag`・open_bugs.md の #101）。型レジストリは入口のファイルの型を素の名前で持ち、素の名前は引くたびに今の文脈で
+/// 引き直すので、`core` の本体の検査の中では `core.Tag` と書き分けられない。この綴りの型だけは `__entry__.Tag` の名前で登録する。
+pub const CLASHING_ENTRY_SEGMENT: &str = "__entry__";
+
+/// 入口のファイルの、名前がほかのモジュールとぶつかる型 `name` の綴り（[`CLASHING_ENTRY_SEGMENT`]）。
+pub fn clashing_entry_type(name: &str) -> String {
+    absolute_type(CLASHING_ENTRY_SEGMENT, name)
+}
+
+/// [`ABSOLUTE_PREFIX`] の後の `path` が入口のファイルのものなら、その名前（`__main__.Tag`・`__entry__.Tag` → `Tag`）。
+pub fn entry_name(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix(ENTRY_SEGMENT).or_else(|| path.strip_prefix(CLASHING_ENTRY_SEGMENT))?;
+    rest.strip_prefix('.')
+}
+
+/// 文字列の中の型の綴りを、利用者に見せる形にする（[`strip_absolute`] に加えて `__entry__.Tag` → `Tag`）。
+pub fn shown_type(text: &str) -> std::borrow::Cow<'_, str> {
+    let text = strip_absolute(text);
+    if !text.contains(CLASHING_ENTRY_SEGMENT) {
+        return text;
+    }
+    std::borrow::Cow::Owned(text.replace(&format!("{CLASHING_ENTRY_SEGMENT}."), ""))
+}
+
 /// モジュール `module`（入口のファイルは空文字列）の型 `name` の、どのモジュールから書いても同じ型を指す綴り。
 pub fn absolute_type(module: &str, name: &str) -> String {
     let module = if module.is_empty() { ENTRY_SEGMENT } else { module };
     format!("{ABSOLUTE_PREFIX}{module}.{name}")
 }
 
-/// 文字列の中の [`absolute_type`] の綴りを、型レジストリの修飾名（`pkg.util.Tag`・入口のファイルの型は `Tag`）にする。
+/// 文字列の中の [`absolute_type`] の綴りを、型レジストリの修飾名（`pkg.util.Tag`・入口のファイルの型は `Tag` か `__entry__.Tag`）にする。
 pub fn strip_absolute(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains(ABSOLUTE_PREFIX) {
         return std::borrow::Cow::Borrowed(text);
@@ -271,6 +296,21 @@ mod tests {
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
+    }
+
+    #[test]
+    fn entry_types_keep_a_name_of_their_own_only_when_they_clash() {
+        // 入口のファイルの型は素の名前、ほかのモジュールと名前がぶつかるものは別の名前で登録し、どちらも利用者には素の名前で見せる
+        let (plain, clashing) = (absolute_type("", "Tag"), clashing_entry_type("Tag"));
+        assert_eq!(strip_absolute(&plain), "Tag");
+        assert_eq!(strip_absolute(&clashing), "__entry__.Tag");
+        for t in [&plain, &clashing] {
+            assert_eq!(entry_name(t.strip_prefix(ABSOLUTE_PREFIX).unwrap()), Some("Tag"));
+            assert_eq!(shown_type(&format!("Box[{t}, list[{t}]]")), "Box[Tag, list[Tag]]");
+        }
+        assert_eq!(shown_type(&absolute_type("a.b", "Tag")), "a.b.Tag");
+        assert_eq!(entry_name("a.b.Tag"), None);
+        assert_eq!(entry_name("__main__x.Tag"), None);
     }
 
     #[test]

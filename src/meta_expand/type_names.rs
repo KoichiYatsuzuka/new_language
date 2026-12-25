@@ -164,7 +164,7 @@ impl TypeNames {
     /// モジュール `module` の中で `word`（`Tag`・`l.Tag`）と書いた型。組み込みの型・知らない名前なら `None`。
     fn resolve(&self, module: &str, word: &str) -> Option<Target> {
         if let Some(path) = word.strip_prefix(crate::module_path::ABSOLUTE_PREFIX) {
-            let (home, name) = match path.strip_prefix(crate::module_path::ENTRY_SEGMENT).and_then(|r| r.strip_prefix('.')) {
+            let (home, name) = match crate::module_path::entry_name(path) {
                 Some(name) => (String::new(), name.to_string()),
                 None => self.split(path).or_else(|| path.rsplit_once('.').map(|(m, n)| (m.to_string(), n.to_string())))?,
             };
@@ -205,8 +205,9 @@ impl TypeNames {
 
     /// モジュール `from` で書いた型引数 `arg` を、モジュール `to` の本体に置く綴りにする。
     ///
-    /// `Err`: 入口のファイル（か外部言語のスタブ）の型と同じ名前の型が `to` にあるとき。型検査は入口のファイルの型を素の名前で持つので、
-    /// `to` の本体の中では 2 つを書き分けられない（以前は黙って `to` の型を指していた）。
+    /// `Err`: 外部言語のスタブの型と同じ名前の型が `to` にあるとき。型検査はスタブの型を素の名前で持つので、`to` の本体の中では 2 つを
+    /// 書き分けられない（以前は黙って `to` の型を指していた）。入口のファイルの型は、名前がぶつかるものだけ別の名前で登録する
+    /// （[`Self::clashes`]・open_bugs.md の #101）。
     pub(super) fn translate(&self, arg: &str, from: &str, to: &str) -> Result<String, String> {
         let mut failed = None;
         let out = map_words(arg, |word| {
@@ -238,13 +239,12 @@ impl TypeNames {
         if same(word) {
             return Ok(word.to_string());
         }
-        let bare = match &target.home {
+        match &target.home {
             Home::Module(m) if m == to => return Ok(target.name),
-            Home::Module(m) if m.is_empty() => true,
-            Home::Module(_) => false,
-            Home::Foreign => true,
-        };
-        if bare && self.resolve(to, &target.name).is_some() {
+            Home::Module(m) if m.is_empty() && self.clashes(&target.name) => return Ok(crate::module_path::clashing_entry_type(&target.name)),
+            _ => {}
+        }
+        if target.home == Home::Foreign && self.resolve(to, &target.name).is_some() {
             return Err(format!(
                 "TemplateError: type argument '{word}' cannot be passed to a template of module '{to}', because the module has another \
                  type named '{0}'; rename one of the two",
@@ -264,6 +264,12 @@ impl TypeNames {
             Home::Foreign => target.name,
             Home::Module(m) => absolute_type(&m, &target.name),
         })
+    }
+
+    /// 入口のファイルの型 `name` と同じ名前の型が、取り込んだモジュールのどれかで見えるか。どのテンプレートへ渡すときも同じ答えにする
+    /// （型レジストリでの名前は 1 つなので）。
+    fn clashes(&self, name: &str) -> bool {
+        self.scopes.keys().any(|m| !m.is_empty() && self.resolve(m, name).is_some())
     }
 
     /// モジュール `module` が型 `name` を宣言しているか。

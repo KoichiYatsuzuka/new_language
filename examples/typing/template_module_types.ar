@@ -17,6 +17,14 @@ print(b is c.Box[s.Label])               # True（別名で書いても同じ具
 
 print(c.Box[Point](Point(3)).get().x)    # 3
 
+# containers.ar にも `Tag` がある。ここで書いた `Tag` は、このファイルのクラス
+class Tag:
+    let x: int
+
+let mine = c.Box[Tag](Tag(1))
+print(mine.get().x)                      # 1
+print(mine is c.Box[Tag], mine is c.Box[c.Tag])   # True False（同じ名前でも別の型）
+
 # このファイルのテンプレートを、取り込んだクラスで具体化する
 class Tray[T]:
     let v: T

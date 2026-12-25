@@ -614,14 +614,16 @@ impl Interpreter {
     /// （[`crate::module_path::ABSOLUTE_PREFIX`] の続き）。
     fn absolute_value(&self, path: &str) -> Option<Value> {
         let names = &path[..path.find('[').unwrap_or(path.len())];
-        if let Some(name) = path.strip_prefix(crate::module_path::ENTRY_SEGMENT).and_then(|r| r.strip_prefix('.')) {
+        if let Some(name) = crate::module_path::entry_name(path) {
             return self.global_value_in(0, name);
         }
         // いちばん長いモジュールの名前から
         for (at, _) in names.match_indices('.').collect::<Vec<_>>().into_iter().rev() {
             let (module, rest) = (&path[..at], &path[at + 1..]);
             if let Some(g) = self.global_module_names.iter().rposition(|n| n.as_deref() == Some(module)) {
-                return self.global_value_in(g as u32, rest);
+                // 具体化は型引数の指すクラスで引く（[`Self::namespace_member`] と同じ）
+                let Some((base, args)) = crate::template_subst::split_instance_name(rest) else { return self.global_value_in(g as u32, rest) };
+                return self.template_instance(&self.global_value_in(g as u32, base)?, args);
             }
             let parts: Vec<String> = module.split('.').map(str::to_string).collect();
             if let Some(ns) = self.loaded_module(&parts) {

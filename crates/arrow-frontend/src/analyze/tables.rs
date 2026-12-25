@@ -100,7 +100,7 @@ pub(super) fn expr_types_json(cols: &Utf16Cols, index: &EditorIndex, annotations
         // `unknown`（`InferredType::Unresolved`）は出さない。出すと
         // 「型が付いていない」ことを「型が unknown である」と誤解させる。
         // ⚠ 外側の式の型で補わない（内側の式の型に見えてしまう）
-        .map(|(pos, _, ty)| (pos, ty.to_string()))
+        .map(|(pos, _, ty)| (pos, crate::module_path::shown_type(&ty.to_string()).into_owned()))
         .filter(|(_, rendered)| rendered != "unknown")
         .map(|(pos, rendered)| json!({ "at": pos_json(cols, pos.0, pos.1), "type": rendered }))
         .collect()
@@ -176,7 +176,7 @@ pub(super) fn bound_types(
         checked
             .entry(((pos.line, pos.col), r.name.as_str()))
             .or_default()
-            .push((ri, r.ty.to_string()));
+            .push((ri, crate::module_path::shown_type(&r.ty.to_string()).into_owned()));
     }
     let mut declared: HashMap<Key, Vec<(usize, usize)>> = HashMap::new();
     for (i, d) in index.decls.iter().enumerate() {

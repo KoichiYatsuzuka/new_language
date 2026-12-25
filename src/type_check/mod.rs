@@ -403,7 +403,7 @@ impl TypeChecker {
 
         let mut builder = registry::builder::TypeRegistryBuilder::with_builtins();
         builder.collect_builtin_types(&builtin_types);
-        builder.collect(stmts);
+        registry::entry_types::collect_entry(&mut builder, stmts);
 
         Self {
             builtin_globals: global.clone(),
@@ -695,7 +695,7 @@ impl TypeChecker {
             .set_arrow_classes(tc.registry.arrow_class_names().clone());
         tc.annotations.set_cpython_classes(tc.registry.cpython_class_names().clone());
         tc.annotations.set_cast_classes(tc.registry.cast_class_names());
-        let annotations = std::mem::take(&mut tc.annotations);
+        let annotations = std::mem::take(&mut tc.annotations).with_written_entry_names();
         let records = EditorRecords {
             bindings: tc.bindings.take().unwrap_or_default(),
             uses: tc.uses.take().unwrap_or_default(),

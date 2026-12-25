@@ -464,3 +464,21 @@ fn messages_keep_no_indentation_of_the_source() {
         assert!(!m.contains("  "), "{m:?}");
     }
 }
+
+/// 登録するときの名前（`__entry__.Tag`・open_bugs.md の #101）は、検査の後の表では書いた名前になる。
+#[test]
+fn entry_types_are_annotated_under_their_written_names() {
+    use crate::type_check::annotations::{AstAnnotations, CallInfo};
+    let mut a = AstAnnotations::default();
+    let types = ["__entry__.Tag", "Option[__entry__.Tag]", "function[__entry__.Tag, int]->list[__entry__.Tag]", "dict[str, core.Box[__entry__.Tag]]"];
+    for (i, t) in types.iter().enumerate() {
+        a.set_resolved(i as u32 + 1, InferredType::from_ann(t).expect("a type"));
+    }
+    a.set_call(9, CallInfo { callee: Some("__entry__.Tag".to_string()), args: Vec::new() });
+    let a = a.with_written_entry_names();
+    for (i, t) in types.iter().enumerate() {
+        let written = InferredType::from_ann(&t.replace("__entry__.", "")).expect("a type");
+        assert_eq!(a.resolved_type(i as u32 + 1), Some(&written), "{t}");
+    }
+    assert_eq!(a.call_info(9).and_then(|c| c.callee.as_deref()), Some("Tag"));
+}

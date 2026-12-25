@@ -597,7 +597,7 @@ fn instantiate_imported(
 
 /// 制約違反の文面（実行時の `check_template_constraints` と同じ・タスク 2-16）。
 fn constraint_violation(type_name: &str, constraint: &str, param: &str) -> String {
-    let type_name = crate::module_path::strip_absolute(type_name);
+    let type_name = crate::module_path::shown_type(type_name);
     format!(
         "TemplateError: type `{type_name}` does not satisfy trait `{constraint}` \
          (required for template parameter `{param}`)"

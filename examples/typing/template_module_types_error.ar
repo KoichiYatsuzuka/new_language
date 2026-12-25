@@ -1,9 +1,10 @@
-# template_module_types_error.ar — このファイルの型は、同じ名前の型を持つモジュールのテンプレートへ渡せない（open_bugs.md の #101）
+# template_module_types_error.ar — 同じ名前でも、別のファイルのクラスは別の型（open_bugs.md の #101）
 #
-# containers.ar にも `Tag` がある。どちらかの名前を変えるか、このファイルの `Tag` を別のファイルに分けて import する。
+# containers.ar にも `Tag` がある。`Tag` はこのファイルのクラス、`c.Tag` は containers.ar のクラス。
 import template_modules.containers as c
 
 class Tag:
     let x: int
 
-print(c.first[Tag]([Tag(1)]).x)          # TemplateError
+let b = c.Box[Tag](Tag(1))               # このファイルの Tag の Box
+let other: c.Box[c.Tag] = b              # StaticTypeError: containers.ar の Tag の Box ではない

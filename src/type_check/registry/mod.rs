@@ -15,6 +15,7 @@ pub(super) mod builder;
 mod builtin_entries;
 mod collect_import;
 mod declarations;
+pub(super) mod entry_types;
 mod scopes;
 mod signature;
 mod value_types;

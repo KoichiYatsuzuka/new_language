@@ -1,0 +1,130 @@
+# template_type_args_same_name.ar — 入口のファイルの型を、同じ名前の型を持つモジュールのテンプレートへ渡す（open_bugs.md の #101）
+#
+# `core` にも `other` にも `Tag` がある。以前（#45）は `TemplateError` にしていた。その前は黙ってモジュールの `Tag` を指していた。
+from ..lib.check import check_eq
+import template_type_args_mods.core as c
+import template_type_args_mods.other as o
+import template_type_args_mods.conditions as cond
+from template_type_args_mods.core import Box
+
+class Tag:
+    mut q: int
+
+    fn twice(self) -> int:
+        return self.q * 2
+
+    fn same(self, let t: Tag) -> bool:
+        return self.q == t.q
+
+    fn next(self) -> Tag:
+        return Tag(self.q + 1)
+
+trait Named:
+    fn name(self) -> str:
+        ...
+
+    fn loud(self) -> str:
+        return self.name() + "!"
+
+class Kit(Named):
+    let k: str
+
+    fn name(self) -> str:
+        return "entry " + self.k
+
+enum Color:
+    GREEN
+    BLACK
+
+new_type Meter: float
+
+class Mine[T]:
+    mut v: T
+
+    fn get(self) -> T:
+        return self.v
+
+fn make(let q: int) -> Tag:
+    return Tag(q)
+
+fn total(let xs: list[Tag]) -> int:
+    mut n = 0
+    for x in xs:
+        n += x.twice()
+    return n
+
+fn boxed(mut t: Tag) -> c.Box[Tag]:
+    return c.Box[Tag](t)
+
+# 値・型テスト
+let xs = [Tag(1), make(2)]
+check_eq(c.first[Tag](xs).twice(), 2, "a function's result is the entry's Tag")
+check_eq(c.is_it[Tag](Tag(1)), True, "is T")
+check_eq(c.is_it[Tag](c.Tag(1)), False, "not core's Tag")
+check_eq(c.is_it[c.Tag](Tag(1)), False, "core's Tag is not the entry's")
+check_eq(c.is_it[c.Tag](c.Tag(1)), True, "core's own")
+check_eq(c.is_it[o.Tag](Tag(1)), False, "nor other's")
+mut n = 0
+for t in c.each[Tag](xs):
+    n += t.twice()
+check_eq(n, 6, "gen")
+
+# クラス
+let b = Box[Tag](Tag(5))
+check_eq(b.get().next().q, 6, "a method's result")
+check_eq(b.v.q, 5, "a field")
+check_eq(b.holds(Tag(9)), True, "holds the entry's Tag")
+check_eq(b.holds(c.Tag(9)), False, "not core's")
+check_eq(c.is_own_box(b), False, "core's Box[Tag] is another class")
+check_eq(c.is_own_box(c.Box[c.Tag](c.Tag(1))), True, "core's own box")
+let d: c.Box[Tag] = boxed(Tag(7))
+check_eq(d is Box[Tag], True, "the same instantiation")
+check_eq(d is c.Box[c.Tag], False, "another instantiation")
+# `c.Box[c.Tag]` は `core` の中では `Box[Tag]` という名前（以前は `c.Box[Tag]` と書いてもそちらを指した）
+let theirs = c.Box[c.Tag](c.Tag(1))
+check_eq([d is c.Box[Tag], theirs is c.Box[Tag], theirs is c.Box[c.Tag]], [True, False, True], "through the alias")
+check_eq([cond.is_a[c.Box[Tag]](d), cond.is_a[c.Box[Tag]](theirs)], [True, False], "the entry's box as a type argument")
+check_eq([cond.is_a[c.Box[c.Tag]](d), cond.is_a[c.Box[c.Tag]](theirs)], [False, True], "core's box as a type argument")
+let anything: Any = d
+check_eq((anything mustbe c.Box[Tag]).get().q, 7, "mustbe")
+
+# 型の中・入れ子・入口のファイルのテンプレート
+let ls = c.Keep[list[Tag]](xs)
+check_eq(total(ls.get()), 6, "list[Tag] goes back to an entry function")
+check_eq(c.Keep[dict[str, Tag]]({"k": Tag(3)}).get()["k"].twice(), 6, "dict[str, Tag]")
+check_eq(c.Outer[Tag](c.wrap[Tag](Tag(8))).inner.v.q, 8, "a template used by a template")
+check_eq(c.Keep[c.Box[Tag]](boxed(Tag(4))).get().get().same(Tag(4)), True, "nested templates")
+let m = Mine[Tag](Tag(3))
+check_eq(m.get().same(make(3)), True, "the entry's own template")
+check_eq(c.first[Mine[Tag]]([m]).get().q, 3, "an instantiation of the entry's template")
+
+# ほかの種類の型
+check_eq(c.first[Color]([Color.BLACK]) == Color.BLACK, True, "enum")
+check_eq(c.first[Meter]([Meter(1.5)]) is Meter, True, "new_type")
+check_eq(c.first[Kit]([Kit("tama")]).loud(), "entry tama!", "a class with a trait of the same name")
+check_eq(c.named[Kit](Kit("mike")), "entry mike", "a constraint")
+
+# 名前がぶつかる型の、テンプレートと関係の無い使い方
+let u: Option[Tag] = make(1)
+if u is Tag:
+    check_eq(u.next().twice(), 4, "narrowing")
+let f: function[let int]->Tag = make
+check_eq(f(6).q, 6, "a function type")
+check_eq([x.q for x in xs], [1, 2], "a comprehension")
+mut w = make(1)
+w.q = 10
+check_eq(w.twice(), 20, "an assigned field")
+check_eq(repr(type(w)), repr(Tag), "type()")
+
+# protocol・条件・長さ
+protocol HasTwice:
+    fn twice(self) -> int:
+        ...
+
+check_eq(c.first[HasTwice]([Tag(4)]).twice(), 8, "protocol")
+check_eq(cond.head[Tag]([Tag(3)]).twice(), 6, "a precondition")
+let row = cond.Row[Tag]<|2|>([Tag(1), Tag(2)])
+check_eq(row.at(1).q, 2, "a length in the template's class")
+
+# 表示に内部の綴りが出ない
+check_eq("__" in repr(c.first[Tag]), False, "repr of an instantiation")

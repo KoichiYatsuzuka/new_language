@@ -1,0 +1,8 @@
+# template_foreign_same_name_error.ar — 外部言語のスタブの型は、同じ名前の型を持つモジュールのテンプレートへ渡せない（open_bugs.md の #107）
+# expect-file: expand TemplateError "TemplateError: type argument 'cp.Person' cannot be passed to a template of module 'test_modules.template_person_module'"
+#
+# 入口のファイルの型は渡せる（gate/modules/template_type_args_same_name.ar）。
+import[cs-proc] cs_probe as cp
+import test_modules.template_person_module as m
+
+print(m.first[cp.Person])

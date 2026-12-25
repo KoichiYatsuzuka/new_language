@@ -474,6 +474,43 @@ pub enum InferredType {
 }
 
 impl InferredType {
+    /// 型と、その中に現れる名前つきの型の名前を、すべて `f` で書き換える。
+    ///
+    /// ⚠ `_ => {}` は [`Self::for_each_type`] と同じ（子を持つ変種を足したら、両方に足すこと）。
+    pub(super) fn for_each_name_mut(&mut self, f: &mut dyn FnMut(&mut String)) {
+        match self {
+            Self::NamedInstance(name) => f(name),
+            Self::GenericInstance { name, args } | Self::Protocol(name, args) => {
+                f(name);
+                args.iter_mut().for_each(|t| t.for_each_name_mut(f));
+            }
+            Self::ListOf(t)
+            | Self::FixedListOf(t)
+            | Self::ListLikeOf(t)
+            | Self::SetOf(t)
+            | Self::FrozenSetOf(t)
+            | Self::IteratorOf(t)
+            | Self::PyList(t)
+            | Self::PySet(t)
+            | Self::TypeValOf(t) => t.for_each_name_mut(f),
+            Self::PyDict(k, v) | Self::DictOf(k, v) | Self::Result(k, v) => {
+                k.for_each_name_mut(f);
+                v.for_each_name_mut(f);
+            }
+            Self::Ptr(e) => {
+                if let PtrElem::Type(t) = &mut **e {
+                    t.for_each_name_mut(f);
+                }
+            }
+            Self::Union(ts) | Self::Intersection(ts) | Self::Tuple(ts) => ts.iter_mut().for_each(|t| t.for_each_name_mut(f)),
+            Self::Function { params, return_type, .. } => {
+                params.iter_mut().flatten().for_each(|p| p.ty.for_each_name_mut(f));
+                return_type.for_each_name_mut(f);
+            }
+            _ => {}
+        }
+    }
+
     /// 型と、その中に現れる型を**前順で**すべて訪ねる（`collect_type_names` と `Ptr` の要素の検査が共有する唯一の歩き方）。
     ///
     /// ⚠ `_ => {}` は子を持たない型（プリミティブ・素の容器・`Namespace` など）。子を持つ変種を足したら、ここに足すこと。

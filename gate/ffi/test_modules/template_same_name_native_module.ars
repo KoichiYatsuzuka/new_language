@@ -1,0 +1,26 @@
+class Tag:
+    mut q: int
+    mut f: float
+    fn twice(self) -> int:
+        ...
+    fn __init__(mut self, mut q: int, mut f: float) -> None:
+        ...
+
+
+fn make(q: int) -> Tag:
+    ...
+
+fn total(xs: list[Tag]) -> int:
+    ...
+
+fn loop(n: int) -> float:
+    ...
+
+fn go(n: int) -> int:
+    ...
+
+fn which(x: Any) -> int:
+    ...
+
+fn own(x: Any) -> bool:
+    ...

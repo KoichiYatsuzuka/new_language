@@ -1,0 +1,20 @@
+# 条件・長さつきのテンプレートと、入口のファイルにも同じ名前がある型を持つモジュール（open_bugs.md の #101）
+class Tag:
+    let v: int
+
+protocol HasTwice:
+    fn twice(self) -> str:
+        ...
+
+fn head[T](let xs: list[T]) {len(xs) > 0} -> T:
+    return xs[0]
+
+class Row[T]<|N: int|>:
+    let xs: list[T]<|N|>
+
+    fn at(self, let i: int) {0 <= i and i < N} -> T:
+        return self.xs[i]
+
+# `core` を取り込まないモジュールで、`core` の具体化（`c.Box[c.Tag]`）を型引数に受ける
+fn is_a[T](let x: Any) -> bool:
+    return x is T

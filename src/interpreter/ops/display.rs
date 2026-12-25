@@ -231,8 +231,8 @@ impl Interpreter {
             return format!("<bound method {owner}.{name} of {}>", self.display_repr(&b.receiver));
         }
         let addr = fn_rc.addr();
-        let sig = format_fn_params(&fn_rc.params);
-        format!("<function '{}'({}) at 0x{:x}>", fn_rc.name, sig, addr)
+        let sig = format_fn_params(&fn_rc.params); // 具体化の仮引数の型は、内部の綴り（`__mod__.a.Tag`）を持ちうる
+        format!("<function '{}'({}) at 0x{:x}>", fn_rc.name, crate::module_path::shown_type(&sig), addr)
     }
 
     /// インスタンスの表示（例外はメッセージ、ほかは `<C object at 0x..>`。`__str__` は呼ばない）。
