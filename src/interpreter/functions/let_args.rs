@@ -7,6 +7,9 @@
 //   不変と分かった式だけ（名前・型検査が証明した経路）。
 // - ⚠ 束縛（`bind_call_arg` など）の中には置かない。組み込み（`map` / `sorted(key=)`）・特殊メソッド・Python からの呼び出しは、
 //   「写さなくてよい」という意味で 3 つ目に偽を渡すので、束縛からは `let` の値と見分けられない。
+// - 組み込みが要素を渡す関数（`map(f, xs)`・`sorted(xs, key=f)`）は、組み込みを呼ぶ前に `let` の容器の要素で確かめる
+//   （[`Interpreter::check_let_elements`]・open_bugs.md の #102）。⚠ イテレータ（`map(f, g())`）の要素は、その場で作った値かもしれないので
+//   見ない。演算子の特殊メソッドは型検査だけが止める（`type_check/call_check/let_elements.rs`）。
 // - クラスの生成は、`__init__` の `mut` の仮引数へ渡る `let` の値を写す（open_bugs.md #70）ので対象外。
 // - 書き換えようのない値（関数・クラス・`Ptr` …・`None`）は型検査と同じく対象外（`TypeChecker::mut_arg_exempt`）。
 
@@ -57,6 +60,18 @@ fn immutable_arg(param: &str, callee: &str) -> Result<(), String> {
         return Ok(());
     }
     Err(format!("TypeError: parameter '{param}' of '{callee}' expects a mutable argument, but got an immutable value"))
+}
+
+/// 容器の要素（`dict` はキー）。その場で値を作るもの（イテレータ・文字列・`range`・インスタンスの `__iter__`）は `None`。
+fn elements_of(v: &Value) -> Option<Vec<Value>> {
+    match v {
+        Value::List(l) => Some(l.borrow().to_vec()),
+        Value::Tuple(t) => Some(t.all_values().to_vec()),
+        Value::Set(s) => Some(s.borrow().iter().cloned().collect()),
+        Value::FrozenSet(s) => Some(s.iter().cloned().collect()),
+        Value::Dict(d) => Some(d.borrow().all_keys()),
+        _ => None,
+    }
 }
 
 /// `self` を除いた仮引数。
@@ -122,6 +137,8 @@ impl Interpreter {
             },
             Value::OverloadedFn(fns) => self.check_let_overload_args(fns, evaled, false),
             Value::Instance(_) => self.check_let_method_args_slow(callee, "__call__", evaled),
+            // 組み込みを値として呼ぶ（`let f = map` の `f(g, xs)`）
+            Value::Type(name) => self.check_let_elements(name, evaled),
             // C / C++ の関数は、仮引数の名前を持たない
             Value::NativeFunction(f) => {
                 // コンパイル済みの関数は、宣言から仮引数の名前を引く
@@ -139,6 +156,43 @@ impl Interpreter {
             // クラスの生成は写す（冒頭の説明）。`gen` の仮引数は `let` だけ。組み込みの型・Python / JS / C# の関数は `mut` の仮引数を持たない。ほかは呼べない値で、呼び出しがエラーにする
             _ => Ok(()),
         }
+    }
+
+    /// 要素を関数へ渡す組み込み `name`（`map` / `filter` / `sorted` / `min` / `max`）を呼ぶ前の検査: `let` の容器の要素が、その関数の `mut` の
+    /// 仮引数へ渡るならエラー。ほかの組み込みは何もしない。
+    #[inline(never)]
+    pub(crate) fn check_let_elements(&self, name: &str, evaled: &[Evaled]) -> Result<(), String> {
+        let positional: Vec<&Evaled> = evaled.iter().filter(|(k, ..)| k.is_none()).collect();
+        let (callback, items) = match (name, positional.split_first()) {
+            ("map" | "filter", Some((f, rest))) => (&f.1, rest.to_vec()),
+            ("sorted" | "min" | "max", _) => match evaled.iter().find(|(k, ..)| k.as_deref() == Some("key")) {
+                Some((_, key, _)) => (key, positional),
+                None => return Ok(()),
+            },
+            _ => return Ok(()),
+        };
+        if takes_only_let(callback) || items.iter().all(|(_, _, is_mut)| *is_mut) {
+            return Ok(());
+        }
+        // `min(a, b, key=f)` は引数そのものを渡す
+        if matches!(name, "min" | "max") && items.len() > 1 {
+            return items.iter().try_for_each(|(_, v, is_mut)| self.check_let_args(callback, &[(None, v.clone(), *is_mut)]));
+        }
+        // 引数ごとの要素。中身が決まっていない値（イテレータなど）は `None`
+        let columns: Vec<Option<Vec<Value>>> = items.iter().map(|(_, v, _)| elements_of(v)).collect();
+        let rounds = columns.iter().flatten().map(Vec::len).min().unwrap_or(0);
+        for i in 0..rounds {
+            let args: Vec<Evaled> = columns
+                .iter()
+                .zip(&items)
+                .map(|(c, (_, _, is_mut))| match c {
+                    Some(c) => (None, c[i].clone(), *is_mut),
+                    None => (None, Value::None, true),
+                })
+                .collect();
+            self.check_let_args(callback, &args)?;
+        }
+        Ok(())
     }
 
     #[inline(never)]

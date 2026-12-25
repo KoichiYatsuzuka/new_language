@@ -192,6 +192,7 @@ impl TypeChecker {
                 }
                 // 引数は宣言（`builtins.ars`）の仮引数で検査する（`check_builtin_call`）。
                 self.check_builtin_call(name, args, arg_data);
+                self.check_let_elements(name, args, arg_data);
                 if let Some(ret) = self.builtin_fn_return(name, arg_data) {
                     return Some(ret);
                 }

@@ -1,0 +1,39 @@
+# let_mut_builtin_callback_error.ar — 組み込みや演算子を通しても、`let` の値は `mut` の仮引数へ渡せない（open_bugs.md の #102）
+# 型から分かる形は静的なエラー。以前は通り、`let` の `xs` の要素が書き換わっていた。
+
+fn take(mut x: list[int]) -> int:
+    return x.pop()
+
+class Acc:
+    mut n: int
+
+    fn __add__(self, mut o: list[int]) -> int:
+        return o.pop()
+
+    fn __radd__(self, mut o: list[int]) -> int:
+        return o.pop()
+
+    fn __contains__(self, mut o: list[int]) -> bool:
+        return o.pop() == 1
+
+    fn __eq__(self, mut o: Acc) -> bool:
+        o.n = 0
+        return True
+
+    fn __setitem__(mut self, mut k: list[int], let v: int) -> None:
+        k.pop()
+
+let xs = [[1, 5], [2, 6]]
+let n = xs[0]
+print(list(map(take, xs)))  # expect: static CallMutParamWithImmutableArg
+print(list(filter(take, xs)))  # expect: static CallMutParamWithImmutableArg
+print(sorted(xs, key=take))  # expect: static CallMutParamWithImmutableArg
+print(max(xs, key=take))  # expect: static CallMutParamWithImmutableArg
+print(min([1], n, key=take))  # expect: static CallMutParamWithImmutableArg
+mut a = Acc(1)
+let b = Acc(2)
+print(a + n)  # expect: static CallMutParamWithImmutableArg
+print(n in a)  # expect: static CallMutParamWithImmutableArg
+print(a == b)  # expect: static CallMutParamWithImmutableArg
+print(a != b)  # expect: static CallMutParamWithImmutableArg
+a[n] = 1  # expect: static CallMutParamWithImmutableArg

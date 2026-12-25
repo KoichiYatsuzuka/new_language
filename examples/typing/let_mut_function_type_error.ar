@@ -8,3 +8,6 @@ fn shorten(mut xs: list[int]) -> int:
 let f: function[let list[int]]->int = shorten    # 静的エラー
 let xs = [1, 2, 3]
 print(f(xs))
+
+let rows = [[1, 2], [3, 4]]
+print(list(map(shorten, rows)))    # 静的エラー（`let` のリストの要素が書き換わる）

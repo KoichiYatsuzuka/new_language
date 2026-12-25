@@ -564,6 +564,7 @@ impl TypeChecker {
         left: (Option<&crate::ast::Expr>, InferredType),
         right: (Option<&crate::ast::Expr>, InferredType),
     ) -> (InferredType, InferredType) {
+        self.check_let_operand(op, (left.0, &left.1), (right.0, &right.1));
         if matches!(op, BinOp::In | BinOp::NotIn) {
             let l = self.dunder_operand("__contains__", &right.1, left);
             return (l, right.1);
@@ -613,7 +614,7 @@ impl TypeChecker {
     }
 
     /// 演算子のメソッドの宣言 `sig` が、相手の型 `arg` を受けるか（第 1 仮引数は `self`・型の無い仮引数は受ける）。
-    fn operand_fits(&self, sig: &FnSig, subst: &HashMap<String, InferredType>, arg: &InferredType) -> bool {
+    pub(super) fn operand_fits(&self, sig: &FnSig, subst: &HashMap<String, InferredType>, arg: &InferredType) -> bool {
         use super::type_utils::Site;
         let Some((_, Some(param))) = sig.params.get(1) else {
             return true;
@@ -624,7 +625,7 @@ impl TypeChecker {
     }
 
     /// クラス（か trait）`class` の演算子のメソッド `method` の宣言。自分の宣言が無ければ、実装する trait の宣言を引く。
-    fn operator_method_sigs(&self, class: &str, method: &str) -> Option<Vec<FnSig>> {
+    pub(super) fn operator_method_sigs(&self, class: &str, method: &str) -> Option<Vec<FnSig>> {
         let own = self.registry.class_methods(class).and_then(|m| m.get(method));
         let own = own.or_else(|| self.registry.trait_methods(class).and_then(|m| m.get(method)));
         own.cloned().or_else(|| {

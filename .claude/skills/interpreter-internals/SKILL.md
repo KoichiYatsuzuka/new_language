@@ -191,7 +191,10 @@ Each definition of an overloaded name is compiled separately (open_bugs.md #3): 
 The static check stops a `let` value reaching a `mut` parameter when the callee is known. When it is not (a value typed `function` /
 `Any` / `type`, a decorated function, `f(*xs)`), the entry of each call op checks the op's `mut_mask` against the callee's parameters and
 raises `TypeError` (open_bugs.md #47). ⚠ It is not in the binding code: built-ins (`map`, `sorted(key=)`), special methods and Python pass
-`false` meaning "no copy needed", so a new way of calling from a written call must call `check_let_args` itself.
+`false` meaning "no copy needed", so a new way of calling from a written call must call `check_let_args` itself. Built-ins that pass
+elements to a function (`map` / `filter` / `sorted` / `min` / `max`) are checked before they run (`check_let_elements`, #102): the VM sends
+the real `mut_mask` through `Op::CallBuiltinKw` only when an iterated argument is a `let` value, compiled code calls the internal built-in
+`map/let`. Elements of iterators are not checked (#104). `Signal` keeps whether the emitted value was `mut` (`check_signal_handler_arg`).
 
 ### Auto-cast
 

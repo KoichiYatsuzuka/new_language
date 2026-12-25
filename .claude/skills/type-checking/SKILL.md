@@ -646,6 +646,9 @@ a constructor call copies instead. `C.method(obj, ..)` is checked with the recei
 - **Function types**: a function with a `mut` parameter does not go where the type says `let`; the other way does (`compatible` in
   `type_utils.rs`). A value typed only `function` / `Any` / `type` and a decorated function are checked when called
   (`interpreter/functions/let_args.rs`, `TypeError`).
+- **Built-ins and operators** (#102, `call_check/let_elements.rs`): elements of a `let` container passed by `map` / `filter` / `sorted` /
+  `min` / `max` to a function with a `mut` parameter, and `let` operands of `a + x` / `x in a` / `a == x` / `a[x] = v` whose special method
+  takes `mut`, are `CallMutParamWithImmutableArg`. An operator with overloads is an error only when every fitting definition takes `mut`.
 - **Traits / protocols**: a declared `let` parameter implemented as `mut`, or `self` as `mut self`, is `TraitConformanceFailed` /
   `ProtocolConformanceFailed` (`mut_breach` in `stmt/protocol.rs`, `FnSig::mut_receiver`); the other way is accepted. `x is P` at run
   time gives false for such an instance (`interpreter/protocols.rs::breaks_let`).

@@ -153,12 +153,12 @@ impl SignalData {
 
 /// EventLoop のランタイム状態。
 ///
-/// - `signal_queue` : `emit_async(val)` で積まれた `(Signal の Rc, 値)` ペア
+/// - `signal_queue` : `emit_async(val)` で積まれた `(Signal の Rc, 値, `mut` の値か)`
 /// - `post_queue`   : `EventLoop.post(fn)` で積まれたコールバック関数値
 #[derive(Debug)]
 pub struct EventLoopData {
     /// `emit_async()` で積まれた `(signal_rc, value)` ペア。
-    pub signal_queue: VecDeque<(crate::interpreter::value::SignalRef, Value)>,
+    pub signal_queue: VecDeque<(crate::interpreter::value::SignalRef, Value, bool)>,
     /// `EventLoop.post(fn)` で積まれたコールバック。メインスレッドで実行される。
     pub post_queue: VecDeque<Value>,
     /// 非同期タスクへ送った複製（7-19）。ワーカーのトップレベルの値は自分のものに差し替えるので、残るのは

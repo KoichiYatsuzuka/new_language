@@ -315,7 +315,10 @@ f(ys)       # 3（ys は [1, 2] になる）
 ```
 
 - `f(*xss)` / `f(**d)` で展開した値は、もとの容器が `let` なら `let` の値です。
-- ⚠ 組み込み関数へ渡した関数（`map(f, xs)`・`sorted(xs, key=f)` など）は、まだ確かめません（open_bugs.md の #102）。
+- 組み込みへ渡した関数（`map(f, xs)`・`filter(f, xs)`・`sorted` / `min` / `max` の `key=`）も同じで、`let` の容器の要素は `mut` の
+  仮引数へ渡せません。関数の型が分かれば静的なエラー、分からなければ `TypeError` です。`Signal` のハンドラと演算子の特殊メソッド
+  （`a + xs` の `__add__(self, mut o)` など）も同じです。`mut` の容器と、その場で作った値（`map(f, [[1, 2]])`）の要素は渡せます。
+- ⚠ イテレータの要素（`map(f, gen())`）は確かめません（open_bugs.md の #104）。
 
 例: `examples/typing/let_mut_function_type.ar`・`let_mut_function_type_error.ar`。
 

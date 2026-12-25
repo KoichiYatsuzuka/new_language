@@ -68,6 +68,7 @@ Arrow の値どうしの受け渡しは、型検査が通した時点で正し�
 | 他言語の関数の戻り値 | `check_ffi_return` | 型検査が呼び出しのノードに載せた型（`resolved`） |
 | 多重定義の選択 | `overload_param_matches` | 仮引数の注釈（6 節） |
 | `let` の値を `mut` の仮引数へ（呼び先が実行時に決まる呼び出し） | 呼び出しの命令の `mut_mask` を `functions/let_args.rs` が見る（コンパイル済みは `CB_CHECK_LET_ARGS`） | 呼び先の仮引数の `mut` |
+| `let` の容器の要素を、組み込み（`map` / `filter` / `sorted` / `min` / `max`）が関数の `mut` の仮引数へ | 組み込みを呼ぶ前に `Interpreter::check_let_elements` が見る（VM は `Op::CallBuiltinKw` の `mut_mask`、コンパイル済みは内部の組み込み `map/let`） | 渡した関数の仮引数の `mut` |
 | `let` のレシーバへの `mut self` のメソッド | インスタンスの `INST_IMMUTABLE` のフラグ | — |
 
 ### 型で命令を選ぶ

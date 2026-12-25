@@ -265,6 +265,7 @@ fn call_builtin_named(interp: &mut Interpreter, name: &str, evaled: Vec<Evaled>)
             let evaled = evaled.into_iter().map(|(k, v, _)| (k, v, false)).collect();
             return me.call_value_evaled(callee, evaled, name, None, 0);
         }
+        me.check_let_elements(name, &evaled)?;
         me.eval_builtin_evaled_named(name, evaled.into_iter().map(|(k, v, _)| (k, v)).collect()).unwrap_or_else(|| Err(missing()))
     })
 }

@@ -31,6 +31,10 @@ pub(crate) const BUILTIN_VALUE_NAMES: &[&str] = &[
     "frozenset", "bytes",
 ];
 
+/// 生成コードが `map` / `filter` の前に呼ぶ検査の名前（[`Interpreter::check_let_elements`]）。利用者のコードからは呼べない
+/// （どの一覧にも無い名前）。
+pub(crate) const LET_ELEMENTS_CHECK: &str = "map/let";
+
 /// 引数の数が決まっている組み込み `name` を `n` 個の引数で呼んだときのエラー（数が合うか、ここで数を見ない名前なら `None`）。
 /// `next` の文言は CPython と同じ。
 fn arity_error(name: &str, n: usize) -> Option<String> {
@@ -239,6 +243,14 @@ impl Interpreter {
             "pow" => Some(self.py_pow(args, Vec::new())),
             // 変換・遅延の組み込み（タスク 3-3）。
             "map" => Some(self.py_map(args)),
+            // 生成コードの `map` / `filter` の前の検査（1 つ目は `let` の引数のビット）
+            LET_ELEMENTS_CHECK => Some(match args.split_first() {
+                Some((Value::Int(lets), rest)) => {
+                    let evaled: Vec<_> = rest.iter().enumerate().map(|(i, v)| (None, v.clone(), lets >> i & 1 == 0)).collect();
+                    self.check_let_elements("map", &evaled).map(|()| Value::None)
+                }
+                _ => unreachable!("compiled code passes the bits of the `let` arguments first"),
+            }),
             "filter" => Some(self.py_filter(args)),
             "iter" => Some(self.py_iter(args)),
             "hash" => Some(self.py_hash(args)),

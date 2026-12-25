@@ -11,7 +11,10 @@ impl Interpreter {
     /// 合わなければ `TypeError`。以前は照らさず、`Signal[int]` を `fn h(mut x: str)` で受けると `x` に `int` が入った
     /// （本体の `x + "!"` で初めて落ちた）。注釈の無い仮引数・多重定義の束縛メソッド・Arrow の関数でないハンドラ（Python の
     /// 関数など）は照らさない（呼ばれた側が受ける）。照らし方は `block_return` の実行時の照合と同じ（`value_matches_type_ann`）。
-    fn check_signal_handler_arg(&self, func: &Value, val: &Value) -> Result<(), String> {
+    ///
+    /// `is_mut` は発火した値が `mut` の値か。`let` の値を `mut` の仮引数で受けるハンドラも `TypeError`（open_bugs.md の #102）。
+    fn check_signal_handler_arg(&self, func: &Value, val: &Value, is_mut: bool) -> Result<(), String> {
+        self.check_let_args(func, &[(None, val.clone(), is_mut)])?;
         let Value::Function(f) = func else { return Ok(()) };
         use crate::interpreter::value::BoundTarget as T;
         if let Some(T::Methods(fs) | T::Class(fs)) = f.bound.as_deref().map(|b| &b.target) {
@@ -42,9 +45,9 @@ impl Interpreter {
     ) -> Result<Value, String> {
         match method_name {
             "emit" => {
-                let val = match evaled.as_slice() {
-                    [(_, v, _)] => v.clone(),
-                    [] => Value::None,
+                let (val, is_mut) = match evaled.as_slice() {
+                    [(_, v, is_mut)] => (v.clone(), *is_mut),
+                    [] => (Value::None, true),
                     _ => return Err("TypeError: Signal.emit() takes exactly 1 argument".to_string()),
                 };
                 // 全ハンドラを取得（is_once のものはリストから除去される）。
@@ -53,24 +56,24 @@ impl Interpreter {
                 for (func, is_async) in handlers {
                     if is_async {
                         // 非同期ハンドラ: EventLoop キューに積む。
-                        el_rc.borrow_mut().signal_queue.push_back((sig_rc.clone(), val.clone()));
+                        el_rc.borrow_mut().signal_queue.push_back((sig_rc.clone(), val.clone(), is_mut));
                     } else {
                         // 同期ハンドラ: 即座に呼ぶ。
-                        self.check_signal_handler_arg(&func, &val)?;
+                        self.check_signal_handler_arg(&func, &val, is_mut)?;
                         self.call_value_with_args(func, vec![val.clone()])?;
                     }
                 }
                 Ok(Value::None)
             }
             "emit_async" => {
-                let val = match evaled.as_slice() {
-                    [(_, v, _)] => v.clone(),
-                    [] => Value::None,
+                let (val, is_mut) = match evaled.as_slice() {
+                    [(_, v, is_mut)] => (v.clone(), *is_mut),
+                    [] => (Value::None, true),
                     _ => return Err("TypeError: Signal.emit_async() takes exactly 1 argument".to_string()),
                 };
                 // EventLoop のキューに積むだけ。実際の呼び出しは EventLoop.run() が行う。
                 let el_rc = self.events.data.clone();
-                el_rc.borrow_mut().signal_queue.push_back((sig_rc.clone(), val));
+                el_rc.borrow_mut().signal_queue.push_back((sig_rc.clone(), val, is_mut));
                 Ok(Value::None)
             }
             _ => Err(format!(
@@ -124,11 +127,11 @@ impl Interpreter {
                     if has_work {
                         // signal_queue エントリを 1 つ取り出して全同期ハンドラを呼ぶ。
                         let entry = el_rc.borrow_mut().signal_queue.pop_front();
-                        if let Some((sig_ref, val)) = entry {
+                        if let Some((sig_ref, val, is_mut)) = entry {
                             let handlers = sig_ref.borrow_mut().collect_handlers_for_emit();
                             for (func, _is_async) in handlers {
                                 // EventLoop 内では全ハンドラを同期的に処理する（非同期も含む）。
-                                self.check_signal_handler_arg(&func, &val)?;
+                                self.check_signal_handler_arg(&func, &val, is_mut)?;
                                 self.call_value_with_args(func, vec![val.clone()])?;
                             }
                         }

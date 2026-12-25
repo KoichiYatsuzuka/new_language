@@ -27,3 +27,12 @@ except TypeError as e:
     print(e)                     # parameter 'xs' of 'shorten' expects a mutable argument, but got an immutable value
 print(xs)                        # [1, 2, 3]
 print(f(ys), ys)                 # 2 [1]
+
+# 組み込みへ渡した関数も同じ。`let` のリストの要素は `mut` の仮引数へ渡らず、`mut` のリストの要素は渡る
+let rows = [[1, 2], [3, 4]]
+try:
+    print(list(map(f, rows)))
+except TypeError as e:
+    print(e)                     # parameter 'xs' of 'shorten' expects a mutable argument, but got an immutable value
+mut lines = [[1, 2], [3, 4]]
+print(list(map(f, lines)), lines)    # [2, 4] [[1], [3]]

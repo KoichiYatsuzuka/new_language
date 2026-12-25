@@ -144,6 +144,7 @@ mod builtins;
 // 番号で呼ぶ組み込み（speed_plan.md 2-13）
 mod builtin_fast;
 pub(crate) use builtin_fast::FastBuiltin;
+pub(crate) use builtins::LET_ELEMENTS_CHECK;
 pub(crate) use builtin_fast::{fast_float, fast_int, fast_len, fast_ord, float_text, int_digits, int_text};
 mod builtin_classes;
 mod numeric;

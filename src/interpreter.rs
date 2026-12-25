@@ -123,7 +123,7 @@ pub(crate) use native_api::callbacks::closures::forget_definitions;
 #[path = "interpreter/ops/mod.rs"]
 pub(crate) mod ops;
 pub(crate) use eval::{fast_len, FastBuiltin};
-pub(crate) use eval::{range_bounds, range_has};
+pub(crate) use eval::{range_bounds, range_has, LET_ELEMENTS_CHECK};
 pub(crate) use classes::{method_fast_borrowed, set_add_borrowed, ArgOrigins, FastMethod};
 #[path = "interpreter/py_interop.rs"]
 // ⚠ Python 相互運用（pyo3）。評価コアビルドでは同名スタブへ差し替える

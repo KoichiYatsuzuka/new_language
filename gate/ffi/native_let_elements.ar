@@ -1,0 +1,23 @@
+# native_let_elements.ar — コンパイル済みの関数でも、`let` の容器の要素は `map` / `filter` を通して `mut` の仮引数へ渡らない
+# （open_bugs.md の #102）
+import test_modules.native_let_elements_module as m
+from ..lib.check import check_eq, check_compiled
+
+fn message(let k: int, let xs: list[list[int]]) -> str:
+    try:
+        if k == 0:
+            m.mapped(m.take, xs)
+        else:
+            m.kept(m.take, xs)
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+check_compiled(repr(m.mapped), "<native function 'mapped'>", "the module is compiled")
+let xs = [[1, 2], [3, 4]]
+let expected = "parameter 'x' of 'take' expects a mutable argument, but got an immutable value"
+check_eq([message(0, xs), message(1, xs)], [expected, expected], "let elements")
+check_eq([m.mapped(m.size, xs), m.kept(m.size, xs)], [2, 2], "a let parameter")
+mut ys = [[1, 2], [3, 4]]
+check_eq([m.mapped_mut(m.take, ys), len(ys[0])], [2, 1], "a mut list")
+check_eq(xs, [[1, 2], [3, 4]], "unchanged")

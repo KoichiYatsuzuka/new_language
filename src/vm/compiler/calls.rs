@@ -359,6 +359,16 @@ impl Compiler {
         Some((mask, any_named.then_some(names)))
     }
 
+    /// 組み込み `name` が、`let` の値（の要素）を引数の関数へ渡しうる呼び出しか（`map(f, xs)`・`sorted(xs, key=f)`）。
+    fn passes_let_elements(&self, name: &str, args: &[CallArg]) -> bool {
+        let items = match name {
+            "map" | "filter" => args.get(1..).unwrap_or_default(),
+            "sorted" | "min" | "max" if args.iter().any(|a| matches!(a, CallArg::Keyword { name, .. } if name == "key")) => args,
+            _ => return false,
+        };
+        items.iter().any(|a| matches!(a, CallArg::Positional(e) if !self.arg_is_mutable(e)))
+    }
+
     /// VM 対応の組み込み（`is_vm_builtin`: print / range / len …）を、評価済みの引数で直接呼ぶ。
     /// 局所の枠に同じ名前が無い呼び出しと、見えていない名前（ブロックの外の組み込み・open_bugs.md の #9）の呼び出しが使う。
     pub(super) fn compile_vm_builtin_call(&mut self, name: &str, args: &[CallArg], site: u32, node_id: u32) -> Option<()> {
@@ -371,10 +381,16 @@ impl Compiler {
                 return Some(());
             }
         }
-        // 組み込みは mut_mask 不要。
         // 組み込みは `mut` ポインタ引数を取らないので書き戻し記録は不要（#48）。
-        let (_, kw) = self.compile_call_args(args, None)?;
+        let (mask, kw) = self.compile_call_args(args, None)?;
         let ni = self.out.add_name(name);
+        // `mut_mask` が要るのは、`let` の容器の要素を関数へ渡す形だけ（open_bugs.md の #102）。名前なしの引数もこの命令で運ぶ
+        let mask = if self.passes_let_elements(name, args) { mask } else { op::MUT_ARG_MASK };
+        if mask != op::MUT_ARG_MASK && kw.is_none() {
+            let i = self.out.add_kw_call(args.len(), mask, ni, site, node_id, vec![None; args.len()])?;
+            self.out.emit(Op::CallBuiltinKw(i));
+            return Some(());
+        }
         match kw {
             None => {
                 self.out.emit(Op::CallBuiltin(ni, args.len() as u16, id));
@@ -382,7 +398,7 @@ impl Compiler {
             // 名前付き引数（#27-c）。解釈を確認済みの組み込みだけ引数名ごと運ぶ。
             // それ以外は `eval_builtin_evaled` が名前を受け取れないので bail。
             Some(arg_names) if VM_BUILTIN_KW_NAMES.contains(&name) => {
-                let i = self.out.add_kw_call(args.len(), 0, ni, site, node_id, arg_names)?; // 組み込みは mut 引数を取らない
+                let i = self.out.add_kw_call(args.len(), mask, ni, site, node_id, arg_names)?;
                 self.out.emit(Op::CallBuiltinKw(i));
             }
             Some(_) => {

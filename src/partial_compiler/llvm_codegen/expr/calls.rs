@@ -823,6 +823,22 @@ impl<'a> GenCtx<'a> {
         (0..args.len().min(31)).any(|i| mask >> (i + 1) & 1 == 0).then_some(mask)
     }
 
+    /// `let` の容器の要素を関数へ渡す `map` / `filter` の前に、`mut` の仮引数へ渡らないかの検査を置く（open_bugs.md の #102・VM の
+    /// `CallBuiltinKw` と同じ検査）。`key=` を取る `sorted` などは、名前つきの引数なのでここへは来ない。
+    fn emit_let_elements_check(&mut self, name: &str, args: &[CallArg], handles: &[String]) {
+        if !matches!(name, "map" | "filter") {
+            return;
+        }
+        let mask = self.method_mut_mask_args(args);
+        // 0 番目は関数
+        let lets: i64 = (1..args.len().min(31)).filter(|i| mask >> (i + 1) & 1 == 0).map(|i| 1 << i).sum();
+        if lets != 0 {
+            let lets = self.to_handle(&lets.to_string(), Ty::Int);
+            let checked: Vec<String> = std::iter::once(lets).chain(handles.iter().cloned()).collect();
+            self.emit_builtin_call(crate::interpreter::LET_ELEMENTS_CHECK, &checked);
+        }
+    }
+
     /// ローカルの関数の値の呼び出しで、型検査の型が「数の仮引数・数の戻り値」なら、値の typed 変種（zero-TLS）のポインタを取って呼ぶ
     /// （speed_plan.md 2-12）。ポインタが取れない値（VM の関数・クロージャ・形の違う関数）は今までの `CB_CALL_FN`。当てはまらなければ
     /// 何も評価せずに `None`。
@@ -1188,6 +1204,7 @@ impl<'a> GenCtx<'a> {
                     .map(|(v, vt)| self.to_handle(v, *vt))
                     .collect();
                 let name = name.clone();
+                self.emit_let_elements_check(&name, args, &handles);
                 return self.emit_builtin_call_of(func, &name, &handles);
             }
         }

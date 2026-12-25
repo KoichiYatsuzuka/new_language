@@ -1,0 +1,18 @@
+# native_let_elements_module.ar — native_let_elements.ar のコンパイル済みモジュール
+fn take(mut x: list[int]) -> int:
+    return x.pop()
+
+fn size(let x: list[int]) -> int:
+    return len(x)
+
+fn mapped(let f: Any, let xs: list[list[int]]) -> int:
+    mut n = 0
+    for v in map(f, xs):
+        n += 1
+    return n
+
+fn kept(let f: Any, let xs: list[list[int]]) -> int:
+    return len(list(filter(f, xs)))
+
+fn mapped_mut(let f: Any, mut xs: list[list[int]]) -> int:
+    return len(list(map(f, xs)))

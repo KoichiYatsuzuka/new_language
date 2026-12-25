@@ -155,6 +155,7 @@ impl TypeChecker {
             //    どれでも受け付ける（`collection.ar` が `(20, 30)` と `"abc"` を渡している）。
             //    要素型と突き合わせると**偽エラー**になる（実際に落ちた）。
             let index_is_slice = matches!(index.as_ref(), Expr::Slice { .. });
+            self.check_let_key(object, index);
             match compound_op {
                 _ if index_is_slice => {}
                 None => {

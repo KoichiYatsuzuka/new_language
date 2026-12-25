@@ -1,0 +1,130 @@
+# let_mut_builtin_callback.ar — 組み込み・`Signal`・演算子が呼ぶ関数へも、`let` の値は `mut` の仮引数へ渡らない（open_bugs.md の #102）
+# 正常系: `mut` の値・その場で作った値は渡せる。関数の型が静的に分からないときは、呼ぶ前に確かめて `TypeError` になり、`let` の値は変わらない。
+from ...lib.check import check, check_eq
+
+fn take(mut x: list[int]) -> int:
+    return x.pop()
+
+fn take2(mut x: list[int], let y: list[int]) -> int:
+    return x.pop() + len(y)
+
+fn size(let x: list[int]) -> int:
+    return len(x)
+
+fn over(let n: int) -> int:
+    return n
+fn over(mut x: list[int]) -> int:
+    return x.pop()
+
+class Taker:
+    mut n: int
+
+    fn __call__(self, mut x: list[int]) -> int:
+        return x.pop()
+
+let xs = [[1, 5], [2, 6]]
+
+# 型が `Any` の関数は、呼ぶ前に確かめる
+fn message(let f: Any, let how: int) -> str:
+    let sorter = sorted
+    let mapper = map
+    try:
+        if how == 0:
+            map(f, xs)
+        elif how == 1:
+            list(filter(f, xs))
+        elif how == 2:
+            sorted(xs, key=f)
+        elif how == 3:
+            max(xs, key=f)
+        elif how == 4:
+            min(xs[0], xs[1], key=f)
+        elif how == 5:
+            list(mapper(f, xs))
+        elif how == 6:
+            sorter(xs, key=f)
+        elif how == 7:
+            list(map(f, (xs[0], xs[1])))
+        else:
+            let t = (xs[0], xs[1])
+            list(map(f, t))
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+let expected = "parameter 'x' of 'take' expects a mutable argument, but got an immutable value"
+for how in [0, 1, 2, 3, 4, 5, 6, 8]:
+    check_eq(message(take, how), expected, "let elements " + str(how))
+    check(message(over, how).startswith("parameter 'x' of 'over'"), "overloads " + str(how))
+    check(message(Taker(0), how).startswith("parameter 'x' of '__call__'"), "__call__ " + str(how))
+    check_eq(message(size, how), "no error", "a let parameter " + str(how))
+check_eq(xs, [[1, 5], [2, 6]], "the let list is unchanged")
+
+# `mut` の容器・その場で作った容器の要素は渡せる
+mut ys = [[1, 5], [2, 6]]
+check_eq(list(map(take, ys)), [5, 6], "map over a mut list")
+check_eq(ys, [[1], [2]], "the mut list shares its elements")
+check_eq(list(map(take, [[3, 4]])), [4], "map over a new list")
+check_eq(sorted([[3, 1], [4, 0]], key=take), [[4], [3]], "sorted of a new list")
+check_eq(list(map(take2, [[1, 2], [3, 4]], xs)), [4, 6], "each argument is checked on its own")
+check_eq(max([1, 9], [2, 3], key=take), [1], "max of new values")
+check_eq(list(map(take, [])), [], "an empty list")
+let empty: list[list[int]] = []
+let f: Any = take
+check_eq(list(map(f, empty)), [], "no element is passed")
+
+# Signal
+mut got: list[int] = []
+fn on_size(let v: list[int]) -> None:
+    got.append(len(v))
+fn on_take(mut v: list[int]) -> None:
+    got.append(v.pop())
+let s = Signal[list[int]]()
+s on on_size
+let zs = [7, 8, 9]
+s.emit(zs)
+s on on_take
+fn emitted(let later: bool) -> str:
+    try:
+        if later:
+            s.emit_async(zs)
+            EventLoop.run(0.2)
+        else:
+            s.emit(zs)
+    except TypeError as e:
+        return str(e)
+    return "no error"
+let wanted = "parameter 'v' of 'on_take' expects a mutable argument, but got an immutable value"
+check_eq(emitted(False), wanted, "emit")
+check_eq(emitted(True), wanted, "emit_async")
+check_eq(zs, [7, 8, 9], "the emitted let list is unchanged")
+mut ms = [7, 8, 9]
+got.clear()
+s.emit(ms)
+check_eq([got, ms], [[3, 9], [7, 8]], "a mut value is shared")
+
+# 演算子
+class Acc:
+    mut n: int
+
+    fn __add__(self, mut o: list[int]) -> int:
+        return o.pop() + self.n
+
+    fn __contains__(self, mut o: list[int]) -> bool:
+        return o.pop() == self.n
+
+    fn __setitem__(mut self, let k: str, mut v: list[int]) -> None:
+        self.n = v.pop()
+
+    fn __sub__(self, let o: list[int]) -> int:
+        return len(o)
+    fn __sub__(self, mut o: str) -> int:
+        return 0
+
+mut a = Acc(1)
+mut os = [1, 2, 3]
+check_eq([a + os, len(os), a + [4], [1] in a, a - zs], [4, 2, 5, True, 3], "operators take mut and new values")
+a["k"] = zs
+check_eq([a.n, len(zs)], [9, 3], "an assigned value is copied")
+a["k"] = os
+check_eq([a.n, len(os)], [2, 2], "a mut value too")

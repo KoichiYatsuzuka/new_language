@@ -2,8 +2,9 @@
 
 use {
     crate::interpreter::{
-        Interpreter, SliceValue, Value,
+        FnValue, Interpreter, SliceValue, Value,
     },
+    std::rc::Rc,
 };
 use super::*;
 
@@ -321,7 +322,14 @@ impl Interpreter {
                 let d = d.clone();
                 self.dict_store_checked(&d, key, rhs)
             }
-            Value::Instance(_) => {
+            Value::Instance(ref inst) => {
+                // 代入する値は、属性への代入（`__set__`）と同じく写す（`let` の仮引数は受けるときに写す・open_bugs.md の #102）
+                let takes_mut = |f: &Rc<FnValue>| f.params.get(2).is_some_and(|p| p.mutable);
+                let class = inst.borrow().class().clone();
+                let rhs = match class.methods.get("__setitem__").is_some_and(|fns| fns.iter().any(takes_mut)) {
+                    true => self.copy_for_store(rhs),
+                    false => rhs,
+                };
                 self.eval_method_call_evaled(obj, "__setitem__", vec![(None, key, true), (None, rhs, true)])?;
                 Ok(())
             }
