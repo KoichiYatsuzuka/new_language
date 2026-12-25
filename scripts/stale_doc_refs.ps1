@@ -46,7 +46,7 @@ $whitelist = @(
     # 外部クレートの API 名（indexmap の raw_entry_v1）。src に同名の識別子は無くて当然。
     'raw_entry',
     # build.rs の関数（src の外）と、Linux の付属ライブラリの名前。
-    'python_link_flags','keep_python_slots','libgcc_s',
+    'python_link_flags','keep_python_slots','macos_python','libgcc_s',
     # C の演算子。`CStructLayout::size` の説明が指す。
     'sizeof',
     # Rust 標準の内部関数名（`Rc` の解放・`RefCell` の借用の失敗）。インスタンスの参照カウントと借用を同じ形（呼ぶ所に展開しない）で
@@ -59,6 +59,8 @@ $whitelist = @(
     # `build.rs` が作るアセンブリの記号（Python の DLL を初めて使うときに読む入口）と、Windows 以外の Python の共有ライブラリの名前
     # （full_compile_plan.md 3-1）。どちらも src の Rust の識別子ではない。
     '__ar_py_lazy_common','libpython',
+    # macOS のファイルの中の節（番地の表）と、scripts/platforms/platform_gate.py の関数（full_compile_plan.md 7-10）
+    '__got','python_data_refs',
     # CPython の標準ライブラリ（partial_compiler/standalone.rs が使わない理由を書く・full_compile_plan.md 3-5）
     'modulefinder','_find_module',
     # Rust 標準の整数のメソッド名。`ops::py_floor_div` / `ops::py_mod` の doc が「これを使ってはいけない

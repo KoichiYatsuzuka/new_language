@@ -83,12 +83,10 @@ jobs:
                   winreg.SetValueEx(k, "", 0, winreg.REG_SZ, sys.base_prefix)
           os.remove("ar_config.json")
 
-      # macOS の arrow は起動するときに Python を読む（7-8）。Python の置き場を exe に書く
+      # arrow のビルドは、この Python の共有ライブラリから CPython の名前を読む（7-10）
       - name: Where Python is (macOS)
         if: runner.os == 'macOS'
         run: |
-          dir=$(python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')
-          echo "RUSTFLAGS=-Clink-arg=-Wl,-rpath,$dir" >> "$GITHUB_ENV"
           echo "PYO3_PYTHON=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
 
       - name: Build

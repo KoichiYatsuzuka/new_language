@@ -1,4 +1,4 @@
-// build.rs — `python312.dll`（Linux は `libpython3.12.so`・7-3）を初めて使うときに読むための、関数の入口と書き換えるスロットを作る
+// build.rs — `python312.dll`（Linux は `libpython3.12.so`・7-3、macOS は `libpython3.12.dylib`・7-10）を初めて使うときに読むための、関数の入口と書き換えるスロットを作る
 // （full_compile_plan.md 3-1・D-3）。
 // ビルドの識別子 `ARROW_BUILD_ID` と版 `ARROW_VERSION` も作る（`emit_build_id`・3-4）。
 // VM の無い `crates/arrow-core` も同じソースとこのスクリプトを使う（6-3）。
@@ -12,7 +12,8 @@
 //   `src/interpreter/py_interop/dll.rs` が `LoadLibrary` と `GetProcAddress` で埋める。
 // ⚠ 名前は import ライブラリから読む（pyo3 がリンクするのと同じファイル）。DLL の版が違っても名前が同じなら動き、DLL に無い名前は
 //   呼んだときにその名前を出して止まる（`dll.rs`）。
-// ⚠ feature `native` のとき、Windows（x86-64・AArch64）と Linux（glibc・`build/py_elf.rs` にアセンブリのある CPU）で作り、cfg `ar_lazy_python` を付ける。
+// ⚠ feature `native` のとき、Windows（x86-64・AArch64）・Linux（glibc・`build/py_elf.rs` にアセンブリのある CPU）・macOS（`build/py_macho.rs`）で作り、
+//   cfg `ar_lazy_python` を付ける。
 //   ほかは pyo3 のとおり `libpython` を普通にリンクする（起動するときに読むので、Python が要る）。
 
 use std::fmt::Write as _;
@@ -21,6 +22,8 @@ use std::process::Command;
 
 #[path = "build/py_elf.rs"]
 mod py_elf;
+#[path = "build/py_macho.rs"]
+mod py_macho;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -38,6 +41,7 @@ fn main() {
             keep_python_slots();
             linux_python(&arch)
         }
+        "macos" if py_macho::supported(&arch) => macos_python(&arch),
         os => {
             println!(
                 "cargo:warning=this arrow and the programs it builds will need Python to start, even when they do not use it \
@@ -62,7 +66,7 @@ fn keep_python_slots() {
     println!("cargo:rustc-link-arg=-Wl,--no-relax");
 }
 
-/// Python を起動するときに読む OS（macOS など）: `--standalone-exe` のリンクに要る指定（`partial_compiler::linker` が読む・7-8）。別の機械向けの
+/// Python を起動するときに読む OS（入口を書いていないもの）: `--standalone-exe` のリンクに要る指定（`partial_compiler::linker` が読む・7-8）。別の機械向けの
 /// ビルドでは分からないので渡さない（そのリンクは「Python の名前が無い」で止まる）。
 fn python_link_flags() {
     if std::env::var("HOST") != std::env::var("TARGET") {
@@ -137,6 +141,29 @@ fn linux_python(arch: &str) -> LazyPython {
     LazyPython { lib, dll, version, names: funcs.iter().chain(&datas).map(|i| i.name.clone()).collect(), funcs: funcs.len(), asm, consts }
 }
 
+/// macOS: データの名前は、どこにも無いライブラリ（`python_data.tbd`・`build/py_macho.rs` の先頭）に弱くリンクする。
+/// ⚠ リンクの指定はこのパッケージの exe にだけ効くので、`arrow-core` をリンクするクレートは、自分の `build.rs` で同じ指定を出す
+///   （ファイルの場所は `DEP_ARROW_CORE_PY_DATA`）。`--standalone-exe` のリンクは `partial_compiler::linker` が渡す。
+fn macos_python(arch: &str) -> LazyPython {
+    let lib = py_elf::find_libpython();
+    let imports = py_macho::read_libpython(arch, &lib);
+    let (funcs, datas) = split_imports(&imports);
+    let stub = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR")).join("python_data.tbd");
+    std::fs::write(&stub, py_macho::data_stub(&datas)).unwrap_or_else(|e| panic!("build.rs: cannot write '{}': {e}", stub.display()));
+    println!("cargo:rustc-link-arg=-Wl,-weak_library,{}", stub.display());
+    println!("cargo:py_data={}", stub.display());
+    let version = py_macho::version(&lib);
+    LazyPython {
+        lib,
+        dll: format!("libpython{version}.dylib"),
+        version,
+        names: funcs.iter().chain(&datas).map(|i| i.name.clone()).collect(),
+        funcs: funcs.len(),
+        asm: py_macho::generate(arch, &funcs, datas.len()),
+        consts: String::new(),
+    }
+}
+
 /// ビルドの識別子 `ARROW_BUILD_ID`（`arrow::runtime_version` に入る・full_compile_plan.md 3-4）: `src/` の全ファイル・`build.rs`・`build/`・
 /// `Cargo.toml`・`Cargo.lock`・有効な feature・プロファイル・ターゲットの FNV-1a（64 bit）。`arrow.exe` と付属 DLL は同じ lib から
 /// 作るので、同じソースから作れば同じになる（VM の無い `arrow-core` から作っても同じ: feature `vm` は混ぜない・6-3）。`--standalone` が付属 DLL の古さを見分け、起動用 exe が `.arc` を作った arrow と DLL を照らす。
@@ -151,7 +178,7 @@ fn emit_build_id() {
     let mut files = Vec::new();
     collect_files(&root.join("src"), &mut files);
     files.sort();
-    let manifests = ["build.rs", "build/py_elf.rs", "Cargo.toml", "Cargo.lock", "crates/arrow-core/Cargo.toml"].map(|f| root.join(f));
+    let manifests = ["build.rs", "build/py_elf.rs", "build/py_macho.rs", "Cargo.toml", "Cargo.lock", "crates/arrow-core/Cargo.toml"].map(|f| root.join(f));
     files.extend(manifests.iter().filter(|p| p.is_file()).cloned());
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut feed = |bytes: &[u8]| {

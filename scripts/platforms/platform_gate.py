@@ -28,6 +28,7 @@ import signal
 import struct
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
 
@@ -357,6 +358,11 @@ class Gate:
         t, self.t0 = now - getattr(self, "t0", now), now
         return t
 
+    def files(self):
+        """ビルドしたファイルそのもの（macOS だけ・`python_data_refs`）"""
+        names = [f for f in ("arrow", "libarrow_runtime.dylib", "arrow_launcher", "arrow_standalone") if os.path.isfile(os.path.join(self.a.bin, f))]
+        self.report("files", [(f, python_data_refs(os.path.join(self.a.bin, f))) for f in names], [])
+
     def arcs(self):
         items = [line.split(None, 1) for line in read(os.path.join(GATE, "arc_modules.txt")).split("\n") if line.strip() and not line.startswith("#")]
         items = [(mode, rel.strip()) for mode, rel in items]
@@ -486,6 +492,21 @@ def needed_libraries(data):
     return [data[at + v:data.index(b"\0", at + v)].decode() for t, v in entries if t == 1]
 
 
+def python_data_refs(path):
+    """macOS: `path` の頼るライブラリが OS のものだけか（Python は初めて使うときに読む）と、CPython のデータへの参照が、読んだ後に直せる番地の表
+    （__got）にだけあるか（full_compile_plan.md 7-10・`py_interop/dll.rs`）。だめな所の一覧を返す"""
+    if sys.platform != "darwin":
+        return []
+    ask = lambda *cmd: subprocess.run([*cmd, path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120).stdout.decode("utf-8", "replace")
+    libs = [line.split(" (compat")[0].strip() for line in ask("otool", "-L").split("\n") if " (compat" in line]
+    bad = [f"DEPS: {os.path.basename(path)} needs {lib}" for lib in libs
+           if not lib.startswith(("/usr/lib/", "/System/", "/arrow/")) and os.path.basename(lib) != os.path.basename(path)]
+    refs = [line.strip() for line in ask("xcrun", "dyld_info", "-fixups").split("\n") if "python-is-loaded" in line]
+    if "/arrow/python-is-loaded-on-first-use.dylib" in libs and not refs:
+        bad.append(f"DEPS: cannot list the Python data {os.path.basename(path)} uses (dyld_info)")
+    return bad + [f"DEPS: {os.path.basename(path)} uses Python's data outside __got: {line}" for line in refs if "__got" not in line][:3]
+
+
 RUN_LINE = re.compile(r"^(VM-RUN|FRONT-RUN)\t(\w+)\t(\w+)\t(.*)\n?", re.M)
 
 
@@ -611,6 +632,8 @@ class Program:
             for lib in needed_libraries(data) or []:
                 if not SYSTEM_SO.match(lib) and lib not in names:
                     self.why.append(f"DEPS: {os.path.basename(f)} needs {lib}")
+            if self.n == 2:
+                self.why += python_data_refs(f)
 
     def make_data(self):
         """作業ディレクトリ: テストの隣のファイルのうち、ソース・モジュール・設定でないもの（同じディレクトリのテストは共有する）"""
@@ -634,7 +657,12 @@ class Program:
         if WINDOWS:
             root = os.environ["SystemRoot"]
             return {"SystemRoot": root, "windir": root, "TEMP": self.tmp, "TMP": self.tmp, "PATH": rf"{root}\System32;{root}", "AR_VM_RUNS": "1"}
-        return {"TMPDIR": self.tmp, "PATH": "/usr/bin:/bin", "AR_VM_RUNS": "1", "LANG": "C.UTF-8"}
+        env = {"TMPDIR": self.tmp, "PATH": "/usr/bin:/bin", "AR_VM_RUNS": "1", "LANG": "C.UTF-8"}
+        # macOS の /usr/bin に Python 3.12 は無い。python.org の決まった場所にも無ければ、この Python の場所を伝える
+        if sys.platform == "darwin" and not os.path.exists("/Library/Frameworks/Python.framework/Versions/%d.%d/Python" % sys.version_info[:2]):
+            v = sysconfig.get_config_var
+            env["AR_PYTHON_LIB"] = os.path.join(v("PYTHONFRAMEWORKPREFIX") or v("LIBDIR"), v("INSTSONAME"))
+        return env
 
     def args(self):
         return ["--no-source"] if "no-source" in self.text else []
@@ -696,6 +724,8 @@ def main():
     g = Gate(a)
     g.lap()
     try:
+        if sys.platform == "darwin":
+            g.files()
         for part in a.parts.split(","):
             {"arcs": g.arcs, "gate": g.gate, "goal1": lambda: g.goal(1), "goal2": lambda: g.goal(2)}[part]()
     finally:

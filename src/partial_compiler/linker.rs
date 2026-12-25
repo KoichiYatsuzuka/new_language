@@ -56,6 +56,12 @@ const LINK_OPTIONS: &[&str] = &["-Wl,-dead_strip", "-Wl,-x"];
 /// Python を起動するときに読む OS（`build.rs` の `python_link_flags`）だけの、`libpython` のリンクの指定。
 const PYTHON: Option<&str> = option_env!("ARROW_PY_LINK");
 
+/// macOS: CPython のデータの名前を書いた空のライブラリの記述（`build.rs` の `macos_python`・7-10）。弱くリンクする。
+#[cfg(all(target_os = "macos", ar_lazy_python))]
+const PYTHON_DATA: Option<&str> = Some(include_str!(concat!(env!("OUT_DIR"), "/python_data.tbd")));
+#[cfg(not(all(target_os = "macos", ar_lazy_python)))]
+const PYTHON_DATA: Option<&str> = None;
+
 /// 一時フォルダの中の、できた exe の名前。
 const PROGRAM: &str = "program.exe";
 
@@ -81,10 +87,14 @@ fn link_in(dir: &Path, objects: &[&ModuleObject], lib: &Path) -> Result<Vec<u8>,
         inputs.push(name);
     }
     write("main.ll", main_ir(objects.iter().flat_map(|o| o.symbols.iter().map(String::as_str))).as_bytes())?;
+    if let Some(stub) = PYTHON_DATA {
+        write("python_data.tbd", stub.as_bytes())?;
+    }
     run_clang(|clang| {
         clang.current_dir(dir).args(["-O2", "-Wno-override-module", "-o", PROGRAM]).args(&inputs).arg(lib);
         clang.args(SYSTEM_LIBS.iter().map(|l| format!("-l{l}"))).args(LINK_OPTIONS);
         clang.args(PYTHON.unwrap_or_default().split_whitespace());
+        clang.args(PYTHON_DATA.map(|_| "-Wl,-weak_library,python_data.tbd"));
     })
     .map_err(|e| link_error(&e, lib))?;
     std::fs::read(dir.join(PROGRAM)).map_err(|e| format!("Error: cannot read the linked program: {e}"))

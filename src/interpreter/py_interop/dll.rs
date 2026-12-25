@@ -1,9 +1,10 @@
-// interpreter/py_interop/dll.rs — `python3XY.dll`（Linux は `libpython3.X.so`・7-3）を初めて使うときに読む（full_compile_plan.md 3-1・D-3）。
+// interpreter/py_interop/dll.rs — `python3XY.dll`（Linux は `libpython3.X.so`・7-3、macOS は `libpython3.X.dylib`・7-10）を初めて使うときに読む（full_compile_plan.md 3-1・D-3）。
 //
 // ⚠⚠ `arrow.exe` は `python3XY.dll` を import しない。pyo3 が参照する `__imp_<名前>` のスロットと関数の入口は `build.rs` が作り、
 //   このクレートのオブジェクトに入る（`python312.lib` の中身はリンクされない）。ここはそのスロットを `LoadLibrary` / `GetProcAddress`
 //   で埋める。⇒ Python を使わないプログラムは `python3XY.dll` が無くても動く。
 //   Linux の形は `build/py_elf.rs` の先頭: 関数は同じ。データは、参照する側の表に入っている仮の番地を、読んだ後に書き換える（[`data_refs`]）。
+//   macOS の形は `build/py_macho.rs` の先頭: 表には 0 が入っていて、名前で引いて書き換える。
 // ⚠ 読むのは次のどれかが最初に起きたとき:
 //   - Arrow が CPython を使い始める入口（`import[py]`・`=> py_list[T]` などのキャスト）が [`require_python`] を呼んだとき。
 //     読めなければ例外（`RuntimeError`）にする。
@@ -20,6 +21,8 @@
 //   1. OS のローダーの既定（`LD_LIBRARY_PATH`・`/etc/ld.so.cache`）で `libpython3.X.so.1.0`。
 //   2. PATH の `python3.X` / `python3` / `python` のうち同じ版のものに、共有ライブラリの場所を尋ねる（自分でビルドした Python・pyenv など）。
 //   ⚠ `RTLD_GLOBAL` で読む: Linux の拡張モジュール（numpy など）は `libpython` をリンクせず、全体から見える名前に頼る。
+// 探し方（macOS・7-10）: 0 は Linux と同じ。1 は PATH の `python3.X`、2 は python.org と Homebrew の決まった場所（[`standard_places`]）、
+//   3 は PATH の `python3` / `python`。⚠ `python3` を後にする: 開発ツールの無い macOS の `/usr/bin/python3` は、インストールを勧める窓を出す。
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -90,14 +93,26 @@ fn open_python_dll() -> Result<Library, String> {
             format!("Python {PY_VERSION} was not found: AR_PYTHON_LIB is '{}', which could not be loaded ({})", path.to_string_lossy(), load_error(&e))
         });
     }
+    let versioned = format!("python{PY_VERSION}");
+    let first = |paths: Vec<std::path::PathBuf>| paths.iter().find_map(|p| open(p.as_os_str()).ok());
+    if cfg!(target_os = "macos") {
+        let found = first(libraries_of_python_on_path(&[&versioned]))
+            .or_else(|| first(standard_places()))
+            .or_else(|| first(libraries_of_python_on_path(&["python3", "python"])));
+        return found.ok_or_else(|| {
+            format!(
+                "Python {PY_VERSION} was not found: no Python {PY_VERSION} on PATH has a shared library, and there is none in \
+                 /Library/Frameworks/Python.framework or Homebrew's folders; install it (python.org, or \
+                 `brew install python@{PY_VERSION}`), or set AR_PYTHON_LIB to the path of its shared library"
+            )
+        });
+    }
     let by_name = match open(PY_DLL.as_ref()) {
         Ok(lib) => return Ok(lib),
         Err(e) => load_error(&e),
     };
-    for path in libraries_of_python_on_path() {
-        if let Ok(lib) = open(path.as_os_str()) {
-            return Ok(lib);
-        }
+    if let Some(lib) = first(libraries_of_python_on_path(&[&versioned, "python3", "python"])) {
+        return Ok(lib);
     }
     Err(format!(
         "Python {PY_VERSION} was not found: {PY_DLL} is not in the system's library folders ({by_name}), and no Python {PY_VERSION} on PATH \
@@ -106,15 +121,23 @@ fn open_python_dll() -> Result<Library, String> {
     ))
 }
 
-/// PATH の Python のうち、この版のものが持つ共有ライブラリのパスの候補。
+/// macOS の Python の決まった場所: python.org のインストーラーと、Homebrew（AArch64・x86-64）。
 #[cfg(unix)]
-fn libraries_of_python_on_path() -> Vec<std::path::PathBuf> {
+fn standard_places() -> Vec<std::path::PathBuf> {
+    let inside = format!("Python.framework/Versions/{PY_VERSION}/Python");
+    ["/Library".to_string(), format!("/opt/homebrew/opt/python@{PY_VERSION}"), format!("/usr/local/opt/python@{PY_VERSION}")]
+        .map(|root| std::path::Path::new(&root).join("Frameworks").join(&inside))
+        .to_vec()
+}
+
+/// PATH の `names` の Python のうち、この版のものが持つ共有ライブラリのパスの候補。
+#[cfg(unix)]
+fn libraries_of_python_on_path(names: &[&str]) -> Vec<std::path::PathBuf> {
     let script = "import os, sys, sysconfig; v = sysconfig.get_config_var; \
                   print('%d.%d' % sys.version_info[:2]); \
-                  [print(os.path.join(d, v('INSTSONAME'))) for d in (v('LIBDIR'), v('LIBPL'), os.path.join(sys.base_prefix, 'lib')) if d and v('INSTSONAME')]";
-    let versioned = format!("python{PY_VERSION}");
+                  [print(os.path.join(d, v('INSTSONAME'))) for d in (v('PYTHONFRAMEWORKPREFIX'), v('LIBDIR'), v('LIBPL'), os.path.join(sys.base_prefix, 'lib')) if d and v('INSTSONAME')]";
     let mut found = Vec::new();
-    for exe in [versioned.as_str(), "python3", "python"] {
+    for exe in names {
         let Ok(out) = std::process::Command::new(exe).args(["-c", script]).output() else { continue };
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         let mut lines = text.lines();
@@ -150,7 +173,7 @@ fn load() -> Result<Vec<usize>, String> {
         }
     }
     std::mem::forget(lib);
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     data_refs::resolve()?;
     Ok(missing)
 }
@@ -252,6 +275,137 @@ mod data_refs {
         out.data = headers.iter().filter(writable).map(|h| (start(h), start(h) + h.p_filesz as usize)).collect();
         out.relro = headers.iter().find(|h| h.p_type == libc::PT_GNU_RELRO).map(|h| (start(h), start(h) + h.p_memsz as usize));
         1
+    }
+}
+
+/// macOS の CPython のデータへの参照を、読んだ `libpython` の番地に直す（full_compile_plan.md 7-10・`build/py_macho.rs`）。
+///
+/// コードは番地をリンカーの作る表（`__got`）から読む。起動のときに入るのは 0 なので、値では探せない。表のどの行がどの名前かは、ファイルの記号の表
+/// （間接の記号の表）に書いてあり、起動した後もメモリーにある。
+/// ⚠ 表を通さない参照（Rust の `static` の初期値に `&PyUnicode_Type` と書いたもの）は直せない。いまは 1 つも無く、`platform_gate.py` の
+///   `python_data_refs` が確かめる。
+#[cfg(target_os = "macos")]
+mod data_refs {
+    use super::{AtomicUsize, Ordering, PY_FUNCS, PY_NAMES, PY_SLOTS, __ar_py_slots};
+    use std::ffi::{c_char, CStr};
+
+    // `<mach-o/loader.h>` の値
+    const LC_SYMTAB: u32 = 0x2;
+    const LC_DYSYMTAB: u32 = 0xb;
+    const LC_SEGMENT_64: u32 = 0x19;
+    const S_NON_LAZY_SYMBOL_POINTERS: u32 = 6;
+    /// 起動の後に読み取り専用になる領域（`__DATA_CONST`）の印
+    const SG_READ_ONLY: u32 = 0x10;
+    /// 間接の記号の表の、名前の無い行（同じ exe の中の番地）の印
+    const INDIRECT_SYMBOL_LOCAL_OR_ABS: u32 = 0xc000_0000;
+    const VM_PROT_READ: i32 = 1;
+    const VM_PROT_WRITE: i32 = 2;
+    const VM_PROT_COPY: i32 = 0x10;
+
+    extern "C" {
+        static mach_task_self_: u32;
+        fn vm_protect(task: u32, address: usize, size: usize, set_maximum: i32, protection: i32) -> i32;
+    }
+
+    /// `at` にある値。
+    /// # Safety
+    /// `at` は、OS が読み込んだこのファイルの中の `T` の番地であること。
+    unsafe fn read<T: Copy>(at: usize) -> T {
+        unsafe { std::ptr::read_unaligned(at as *const T) }
+    }
+
+    /// 番地の表（`__got`）の 1 つ。
+    struct Pointers {
+        address: usize,
+        count: usize,
+        /// 間接の記号の表の、はじめの行
+        first: usize,
+        /// 書き換える間だけ書けるようにする領域（番地, 大きさ）
+        locked: Option<(usize, usize)>,
+    }
+
+    pub(super) fn resolve() -> Result<(), String> {
+        let own = std::ptr::addr_of!(__ar_py_slots);
+        let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
+        // SAFETY: このファイルの中の番地を尋ねるだけ
+        if unsafe { libc::dladdr(own.cast(), &mut info) } == 0 {
+            return Err("this program's own data could not be found in memory".to_string());
+        }
+        // SAFETY: OS が読み込んだこのファイルの先頭。下の読み込みは、どれも先頭からの記述のとおりの番地
+        unsafe { rewrite(info.dli_fbase as usize) }
+    }
+
+    unsafe fn rewrite(header: usize) -> Result<(), String> {
+        let (mut text, mut linkedit, mut symtab, mut indirect) = (None, None, None, None);
+        let mut tables = Vec::new();
+        let mut at = header + 32;
+        for _ in 0..unsafe { read::<u32>(header + 16) } {
+            let (kind, size) = unsafe { (read::<u32>(at), read::<u32>(at + 4)) };
+            let word = |offset: usize| unsafe { read::<u32>(at + offset) } as usize;
+            match kind {
+                LC_SYMTAB => symtab = Some((word(8), word(16))),
+                LC_DYSYMTAB => indirect = Some(word(56)),
+                LC_SEGMENT_64 => {
+                    let long = |offset: usize| unsafe { read::<u64>(at + offset) } as usize;
+                    let name = unsafe { read::<[u8; 16]>(at + 8) };
+                    let (address, bytes, file) = (long(24), long(32), long(40));
+                    if name.starts_with(b"__TEXT\0") {
+                        text = Some(address);
+                    } else if name.starts_with(b"__LINKEDIT\0") {
+                        linkedit = Some((address, file));
+                    }
+                    let locked = (word(68) as u32 & SG_READ_ONLY != 0).then_some((address, bytes));
+                    for i in 0..word(64) {
+                        let section = 72 + i * 80;
+                        if word(section + 64) as u32 & 0xff == S_NON_LAZY_SYMBOL_POINTERS {
+                            tables.push(Pointers {
+                                address: long(section + 32),
+                                count: long(section + 40) / 8,
+                                first: word(section + 68),
+                                locked,
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+            at += size as usize;
+        }
+        let (Some(text), Some(linkedit), Some((symbols, strings)), Some(indirect)) = (text, linkedit, symtab, indirect) else {
+            return Err("this program has no symbol table (it was changed after it was built)".to_string());
+        };
+        // ファイルに書いてある番地と、読み込まれた番地の差
+        let slide = header.wrapping_sub(text);
+        let in_file = |offset: usize| linkedit.0.wrapping_add(slide).wrapping_sub(linkedit.1).wrapping_add(offset);
+        let datas: std::collections::HashMap<&CStr, usize> = (PY_FUNCS..PY_SLOTS).map(|i| (PY_NAMES[i], i)).collect();
+        for t in &tables {
+            unsafe { protect(t.locked, slide, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY)? };
+            for i in 0..t.count {
+                let symbol: u32 = unsafe { read(in_file(indirect) + (t.first + i) * 4) };
+                if symbol & INDIRECT_SYMBOL_LOCAL_OR_ABS != 0 {
+                    continue;
+                }
+                let name = in_file(strings) + unsafe { read::<u32>(in_file(symbols) + symbol as usize * 16) } as usize;
+                // C の名前の前の `_` を飛ばす
+                let name = unsafe { CStr::from_ptr(name as *const c_char) };
+                let Some(name) = name.to_bytes().strip_prefix(b"_").map(|_| unsafe { CStr::from_ptr(name.as_ptr().add(1)) }) else { continue };
+                if let Some(&slot) = datas.get(name) {
+                    // ⚠ 読んだライブラリに無い名前は 0 のまま残る（使えばそこで止まる）
+                    let address = unsafe { __ar_py_slots[slot].load(Ordering::Relaxed) };
+                    unsafe { &*((t.address.wrapping_add(slide) + i * 8) as *const AtomicUsize) }.store(address, Ordering::Relaxed);
+                }
+            }
+            unsafe { protect(t.locked, slide, VM_PROT_READ)? };
+        }
+        Ok(())
+    }
+
+    unsafe fn protect(range: Option<(usize, usize)>, slide: usize, protection: i32) -> Result<(), String> {
+        let Some((address, size)) = range else { return Ok(()) };
+        match unsafe { vm_protect(mach_task_self_, address.wrapping_add(slide), size, 0, protection) } {
+            0 => Ok(()),
+            code => Err(format!("cannot change the protection of this program's data (vm_protect: {code})")),
+        }
     }
 }
 

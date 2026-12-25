@@ -269,7 +269,7 @@ mod native {
         ))
     }
 
-    /// このビルドの pyo3 が使う Python の版（`3.12`）。`build.rs` が `PYO3_PYTHON` から決める（Windows で feature `native` のときだけ。
+    /// このビルドの pyo3 が使う Python の版（`3.12`）。`build.rs` が決める（初めて使うときに Python を読む OS で、feature `native` のときだけ。
     /// ほか・`arrow-frontend` は `None`）。
     pub fn python_version() -> Option<&'static str> {
         option_env!("ARROW_PY_VERSION")

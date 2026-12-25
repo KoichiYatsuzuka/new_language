@@ -46,6 +46,8 @@ mimalloc = { version = "0.1", default-features = false, features = ["local_dynam
 # それぞれの mimalloc を持つと、互いの値を壊す（`--standalone` が付属ライブラリの版を読むとき）。v2 は、コンパイラのスレッドごとの変数を使う。
 [target.'cfg(target_os = "macos")'.dependencies]
 mimalloc = { version = "0.1", default-features = false, features = ["v2"], optional = true }
+# `extension-module` は、pyo3 に `libpython` をリンクさせない（初めて使うときに読む・`build/py_macho.rs`・7-10）
+pyo3 = { version = "0.22", features = ["extension-module"], optional = true }
 
 [features]
 default = ["native", "fast_alloc"]

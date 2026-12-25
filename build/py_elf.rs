@@ -27,7 +27,7 @@ pub(super) fn supported(arch: &str) -> bool {
     matches!(arch, "x86_64" | "aarch64" | "riscv64")
 }
 
-/// 実行する機械の `libpython3.X.so`: `ARROW_PY_LIB`（別の CPU 向けにビルドするとき）か、pyo3 と同じ Python（`PYO3_PYTHON`・無ければ
+/// 実行する機械の `libpython3.X.so`（macOS は `libpython3.X.dylib` か `Python.framework` の中の `Python`）: `ARROW_PY_LIB`（別の CPU 向けにビルドするとき）か、pyo3 と同じ Python（`PYO3_PYTHON`・無ければ
 /// `python3`・`python`）に尋ねた場所。
 pub(super) fn find_libpython() -> PathBuf {
     println!("cargo:rerun-if-env-changed=ARROW_PY_LIB");
@@ -41,7 +41,7 @@ pub(super) fn find_libpython() -> PathBuf {
         );
     }
     let script = "import os, sysconfig as s; v = s.get_config_var; \
-                  print('\\n'.join(os.path.join(d, n) for d in (v('LIBDIR'), v('LIBPL')) for n in (v('INSTSONAME'), v('LDLIBRARY')) if d and n))";
+                  print('\\n'.join(os.path.join(d, n) for d in (v('PYTHONFRAMEWORKPREFIX'), v('LIBDIR'), v('LIBPL')) for n in (v('INSTSONAME'), v('LDLIBRARY')) if d and n))";
     let candidates = match std::env::var("PYO3_PYTHON") {
         Ok(p) => vec![p],
         Err(_) => vec!["python3".to_string(), "python".to_string()],
@@ -51,7 +51,7 @@ pub(super) fn find_libpython() -> PathBuf {
         .find_map(|p| Command::new(p).args(["-c", script]).output().ok().filter(|o| o.status.success()))
         .unwrap_or_else(|| panic!("build.rs: cannot run {}", candidates.join(" / ")));
     let text = String::from_utf8(out.stdout).expect("build.rs: Python printed non-UTF-8 text");
-    let is_shared = |p: &&str| p.contains(".so") && Path::new(p).is_file();
+    let is_shared = |p: &&str| !p.ends_with(".a") && Path::new(p).is_file();
     text.lines().map(str::trim).find(is_shared).map(PathBuf::from).unwrap_or_else(|| {
         panic!(
             "build.rs: this Python has no shared library ({}); install it (Debian / Ubuntu: libpython3-dev) or use a Python built \
@@ -228,7 +228,7 @@ pub(super) fn aarch64_args(op: &str) -> String {
 
 /// 引数のレジスタ（整数・浮動小数点・可変長の引数の印）を残して `dll.rs` の `__ar_py_lazy_load(スロット)` を呼び、埋まったスロットへ飛び直す。
 /// スタックの引数は触らない。
-fn lazy_common(arch: &str) -> String {
+pub(super) fn lazy_common(arch: &str) -> String {
     let mut s = String::new();
     match arch {
         "x86_64" => {
