@@ -4,6 +4,7 @@
     python scripts/platforms/vm.py setup x86_64         # clang・lld・Python を入れる（初めの 1 回だけ）
     python scripts/platforms/vm.py push x86_64          # ビルドした arrow 一式・gate/・試験のスクリプトを ~/arrow へ写す
     python scripts/platforms/vm.py run x86_64 -- <コマンド>
+    python scripts/platforms/vm.py put x86_64 <フォルダ> # フォルダを ~/arrow/<フォルダの名前> へ写す（--make で作ったものなど）
     python scripts/platforms/vm.py down x86_64
 
 - 置き場は target/platforms/（git で追跡しない）: QEMU は qemu/ucrt64/bin、Ubuntu 24.04 のイメージは dl/img/<CPU>.img。どちらも無ければ、
@@ -176,7 +177,7 @@ def push(name, m, only):
             for f in tracked:
                 if f and "/obj/" not in f and "/bin/" not in f and os.path.isfile(os.path.join(REPO, f)):
                     add(os.path.join(REPO, f), "arrow/repo/" + f)
-        for f in ("platform_gate.py",):
+        for f in ("platform_gate.py", "made_programs.py"):
             p = os.path.join(REPO, "scripts", "platforms", f)
             if os.path.exists(p):
                 add(p, "arrow/repo/scripts/platforms/" + f)
@@ -184,6 +185,19 @@ def push(name, m, only):
     clean = "rm -rf ~/arrow/repo/gate; " if only in ("all", "gate") else ""
     ssh(m, clean + "tar -xzf - -C ~", input=data, check=True)
     print(f"{name}: pushed {len(data) / 1e6:.0f} MB ({only})")
+
+
+def put(name, m, folder):
+    """フォルダを ~/arrow へ写す。数 GB になりうるので、メモリに溜めずに流す"""
+    folder = os.path.abspath(folder)
+    arc = "arrow/" + os.path.basename(folder)
+    p = subprocess.Popen(ssh_args(m) + ["ubuntu@127.0.0.1", f"rm -rf ~/{arc}; tar -xf - -C ~"], stdin=subprocess.PIPE)
+    with tarfile.open(fileobj=p.stdin, mode="w|") as tar:
+        tar.add(folder, arc)
+    p.stdin.close()
+    if p.wait() != 0:
+        raise SystemExit(f"{name}: cannot copy {folder} ({p.returncode})")
+    print(f"{name}: ~/{arc}")
 
 
 def fetch(url):
@@ -252,7 +266,7 @@ def down(name, m):
     if os.path.exists(pid_file(name)):
         pid = open(pid_file(name)).read().strip()
         for _ in range(40):
-            alive = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FI", "IMAGENAME eq qemu-system-*"], capture_output=True, text=True).stdout
+            alive = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FI", "IMAGENAME eq qemu-system-*"], capture_output=True, text=True, errors="replace").stdout
             if pid not in alive:
                 break
             time.sleep(1)
@@ -264,7 +278,7 @@ def down(name, m):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("action", choices=["up", "setup", "push", "run", "pull", "down"])
+    ap.add_argument("action", choices=["up", "setup", "push", "run", "put", "pull", "down"])
     ap.add_argument("machine", choices=list(MACHINES))
     ap.add_argument("--wait", type=int, default=100)
     ap.add_argument("--only", choices=["all", "bin", "gate", "script"], default="all")
@@ -279,6 +293,8 @@ def main():
         push(a.machine, m, a.only)
     elif a.action == "run":
         return ssh(m, " ".join(a.rest)).returncode
+    elif a.action == "put":
+        put(a.machine, m, *a.rest)
     elif a.action == "pull":
         src, dst = a.rest
         return subprocess.run(ssh_args(m, "scp") + ["-r", f"ubuntu@127.0.0.1:{src}", dst]).returncode

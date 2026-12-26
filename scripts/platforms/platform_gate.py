@@ -4,6 +4,10 @@
     python3 scripts/platforms/platform_gate.py --bin ~/arrow/bin --parts gate       # gate/ のテストだけ
     python3 scripts/platforms/platform_gate.py --bin ~/arrow/bin --only '^lang/' --list-failed 50
 
+目標 5（別の OS・CPU 向けに作る・8-1）の試験は、目標 1・2 を 2 つに分ける。作る側はどの OS・CPU でもよい:
+    python3 scripts/platforms/platform_gate.py --bin target/release --make <新しいフォルダ> --target linux-aarch64   # 作る側
+    python3 scripts/platforms/platform_gate.py --bin ~/arrow/bin --made <そのフォルダ> --parts goal1,goal2             # 相手の機械
+
 見るもの（`--parts`・既定は全部）:
   arcs   gate/arc_modules.txt のモジュールを、この機械の arrow で `--compile` する（ほかの部分の前に要る）
   gate   gate/ のテスト: 正常系は exit 0 で診断 0 件、`_error` / `_warning` は `# expect:` のとおり（scripts/gate_judge.ps1 と同じ規則）
@@ -31,6 +35,8 @@ import sys
 import sysconfig
 import tempfile
 import time
+
+import made_programs
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 GATE = os.path.join(REPO, "gate")
@@ -75,7 +81,12 @@ def run(cmd, cwd, stem, env=None, timeout=60):
     """1 つ走らせて、標準出力とエラーを <stem>.out / .err に落とす。時間切れは子の木ごと止める"""
     start = time.time()
     with open(stem + ".out", "wb") as out, open(stem + ".err", "wb") as err:
-        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=not WINDOWS)
+        try:
+            p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=not WINDOWS)
+        except OSError as e:
+            # 起動できないファイル（違う OS・CPU 向けなど）。シェルと同じ 126 にする
+            err.write(f"cannot start: {e}".encode())
+            return Run(126, False, stem + ".out", stem + ".err", 0)
         timed_out = False
         try:
             p.wait(timeout)
@@ -429,8 +440,39 @@ class Gate:
         self.ref.update(zip(rest, parallel(rest, self.a.jobs, self.run_test)))
         self.report("gate", [(r, judge(r, *self.ref[r])) for r in chosen], skipped)
 
+    def make(self, n):
+        """目標 n のプログラムを相手 `--target` 向けに作り、`--make` のフォルダに置く（判定はしない・8-1）"""
+        part = f"goal{n}"
+        # 相手の機械で飛ばすものは相手の側で決めるので、この機械の道具によらず全部作る
+        chosen = [r for r in test_files() if not r.endswith("_error.ar") and not (self.a.only and not re.search(self.a.only, r))]
+        chosen = [r for r in chosen if group_of(import_tags(r), read(os.path.join(GATE, r))) <= {"py"}]
+        writer = made_programs.Writer(self.a.make, part, HERE, self.a.target)
+        base = tempfile.mkdtemp(prefix=f"arrow_make{n}_")
+        try:
+            src = os.path.join(base, "src", "gate")
+            copy_gate(src)
+            Program.prepare(self, base, src, n)
+
+            def one(item):
+                p = Program(*item)
+                r = p.compile()
+                writer.add(p.rel, p.text, r.exit, read(r.out), read(r.err), p.dir)
+                shutil.rmtree(p.dir, ignore_errors=True)
+                return r.exit == 0
+
+            made = parallel(list(enumerate(chosen)), self.a.jobs, one)
+        finally:
+            shutil.rmtree(base, ignore_errors=True)
+        writer.close()
+        self.failed |= not all(made)
+        self.summary.append(f"{part} {sum(made)}/{len(made)}")
+        print(f"  {self.summary[-1]}  [{self.lap():.0f} s]", flush=True)
+
     def goal(self, n):
         part = f"goal{n}"
+        made = made_programs.Reader(self.a.made, part) if self.a.made else None
+        if made:
+            print(f"  {part}: made on {made.made_on} for {made.target or 'itself'}")
         chosen, skipped = self.tests(normal_only=True)
         chosen = [r for r, groups in chosen.items() if groups <= {"py"}]
         ref = getattr(self, "ref", {})
@@ -441,8 +483,8 @@ class Gate:
         base = tempfile.mkdtemp(prefix=f"arrow_{part}_")
         try:
             src = os.path.join(base, "src", "gate")
-            shutil.copytree(GATE, src, ignore=shutil.ignore_patterns("_tmp_*", "ar_*.dll", "ar_*.so", "ar_*.dylib", "ar_*.syms", "ar_*_shim.*"))
-            Program.prepare(self, base, src, n)
+            copy_gate(src)
+            Program.prepare(self, base, src, n, made)
             programs = [Program(i, r) for i, r in enumerate(chosen) if r not in bad_ref]
             # 全部を一度に置くと数 GB になるので、少しずつ作り、走らせて消す。走らせる間は、元のソースを別の場所へどける
             away = tempfile.mkdtemp(prefix="arrow_away_")
@@ -469,6 +511,13 @@ class Gate:
 
 
 # ── 目標 1・2（scripts/standalone_gate.ps1）──────────────────────────────────────
+
+HERE = f"{platform.system().lower()}-{platform.machine().lower()}"
+
+
+def copy_gate(to):
+    """コンパイルする元のソース（外部言語の中継のキャッシュを除く）"""
+    shutil.copytree(GATE, to, ignore=shutil.ignore_patterns("_tmp_*", "ar_*.dll", "ar_*.so", "ar_*.dylib", "ar_*.syms", "ar_*_shim.*"))
 
 
 def needed_libraries(data):
@@ -577,8 +626,8 @@ class Program:
     """1 つのテストを単独で動く形にしたもの"""
 
     @classmethod
-    def prepare(cls, gate, base, src, n):
-        cls.g, cls.base, cls.src, cls.n = gate, base, src, n
+    def prepare(cls, gate, base, src, n, made=None):
+        cls.g, cls.base, cls.src, cls.n, cls.made = gate, base, src, n, made
         cls.data_dirs = {}
         rt = os.path.join(os.path.dirname(gate.exe), "arrow_standalone_rt.lib" if WINDOWS else "libarrow_standalone_rt.a")
         cls.runtime = open(rt, "rb").read() if n == 2 and os.path.exists(rt) else b""
@@ -592,18 +641,33 @@ class Program:
         self.uses_python = "py" in group_of(import_tags(rel), self.text)
         os.makedirs(self.dir)
 
-    def build(self):
+    def compile(self):
         path = os.path.join(self.src, *self.rel.split("/"))
         flag = "--standalone" if self.n == 1 else "--standalone-exe"
-        r = run([self.g.exe, flag, path, "-o", self.dir], os.path.dirname(path), self.dir + ".build",
-                dict(os.environ, **first_line_env(path)), 600)
-        self.built_err = read(r.err)
-        self.ok = r.exit == 0 and os.path.isfile(self.exe)
+        target = ["--target", self.g.a.target] if self.g.a.target else []
+        return run([self.g.exe, flag, path, "-o", self.dir, *target], os.path.dirname(path), self.dir + ".build",
+                   dict(os.environ, **first_line_env(path)), 600)
+
+    def build(self):
+        if self.made:
+            bad, code, out, self.built_err = self.made.unpack(self.rel, self.text, self.dir)
+            if bad:
+                self.ok = False
+                self.why.append(f"MADE: {bad}")
+                return
+            # 作る側が Windows なら、実行できる印は付かない
+            if os.path.isfile(self.exe):
+                os.chmod(self.exe, 0o755)
+        else:
+            r = self.compile()
+            code, out, self.built_err = r.exit, read(r.out), read(r.err)
+        self.ok = code == 0 and os.path.isfile(self.exe)
         if not self.ok:
             tail = [x for x in self.built_err.split("\n") if x.strip()][-3:]
-            self.why.append(f"BUILD: exit {r.exit}: {one_line(' | '.join(tail), 600)}")
+            tail = tail if code != 0 else [f"no program {os.path.basename(self.exe)}; the folder has {', '.join(sorted(os.listdir(self.dir)))}"]
+            self.why.append(f"BUILD: exit {code}: {one_line(' | '.join(tail), 600)}")
             return
-        self.check_files(read(r.out))
+        self.check_files(out)
 
     def check_files(self, build_out):
         files = [os.path.join(b, f) for b, _, fs in os.walk(self.dir) for f in fs]
@@ -720,9 +784,25 @@ def main():
     ap.add_argument("--out", default=os.path.join(REPO, "target", "platform_gate"))
     ap.add_argument("--list-failed", type=int, default=20)
     ap.add_argument("--keep", action="store_true", help="目標 1・2 の作業フォルダを残す")
+    ap.add_argument("--make", default="", help="目標 1・2 のプログラムを作ってこのフォルダに置くだけにする（走らせない・目標 5）")
+    ap.add_argument("--target", default="", help="--make で、どの OS・CPU 向けに作るか（例: linux-aarch64。書かなければこの機械）")
+    ap.add_argument("--made", default="", help="目標 1・2 のプログラムを、別の機械が --make で作ったこのフォルダから取る")
     a = ap.parse_args()
+    if a.target and not a.make:
+        ap.error("--target needs --make")
+    if a.make and a.made:
+        ap.error("--make and --made cannot be used together")
     g = Gate(a)
     g.lap()
+    if a.make:
+        try:
+            for part in a.parts.split(","):
+                if part.startswith("goal"):
+                    g.make(int(part[4:]))
+        finally:
+            shutil.rmtree(g.logs, ignore_errors=True)
+        print(f"PLATFORM-MAKE ({HERE} -> {a.target or HERE}): {', '.join(g.summary)}")
+        return 1 if g.failed else 0
     try:
         if sys.platform == "darwin":
             g.files()
@@ -730,7 +810,7 @@ def main():
             {"arcs": g.arcs, "gate": g.gate, "goal1": lambda: g.goal(1), "goal2": lambda: g.goal(2)}[part]()
     finally:
         shutil.rmtree(g.logs, ignore_errors=True)
-    print(f"PLATFORM-GATE ({platform.system().lower()}-{platform.machine().lower()}): {', '.join(g.summary)}")
+    print(f"PLATFORM-GATE ({HERE}): {', '.join(g.summary)}")
     return 1 if g.failed else 0
 
 
