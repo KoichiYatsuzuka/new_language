@@ -15,6 +15,7 @@ use super::*;
 use crate::arc_format as a;
 use crate::ast::{Param, Stmt};
 use crate::interpreter::{CapturedVar, FnGroup, FnValue, GeneratorFnValue, NativeClosure};
+use crate::nested_decorators::shown_name;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -189,7 +190,7 @@ pub(crate) unsafe fn register_rows(table: *const i64, stmts: &[Stmt]) -> Result<
         for k in 0..table.read() as usize {
             let row = rows.add(k).read();
             let name = native_str((*row).name, (*row).name_len as i32, "nested function name").unwrap_or_default();
-            let def = defs.get((*row).index as usize).filter(|d| crate::nested_defs::def_name(d.stmt) == Some(name));
+            let def = defs.get((*row).index as usize).filter(|d| crate::nested_defs::def_name(d.stmt).map(shown_name) == Some(name));
             let Some(def) = def else {
                 return Err(format!("the compiled code defines the nested function '{name}', which its source does not have"));
             };
@@ -225,7 +226,7 @@ impl ClosureTemplate {
             _ => unreachable!("`nested_defs` lists only `fn` / `gen` definitions"),
         };
         Some(ClosureTemplate {
-            name,
+            name: shown_name(&name).to_string(),
             params,
             body: body.into(),
             return_type,

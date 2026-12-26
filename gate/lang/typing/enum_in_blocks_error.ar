@@ -1,0 +1,29 @@
+# enum_in_blocks_error.ar — ブロックの `enum` のメンバーは、そのブロックの宣言だけを見る（open_bugs.md #136）
+# 正常系: enum_in_blocks.ar
+enum Shade:
+    Dark = 1
+
+fn f(let c: bool) -> int:
+    if c:
+        enum E:
+            A = 1
+        return E.B.value          # expect: static NoSuchMember
+    enum E:
+        B = 2
+    return E.A.value              # expect: static NoSuchMember
+
+fn g() -> int:
+    enum Shade:
+        Mid = 7
+    let a = Shade.Mid
+    if a == Shade.Dark:           # expect: static NoSuchMember
+        return 1
+    match a:
+        case Shade.Mid:
+            return 2
+
+fn h() -> int:
+    if True:
+        enum Shade:
+            Mid = 7
+    return Shade.Mid.value        # expect: static NoSuchMember

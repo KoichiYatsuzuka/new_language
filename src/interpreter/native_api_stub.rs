@@ -76,7 +76,7 @@ pub fn try_dispatch_native_method_evaled(
     _interp: &mut Interpreter,
     _obj: Value,
     _method_name: &str,
-    _evaled: &[(Option<String>, Value, bool)],
+    _evaled: &mut [(Option<String>, Value, bool)],
     _recv_mut: bool,
 ) -> Option<Result<Value, String>> {
     None

@@ -6,3 +6,6 @@ fn bumped(n: int) -> int:
 
 fn square(n: int) -> int:
     ...
+
+fn must_uint(v: Any) -> str:
+    ...

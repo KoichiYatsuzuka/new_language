@@ -107,7 +107,7 @@ impl TypeChecker {
             InferredType::Bool => {
                 cases.iter().any(|e| matches!(e, Expr::Bool(true))) && cases.iter().any(|e| matches!(e, Expr::Bool(false)))
             }
-            InferredType::NamedInstance(name) => match self.registry.enum_members(name) {
+            InferredType::NamedInstance(name) => match self.enum_members(name) {
                 Some(members) => members.keys().all(|m| {
                     cases.iter().any(|e| matches!(e, Expr::Attr { attr, .. } if attr == m))
                 }),

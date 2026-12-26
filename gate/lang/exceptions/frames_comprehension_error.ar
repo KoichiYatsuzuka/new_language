@@ -1,0 +1,15 @@
+# frames_comprehension_error.ar — 内包の中で起きた例外の関数のフレームは、内包を書いた文の位置を持つ（open_bugs.md #126）。以前は `File "", in f` で
+# 行が無く、最上位の内包ではトレースバックそのものが出なかった。関数の中の `if` の条件・2 つ目の `for` は src/interpreter/tests/exceptions.rs
+# expect-frames: <module>:15 table:12 row:6
+
+fn row(let i: int) -> list[int]:
+    return [   # expect: runtime ZeroDivisionError "integer division by zero"
+        a // i
+        for a in range(3) if a // i >= 0]   # この 3 行が 1 つの文
+
+fn table(let n: int) -> list[list[int]]:
+    mut out: list[list[int]] = []
+    out = [row(n - k) for k in range(n + 1)]
+    return out
+
+print(table(2))

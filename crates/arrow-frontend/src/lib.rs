@@ -48,6 +48,8 @@ pub mod stmt_walk;
 pub mod ast_rewrite;
 #[path = "../../../src/default_fns.rs"]
 pub mod default_fns;
+#[path = "../../../src/nested_decorators.rs"]
+pub mod nested_decorators;
 // 定義文が定義するときに評価する式の一覧（VM のコンパイラが、式の始まりの位置を引く）。
 #[path = "../../../src/toplevel_code.rs"]
 pub mod toplevel_code;

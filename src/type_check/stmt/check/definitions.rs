@@ -123,6 +123,7 @@ impl TypeChecker {
     /// `enum` の定義を検査する。
     pub(super) fn check_enum_def(&mut self, name: &str, variants: &[(String, Option<Expr>)]) {
         self.declare_type_name(name);
+        self.state.declare_local_enum(name, crate::type_check::registry::enum_member_types(name, variants));
         // ── 妥当性検査: バリアント値は `int`（タスク 3.4・検体 N2）─────────
         //
         // ⚠⚠ 実行時の `build_enum_classes` も同じ検査をするが、**定義が実行されない

@@ -1,0 +1,123 @@
+# native_py_params_module.ar — `mut` でない仮引数に Python のオブジェクトを渡す色々な呼び方（open_bugs.md #121）。../native_py_params.ar が使う
+fn describe(let x: Any) -> str:
+    return "got"
+fn second(let n: int, let x: Any = None) -> str:
+    return "got"
+fn mutp(mut x: Any) -> str:
+    return "mut ok"
+gen g(let x: Any) -> str:
+    yield "gen ok"
+gen g2(let x: Any, let n: int = 1) -> str:
+    yield "gen ok"
+class C:
+    let k: int
+    fn __init__(mut self, let k: int) -> None:
+        self.k = k
+    fn m(self, let x: Any) -> str:
+        return "got"
+    static fn s(let x: Any) -> str:
+        return "got"
+class H:
+    let n: int
+    fn __init__(mut self, let x: Any) -> None:
+        self.n = 1
+class P:
+    let v: Any
+class PM:
+    mut v: Any
+fn r1(mut p: Any) -> str:
+    return describe(p)
+fn r2(mut p: Any) -> str:
+    return second(1, p)
+fn r3(mut p: Any) -> str:
+    return C(1).m(p)
+fn r4(mut p: Any) -> str:
+    return C.s(p)
+fn r5(mut p: Any) -> str:
+    return str(H(p).n)
+fn r6(mut p: Any) -> str:
+    return "P" + str(P(p).v is None)
+fn r7(mut p: Any) -> str:
+    let y: Any = p
+    return "let"
+fn r8(mut p: Any) -> str:
+    fn inner(let x: Any) -> str:
+        return "inner"
+    return inner(p)
+fn r9(mut p: Any) -> str:
+    let f = describe
+    return f(p)
+fn r10(mut p: Any) -> str:
+    return list(g(p))[0]
+fn r11(mut p: Any) -> str:
+    return mutp(p)
+fn r12(mut p: Any) -> str:
+    return second(x=p, n=2)
+fn r13(mut p: Any) -> str:
+    return "PM" + str(PM(p).v is None)
+fn r14(mut p: Any) -> str:
+    mut c = PM(1)
+    c.v = p
+    return "set"
+fn r15(mut p: Any) -> str:
+    mut xs: list[Any] = [p]
+    return "list" + str(len(xs))
+fn r16(mut p: Any) -> str:
+    let c: Union[C, int] = C(1)
+    if c is int:
+        return "no"
+    return c.m(p)
+fn r17(mut p: Any) -> str:
+    let t: function[Any]->str = C(1).m
+    return t(p)
+fn r18(mut p: Any) -> str:
+    return list(g2(p))[0]
+fn idn(mut p: Any) -> Any:
+    return p
+fn r19(mut p: Any) -> str:
+    let y: Any = idn(p)
+    return "let call"
+fn r20(mut p: Any) -> str:
+    fn inner() -> str:
+        return "cap" + str(p is None)
+    return inner()
+fn r21(mut p: Any) -> str:
+    mut out = ""
+    for mut q in [p]:
+        fn inner2(let n: int) -> str:
+            return "capfor" + str(q is None) + str(n)
+        out = inner2(1)
+    return out
+fn r22(mut p: Any) -> str:
+    let mng = AsyncManager()
+    mng <- async->str:
+        block_return "async" + str(p is None)
+    mng.wait_for_finish()
+    return str(mng.results[0])
+class Q[T]:
+    fn put(self, let x: T) -> str:
+        return "put"
+fn r23(mut p: Any) -> str:
+    return Q[Any]().put(p)
+fn ov(let x: Any) -> str:
+    return "any"
+fn ov(let x: Any, let y: int) -> str:
+    return "any2"
+fn r24(mut p: Any) -> str:
+    return ov(p, 1)
+fn opt(let x: Option[Any]) -> str:
+    return "opt"
+fn r25(mut p: Any) -> str:
+    return opt(p)
+fn it(let x: Iterable[int]) -> str:
+    return "it"
+fn fu(let x: function[int]->int) -> str:
+    return "fu"
+fn deflt(let a: int, let x: Any = 3) -> str:
+    return "d"
+fn r26(mut p: Any) -> str:
+    return deflt(1) + deflt(1, p)
+fn len(let x: Any) -> int:
+    return 4
+fn r27(mut p: Any) -> str:
+    return str(len(p))

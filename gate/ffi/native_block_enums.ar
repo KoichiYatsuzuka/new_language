@@ -1,0 +1,11 @@
+# native_block_enums.ar — コンパイルしたモジュールの、別々のブロックの同じ名前の `enum`（open_bugs.md #136）と、クラスの
+# `static mut` / `const` の関数の呼び出し（#149・#152）
+# VM の側: gate/lang/typing/enum_in_blocks.ar・gate/lang/classes/class_fn_attr_call.ar
+import .test_modules.native_block_enums_module as m
+from ..lib.check import check_eq, check_compiled
+
+check_compiled(repr(m.branches), "<native function 'branches'>", "the module is compiled")
+check_eq([m.branches(True), m.branches(False)], [2, 20], "one enum per branch")
+check_eq([m.hides(), m.keeps(m.Shade.Dark), m.by_match()], [75, 9, 2], "the global enum is not touched")
+check_compiled(repr(m.through_class), "<native function 'through_class'>", "the class calls are compiled")
+check_eq(m.through_class("a"), [6, 7, 8, 10], "functions kept in class attributes")

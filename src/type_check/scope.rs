@@ -816,6 +816,12 @@ impl TypeChecker {
             })
     }
 
+    /// `enum` の `name` のメンバー名 → 型。関数・ブロックの中の `enum` は今のスコープから、最上位のものはレジストリから引く
+    /// （open_bugs.md #136）。
+    pub(super) fn enum_members(&self, name: &str) -> Option<&std::collections::HashMap<String, InferredType>> {
+        self.state.local_enum(name).or_else(|| self.registry.enum_members(name))
+    }
+
     /// `owner.member` が **`const` なメンバー**か（代入できないメンバー）。
     ///
     /// - クラスの `const`（`FieldKind::Const`・基底クラスの分も含む）
@@ -825,7 +831,7 @@ impl TypeChecker {
     ///
     /// ⚠ enum のメンバーの `value` は `const` ではなく、メンバーごとの不変のフィールド（`let`）。
     pub(super) fn is_const_member(&self, owner: &str, member: &str) -> bool {
-        if self.registry.enum_members(owner).is_some_and(|m| m.contains_key(member)) {
+        if self.enum_members(owner).is_some_and(|m| m.contains_key(member)) {
             return true;
         }
         if self

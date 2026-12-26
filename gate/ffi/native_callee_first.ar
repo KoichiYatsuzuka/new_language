@@ -1,0 +1,18 @@
+# native_callee_first.ar — コンパイルしたモジュールが、呼び先（メソッドの呼び出しならレシーバ）を引数より先に評価する（open_bugs.md #151 の
+# 確かめで見つけた）
+#
+# 以前は、機械語になった呼び出しが引数 → 呼び先の順に評価していたので、`pick("callee")(say("arg"))` の副作用の順が VM・CPython と
+# 逆だった（`llvm_codegen/expr/callee_first.rs`）。期待する順は VM で走らせた記録。
+from ..lib.check import check_eq, check_compiled
+import .test_modules.native_callee_first_module as m
+
+check_compiled(repr(m.values), "<native function 'values'>", "the module is compiled")
+check_eq(m.values(), [30, 30, 300, 30, 6, 6.0, "arg!", [2, 3], 3.0, 5.0, "x;y", "l-r", 2, [4, 3], 2, [5], 12.0, 15], "values")
+check_eq(m.log, [
+    "callee", "arg", "i", "arg", "c1", "c2", "arg", "recv", "f", "arg",
+    "recv", "f", "arg", "recv", "f", "arg", "recv", "f", "arg", "a",
+    "f", "b", "f", "c", "f", "recv", "arg", "recv", "arg", "x,y",
+    ";", "-", "l", "r", "abc", "c", "row", "four", "row", "n",
+    "row", "six", "r", "seven", "recv", "f", "arg", "recv", "f", "arg",
+    "loop", "f", "n", "loop", "f", "nn", "loop", "f", "nnn"], "the callee comes first")
+check_eq([m.stops(), str(m.log)], ["recv", "['recv']"], "the arguments are not evaluated when the receiver raises")

@@ -1551,6 +1551,16 @@ impl Interpreter {
         }
     }
 
+    /// REPL のブロックが関数 `name` を定義し直す前に、前のブロックの定義を外す（同じ名前の `fn` は多重定義として合わせるので、外さないと
+    /// 前の定義が呼ばれる・open_bugs.md #150）。
+    pub fn forget_repl_fn(&mut self, name: &str) {
+        if let Some(var) = self.scopes[0].get_mut(name) {
+            if matches!(var.get_value(), Value::Function(_) | Value::OverloadedFn(_)) {
+                *var = Var::new(Value::None, false);
+            }
+        }
+    }
+
     /// Execute one statement in REPL mode.
     ///
     /// When `is_last` is true and the statement is a bare expression (`Stmt::Expr`),

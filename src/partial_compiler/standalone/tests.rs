@@ -221,23 +221,23 @@ fn a_program_that_cannot_be_compiled_leaves_nothing() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// リンクするモジュールの名前は、同じファイルを 2 度読んでも、記号に書くと同じになるファイルがあっても、1 つずつ違う。`.arc` の名前はファイルごと。
+/// リンクするモジュールの名前は、同じモジュールを 2 度読めば同じで、記号に書くと同じになるファイルがあっても、1 つずつ違う。`.arc` の名前はファイルごと。
 #[test]
 fn linked_modules_have_distinct_names() {
     let base = module_path::absolute(Path::new("app"));
-    let module = |path: &str| ScannedModule {
+    let module = |(path, name): (&str, &str)| ScannedModule {
         path: base.join(path),
         source: String::new(),
         filename: path.to_string(),
-        name: String::new(),
+        name: name.to_string(),
         lang: "ar",
     };
-    // `a b` は記号に `a.20b` と書くので、フォルダ `a` の `20b` と同じになる
-    let modules = ["run.ar", "lib/m.ar", "lib/m.arc", "run.ar", "lib/m.ar", "a b.ar", "a/20b.ar"].map(module);
+    // `lib/m` は `.ar` と `.arc` の両方で読む 1 つのモジュール。`a b` は記号に `a.20b` と書くので、フォルダ `a` の `20b` と同じになる
+    let modules = [("run.ar", ""), ("lib/m.ar", "lib.m"), ("lib/m.arc", "lib.m"), ("a b.ar", "a b"), ("a/20b.ar", "a.20b")].map(module);
     let linked = module_labels(&modules, &base, Form::Linked);
-    assert_eq!(linked, ["run", "lib.m", "lib.m:2", "run:2", "lib.m:3", "a b", "a.20b:2"]);
+    assert_eq!(linked, ["run", "lib.m", "lib.m", "a b", "a.20b:2"]);
     let arcs = module_labels(&modules, &base, Form::Folder);
-    assert_eq!(arcs, ["run", "lib.m", "lib.m", "run", "lib.m", "a b", "a.20b"]);
+    assert_eq!(arcs, ["run", "lib.m", "lib.m", "a b", "a.20b"]);
 }
 
 /// 1 つのテンプレートを、テンプレートのモジュールが自分の `Dog` で、入口が入口の `Dog` で使う（同じ名前の違うクラス）。モジュールだけを

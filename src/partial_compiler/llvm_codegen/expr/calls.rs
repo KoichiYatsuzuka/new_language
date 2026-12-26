@@ -711,6 +711,16 @@ impl<'a> GenCtx<'a> {
         // 名前つき引数・既定値を省いた呼び出しは、宣言の順の位置引数にそろえる（2-12）
         let normalized = self.normalized_args(func, args);
         let args = normalized.as_deref().unwrap_or(args);
+        let callee_first = self.begin_callee_first(func, args);
+        let out = self.gen_call_paths(func, args, site);
+        if callee_first {
+            self.end_callee_first();
+        }
+        out
+    }
+
+    /// [`Self::gen_call_expr`] の本体: 当てはまる経路を順に試す。
+    fn gen_call_paths(&mut self, func: &Expr, args: &[CallArg], site: CallSite<'_>) -> (String, Ty) {
         // Cell built-ins: __make_cell / __get_cell / __set_cell
         if let Some(n) = ident_name(func) {
             if n == "__make_cell" || n == "__get_cell" || n == "__set_cell" {

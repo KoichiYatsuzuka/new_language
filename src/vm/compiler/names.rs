@@ -140,7 +140,17 @@ impl NameScopes {
 
     // ── 置き場所 ──
 
-    /// 書き込み先を探す。セルと `static mut` は slot を持たないので、**slot より先に見る**（#27-d）。
+    /// 代入先の置き場所。今は見えていない名前（ブロックを抜けた後の、そのブロックの変数の名前）は、外側の束縛を指す（後で宣言する最上位の変数。
+    /// 無ければ実行時に `NameError`・型検査が先に静的なエラーにする）。⚠ 以前は、見えていない名前への代入はいつも `NameError` だった（open_bugs.md
+    /// #124）。宣言の置き先は [`Self::storage`]（見えるようになるのは宣言の後）。
+    pub(super) fn assigned_storage(&self, name: &str) -> Storage {
+        match self.is_unbound_local(name) {
+            true => Storage::Outside,
+            false => self.storage(name),
+        }
+    }
+
+    /// 名前の置き場所。セルと `static mut` は slot を持たないので、**slot より先に見る**（#27-d）。
     pub(super) fn storage(&self, name: &str) -> Storage {
         if let Some(&i) = self.cells.get(name) {
             Storage::Cell(i)
@@ -361,14 +371,22 @@ impl NameScopes {
     ///
     /// 返す順序は決定的にする（`captured_env` は `HashMap` なので順序は挙動に影響しないが、
     /// Chunk が実行ごとに変わらないようにするため）。
-    pub(super) fn nested_fn_captures(&self, params: &[Param], body: &[Stmt]) -> Option<Captures> {
+    ///
+    /// 定義の時点で見えていない名前（終わったブロックの変数）は捕まえない: 外側の束縛を指す（open_bugs.md #124・[`Self::assigned_storage`]）。
+    /// ⚠ `own`（自分の名前と組の相手・name_scope_plan.md のフェーズ 3）は見えていなくても含める。値を写さず、呼び出すときに自分
+    ///   （`CapturedVar::SelfFn`）・組から作った相手（`CapturedVar::Sibling`）を渡す（`run.rs` の `make_fn`）。
+    pub(super) fn nested_fn_captures(&self, own: &[&str], params: &[Param], body: &[Stmt]) -> Option<Captures> {
         // ⚠ 自由変数は [`crate::interpreter::fn_free_names`] 1 箇所（B7）。既定値の式が読む名前も入る（#14）。
         let referenced = crate::interpreter::fn_free_names(params, body);
         let mut referenced: Vec<&String> = referenced.iter().collect();
         referenced.sort();
         let mut out = Captures { slots: Vec::new(), cells: Vec::new(), statics: Vec::new() };
         for n in referenced {
-            match self.storage(n) {
+            let storage = match own.contains(&n.as_str()) {
+                true => self.storage(n),
+                false => self.assigned_storage(n),
+            };
+            match storage {
                 // `static mut` のキャプチャ（#27-d 段階 2b）。セルは `Interpreter::static_cells` に
                 // あるので、span を運んで実行時に共有する（値のコピーでは書き戻りが消える）。
                 Storage::Static(span) => out.statics.push((n.clone(), span)),

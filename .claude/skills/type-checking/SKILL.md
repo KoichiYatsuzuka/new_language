@@ -432,7 +432,8 @@ Before checking, `TypeRegistryBuilder::collect` (`registry/builder.rs`) scans al
   (`note_fn_groups`) — keep them one function, or the checker passes code the runtime cannot run.
 - `class_method_sigs`: `class → method → Vec<FnSig>`.
 - `known_class_names`: set of all class/enum names.
-- `enum_members`: `enum → (member → type)`; the type is the enum type itself.
+- `enum_members`: `enum → (member → type)`; the type is the enum type itself. Only top-level enums (and the first nested one of a name); the members of
+  an `enum` declared in a function or a block come from the scope (`TypeChecker::enum_members`, `CheckState::declare_local_enum`).
 - `class_bases`: `class → [base names]`.
 - `class_fields`: `class → (field_name → is_mutable)`.
 - `class_member_access`: `class → (member_name → Accessibility)` (only non-Public members stored).

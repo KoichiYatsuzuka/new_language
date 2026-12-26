@@ -370,7 +370,7 @@ impl Interpreter {
     pub(crate) fn native_positional(
         &mut self,
         fn_ref: &NativeFnRef,
-        evaled: Vec<(Option<String>, Value, bool)>,
+        mut evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<(Vec<Value>, Vec<bool>), String> {
         let named = evaled.iter().any(|(k, _, _)| k.is_some());
         if let Some(g) = fn_ref.globals {
@@ -380,11 +380,11 @@ impl Interpreter {
             if named || casts || evaled.len() != fn_ref.n_params {
                 let vals = match self.global_value_in(g, &fn_ref.fn_name) {
                     Some(Value::Function(f)) => {
-                        self.bind_native_args(&f.name, &f.params, f.globals, &evaled, None, true, None)?
+                        self.bind_native_args(&f.name, &f.params, f.globals, &mut evaled, None, true, None)?
                     }
                     // ジェネレータは読むだけにならない（名前を渡さない＝複製する）
                     Some(Value::GeneratorFn(f)) => {
-                        self.bind_native_args("", &f.params, f.globals, &evaled, None, true, None)?
+                        self.bind_native_args("", &f.params, f.globals, &mut evaled, None, true, None)?
                     }
                     _ => {
                         return Err(format!(

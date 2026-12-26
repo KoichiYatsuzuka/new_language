@@ -1,0 +1,14 @@
+# cpp_shared_lib.ar — エントリと import 先のモジュールが同じ C++ のライブラリを import する（open_bugs.md #143）
+#
+# 構造体のクラス（`V3`）は import したモジュールごとの大域に置く。以前は最初に import したモジュールにだけ置いていて、エントリが先に
+# import すると、import 先の最上位の `V3(..)` が `NameError: 'V3' is not defined` になった。
+import[cpp-lib] .test_modules.vec_math as vm
+import .test_modules.cpp_shared_lib_module as m
+import .test_modules.cpp_shared_lib_native_module as n
+from ..lib.check import check_eq, check_compiled
+
+let here = V3(7.0, 8.0, 9.0)
+check_eq([here.x, m.top.y, n.top.z], [7.0, 2.0, 3.0], "V3 in every module that imports the library")
+check_eq([m.in_task, n.in_task], [[5.0], [5.0]], "V3 in a task at the top level of the module")
+check_eq([m.added(10.0), n.added(20.0)], [13.0, 23.0], "V3 in a function of the module")
+check_compiled(repr(n.added), "<native function 'added'>", "the second module is compiled")

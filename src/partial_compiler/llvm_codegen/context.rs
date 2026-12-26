@@ -38,6 +38,8 @@ impl<'a> GenCtx<'a> {
             module_fns,
             fn_sigs,
             py_names:        Default::default(),
+            arrow_classes:   Default::default(),
+            own_params:      Default::default(),
             str_consts:      HashMap::new(),
             str_ctr:         0,
             ic_ctr:          0,
@@ -105,6 +107,7 @@ impl<'a> GenCtx<'a> {
             owned_built:           HashMap::new(),
             str_built:             HashMap::new(),
             owned_build_for:       HashSet::new(),
+            callee_vals:           Vec::new(),
             addr_local_cands:      HashMap::new(),
             cursor_cands:          HashMap::new(),
             view_cands:            HashMap::new(),
@@ -270,7 +273,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 式 `e` の値が必ず Python のオブジェクトか（`import[py]` で束縛した名前か、静的な型）。
-    fn python_value(&self, e: &Expr) -> bool {
+    pub(super) fn python_value(&self, e: &Expr) -> bool {
         ident_name(e).is_some_and(|n| self.py_names.contains(n) && !self.is_local(n))
             || self.static_type(e).is_some_and(|t| self.python_type(t))
             || self.declared_ty(e).is_some_and(|t| self.python_type(&t))

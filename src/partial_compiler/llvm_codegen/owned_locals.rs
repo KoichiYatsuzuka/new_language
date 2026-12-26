@@ -76,6 +76,8 @@ pub(super) struct AddrLocal {
 #[derive(Default)]
 struct Scan {
     decls: HashMap<String, usize>,
+    /// そのうち、デコレータの無い `fn` / `gen` の定義の数
+    fn_defs: HashMap<String, usize>,
     ctors: HashMap<String, (String, usize, bool)>,
     /// 初期化式がレシーバの名前のメソッドの呼び出し `x.m(..)`（位置引数だけ）の `let` / `mut` → (レシーバの名前, メソッド, `func` の式のポインタ,
     /// `let` か)。レシーバが `self` か注釈の仮引数で、`m` が持っているポインタで返すなら候補（3-10 の ⅻ）
@@ -216,6 +218,11 @@ fn scan_stmts(body: &[Stmt], nested: bool, s: &mut Scan) {
 
 fn scan_stmt(stmt: &Stmt, nested: bool, s: &mut Scan) {
     crate::decl_names::each_declared_name(stmt, &mut |n, _, _| s.declare(n));
+    match stmt {
+        Stmt::FnDef { decorators, .. } if !decorators.is_empty() => {}
+        Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } => *s.fn_defs.entry(name.clone()).or_default() += 1,
+        _ => {}
+    }
     match stmt {
         Stmt::Let(name, _, expr, _) | Stmt::Mut(name, _, expr, _) if !nested => {
             if let Some((class, key)) = ctor_call(expr) {
@@ -379,12 +386,22 @@ fn scan_expr(expr: &Expr, nested: bool, s: &mut Scan) {
 
 /// 関数（仮引数 `params`・本体 `body`）の中で宣言する名前（仮引数・ローカル・`for` の変数・`except` の別名・入れ子の関数の中も）。
 pub(super) fn declared_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
+    scan_names(params, body).decls.into_keys().collect()
+}
+
+/// [`declared_names`] のうち、デコレータの無い `fn` / `gen` の定義だけが束縛する名前（多重定義を含む）。
+pub(super) fn arrow_fn_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
+    let Scan { decls, fn_defs, .. } = scan_names(params, body);
+    fn_defs.into_iter().filter(|(n, k)| decls.get(n) == Some(k)).map(|(n, _)| n).collect()
+}
+
+fn scan_names(params: &[Param], body: &[Stmt]) -> Scan {
     let mut s = Scan::default();
     for p in params {
         s.declare(&p.name);
     }
     scan_stmts(body, false, &mut s);
-    s.decls.into_keys().collect()
+    s
 }
 
 impl<'a> GenCtx<'a> {

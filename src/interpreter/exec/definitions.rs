@@ -137,6 +137,12 @@ impl Interpreter {
         Self::merge_fn_overload(fn_val, existing)
     }
 
+    /// デコレータの式を、書いた順（上から）に評価する。掛けるのは下から（CPython と同じ）。⚠ 以前は下から 1 つずつ評価して掛けていたので、
+    /// `@a()` の下の `@b()` が `a()` より先に走った（open_bugs.md #151 で見つけた）。
+    fn eval_decorators(&mut self, decorators: &[Expr]) -> Result<Vec<Value>, String> {
+        decorators.iter().map(|d| self.eval_definition_expr(d)).collect()
+    }
+
     pub(crate) fn exec_fn_def(
         &mut self,
         name: &str,
@@ -204,8 +210,7 @@ impl Interpreter {
                 .insert(name.to_string(), Var::new(new_value, false));
         } else {
             let mut value = Value::Function(crate::interpreter::PtRef::new(fn_val));
-            for dec_expr in decorators.iter().rev() {
-                let dec = self.eval_definition_expr(dec_expr)?;
+            for dec in self.eval_decorators(decorators)?.into_iter().rev() {
                 value = self.apply_value_call(dec, value)?;
             }
             self.scopes
@@ -857,8 +862,7 @@ impl Interpreter {
         // ⚠ 表はクラスを生かすが、クラスはもともとプロセスの終わりまで放さない（D-12）
         crate::interpreter::value::hold_thread_class(&cls);
         let mut value = Value::Class(crate::interpreter::PtRef::new(cls));
-        for dec_expr in decorators.iter().rev() {
-            let dec = self.eval_definition_expr(dec_expr)?;
+        for dec in self.eval_decorators(decorators)?.into_iter().rev() {
             value = self.apply_value_call(dec, value)?;
         }
         // 単相化したクラスは、このスコープのテンプレートの具体化として登録する（タスク 2-15）。

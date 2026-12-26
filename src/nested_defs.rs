@@ -53,7 +53,8 @@ struct Place {
 fn in_stmts<'a>(stmts: &'a [Stmt], at: &Place, out: &mut Vec<NestedDef<'a>>) {
     for s in stmts {
         let mut inner = None;
-        if let Some(name) = def_name(s) {
+        // デコレータの付いた入れ子の `fn` は `f$0` に書き直してある（`nested_decorators`）。見せる名前は `f`
+        if let Some(name) = def_name(s).map(crate::nested_decorators::shown_name) {
             let qualname = at.outer.as_ref().map(|o| format!("{o}.<locals>.{name}"));
             let shown = match (&qualname, &at.class) {
                 (Some(q), _) => q.clone(),

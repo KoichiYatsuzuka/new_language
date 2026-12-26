@@ -272,3 +272,16 @@ ping()
 # ping
 # ping
 # ping
+
+print("=== decorators: on a nested function ===")
+
+# A function inside a function can be decorated too. The decorators are evaluated top to bottom and applied bottom to top.
+fn greet_twice(let name: str) -> None:
+    @repeat_deco(2)
+    fn greet() -> None:
+        print("hi,", name)
+    greet()
+
+greet_twice("Arrow")
+# hi, Arrow
+# hi, Arrow

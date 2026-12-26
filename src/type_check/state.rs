@@ -13,7 +13,11 @@ use super::types::{FnSig, InferredType, VarInfo};
 pub(super) struct SavedScopes {
     scope_stack: Vec<HashMap<String, VarInfo>>,
     local_fn_sigs: Vec<HashMap<String, Vec<FnSig>>>,
+    local_enums: Vec<LocalEnums>,
 }
+
+/// 1 つのスコープで宣言した `enum` の名前 → メンバーの型。
+type LocalEnums = HashMap<String, HashMap<String, InferredType>>;
 
 /// 検査中のスコープスタックと「今どこを検査しているか」を保持する。
 pub(super) struct CheckState {
@@ -114,6 +118,9 @@ pub(super) struct CheckState {
     /// **入れ子の関数のシグネチャ**（`scope_stack` と同じ順序・name_scope_plan.md の 1-7）。
     /// 最上位の関数はレジストリの `fn_sigs` が持つ。入れ子の関数はここに、定義したスコープで積む。
     local_fn_sigs: Vec<HashMap<String, Vec<FnSig>>>,
+    /// **関数・ブロックの中で宣言した `enum` のメンバー**（`scope_stack` と同じ順序・open_bugs.md #136）。
+    /// レジストリの表は名前がキーで 1 つしか持てないので、別々のブロックの同じ名前の `enum` は、ここから内側のスコープ順に引く。
+    local_enums: Vec<LocalEnums>,
     /// 絞り込みを外したスロットのスコープの深さ（外した順・open_bugs.md #33）。ループの本体の検査の間に、ループの外で絞り込んだ
     /// 変数の絞り込みが外れたかを見るのに使う（`TypeChecker::with_loop_recheck`）。
     widen_log: Vec<usize>,
@@ -137,6 +144,7 @@ impl CheckState {
             class_body_depths: Vec::new(),
             deferred_scopes: Vec::new(),
             local_fn_sigs: vec![HashMap::new()],
+            local_enums: vec![HashMap::new()],
             widen_log: Vec::new(),
         }
     }
@@ -147,6 +155,7 @@ impl CheckState {
     pub(super) fn push_scope(&mut self) {
         self.scope_stack.push(HashMap::new());
         self.local_fn_sigs.push(HashMap::new());
+        self.local_enums.push(HashMap::new());
     }
 
     /// 現在のスコープをスタックから取り除く。グローバルスコープは取り除かない。
@@ -154,6 +163,7 @@ impl CheckState {
         if self.scope_stack.len() > 1 {
             self.scope_stack.pop();
             self.local_fn_sigs.pop();
+            self.local_enums.pop();
         }
     }
 
@@ -165,6 +175,7 @@ impl CheckState {
         SavedScopes {
             scope_stack: std::mem::replace(&mut self.scope_stack, vec![global]),
             local_fn_sigs: std::mem::replace(&mut self.local_fn_sigs, vec![HashMap::new()]),
+            local_enums: std::mem::replace(&mut self.local_enums, vec![HashMap::new()]),
         }
     }
 
@@ -172,6 +183,21 @@ impl CheckState {
     pub(super) fn restore_scopes(&mut self, saved: SavedScopes) {
         self.scope_stack = saved.scope_stack;
         self.local_fn_sigs = saved.local_fn_sigs;
+        self.local_enums = saved.local_enums;
+    }
+
+    /// 関数・ブロックの中の `enum` のメンバーを今のスコープに積む。最上位の `enum` はレジストリが持つので何もしない。
+    pub(super) fn declare_local_enum(&mut self, name: &str, members: HashMap<String, InferredType>) {
+        if self.local_enums.len() > 1 {
+            if let Some(top) = self.local_enums.last_mut() {
+                top.insert(name.to_string(), members);
+            }
+        }
+    }
+
+    /// 今見えている、関数・ブロックの中の `enum` のメンバー（内側のスコープから引く）。
+    pub(super) fn local_enum(&self, name: &str) -> Option<&HashMap<String, InferredType>> {
+        self.local_enums.iter().rev().find_map(|s| s.get(name))
     }
 
     /// 入れ子の関数のシグネチャを今のスコープに積む（同じスコープの同じ名前は多重定義として並ぶ・1-7）。

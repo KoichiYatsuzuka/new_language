@@ -1,0 +1,25 @@
+# ブロックの中で宣言した名前を、そのブロックの後で使う関数を、コンパイル済みで（open_bugs.md #124）。
+# 以前は、機械語の関数がブロックの中の変数に代入し、最上位の変数は変わらなかった。VM の分は ../lang/functions/late_globals.ar
+import .test_modules.late_globals_module as m
+from ..lib.check import check_eq, check_compiled
+
+check_compiled(repr(m.assign), "<native function 'assign'>", "the module is compiled")
+check_eq(m.assign(True), 50, "assign")
+check_eq(m.current(), 50, "assign writes the global")
+check_eq(m.late, 50, "the module's global")
+m.set_late(200)
+check_eq(m.compound(True), 201, "compound")
+check_eq(m.compound(False), 202, "compound, block not taken")
+check_eq(m.after_for(), 205, "after for")
+check_eq(m.current(), 205, "after for writes the global")
+check_eq(m.read_after_for(), 2053, "read after for")
+check_eq(m.captured(True), 4004, "captured in the block")
+check_eq(m.current(), 205, "the block's variable is separate")
+check_eq(m.captured(False), 210, "captured after the block")
+check_eq(m.current(), 210, "the nested function writes the global")
+check_eq(m.append_text(True), "t+", "text")
+check_eq(m.append_text(False), "t++", "text again")
+check_eq(m.put_item(True), 2, "items")
+check_eq(m.current_items(), [9, 4], "items of the global")
+check_eq(m.before_block(True), 1, "assigned before the block")
+check_eq(m.current(), 1, "assigned before the block, global")

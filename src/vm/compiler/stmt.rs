@@ -4,7 +4,7 @@
 // ⚠ **必ず失敗する文は bail せず `Op::Fail` で同じ文言を出す**（#34）。bail すると
 // `VmForceError` になり、本来のエラー文言が消える。
 
-use crate::ast::{BinOp, Expr, Stmt};
+use crate::ast::{Expr, Stmt};
 use crate::vm::op::{elem_type_of_list_ann, Op, TypeTag};
 
 use super::decl_stmt::NestedFn;
@@ -38,8 +38,8 @@ impl Compiler {
                 self.emit_unwind_tries(0, 0)?;
                 self.out.emit(Op::ReturnNil);
             }
-            Stmt::Assign { name, value, .. } => self.compile_name_assign(name, value)?,
-            Stmt::CompoundAssign { name, op, value, node_id, .. } => self.compile_name_compound_assign(name, op, value, *node_id)?,
+            Stmt::Assign { name, value, .. } => self.compile_assign(name, value)?,
+            Stmt::CompoundAssign { name, op, value, node_id, .. } => self.compile_compound_assign(name, op, value, *node_id)?,
             Stmt::If { branches, else_body, span: _ } => {
                 let end_jumps = self.compile_branches(branches, else_body)?;
                 self.out.patch_jumps_here(end_jumps);
@@ -68,20 +68,19 @@ impl Compiler {
                     template_params,
                     params,
                     body,
-                    decorators: &[],
                     return_type: yield_type,
                     is_generator: true,
                     group,
                 })?;
             }
-            Stmt::FnDef { name, template_params, params, body, decorators, return_type, .. } => {
+            // ⚠ デコレータは `nested_decorators` が定義の後の `let` に分けてある
+            Stmt::FnDef { name, template_params, params, body, return_type, .. } => {
                 let group = self.names.fn_group(stmt);
                 self.compile_nested_fn_def(NestedFn {
                     name,
                     template_params,
                     params,
                     body,
-                    decorators,
                     return_type,
                     is_generator: false,
                     group,
@@ -144,24 +143,6 @@ impl Compiler {
         Some(())
     }
 
-    /// `x = e`。見えていない名前への代入（R-1）は、ツリーウォークと同じく右辺を評価してから落とす。
-    fn compile_name_assign(&mut self, name: &str, value: &Expr) -> Option<()> {
-        if self.names.is_unbound_local(name) {
-            self.compile_expr(value)?;
-            self.out.emit_unbound_local(name);
-            return Some(());
-        }
-        self.compile_assign(name, value)
-    }
-
-    /// `x <op>= e`。見えていない名前への複合代入（R-1）は、現在値を読む時点で落ちる。
-    fn compile_name_compound_assign(&mut self, name: &str, op: &BinOp, value: &Expr, node_id: u32) -> Option<()> {
-        if self.names.is_unbound_local(name) {
-            self.out.emit_unbound_local(name);
-            return Some(());
-        }
-        self.compile_compound_assign(name, op, value, node_id)
-    }
 
     /// 最内ループの break_jumps に登録し、末尾へジャンプ（バックパッチ）。
     /// ⚠ ブロック式の途中から跳ぶときは、その式が積んだオペランドを先に捨てる（#34）。

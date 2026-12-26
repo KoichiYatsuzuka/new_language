@@ -61,12 +61,12 @@ impl Interpreter {
     fn call_overload(
         &mut self,
         f: Rc<FnValue>,
-        evaled: Vec<(Option<String>, Value, bool)>,
+        mut evaled: Vec<(Option<String>, Value, bool)>,
         self_val: Option<Value>,
         recv_mut: bool,
         call_span: Option<Span>,
     ) -> Result<Value, String> {
-        let r = self.exec_fn_evaled_recv(f, &evaled, self_val, recv_mut, call_span);
+        let r = self.exec_fn_evaled_recv(f, &mut evaled, self_val, recv_mut, call_span);
         self.recycle_evaled(evaled);
         r
     }

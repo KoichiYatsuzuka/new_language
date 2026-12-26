@@ -42,7 +42,7 @@ impl Interpreter {
         &mut self,
         cls: Rc<ClassValue>,
         method_name: &str,
-        evaled: Vec<(Option<String>, Value, bool)>,
+        mut evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
         // cs-dll static method dispatch
         if let Some(Value::Str(bp)) = cls.class_vars.get("__cs_bridge_path__") {
@@ -98,21 +98,21 @@ impl Interpreter {
             if let Some(g) = cls.gen_methods.get(method_name) {
                 return self.exec_generator_evaled(g.clone(), evaled, None, true);
             }
-            // クラス変数に入ったクラス（入れ子のクラス・10-18）なら、それを呼ぶ。
-            if let Some(v) = Self::class_var_class(&cls, method_name) {
-                return self.call_value_evaled(v, evaled, method_name, None, 0);
-            }
-            return Err(format!(
-                "AttributeError: class '{}' has no method '{method_name}'",
-                cls.name
-            ));
+            // クラス変数（`static mut` / `const`）に入った呼べる値（関数・入れ子のクラス・10-18）: CPython と同じく**属性を読んで、
+            // その値を呼ぶ**。クラスから読んだ関数は `self` を束縛しない。⚠ 以前はクラスだけを呼び、`static mut cb: function[..]` の
+            // `F.cb(5)` は型検査を通ったあとで `has no method 'cb'` になっていた（open_bugs.md #152）。
+            let class = Value::Class(PtRef::new(cls.clone()));
+            return match self.get_attr_val(class, method_name, None) {
+                Ok(callee) => self.call_value_evaled(callee, evaled, method_name, None, 0),
+                Err(_) => Err(format!("AttributeError: class '{}' has no method '{method_name}'", cls.name)),
+            };
         };
         // ⚠ アクセス制御（10-6）は実行時には見ない: クラスの外から `private:` の static メソッドを呼ぶ形は型検査のエラー
         //   （call_speed_plan.md 5-5）、名前が文字列の形は `getattr` などが先に止める（object_memory_plan.md 3-26・D-26）。
 
         if cls.static_method_names.contains(method_name) {
             return if overloads.len() == 1 {
-                self.in_class_ctx(&cls, |me| me.exec_fn_evaled(overloads[0].clone(), &evaled, None, None))
+                self.in_class_ctx(&cls, |me| me.exec_fn_evaled(overloads[0].clone(), &mut evaled, None, None))
             } else {
                 self.in_class_ctx(&cls, |me| me.dispatch_overload_evaled(&overloads, evaled, None, true, None))
             };
@@ -124,7 +124,7 @@ impl Interpreter {
             let mut all_evaled: Vec<(Option<String>, Value, bool)> = vec![(None, cls_val, true)];
             all_evaled.extend(evaled);
             return if overloads.len() == 1 {
-                self.in_class_ctx(&cls, |me| me.exec_fn_evaled(overloads[0].clone(), &all_evaled, None, None))
+                self.in_class_ctx(&cls, |me| me.exec_fn_evaled(overloads[0].clone(), &mut all_evaled, None, None))
             } else {
                 self.in_class_ctx(&cls, |me| me.dispatch_overload_evaled(&overloads, all_evaled, None, true, None))
             };

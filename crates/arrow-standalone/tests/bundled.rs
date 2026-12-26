@@ -238,10 +238,10 @@ if \"deep\" in args:
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 同じファイルを 2 つのモジュールとして読むプログラム（`import m` と `import[ar] m`・入口を import し直す）は、機械語も 2 つ持つ:
-/// クラスは別々の型で、`static mut` も入れ子の関数の定義も混ざらない（DLL を 2 回読み込むのと同じ）。
+/// `import m` と `import[ar] m` の両方で読むファイルは 1 つのモジュール（open_bugs.md #157）: クラスは同じ型で、`static mut` は 1 つ、機械語も
+/// 1 つ。以前は別々のモジュールで、機械語も 2 つ持った。
 #[test]
-fn a_file_read_as_two_modules_has_two_copies() {
+fn a_file_read_through_two_tags_is_one_module() {
     let root = std::env::temp_dir().join(format!("ar_standalone_twice_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     write_files(
@@ -251,17 +251,18 @@ fn a_file_read_as_two_modules_has_two_copies() {
                 "run.ar",
                 "import m\nimport[ar] m as k\nimport other\nclass Own:\n    let n: int\n    fn __init__(mut self, n: int) -> None:\n        self.n = n\n\
                  let a = m.Tag(1)\nlet b = k.Tag(2)\nlet c = k.Tag(3)\n\
-                 print(m.Tag.made, k.Tag.made, isinstance(a, m.Tag), isinstance(b, m.Tag), isinstance(b, k.Tag))\nprint(m.adder(1)(10), k.adder(2)(10))\nprint(Own(5).n)\n",
+                 print(m.Tag.made, k.Tag.made, isinstance(a, m.Tag), isinstance(b, m.Tag), isinstance(b, k.Tag))\nprint(m.adder(1)(10), k.adder(2)(10))\n\
+                 print(Own(5).n, other.made())\n",
             ),
             (
                 "m.ar",
                 "class Tag:\n    static mut made: int = 0\n    let n: int\n    fn __init__(mut self, n: int) -> None:\n        self.n = n\n        Tag.made += 1\n\
                  fn adder(a: int) -> function[let int]->int:\n    fn add(b: int) -> int:\n        return a + b\n    return add\n",
             ),
-            ("other.ar", "let x = 1\n"),
+            ("other.ar", "import[ar] m\nfn made() -> int:\n    return m.Tag.made\n"),
         ],
     );
-    let expected = "1 2 True False True\n11 12\n5\n";
+    let expected = "3 3 True True True\n11 12\n5 3\n";
     match arrow::build_standalone_exe(&root.join("run.ar"), &root.join("out"), &runtime_lib()) {
         Err(e) if e.contains("clang not found") => {
             eprintln!("SKIPPED: clang is not available");

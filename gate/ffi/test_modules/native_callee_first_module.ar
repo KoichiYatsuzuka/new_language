@@ -1,0 +1,112 @@
+# native_callee_first_module.ar — 呼び先を引数より先に評価する形（native_callee_first.ar が、同じ式を VM の側と比べる）
+mut log: list[str] = []
+
+fn say(let s: str) -> int:
+    log.append(s)
+    return len(s)
+
+fn num(let s: str) -> float:
+    log.append(s)
+    return 2.0
+
+fn text(let s: str) -> str:
+    log.append(s)
+    return s
+
+fn pick(let s: str) -> function[let int]->int:
+    log.append(s)
+    fn w(let x: int) -> int:
+        return x * 10
+    return w
+
+trait Shape:
+    fn grown(self, let k: float) -> float:
+        ...
+
+class Sq(Shape):
+    let a: float
+    fn grown(self, let k: float) -> float:
+        return self.a * k
+
+class Bag:
+    mut items: list[int]
+    mut names: set[str]
+    let f: function[let int]->int
+    fn plus(self, let k: int) -> int:
+        return len(self.items) + k
+    fn scaled(self, let k: float) -> float:
+        return k * 3.0
+    fn label(self, let s: str) -> str:
+        return s + "!"
+    fn put(mut self, let k: int) -> None:
+        self.items.append(k)
+    fn copy_with(self, let b: Bag) -> Bag:
+        return Bag([len(self.items), len(b.items)], {"c"}, self.f)
+
+mut kept = Bag([1, 2], {"a"}, pick("start"))
+
+fn bag(let s: str) -> Bag:
+    log.append(s)
+    return Bag([1, 2, 3], {"a"}, pick("f"))
+
+fn sq(let s: str) -> Sq:
+    log.append(s)
+    return Sq(1.5)
+
+fn shape(let s: str) -> Shape:
+    log.append(s)
+    return Sq(2.5)
+
+fn row(let xs: list[Bag], let s: str) -> int:
+    log.append(s)
+    return 0
+
+fn values() -> list[Any]:
+    let fs = [pick("p0"), pick("p1")]
+    mut bags = [Bag([], {"z"}, fs[0])]
+    mut rows: dict[str, list[int]] = {"r": []}
+    mut out: list[Any] = []
+    log.clear()
+    out.append(pick("callee")(say("arg")))
+    out.append(fs[say("i") - 1](say("arg")))
+    out.append(pick("c1")(pick("c2")(say("arg"))))
+    out.append(bag("recv").f(say("arg")))
+    out.append(bag("recv").plus(say("arg")))
+    out.append(bag("recv").scaled(num("arg")))
+    out.append(bag("recv").label(text("arg")))
+    out.append(bag("a").copy_with(bag("b")).copy_with(bag("c")).items)
+    out.append(sq("recv").grown(num("arg")))
+    out.append(shape("recv").grown(num("arg")))
+    out.append(text("x,y").replace(",", text(";")))
+    out.append(text("-").join([text("l"), text("r")]))
+    out.append(text("abc").find(text("c")))
+    bags[row(bags, "row")].items.append(say("four"))
+    bags[row(bags, "row")].names.add(text("n") + "1")
+    bags[row(bags, "row")].put(say("six"))
+    rows[text("r")].append(say("seven"))
+    out.append(bags[0].items)
+    out.append(len(bags[0].names))
+    out.append(rows["r"])
+    let half: float = bag("recv").scaled(num("arg")) + float(bag("recv").plus(say("arg")))
+    out.append(half)
+    mut total = 0
+    for i in range(3):
+        total += bag("loop").plus(say("n" * (i + 1)))
+    out.append(total)
+    return out
+
+fn failing(let s: str) -> int:
+    log.append(s)
+    raise ValueError(s)
+
+fn stops() -> str:
+    log.clear()
+    try:
+        fail_recv("recv").plus(failing("arg"))
+    except ValueError as e:
+        return str(e)
+    return "no error"
+
+fn fail_recv(let s: str) -> Bag:
+    log.append(s)
+    raise ValueError(s)

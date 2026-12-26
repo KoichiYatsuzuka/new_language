@@ -26,7 +26,8 @@ thread_local! {
 }
 
 /// [`Interpreter::move_into_init`] が置いたポインタを、`__init__` を抜けるときに元へ戻す。
-pub(crate) struct MovedArg(usize);
+/// 値も持つ: 引数の配列は値を呼ばれた側へ移すので、`__init__` の途中で値が消えると、控えたポインタが別の値に使い回されうる。
+pub(crate) struct MovedArg(usize, #[allow(dead_code)] Value);
 
 impl Drop for MovedArg {
     fn drop(&mut self) {
@@ -97,7 +98,7 @@ impl Interpreter {
             return None;
         }
         evaled[i].2 = false;
-        Some(MovedArg(MOVED.replace(Self::heap_addr(&evaled[i].1)?)))
+        Some(MovedArg(MOVED.replace(Self::heap_addr(&evaled[i].1)?), evaled[i].1.clone()))
     }
 
     /// 値を仮引数へ束縛するときに利用者のコードが走りうるか（`__copy__` / `__cast__[T]` を持つクラスのインスタンス）。

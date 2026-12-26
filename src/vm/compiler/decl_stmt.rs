@@ -20,7 +20,6 @@ pub(super) struct NestedFn<'a> {
     pub(super) template_params: &'a [TemplateParam],
     pub(super) params: &'a [Param],
     pub(super) body: &'a [Stmt],
-    pub(super) decorators: &'a [Expr],
     /// 戻り値の型（`gen` は産出する値の型）。
     pub(super) return_type: &'a Option<String>,
     pub(super) is_generator: bool,
@@ -200,12 +199,7 @@ impl Compiler {
 
     /// `freeze x`（#27-c）。`let x = x` と同じ結果にする（python_builtins_plan.md のタスク 1-9）。
     pub(super) fn compile_freeze(&mut self, name: &str, span: &Span) {
-        if self.names.is_unbound_local(name) {
-            // 見えていない名前の `freeze`（R-1）。`FreezeVar` のミス経路（最上位）と同じ文言。
-            self.out.emit_fail(&format!("{span}: NameError: '{name}' is not defined"));
-            return;
-        }
-        match self.names.storage(name) {
+        match self.names.assigned_storage(name) {
             // クロージャが捕まえた変数（`exec_freeze` と同じ文言）。
             Storage::Cell(_) => self
                 .out
@@ -236,31 +230,14 @@ impl Compiler {
             bail("nested-fn-template", None);
             return None;
         }
-        if !def.decorators.is_empty() {
-            bail("nested-fn-decorator", None);
-            return None;
-        }
-        let Some(Captures { slots: captures, cells: cell_captures, statics }) = self.names.nested_fn_captures(params, body) else {
+        let members: Rc<[String]> = group.as_ref().map(|(m, _)| m.clone()).unwrap_or_else(|| Rc::from([]));
+        let own: Vec<&str> = members.iter().map(String::as_str).chain([name]).collect();
+        let Some(Captures { slots: captures, cells: cell_captures, statics }) = self.names.nested_fn_captures(&own, params, body) else {
             // 事前解析（`nested_fn_free_names`）が拾えなかった可変キャプチャ。
             bail("nested-fn-mutable-capture", None);
             return None;
         };
         let static_captures = statics.into_iter().map(|(n, span)| (n, self.out.add_span(&span))).collect();
-        // 定義の時点でまだ見えていない外側の名前を捕まえる形（R-1・name_scope_plan.md の D-1 = (a)）。
-        // 入れ子の関数は定義した時点の値を写すので、その時点に無い名前は写せない。以前は書かれていない枠
-        // （`None`）を写し、後で `print(x)` が `None`、`b()` が `'NoneType' object is not callable` になっていた。
-        // ⚠ **自分の名前と組の相手は対象外**（name_scope_plan.md のフェーズ 3）。値を写さず、呼び出すときに
-        //   自分（`CapturedVar::SelfFn`）・組から作った相手（`CapturedVar::Sibling`）を渡す（`run.rs` の `make_fn`）。
-        let members: Rc<[String]> = group.as_ref().map(|(m, _)| m.clone()).unwrap_or_else(|| Rc::from([]));
-        if let Some(unbound) = captures
-            .iter()
-            .chain(cell_captures.iter())
-            .map(|(n, _)| n.as_str())
-            .find(|n| *n != name && !members.iter().any(|m| m == n) && self.names.is_unbound_local(n))
-        {
-            self.out.emit_unbound_local(unbound);
-            return Some(());
-        }
         let slot = self.names.slot_of(name)?;
         // 同じブロックで先に書いた同名の `fn` だけを多重定義にまとめる（known_bugs.md #42）。枠は関数全体で 1 つの平らな表
         // なので、枠の値を見るだけでは、前の反復・並んだ別のブロックの同名の関数が残っている。
@@ -278,7 +255,7 @@ impl Compiler {
         let copy_captures: Vec<String> =
             captures.iter().filter(|(n, _)| self.names.for_targets.contains_key(n)).map(|(n, _)| n.clone()).collect();
         self.out.chunk.fn_defs.push(ChunkFnDef {
-            name: name.to_string(),
+            name: crate::nested_decorators::shown_name(name).to_string(),
             params: params.to_vec(),
             // #45: ここで 1 回だけ複製する。以降の実体は Rc を clone するだけ。
             body: Rc::from(body),

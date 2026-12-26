@@ -1,0 +1,22 @@
+# native_nested_decorators.ar — コンパイルしたモジュールの、関数の中のデコレータつきの `fn`（open_bugs.md #151）
+#
+# 以前は、そういう関数を持つ関数が機械語にならず、VM でも `VmForceError` で止まった。VM の側: gate/lang/functions/nested_decorators.ar
+import .test_modules.native_nested_decorators_module as m
+from ..lib.check import check_eq, check_compiled
+
+check_compiled(repr(m.outer), "<native function 'outer'>", "the module is compiled")
+check_eq(m.outer(2), 211, "stacked decorators")
+check_eq(m.log, ["eval 1", "eval 10", "apply 10 f", "apply 1 w"], "evaluated top to bottom, applied bottom to top")
+check_eq(m.many(), [11, 12, 13, 21], "each round and each block has its own function")
+check_eq([m.C(5).m(), list(m.each())], [7, [2]], "in a method and a generator")
+let two = m.kept(2)
+let three = m.kept(3)
+check_eq([two(4), three(4)], [9, 13], "returned from the function")
+
+fn message() -> str:
+    try:
+        m.stops()
+    except ValueError as e:
+        return str(e)
+    return "no error"
+check_eq(message(), "in 3", "an exception from the decorated function")

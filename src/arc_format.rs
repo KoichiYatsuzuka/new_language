@@ -142,7 +142,7 @@ pub const ERR_SLOT_SITES: usize = 16;
 /// ⚠ 表にスロットを足したらここも足す（`native_api/mod.rs` のコンパイル時の `assert!` が、ずれるとビルドを止める）。
 /// 形式の読み取りに置くのは、VS Code 拡張（wasm・`ArCallbacks` を持たない）も CLI と同じエラーを出すため
 /// （`compare_wasm_frontend`）。
-pub const CALLBACK_TABLE_LEN: u32 = 134;
+pub const CALLBACK_TABLE_LEN: u32 = 135;
 
 // 生成コードに専用の経路が無い形の種類（`value_form` / `call_form` の 1 つ目の引数・full_compile_plan.md 5-6）。値を並べるのは
 // `llvm_codegen/forms.rs`、走らせるのは `callbacks/forms.rs`。⚠ 番号は `.arc` に入るので、変えずに末尾へ足す。

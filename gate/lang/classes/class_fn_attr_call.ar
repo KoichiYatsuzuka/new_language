@@ -1,0 +1,35 @@
+# class_fn_attr_call.ar — クラスの `static mut` / `const` に入れた関数を、クラスから呼ぶ（`F.cb(5)`・open_bugs.md #152）
+#
+# 以前は型検査を通ったあとで `AttributeError: class 'Reg' has no method 'cb'` になった（`let g = Reg.cb` と一度受ければ呼べた）。
+# 禁止の形: class_fn_attr_call_error.ar。コンパイル済み: gate/ffi/native_block_enums.ar
+from ...lib.check import check_eq
+
+fn inc(let x: int) -> int:
+    return x + 1
+
+fn twice(let x: int) -> int:
+    return x * 2
+
+class Reg:
+    static mut cb: function[let int]->int = inc
+    const K: function[let int]->int = inc
+    static fn direct(let x: int) -> int:
+        return x + 100
+
+check_eq([Reg.cb(5), Reg.K(6), Reg.direct(1)], [6, 7, 101], "called through the class")
+
+fn in_function() -> int:
+    return Reg.cb(1) + Reg.K(2)
+check_eq(in_function(), 5, "in a function")
+
+Reg.cb = twice
+check_eq(Reg.cb(5), 10, "a reassigned static mut")
+
+fn counter() -> function[let int]->int:
+    mut n = 0
+    fn next(let k: int) -> int:
+        n = n + k
+        return n
+    return next
+Reg.cb = counter()
+check_eq([Reg.cb(1), Reg.cb(10)], [1, 11], "a closure keeps its state")

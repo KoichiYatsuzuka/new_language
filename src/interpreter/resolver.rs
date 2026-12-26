@@ -90,10 +90,12 @@ pub(crate) fn resolve_and_annotate(
 
 /// メインプログラムのトップレベル文列を走査し、解決可能な関数本体を書き換える。
 ///
-/// 先に、制御構文を含む仮引数の既定値を関数に出す（`crate::default_fns`・full_compile_plan.md 6-4）。足した関数も解決の対象になる。
+/// 先に、制御構文を含む仮引数の既定値を関数に出す（`crate::default_fns`・full_compile_plan.md 6-4）、
+/// 関数の中のデコレータの付いた `fn` を定義と呼び出しに分ける（`crate::nested_decorators`・open_bugs.md #151）。足した文も解決の対象になる。
 /// ⚠ 型検査だけを自分で呼ぶ入口（`partial_compiler::standalone` の `check_with_instances`）も通るように、ここで行う。
 pub(crate) fn resolve_program(stmts: &mut Vec<Stmt>) {
     crate::default_fns::hoist(stmts);
+    crate::nested_decorators::split(stmts);
 
     // プログラム最上位で宣言される名前（＝グローバル）を先に集める（R2-b）。
     // 型検査が**グローバル名の再宣言を禁止**している（入れ子ブロックでも
@@ -280,16 +282,14 @@ pub(crate) fn collect_bound_names(body: &[Stmt], out: &mut HashSet<String>) {
                 | D::Gen
                 | D::Class
                 | D::Trait
-                | D::Protocol => {
+                | D::Protocol
+                // ⚠ 以前は `enum` を拾っておらず、ブロックの中の `enum E` の後の `E.A` が、同じ名前の最上位の `E` を読んでいた
+                //   （`Resolution::Global` は VM が slot より先に見る・open_bugs.md #136）
+                | D::Enum => {
                     out.insert(name.to_string());
                 }
-                // ⚠⚠ **#59 時点で拾っていない既知の穴**（挙動を保存するため変えていない）。
-                // 拾わないと、入れ子ブロックで `enum E` を宣言した関数の中で
-                // 外側の同名グローバルが `Resolution::Global` のまま残る。
-                // **実害が出ていないのは VM コンパイラが注釈より先に `slots` を引くから**
-                // （#59 で実測確認: `if` の中の `enum` が外側の同名 enum を読むかを検査 → 読まない）。
-                // ⇒ 直すと `LoadGlobal` が動いてバイトコードが変わるので**独立タスク**にすること。
-                D::Enum | D::NewType => {}
+                // `new_type` は最上位にしか書けないので、ここへは来ない（10-16）
+                D::NewType => {}
                 // 関数本体の `import` は `collect_base_decls` が `false` を返して
                 // 関数ごと解決を諦めるので、ここへ来ても意味がない。
                 D::Import | D::FromImport => {}

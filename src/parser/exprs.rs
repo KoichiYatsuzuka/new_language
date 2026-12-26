@@ -627,7 +627,10 @@ impl Parser {
         // ⚠ `]` の後が `(` でも、中が型として読めないか、左が変数なら添字の呼び出し（`fs[0]()`・`fs[i]()`・open_bugs.md #84・
         //   `subscript_call.rs`）。
         if base_is_template
-            || (self.is_template_instantiation() && !self.bracket_holds_non_type() && !self.base_is_variable(&expr))
+            || (self.is_template_instantiation()
+                && !self.bracket_holds_non_type()
+                && !self.bracket_starts_with_variable()
+                && !self.base_is_variable(&expr))
         {
             // テンプレート呼び出し: 型引数リストをパース
             self.parse_type_arg_suffix(expr)

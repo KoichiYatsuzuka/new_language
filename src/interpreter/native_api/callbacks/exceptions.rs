@@ -185,6 +185,18 @@ pub(super) fn ar_pending_flag() -> *const std::sync::atomic::AtomicU32 {
     with_state(|s| unsafe { &raw const (*s.as_ptr()).error.flag })
 }
 
+/// `check_param`（open_bugs.md #121）: `mut` でない仮引数の値 `h` が Python のオブジェクトなら、VM の束縛と同じ `TypeError`
+/// （`check_param_binding`）を積む。機械語の関数の入口が呼ぶ。
+pub(super) extern "C-unwind" fn ar_check_param(h: i64, name_ptr: *const u8, name_len: i32) {
+    // ほとんどの値は Python のオブジェクトではない
+    let object = with_state_once(|s| s.borrow().arena.get(h as usize).filter(|v| matches!(v, Value::PyObject(_))).cloned());
+    let Some(v) = object else { return };
+    let Some(name) = native_str(name_ptr, name_len, "parameter name") else { return };
+    if let Err(e) = crate::interpreter::Interpreter::check_param_binding(false, name, &v) {
+        set_native_error(e);
+    }
+}
+
 /// `check_py_attr`（open_bugs.md の #21）: CPython のオブジェクトから読んだ属性の値を宣言の型と照合する（VM の `CheckPyAttr` と同じ
 /// `check_python_attr_value`）。`info` は `属性の名前 \x1f 宣言型`。照合した値を積んで返す。合わなければエラーを積む。
 /// 属性の名前が空なら、`py_list` などから読んだ要素（添字・`for`）の照合（VM の `CheckPyRead` / `GetIterChecked` と同じ `check_python_read`・5-4）。

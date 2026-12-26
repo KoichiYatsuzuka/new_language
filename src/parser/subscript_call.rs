@@ -7,9 +7,14 @@
 // ⇒ 次のどちらかなら添字として読む:
 //   1. `[..]` の中が型として読めない（数・文字列の値・演算子・`(`・スライスの `:` がある）: `fs[0]()` / `fs[i + 1]()` / `d["k"]()`
 //   2. `[` の左が変数（このファイルで `let` / `mut` / `const` / `for` / `except .. as` / 仮引数として束縛する名前）か、変数から
-//      始まる属性（`self.handlers[k]()`）か、名前でない式（`make()[i]()`）: `fs[i]()`
-// ⚠ テンプレートは名前で書く（`Box[int]` / `m.Box[int]`・`template_base_name`）。変数・`self`・呼び出しの結果がテンプレートの
-//   ことは無い（大域の名前を内側で同じ名前の変数で隠すのは静的なエラー）ので、2 で意味の変わる正しいプログラムは無い。
+//      始まる属性（`self.handlers[k]()`）か、クラスのメンバー（`C.reg[k]()`・`m.C.reg[k]()`）か、名前でない式
+//      （`make()[i]()`）: `fs[i]()`。`import` したモジュールの変数（`m.table[k]()`）と外部言語のモジュールの名前も変数とみる
+//   3. `[..]` の中の項が、変数の名前から始まる（`C.reg[k]()`。型の綴りは変数から始まらない）
+// ⚠ テンプレートは名前で書く（`Box[int]` / `m.Box[int]`・`template_base_name`）。変数・`self`・クラスのメンバー・呼び出しの結果が
+//   テンプレートのことは無い（大域の名前を内側で同じ名前の変数で隠すのは静的なエラー・メソッドは型パラメータを持てない）ので、
+//   2 と 3 で意味の変わる正しいプログラムは無い。
+// ⚠ 以前は 2 のクラスのメンバーとモジュールの変数、3 を見ておらず、`C.reg[k](3)` が型検査を通って実行時に
+//   `TemplateError: expression is not a template` で止まっていた（open_bugs.md #149）。
 // ⚠ 変数の名前はトークンの走査で集める（[`Parser::scan_variable_names`]・`scan_template_names` と同じ考え）。宣言より前に書いた
 //   使い方（関数の本体から後の大域を読む）も見える。テンプレート・関数・クラス・import が束縛する名前は除く（迷ったら従来どおり
 //   テンプレートの呼び出し）。REPL は前のブロックの変数を足す（[`Parser::add_known_variables`]）。
@@ -17,6 +22,7 @@
 use std::collections::HashSet;
 
 use crate::ast::{Expr, Stmt};
+use crate::decl_names::{each_declared_name, DeclOrigin};
 use crate::token::{Spanned, Token};
 
 use super::Parser;
@@ -156,6 +162,68 @@ impl Parser {
         vars
     }
 
+    /// トークン列から、宣言するクラス・trait・`enum` などの名前を集める（`C.reg[k]()` の `C`・メンバーはテンプレートでない）。
+    pub(super) fn scan_class_names(tokens: &[Spanned]) -> HashSet<String> {
+        let mut out = HashSet::new();
+        for w in tokens.windows(2) {
+            if let (
+                Token::Class | Token::Trait | Token::Protocol | Token::Enum | Token::NewType,
+                Token::Ident(n),
+            ) = (&w[0].token, &w[1].token)
+            {
+                out.insert(n.clone());
+            }
+        }
+        out
+    }
+
+    /// 最上位の `import` 文 `st` が束縛した名前を控える: テンプレート・変数・クラス。
+    pub(crate) fn note_imported_names(&mut self, st: &Stmt) {
+        self.note_imported_templates(st);
+        let (lang, body) = match st {
+            Stmt::Import { lang, body, .. } | Stmt::FromImport { lang, body, .. } => (lang, body),
+            _ => return,
+        };
+        if !crate::module_path::is_arrow_source_lang(lang) {
+            // 外部言語のモジュールにテンプレートは無い（`template_imports::arrow_import`）。束縛した名前から始まる式は全部値
+            each_declared_name(st, &mut |n, _, _| {
+                self.known_variables.insert(n.to_string());
+            });
+            return;
+        }
+        // モジュールの名前 → このファイルでの綴り（束縛しなければ空）
+        let prefix = match st {
+            Stmt::Import { module, bind: Some(b), .. } => {
+                // `import a.b` は `a` を束縛し、モジュールの名前は `a.b.x`
+                let below = module.iter().skip(b.module.len()).map(String::as_str);
+                Some(std::iter::once(b.name.as_str()).chain(below).collect::<Vec<_>>().join("."))
+            }
+            _ => None,
+        };
+        let spellings = |n: &str| -> Vec<String> {
+            match (st, &prefix) {
+                (Stmt::FromImport { names, .. }, _) => names
+                    .iter()
+                    .filter(|(orig, _)| orig == n)
+                    .map(|(orig, alias)| alias.as_ref().unwrap_or(orig).clone())
+                    .collect(),
+                (_, Some(p)) => vec![format!("{p}.{n}")],
+                (_, None) => Vec::new(),
+            }
+        };
+        for d in body {
+            each_declared_name(d, &mut |n, origin, _| {
+                use DeclOrigin::*;
+                match origin {
+                    Let | Mut | Static | TupleLet | TupleMut => self.known_variables.extend(spellings(n)),
+                    Class | Trait | Protocol | Enum | NewType => self.known_classes.extend(spellings(n)),
+                    // 関数は添字を取れない。再エクスポートは、宣言の種類がここでは分からない（モジュールの doc の 3 で読む）
+                    Fn | Gen | Import | FromImport => {}
+                }
+            });
+        }
+    }
+
     /// `import` 文 `st`（と、パーサがその前に置く連鎖の `import` 文）が束縛したテンプレートの名前を控える。
     ///
     /// `import core as c` なら `c.Box`、`from core import Box as B` なら `B`。以前はこのファイルの宣言だけを控えていたので、
@@ -168,12 +236,22 @@ impl Parser {
         }
     }
 
-    /// REPL の前のブロックの文が宣言・`import` したテンプレートの名前を足す（このブロックのトークンには無い）。
+    /// REPL の前のブロックの文が宣言・`import` したテンプレートとクラスの名前を足す（このブロックのトークンには無い）。
     #[allow(dead_code)] // エディタ用 wasm は REPL を持たない
     pub fn add_known_templates(&mut self, previous: &[Stmt]) {
         for st in previous {
             self.known_templates.extend(crate::template_imports::template_decl_name(st).map(str::to_string));
-            self.note_imported_templates(st);
+            self.note_imported_names(st);
+            each_declared_name(st, &mut |n, origin, _| {
+                use DeclOrigin::*;
+                match origin {
+                    Class | Trait | Protocol | Enum | NewType => {
+                        self.known_classes.insert(n.to_string());
+                    }
+                    // 変数は [`Self::add_known_variables`]、`import` はすぐ上
+                    Let | Mut | Static | TupleLet | TupleMut | Fn | Gen | Import | FromImport => {}
+                }
+            });
         }
     }
 
@@ -266,15 +344,48 @@ impl Parser {
         false
     }
 
-    /// `[` の左の式 `base` が変数（から始まる式）か（あれば添字・モジュールの doc の 2）。
-    pub(super) fn base_is_variable(&self, base: &Expr) -> bool {
-        let mut root = base;
-        while let Expr::Attr { object, .. } = root {
-            root = object;
+    /// 今の `[`（`self.pos`）の中の項のどれかが、変数の名前から始まるか（あれば添字・モジュールの doc の 3）。
+    pub(super) fn bracket_starts_with_variable(&self) -> bool {
+        let mut i = self.pos + 1;
+        let mut depth = 1usize;
+        let mut at_item_start = true;
+        while let Some(t) = self.tokens.get(i).map(|s| &s.token) {
+            match t {
+                Token::LBracket => depth += 1,
+                Token::RBracket => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return false;
+                    }
+                }
+                Token::Ident(n) if depth == 1 && at_item_start && self.is_known_variable(n) => return true,
+                Token::Newline | Token::Eof => return false,
+                _ => {}
+            }
+            at_item_start = depth == 1 && *t == Token::Comma;
+            i += 1;
         }
-        match root {
-            Expr::Ident { name, .. } => self.known_variables.contains(name) && !self.known_templates.contains(name),
-            // テンプレートの具体化から始まる式（`Box[int].make[..]`）は従来どおり
+        false
+    }
+
+    /// `name`（綴り。`m.table` のように `.` を含んでもよい）が変数の名前か。
+    fn is_known_variable(&self, name: &str) -> bool {
+        self.known_variables.contains(name) && !self.known_templates.contains(name)
+    }
+
+    /// `[` の左の式 `base` が変数（から始まる式）かクラスのメンバーか（あれば添字・モジュールの doc の 2）。
+    pub(super) fn base_is_variable(&self, base: &Expr) -> bool {
+        match base {
+            Expr::Ident { name, .. } => self.is_known_variable(name),
+            Expr::Attr { object, .. } => {
+                let path = base.dotted_path();
+                path.is_some_and(|p| self.is_known_variable(&p))
+                    || object.dotted_path().is_some_and(|p| self.known_classes.contains(&p))
+                    // テンプレートの具体化のメンバー（`Box[int].reg[k]()`）
+                    || matches!(object.as_ref(), Expr::TemplateInstantiate { .. })
+                    || self.base_is_variable(object)
+            }
+            // テンプレートの具体化そのもの（`Box[int][..]`）は従来どおり
             Expr::TemplateInstantiate { .. } => false,
             // 名前でない式（呼び出しの結果・添字・括弧の式など）はテンプレートでない
             _ => true,

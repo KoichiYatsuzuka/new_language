@@ -244,6 +244,8 @@ table_entries! {
     /// import したモジュールの関数（full_compile_plan.md 5-8・`extern_fns.rs`）: typed の入口を引く（`extern_typed`）・呼ぶ（`call_extern`）
     CB_EXTERN_TYPED = extern_typed;
     CB_CALL_EXTERN = call_extern;
+    /// `mut` でない仮引数が Python のオブジェクトを受けていれば `TypeError`（open_bugs.md #121・`py_params.rs`・`check_param`）
+    CB_CHECK_PARAM = check_param;
 }
 
 table_entries! {
@@ -467,7 +469,7 @@ pub(super) fn cb_fail(field: usize) -> CbFail {
             | CB_COND_BINOP | CB_IS_TYPE_IC | CB_LIST_PUSH | CB_LIST_PUSH_NUM | CB_CONTAINS_KEY | CB_EQ_ENUM_MEMBER | CB_ASSIGN_ATTR_FRESH
             | CB_SET_ITEM | CB_UNPACK | CB_SET_SLICE | CB_INIT_SLOTS | CB_LIST_PUSH_NUM_AT | CB_LIST_PUSH_AT | CB_INIT_SLOTS_AT | CB_LIST_PUSH_OWNED
             | CB_STR_CONCAT_INTO_H | CB_STR_BORROW | CB_STR_CHAR_INTO_H | CB_SET_ADD_NUM | CB_PUSH_TEXT | CB_STR_CHAR_INTO | CB_TAGGED_OF
-            | CB_DICT_PUT_AT | CB_SET_ADD_AT | CB_STORE_GLOBAL | CB_STORE_CELL | CB_FREEZE_GLOBAL | CB_ASYNC_SUBMIT => Flag,
+            | CB_DICT_PUT_AT | CB_SET_ADD_AT | CB_STORE_GLOBAL | CB_STORE_CELL | CB_FREEZE_GLOBAL | CB_ASYNC_SUBMIT | CB_CHECK_PARAM => Flag,
         CB_MAKE_FN | CB_VALUE_FORM | CB_CALL_FORM | CB_MAKE_DICT | CB_BINOP | CB_UNOP | CB_CALL_FN | CB_CALL_FN_LET | CB_CALL_FN_CHECKED | CB_CALL_EXTERN | CB_SUBSCRIPT | CB_CALL_BUILTIN | CB_GET_TRAIT_ATTR
             | CB_BIND_VALUE | CB_LET_FROM_NAME | CB_GET_ATTR_IC | CB_CONSTRUCT | CB_LEN | CB_CONSTRUCT_IC | CB_CALL_METHOD_IC | CB_COPY_FRESH
             | CB_BORROW_OR_COPY | CB_ITER_NEXT_AT | CB_CALL_FAST_BUILTIN | CB_GET_GLOBAL_IC | CB_CALL_METHOD_FAST | CB_STR_CONCAT | CB_SUBSCRIPT_KEY
@@ -653,6 +655,7 @@ pub(super) fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_END_HANDLING     => ("void",   ""),
         CB_CALL_METHOD_FAST_LIT => ("i64", "i32, i64, ptr, i32, i32, i32"),
         CB_CHECK_PY_ATTR    => ("i64",    "i64, ptr, i32"),
+        CB_CHECK_PARAM      => ("i32",    "i64, ptr, i32"),
         CB_INT_OVERFLOW     => ("void",   "i32"),
         other => unreachable!("callback entry {other} has no signature"),
     }

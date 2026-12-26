@@ -82,9 +82,9 @@ impl Interpreter {
         callee: Value,
         arg: Value,
     ) -> Result<Value, String> {
-        let evaled: Vec<(Option<String>, Value, bool)> = vec![(None, arg, true)];
+        let mut evaled: Vec<(Option<String>, Value, bool)> = vec![(None, arg, true)];
         match callee {
-            Value::Function(fn_val) => self.exec_fn_evaled(fn_val.rc().clone(), &evaled, None, None),
+            Value::Function(fn_val) => self.exec_fn_evaled(fn_val.rc().clone(), &mut evaled, None, None),
             Value::OverloadedFn(candidates) => {
                 self.dispatch_overload_evaled(&candidates, evaled, None, true, None)
             }
@@ -100,7 +100,7 @@ impl Interpreter {
                             )
                         })?;
                 if overloads.len() == 1 {
-                    self.exec_fn_evaled(overloads[0].clone(), &evaled, Some(callee), None)
+                    self.exec_fn_evaled(overloads[0].clone(), &mut evaled, Some(callee), None)
                 } else {
                     self.dispatch_overload_evaled(&overloads, evaled, Some(callee), true, None)
                 }

@@ -1,15 +1,15 @@
 {
  "file": {
   "src/interpreter.rs": {
-   "max": 1591,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 1601,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含む。REPL の関数の定義し直しの覚えで +10（open_bugs.md の #150・2026-12-26）"
   },
   "src/interpreter/exec/modules.rs": {
    "max": 1041,
    "reason": "フェーズ 7: full_compile が触る範囲。デコレータへ渡した元の関数へ入口を付けるので +4（open_bugs.md #70）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/interpreter/functions/execution.rs": {
-   "max": 2842,
+   "max": 2839,
    "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む"
   },
   "src/interpreter/native_api/callbacks/calls.rs": {
@@ -25,8 +25,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +11。"
   },
   "src/interpreter/native_api/mod.rs": {
-   "max": 1872,
-   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 1874,
+   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む。引数の値を移す束縛で +2（open_bugs.md の #129・2026-12-26）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/interpreter/value/callables.rs": {
    "max": 1490,
@@ -37,37 +37,37 @@
    "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。2026-12-23 に +43: open_bugs.md の #59（中身が空のコピーと、後から入れる処理）。リベース（2026-12-24）で両側の変更が合わさって +3"
   },
   "src/partial_compiler/llvm_codegen/context.rs": {
-   "max": 3287,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +10。。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 3290,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +10。Python の値の確かめの呼び出しで +3（open_bugs.md の #121・#130・2026-12-26）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/expr/calls.rs": {
-   "max": 1291,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +22。"
+   "max": 1301,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +22。呼び先を先に評価する入口で +10（open_bugs.md の #149・2026-12-26）"
   },
   "src/partial_compiler/llvm_codegen/function.rs": {
-   "max": 1068,
-   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +4: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）"
+   "max": 1069,
+   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +4: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。仮引数の Python の値の確かめで +1（open_bugs.md の #121・2026-12-26）"
   },
   "src/partial_compiler/llvm_codegen/mod.rs": {
-   "max": 2940,
-   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +9。。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 2953,
+   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +9。クラスの名前・仮引数の数・先に評価した呼び先の表と、分けたモジュールの宣言で +13（open_bugs.md の #121・#130・#149・2026-12-26）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/owned_locals.rs": {
-   "max": 1152,
-   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +1: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）"
+   "max": 1169,
+   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +1: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。`fn` の定義だけが束縛する名前で +17（open_bugs.md の #135・2026-12-26）"
   },
   "src/partial_compiler/llvm_codegen/stmt.rs": {
-   "max": 3015,
+   "max": 2996,
    "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/tests.rs": {
-   "max": 6852,
-   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +6。。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 6881,
+   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +6。自分の `fn` を直接呼ぶテストで +29（open_bugs.md の #135・2026-12-26）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   }
  },
  "fn": {
   "src/interpreter/eval/calls.rs::call_type_by_name_evaled": {
-   "max": 206,
+   "max": 203,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/eval/native.rs::call_native_function": {
@@ -75,16 +75,12 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/exec/definitions.rs::exec_class_def": {
-   "max": 305,
+   "max": 304,
    "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含む"
   },
   "src/interpreter/exec/dispatch.rs::exec": {
    "max": 231,
    "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含む"
-  },
-  "src/interpreter/exec/modules.rs::load_cpp_wrapper_dll": {
-   "max": 206,
-   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/parser/imports/cpp.rs::parse_cpp_import": {
    "max": 262,
@@ -107,7 +103,7 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/expr.rs::gen_expr_inner": {
-   "max": 542,
+   "max": 518,
    "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +1: open_bugs.md の #3（オーバーロードごとのコンパイル・`overloads.rs`）。代入先の今の値を入れ子の中に渡す代入で +2（open_bugs.md の #79・2026-12-25）リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +1。"
   },
   "src/partial_compiler/llvm_codegen/expr/calls.rs::emit_slot_construct": {
@@ -115,15 +111,15 @@
    "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/function.rs::emit_fn": {
-   "max": 498,
-   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +1: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）"
+   "max": 499,
+   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +1: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。仮引数の Python の値の確かめで +1（open_bugs.md の #121・2026-12-26）"
   },
   "src/partial_compiler/llvm_codegen/heap_ops.rs::inst_drop_helpers": {
    "max": 241,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/stmt.rs::gen_stmt_at": {
-   "max": 816,
+   "max": 790,
    "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/text_ops.rs::concat_helpers": {
@@ -139,12 +135,12 @@
    "reason": "分けない（structure_plan.md D-3）: アームの増減と関数呼び出しで命令の単価が変わる"
   },
   "src/partial_compiler/llvm_codegen/mod.rs::generate_lowered": {
-   "max": 632,
-   "reason": "フェーズ 7: full_compile が触る範囲リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +2。"
+   "max": 636,
+   "reason": "フェーズ 7: full_compile が触る範囲リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +2。クラスの名前・仮引数の数の表で +4（open_bugs.md の #121・2026-12-26）"
   },
   "src/partial_compiler/llvm_codegen/context.rs::new": {
-   "max": 206,
-   "reason": "フェーズ 7: full_compile が触る範囲リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +2。"
+   "max": 209,
+   "reason": "フェーズ 7: full_compile が触る範囲リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +2。足したフィールドの初期値で +3（open_bugs.md の #121・#149・2026-12-26）"
   }
  },
  "dup": {
@@ -153,14 +149,10 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/exec/mod.rs": {
-   "max": 8,
-   "reason": "消さない（structure_plan.md D-5）: DeclOrigin の一覧は使う側がそれぞれ全部の種類を書く"
+   "max": 17,
+   "reason": "消さない（structure_plan.md D-5）: DeclOrigin の一覧は使う側がそれぞれ全部の種類を書く。`enum` も拾うので +9（open_bugs.md の #136・2026-12-26）"
   },
   "src/interpreter/exec/modules.rs": {
-   "max": 16,
-   "reason": "フェーズ 7: full_compile が触る範囲"
-  },
-  "src/interpreter/functions/execution.rs": {
    "max": 16,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
@@ -169,8 +161,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/resolver.rs": {
-   "max": 8,
-   "reason": "消さない（structure_plan.md D-5）: DeclOrigin の一覧は使う側がそれぞれ全部の種類を書く"
+   "max": 17,
+   "reason": "消さない（structure_plan.md D-5）: DeclOrigin の一覧は使う側がそれぞれ全部の種類を書く。`enum` も拾うので +9（open_bugs.md の #136・2026-12-26）"
   },
   "src/interpreter/value/instance.rs": {
    "max": 38,
@@ -193,7 +185,7 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/expr.rs": {
-   "max": 39,
+   "max": 20,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/expr/calls.rs": {
@@ -248,10 +240,6 @@
    "max": 9,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
-  "src/partial_compiler/llvm_codegen/stmt.rs": {
-   "max": 19,
-   "reason": "フェーズ 7: full_compile が触る範囲"
-  },
   "src/partial_compiler/llvm_codegen/str_locals.rs": {
    "max": 18,
    "reason": "フェーズ 7: full_compile が触る範囲"
@@ -279,7 +267,7 @@
    "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +9: open_bugs.md の #6（`has_cast_method`）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +1。`has_member`・open_bugs.md の #89 で +7。`self_static_names`。open_bugs.md の #80・#96（2026-12-23・+5 行）。`static mut` の宣言の型。open_bugs.md の #40（2026-12-25・+4 行）リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +2。"
   },
   "Compiler": {
-   "max": 3779,
+   "max": 3752,
    "reason": "500 行にしない（structure_plan.md D-1）。開始時点より減らす。2026-12-23 に +51: open_bugs.md の #6（`record_overwritten_args`）。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+7 行）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +37。入れ子の中の代入先の値・open_bugs.md の #79 で +109（2026-12-25）。展開した引数のマスクで +5（open_bugs.md の #47・#48・2026-12-25）。`passes_let_elements` で +16（open_bugs.md の #102・2026-12-25）。代入先の今の値を入れ子の中に渡す代入で +7（open_bugs.md の #79・2026-12-25）リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +10。"
   },
   "Flow": {
@@ -287,16 +275,16 @@
    "reason": "依存型の照合（refine/）。文と式の歩きが互いに再帰し、同じ状態（事実・値・エラー）を全部使う。`TypeChecker` と同じ作り。`int` のほかの型の値テンプレート（coded.rs・dependent_types_log.md のフェーズ 8）で増えた分を含む。要素の中の長さ（shapes.rs・フェーズ 9）で増えた分を含む。前提条件の中の呼び出し・`in`・`is`（asked.rs・フェーズ 9）で増えた分を含む。trait から継いだものと trait 型の値（フェーズ 9）で増えた分を含む。型で絞り込んだ後の見え方（value.rs・フェーズ 9）で増えた分を含む。trait と protocol の条件の照合（flow/ifaces.rs・calls/implements.rs）と、一時値を通した書き換え（breaks.rs）で増えた分を含む。コメントで +1（open_bugs.md の #47・#48・2026-12-25）リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +2。"
   },
   "GenCtx": {
-   "max": 22520,
-   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +376。。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 22764,
+   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +376。Python の値の確かめと解放・呼び先を先に評価する分で +244（open_bugs.md の #121・#130・#149・2026-12-26）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "InstanceData": {
    "max": 945,
    "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +43: open_bugs.md の #59（中身が空のコピーと、後から入れる処理）。リベース（2026-12-24）で両側の変更が合わさって +3"
   },
   "Interpreter": {
-   "max": 23020,
-   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +12: open_bugs.md の #6・#13。2026-12-23 に +98: open_bugs.md の #7（`list` のメソッド）。2026-12-23 に +18: open_bugs.md の #71（名前で引いたクラスの確かめ）。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+53 行）。2026-12-23 に +97: open_bugs.md の #59（深くつながった値を再帰せずにたどる）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +96。コンパイル済みの入口を VM から呼ぶ関数（compiled_call.rs）と、生成コードを呼んだフレームの位置で +77（open_bugs.md #70）。compiled_call.rs の数だけの経路で +7（open_bugs.md #70）。リベース（2026-12-24）で両側の変更が合わさって +4。`setattr` の値と、Python が渡す値のクラス・trait・protocol の照合。open_bugs.md の #40・#50・#51（2026-12-25・+225 行）。trait の表を型の記述子で引く形と、入れ子の中の代入先の値で +4（open_bugs.md の #53・#79・2026-12-25）。テンプレートの具体化を型引数の指すクラスで引く形で +73（open_bugs.md の #45・2026-12-25）。`let` の値の検査（let_args.rs）で +187（open_bugs.md の #47・#48・2026-12-25）。`let` の容器の要素の検査（let_args.rs）で +51（open_bugs.md の #102・2026-12-25）。代入先の今の値を入れ子の中に渡す代入で +30（open_bugs.md の #79・2026-12-25）リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +422。。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 23037,
+   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +12: open_bugs.md の #6・#13。2026-12-23 に +98: open_bugs.md の #7（`list` のメソッド）。2026-12-23 に +18: open_bugs.md の #71（名前で引いたクラスの確かめ）。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+53 行）。2026-12-23 に +97: open_bugs.md の #59（深くつながった値を再帰せずにたどる）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +96。コンパイル済みの入口を VM から呼ぶ関数（compiled_call.rs）と、生成コードを呼んだフレームの位置で +77（open_bugs.md #70）。compiled_call.rs の数だけの経路で +7（open_bugs.md #70）。リベース（2026-12-24）で両側の変更が合わさって +4。`setattr` の値と、Python が渡す値のクラス・trait・protocol の照合。open_bugs.md の #40・#50・#51（2026-12-25・+225 行）。trait の表を型の記述子で引く形と、入れ子の中の代入先の値で +4（open_bugs.md の #53・#79・2026-12-25）。テンプレートの具体化を型引数の指すクラスで引く形で +73（open_bugs.md の #45・2026-12-25）。`let` の値の検査（let_args.rs）で +187（open_bugs.md の #47・#48・2026-12-25）。`let` の容器の要素の検査（let_args.rs）で +51（open_bugs.md の #102・2026-12-25）。代入先の今の値を入れ子の中に渡す代入で +30（open_bugs.md の #79・2026-12-25）リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +422。REPL の関数の定義し直しの覚えと引数の値を移す束縛で +17（open_bugs.md の #129・#150・2026-12-26）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "Lower": {
    "max": 937,
@@ -307,8 +295,8 @@
    "reason": "分けない（structure_plan.md D-3）: 命令の一覧は 1 つの enum で、大半は各命令の説明。`BuildDictOver` で +3（open_bugs.md の #79・2026-12-25）"
   },
   "Parser": {
-   "max": 7616,
-   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +36。"
+   "max": 7728,
+   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +36。`f[..](..)` の読み方を呼び先の宣言で決める分で +112（open_bugs.md の #149・2026-12-26）"
   },
   "Reach": {
    "max": 1065,
@@ -327,8 +315,8 @@
    "reason": "依存型: 記号の表 1 つ。整数の記号（terms.rs）と値の番号（codes.rs）が、同じ表の記号を互いに使う。要素の中の長さで増えた分を含む。関数の答えの記号（フェーズ 9）で増えた分を含む"
   },
   "TypeChecker": {
-   "max": 13720,
-   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。依存型の型テスト（入れ子の長さ・dependent_types_log.md のフェーズ 9）を消した条件の絞り込みを含む。前提条件の式の型（`check_precondition`・フェーズ 9）を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +19: open_bugs.md の #8（演算子のメソッドの結果の型）。2026-12-23 に +108: open_bugs.md の #21（`__init__` の代入の確かめ・`field_init.rs`）・#7（`list` のメソッドの引数）。組の要素ごとの照合（open_bugs.md #76）で +6。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+168 行）。2026-12-23 に +4: open_bugs.md の #77（Union の要素のキャスト）。ローカルの値が隠す名前の見分けで +16（open_bugs.md #84）。import した名前からのテンプレートの具体化・open_bugs.md の #81 で +9。クラスから読んだ関数の値の型（`class_function_type`）で +44（open_bugs.md の #82）。クラスから直接呼ぶメソッドの検査とメソッドの `mut` の仮引数の検査で +69（open_bugs.md の #93 / #95）。型の中と値の `Self`・クラスの値の呼び出し。open_bugs.md の #80・#96（2026-12-23・+84 行）。`len()` の引数・タプルの要素の型・trait から受け継いだフィールドの照合。open_bugs.md の #49・#98・#99（2026-12-25・+41 行）。`let` / `mut` をシグネチャとして比べる検査で +62（open_bugs.md の #47・#48・2026-12-25）。組み込みと演算子が関数へ渡す `let` の値の検査（call_check/let_elements.rs）で +115（open_bugs.md の #102・2026-12-25）リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +59。"
+   "max": 13738,
+   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。依存型の型テスト（入れ子の長さ・dependent_types_log.md のフェーズ 9）を消した条件の絞り込みを含む。前提条件の式の型（`check_precondition`・フェーズ 9）を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +19: open_bugs.md の #8（演算子のメソッドの結果の型）。2026-12-23 に +108: open_bugs.md の #21（`__init__` の代入の確かめ・`field_init.rs`）・#7（`list` のメソッドの引数）。組の要素ごとの照合（open_bugs.md #76）で +6。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+168 行）。2026-12-23 に +4: open_bugs.md の #77（Union の要素のキャスト）。ローカルの値が隠す名前の見分けで +16（open_bugs.md #84）。import した名前からのテンプレートの具体化・open_bugs.md の #81 で +9。クラスから読んだ関数の値の型（`class_function_type`）で +44（open_bugs.md の #82）。クラスから直接呼ぶメソッドの検査とメソッドの `mut` の仮引数の検査で +69（open_bugs.md の #93 / #95）。型の中と値の `Self`・クラスの値の呼び出し。open_bugs.md の #80・#96（2026-12-23・+84 行）。`len()` の引数・タプルの要素の型・trait から受け継いだフィールドの照合。open_bugs.md の #49・#98・#99（2026-12-25・+41 行）。`let` / `mut` をシグネチャとして比べる検査で +62（open_bugs.md の #47・#48・2026-12-25）。組み込みと演算子が関数へ渡す `let` の値の検査（call_check/let_elements.rs）で +115（open_bugs.md の #102・2026-12-25）リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +59。ブロックの中の `enum` と入れ子のデコレータで +18（open_bugs.md の #136・#151・2026-12-26）"
   },
   "AstAnnotations": {
    "max": 530,
@@ -337,6 +325,14 @@
   "Value": {
    "max": 519,
    "reason": "リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって上限を超えた（どちらのブランチでも、単独では収まっていた）。"
+  },
+  "TypeRegistryBuilder": {
+   "max": 526,
+   "reason": "ブロックの中の `enum` の登録で 500 を超えた（open_bugs.md の #136・2026-12-26）。型の登録の入口を 1 つに保つ"
+  },
+  "CheckState": {
+   "max": 516,
+   "reason": "ブロックの中の `enum` のスコープで 500 を超えた（open_bugs.md の #136・2026-12-26）。検査の状態を 1 つに保つ"
   }
  },
  "cycle": {
@@ -354,7 +350,7 @@
   "import_fs -> module_path": "フェーズ 7: import_fs の取り付け（埋め込みのフォルダ）が絶対パスの規則を使い、module_path が作業ディレクトリを import_fs に尋ねる"
  },
  "refs": {
-  "dirs": 975,
-  "interpreter": 874
+  "dirs": 976,
+  "interpreter": 875
  }
 }

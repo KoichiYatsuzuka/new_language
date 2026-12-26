@@ -35,7 +35,7 @@ impl Compiler {
         }
         match e {
             // `static mut` / セル変数は slot を持たない（#27-d）。融合の対象外。
-            // 見えていない名前（R-1）も融合しない。`compile_expr` のアームが `NameError` にする。
+            // 見えていない名前（R-1）も融合しない。`compile_expr` のアームが外側の束縛を読む。
             Expr::Ident { name, .. }
                 if self.names.is_shared(name) || self.names.is_unbound_local(name) =>
             {

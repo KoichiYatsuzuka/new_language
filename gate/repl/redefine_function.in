@@ -1,0 +1,29 @@
+# redefine_function.in — 対話 REPL: 前のブロックで定義した関数を定義し直すと、新しい定義に置き換わる（open_bugs.md #150）。
+# 以前は多重定義として合わせ、`f()` は前の定義を呼び続けた。1 つのブロックの中の同じ名前の `fn` は、今までどおり多重定義
+##REPL_EXEC##
+fn f(let x: int) -> int:
+    return x + 1
+fn call(let x: int) -> int:
+    return f(x) * 10
+let old = f
+##REPL_EXEC##
+[f(1), call(1)]
+##REPL_EXEC##
+fn f(let x: int) -> int:
+    return x + 100
+##REPL_EXEC##
+[f(1), call(1), old(1)]
+##REPL_EXEC##
+fn f(let x: int) -> str:
+    return "int"
+fn f(let x: str) -> str:
+    return "str"
+##REPL_EXEC##
+[f(1), f("a")]
+##REPL_EXEC##
+fn f(let x: str) -> str:
+    return "only str"
+##REPL_EXEC##
+f("a")
+##REPL_EXEC##
+f(1)

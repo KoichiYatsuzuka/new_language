@@ -70,7 +70,7 @@ impl TypeChecker {
     fn enum_member_type(&mut self, obj_ty: &InferredType, attr: &str, span: &Span) -> Option<InferredType> {
         if let InferredType::TypeValOf(inner) = obj_ty {
             if let InferredType::NamedInstance(enum_name) = inner.as_ref() {
-                if let Some(members) = self.registry.enum_members(enum_name) {
+                if let Some(members) = self.enum_members(enum_name) {
                     let ty = match members.get(attr) {
                         Some(ty) => ty.clone(),
                         None => {

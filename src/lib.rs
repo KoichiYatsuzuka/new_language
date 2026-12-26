@@ -31,6 +31,7 @@ mod nested_defs;
 // 構文木を書き直すパスの共通の歩き方と、制御構文を含む既定値を関数に出すパス（full_compile_plan.md 5-6・6-4）。
 mod ast_rewrite;
 mod default_fns;
+mod nested_decorators;
 // 定義文が定義するときに評価する式の一覧（生成コードと実行時が共有する・full_compile_plan.md 5-3）。
 mod toplevel_code;
 // `import` が束縛するテンプレートの名前（パーサと単相化が使う・open_bugs.md の #81）。

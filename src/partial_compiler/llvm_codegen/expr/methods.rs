@@ -422,7 +422,7 @@ impl<'a> GenCtx<'a> {
         use crate::interpreter::FastMethod as M;
         let Expr::Attr { object, attr, .. } = func else { return None };
         let [(v, vt)] = arg_exprs else { return None };
-        if self.fast_method_id(attr, object, args)? != M::Append || site.written != 1 {
+        if self.fast_method_id(attr, object, args)? != M::Append || site.written != 1 || self.callee_is_evaluated(object) {
             return None;
         }
         if !matches!(self.value_ty(object), Some(crate::type_check::InferredType::ListOf(_))) {

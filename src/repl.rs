@@ -229,8 +229,16 @@ fn run_block(
 
     let last = stmts.len() - 1;
     let mut executed = stmts.len();
+    // このブロックで定義した関数。同じブロックの中の同じ名前の `fn` は多重定義、前のブロックのものは定義し直し（型検査と同じ・
+    // `redefined_names`）
+    let mut defined = std::collections::HashSet::new();
     for (i, stmt) in stmts.iter().enumerate() {
         interp.forget_error_site();
+        if let Stmt::FnDef { name, .. } = stmt {
+            if defined.insert(name.as_str()) {
+                interp.forget_repl_fn(name);
+            }
+        }
         match interp.exec_repl_stmt(stmt, i == last) {
             Ok(Some(out)) => println!("{out}"),
             Ok(None) => {}

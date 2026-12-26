@@ -301,11 +301,7 @@ fn compile_program(entry: &Path, form: Form) -> Result<Program, String> {
     let base = common_dir(&modules, &dirs)?;
     let labels = module_labels(&modules, &base, form);
     let image = program_image(stmts, annotations, metafns, &warnings, &modules, &labels, &base, form)?;
-    let jobs = match form {
-        Form::Folder => distinct_modules(modules, labels, &base)?,
-        // 同じファイルを 2 つのモジュールとして読むなら、機械語も 2 つ要る（[`module_labels`]）
-        Form::Linked => jobs_of(modules, labels, &base).collect(),
-    };
+    let jobs = distinct_modules(modules, labels, &base)?;
     let built = compile_all(&jobs, &instances, &root_dir, form)?;
     let mut copies_in = Vec::new();
     for f in &python.files {
@@ -327,20 +323,28 @@ pub fn module_label(rel: &Path) -> String {
 
 /// 読んだモジュール `modules`（先頭が入口）ごとの、公開の記号の頭にする名前。
 ///
-/// `.arc` にするなら、ファイルの名前（[`module_label`]）。リンクするなら、同じファイルを 2 つのモジュールとして読むとき（`import m` と
-/// `import[ar] m`・入口を import し直す）の 2 つ目から `:2` を付けて、別の機械語にする: DLL なら 2 回読み込めば中の大域（型記述子・定数の表）が
-/// 2 組できるが、exe の中には 1 組しか無い。`:` はファイルの名前に使えない。
+/// `.arc` にするなら、ファイルの名前（[`module_label`]）。リンクするなら、記号に書くと同じになる 2 つ目のモジュールから `:2` を付けて、別の
+/// 記号にする（`a b.ar` と `a/20b.ar`）: exe の中では、中の大域（型記述子・定数の表）はモジュールごとに 1 組。`:` はファイルの名前に使えない。
+/// `import m` と `import[ar] m` は同じモジュールなので同じ名前（[`module_path::module_lang`]）。
 fn module_labels(modules: &[ScannedModule], base: &Path, form: Form) -> Vec<String> {
     let mut used = HashSet::new();
-    let label = |m: &ScannedModule| {
-        let first = module_label(&output_path(&m.path, base));
+    let mut named: HashMap<(PathBuf, &str), String> = HashMap::new();
+    let label = |m| {
+        let ScannedModule { path, name, .. }: &ScannedModule = m;
+        let place = output_path(path, base);
+        let first = module_label(&place);
         if form == Form::Folder {
             return first;
+        }
+        if let Some(l) = named.get(&(place.clone(), name.as_str())) {
+            return l.clone();
         }
         // 記号に書く形で比べる（書けない文字は置き換わる）
         let head = |l: &String| partial_compiler::llvm_codegen::public_names::symbol_head(l);
         let copies = (2..).map(|n| format!("{first}:{n}"));
-        std::iter::once(first.clone()).chain(copies).find(|l| used.insert(head(l))).expect("some number is free")
+        let label = std::iter::once(first.clone()).chain(copies).find(|l| used.insert(head(l))).expect("some number is free");
+        named.insert((place, name.as_str()), label.clone());
+        label
     };
     modules.iter().map(label).collect()
 }
@@ -636,15 +640,12 @@ fn output_path(path: &Path, base: &Path) -> PathBuf {
     path.strip_prefix(base).expect("the base is an ancestor of every module").with_extension("arc")
 }
 
-fn jobs_of<'a>(modules: Vec<ScannedModule>, labels: Vec<String>, base: &'a Path) -> impl Iterator<Item = Job> + 'a {
-    modules.into_iter().zip(labels).map(|(module, label)| Job { rel: output_path(&module.path, base), label, module })
-}
-
-/// 置き場所ごとに 1 つにする。同じモジュールを `.ar` と `.arc` の両方で読むプログラムで、中身が違えば（`.arc` が古い）エラー。
+/// 置き場所と名前（[`module_labels`]）ごとに 1 つにする。同じモジュールを `.ar` と `.arc` の両方で読むプログラムで、中身が違えば（`.arc` が古い）エラー。
 fn distinct_modules(modules: Vec<ScannedModule>, labels: Vec<String>, base: &Path) -> Result<Vec<Job>, String> {
     let mut out: Vec<Job> = Vec::new();
-    for job in jobs_of(modules, labels, base) {
-        match out.iter().find(|j| j.rel == job.rel) {
+    for (module, label) in modules.into_iter().zip(labels) {
+        let job = Job { rel: output_path(&module.path, base), label, module };
+        match out.iter().find(|j| j.rel == job.rel && j.label == job.label) {
             None => out.push(job),
             Some(first) if first.module.source.replace("\r\n", "\n") == job.module.source.replace("\r\n", "\n") => {}
             Some(first) => {

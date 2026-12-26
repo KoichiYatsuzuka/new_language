@@ -1,0 +1,8 @@
+# import_tags_same_file.ar が使う、同じモジュールを `import[ar]` で読むモジュール
+import[ar] import_tags_mods.counter as c
+
+fn total_of() -> int:
+    return c.total
+
+fn make(let v: float) -> c.Box[float]:
+    return c.Box[float](v)

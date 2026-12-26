@@ -149,14 +149,23 @@ impl Interpreter {
     ) -> Result<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, String> {
         let file_path = module.first().map(|s| s.as_str()).unwrap_or("");
         let cache_key = (lang.to_string(), PathBuf::from(file_path));
-        if let Some(ModuleState::Loaded(cached)) = self.module_cache.get(&cache_key).cloned() {
-            return Ok(cached);
+        let ns = match self.module_cache.get(&cache_key).cloned() {
+            Some(ModuleState::Loaded(cached)) => cached,
+            _ => {
+                self.module_cache.insert(cache_key.clone(), ModuleState::Loading);
+                let ns = self.load_cpp_module(lang, file_path, source_module)?;
+                self.module_cache.insert(cache_key, ModuleState::Loaded(ns.clone()));
+                ns
+            }
+        };
+        // import したモジュールの大域に、関数と構造体のクラスを素の名前でも置く（`V3(..)` と書け、中継 DLL の `get_global("VECTOR")` も
+        // ここから引く）。⚠ 大域はモジュールごとなので、読み込み済みのときも置く。以前は最初に import したモジュールにだけ置いていて、
+        // エントリと import 先が同じライブラリを import すると、import 先の `V3(..)` が NameError になった（open_bugs.md #143）
+        for (name, value) in &ns.members {
+            if !self.scopes[0].contains_key(name) {
+                self.scopes[0].insert(name.clone(), Var::new(value.clone(), false));
+            }
         }
-        self.module_cache
-            .insert(cache_key.clone(), ModuleState::Loading);
-        let ns = self.load_cpp_module(lang, file_path, source_module)?;
-        self.module_cache
-            .insert(cache_key, ModuleState::Loaded(ns.clone()));
         Ok(ns)
     }
 
@@ -391,7 +400,7 @@ impl Interpreter {
         // このモジュールが取り込んだモジュールの本体にあるもの（再エクスポートしたテンプレート・open_bugs.md の #81）が先
         for nested in imports_holding_instances(body) {
             let (lang, module, body) = arrow_import(nested).expect("an Arrow import");
-            let key = (lang.to_string(), PathBuf::from(module.join("/")));
+            let key = (crate::module_path::module_lang(lang).to_string(), PathBuf::from(module.join("/")));
             let Some(&g) = self.module_globals_ids.get(&key) else {
                 return Err(format!("ImportError: module '{}' is not loaded", module.join(".")));
             };
@@ -452,7 +461,7 @@ impl Interpreter {
         body: &[Stmt],
         origin: &ImportOrigin,
     ) -> Result<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, String> {
-        let cache_key = (lang.to_string(), PathBuf::from(module.join("/")));
+        let cache_key = (crate::module_path::module_lang(lang).to_string(), PathBuf::from(module.join("/")));
 
         match self.module_cache.get(&cache_key).cloned() {
             Some(ModuleState::Loading) => {
@@ -1005,15 +1014,6 @@ impl Interpreter {
                     globals: None,
                 });
                 members.insert(sig.name.clone(), Value::NativeFunction(fn_ref));
-            }
-        }
-
-        // Register into global scope so module-level calls and get_global() from
-        // native code resolve. Struct classes are registered so native wrappers can
-        // call get_global("VECTOR") then call_fn to construct instances.
-        for (name, value) in &members {
-            if !self.scopes[0].contains_key(name) {
-                self.scopes[0].insert(name.clone(), Var::new(value.clone(), false));
             }
         }
 

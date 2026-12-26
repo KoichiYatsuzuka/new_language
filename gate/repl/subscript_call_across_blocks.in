@@ -13,3 +13,9 @@ fs[i]()
 ##REPL_EXEC##
 fs[0]() + fs[i]()
 ##REPL_EXEC##
+class Reg:
+    static mut by_name: dict[str, function[]->int] = {"a": one}
+let k = "a"
+##REPL_EXEC##
+Reg.by_name[k]()
+##REPL_EXEC##

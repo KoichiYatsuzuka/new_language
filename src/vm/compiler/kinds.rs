@@ -165,6 +165,21 @@ pub(super) fn static_plain(annotations: &AstAnnotations, e: &Expr) -> bool {
     }
 }
 
+/// 式の値が Python のオブジェクトでありうるか（静的な型がそうか、`Any` か、型が付いていない）。使い終えた値を一時のスロットに残すと CPython の
+/// 参照カウントが 1 多く見えるので、残さない経路を選ぶときに使う（open_bugs.md #130）。
+pub(super) fn may_be_python(annotations: &AstAnnotations, e: &Expr) -> bool {
+    use InferredType as T;
+    fn of_type(annotations: &AstAnnotations, t: &InferredType) -> bool {
+        match t {
+            T::Any | T::Unresolved => true,
+            T::Union(ts) => ts.iter().any(|t| of_type(annotations, t)),
+            t => annotations.is_python_type(t),
+        }
+    }
+    let ty = e.node_id().filter(|n| *n != 0).and_then(|n| annotations.resolved_type(n));
+    ty.is_none_or(|t| of_type(annotations, t))
+}
+
 /// 式の静的な型が `str` か（文字列のリテラル・型検査が `str` を焼いた式・その連結）。
 pub(super) fn static_str(annotations: &AstAnnotations, e: &Expr) -> bool {
     match e {

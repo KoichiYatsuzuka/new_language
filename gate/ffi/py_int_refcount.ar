@@ -27,9 +27,53 @@ mut q = p
 mut r = p
 mut xs: list[rc.Probe] = [p, p]
 got["arg_with_more_holders"] = rc.count_arg(p)
+q = rc.make()
+r = rc.make()
+xs = []
+
+# Arrow の関数・メソッドの仮引数を通す形（open_bugs.md の #129）。以前は、まだコンパイルしていない関数の最初の呼び出し・既定値や
+# 可変長のある呼び出し・オーバーロードで、引数の配列がもう 1 つ参照を持っていた
+fn through(mut x: rc.Probe) -> int:
+    return x.count_self()
+fn with_default(mut x: rc.Probe, let n: int = 1) -> int:
+    return x.count_self()
+fn with_more(mut x: rc.Probe, let ...: int) -> int:
+    return x.count_self()
+fn nested(mut x: rc.Probe) -> int:
+    fn inner(mut y: rc.Probe) -> int:
+        return y.count_self()
+    return inner(x)
+fn either(mut x: rc.Probe, let n: int) -> int:
+    return x.count_self()
+fn either(mut x: rc.Probe, let n: str) -> int:
+    return x.count_self()
+class Holder:
+    fn go(self, mut x: rc.Probe) -> int:
+        return x.count_self()
+
+got["first_call"] = through(p)
+got["second_call"] = through(p)
+got["temporary_through_a_function"] = through(rc.make())
+got["default_argument"] = with_default(p)
+got["keyword_argument"] = with_default(n=2, x=p)
+got["variadic"] = with_more(p, ... = 1, 2)
+got["nested_function"] = nested(p)
+let h = Holder()
+got["method_argument"] = h.go(p)
+let go = h.go
+got["bound_method_argument"] = go(p)
+got["overload"] = either(p, "a")
+# `obj[k] = 値` の値（以前は一時のスロットに残っていた）
+p["b"] = rc.make()
+got["setitem_value_temporary"] = rc.last_value()
+p["c"] = p
+got["setitem_value_variable"] = rc.last_value()
 
 let shapes = ["method_variable", "method_temporary", "arg_variable", "arg_temporary",
-              "setitem_variable", "setitem_temporary", "arg_with_more_holders"]
+              "setitem_variable", "setitem_temporary", "arg_with_more_holders",
+              "first_call", "second_call", "temporary_through_a_function", "default_argument",
+              "keyword_argument", "variadic", "nested_function", "method_argument",
+              "bound_method_argument", "overload", "setitem_value_temporary", "setitem_value_variable"]
 for shape in shapes:
     if got[shape] != want[shape]:
         raise RuntimeError(shape + ": Arrow " + str(got[shape]) + ", CPython " + str(want[shape]))
@@ -45,6 +89,18 @@ check_output([
     "setitem_variable: same as CPython",
     "setitem_temporary: same as CPython",
     "arg_with_more_holders: same as CPython",
+    "first_call: same as CPython",
+    "second_call: same as CPython",
+    "temporary_through_a_function: same as CPython",
+    "default_argument: same as CPython",
+    "keyword_argument: same as CPython",
+    "variadic: same as CPython",
+    "nested_function: same as CPython",
+    "method_argument: same as CPython",
+    "bound_method_argument: same as CPython",
+    "overload: same as CPython",
+    "setitem_value_temporary: same as CPython",
+    "setitem_value_variable: same as CPython",
     "the variable and the temporary differ by 1",
     "",
 ], "py_int_refcount")

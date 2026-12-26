@@ -273,7 +273,7 @@ import した後も、モジュールのグローバル変数の**型と属性**
 名前（`pkg.util` ＝ CPython のモジュール名）に書き換えます。
 
 - 同じファイルは、どの綴りで import しても同じモジュールです（`import util` と、`pkg/` の中の
-  `from .. import util` は同じ util.ar）。本体は 1 回だけ実行され、型も同じです。
+  `from .. import util` は同じ util.ar）。本体は 1 回だけ実行され、型も同じです。タグが違っても同じです（`import util` と `import[ar] util`）。
 - 違うファイルが同じ名前になることはありません（`util.ar` と `pkg/util.ar` は `util` と `pkg.util`）。
   名前を取り合ったら明示エラーです。
 - エントリのディレクトリより上のディレクトリは `__parent__` で表します（`__parent__.util`）。型の名前にも

@@ -1,0 +1,76 @@
+# ブロックの中で宣言した名前を、そのブロックの後で使う関数。最上位の同じ名前の変数（関数より後で宣言する）を指す（open_bugs.md #124）。
+# 同じ本体を ../late_globals.ar（コンパイル済み）と ../../lang/functions/late_globals.ar（VM）が確かめる
+
+fn assign(let c: bool) -> int:
+    if c:
+        mut late: int = 7
+        late += 1
+    late = 50
+    return late
+
+fn compound(let c: bool) -> int:
+    if c:
+        mut late: int = 7
+        late += 1
+    late += 1
+    return late
+
+fn after_for() -> int:
+    mut seen: int = 0
+    for late in range(3):
+        seen += late
+    late += seen
+    return late
+
+fn read_after_for() -> int:
+    mut seen: int = 0
+    for late in range(3):
+        seen += late
+    return late * 10 + seen
+
+fn captured(let c: bool) -> int:
+    if c:
+        mut late: int = 3
+        fn inner() -> int:
+            late = late + 1
+            return late
+        return inner() * 1000 + late
+    fn outer() -> int:
+        late = late + 5
+        return late
+    return outer()
+
+fn append_text(let c: bool) -> str:
+    if c:
+        mut text: str = "inner"
+        text += "!"
+    text += "+"
+    return text
+
+fn put_item(let c: bool) -> int:
+    if c:
+        mut items: list[int] = [1, 2]
+        items.append(3)
+    items.append(4)
+    items[0] = 9
+    return len(items)
+
+fn before_block(let c: bool) -> int:
+    late = 1
+    if c:
+        mut late: int = 70
+        late += 1
+    return late
+
+mut late: int = 200
+mut text: str = "t"
+mut items: list[int] = [0]
+
+fn current() -> int:
+    return late
+
+fn set_late(let v: int) -> None:
+    late = v
+
+fn current_items() -> list[int]:
+    return items.copy()

@@ -1,6 +1,12 @@
 fn in_function() -> dict[str,int]:
     ...
 
+fn takes(mut n: pm.Node) -> int:
+    ...
+
+fn after_reads() -> dict[str,int]:
+    ...
+
 class Box:
     mut n: pm.Node
     mut xs: list[pm.Node]

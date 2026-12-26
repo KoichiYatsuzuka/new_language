@@ -1,0 +1,13 @@
+# class_fn_attr_call_error.ar — クラスの `static mut` の関数の呼び出しも、引数と戻り値を静的に検査する（open_bugs.md #152）
+# 正常系: class_fn_attr_call.ar
+fn inc(let x: int) -> int:
+    return x + 1
+
+class Reg:
+    static mut cb: function[let int]->int = inc
+    static mut n: int = 3
+
+Reg.cb("x")                 # expect: static CallArgTypeMismatch
+let s: str = Reg.cb(1)      # expect: static VarTypeMismatch
+Reg.n(1)                    # expect: static NotCallable
+Reg.nope(1)                 # expect: static NoSuchMember

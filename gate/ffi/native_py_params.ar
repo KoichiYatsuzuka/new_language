@@ -1,0 +1,189 @@
+# native_py_params.ar — コンパイル済みの関数の、`mut` でない仮引数は Python のオブジェクトを受けられない（open_bugs.md #121）
+#
+# 以前は、VM から位置引数だけで呼ぶ形（`describe(p)`）と、機械語の関数どうしの呼び出し（関数・メソッド・入れ子の関数・関数の値）が確かめを
+# 通らず、`let x: Any` が Python のオブジェクトを受けた。VM はどれも `TypeError`。`gen` の仮引数と、捕まえた変数は受けられる。
+# VM の側: py_int_mut_binding_runtime_error.ar
+import .test_modules.native_py_params_module as m
+import[py] py_int_refcount as rc
+from ..lib.check import check_eq, check_compiled
+
+mut p: Any = rc.make()
+mut got: list[str] = []
+let refused = "parameter 'x' receives a Python object, so it must be declared `mut` (Python code can change it through other references)"
+
+check_compiled(repr(m.describe), "<native function 'describe'>", "the module is compiled")
+try:
+    got.append(m.describe(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "describe")
+try:
+    got.append(m.second(1, x=p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "second")
+try:
+    got.append(m.C(1).m(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "C.m")
+try:
+    got.append(m.C.s(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "C.s")
+try:
+    got.append(str(m.H(p).n))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "H")
+try:
+    got.append(list(m.g(p))[0])
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], "gen ok", "g")
+try:
+    got.append(list(m.g2(p))[0])
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], "gen ok", "g2")
+try:
+    got.append(list(m.g2(n=2, x=p))[0])
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], "gen ok", "g2 by name")
+try:
+    got.append(m.r1(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "r1")
+try:
+    got.append(m.r2(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "r2")
+try:
+    got.append(m.r3(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "r3")
+try:
+    got.append(m.r4(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "r4")
+try:
+    got.append(m.r5(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "r5")
+try:
+    got.append(m.r6(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1].startswith("parameter 'v' receives"), True, "r6")
+try:
+    got.append(m.r7(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1].startswith("a Python object cannot be bound"), True, "r7")
+try:
+    got.append(m.r8(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "r8")
+try:
+    got.append(m.r9(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "r9")
+try:
+    got.append(m.r10(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], "gen ok", "r10")
+try:
+    got.append(m.r11(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], "mut ok", "r11")
+try:
+    got.append(m.r12(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "r12")
+try:
+    got.append(m.r13(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], "PMFalse", "r13")
+try:
+    got.append(m.r14(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], "set", "r14")
+try:
+    got.append(m.r15(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], "list4", "r15")
+try:
+    got.append(m.r16(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "r16")
+try:
+    got.append(m.r17(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "r17")
+try:
+    got.append(m.r18(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], "gen ok", "r18")
+try:
+    got.append(m.r19(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1].startswith("a Python object cannot be bound"), True, "r19")
+try:
+    got.append(m.r20(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], "capFalse", "r20")
+try:
+    got.append(m.r21(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], "capforFalse1", "r21")
+try:
+    got.append(m.r22(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], "asyncFalse", "r22")
+try:
+    got.append(m.r23(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "r23")
+try:
+    got.append(m.r24(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "r24")
+try:
+    got.append(m.r25(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "r25")
+try:
+    got.append(m.r26(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "r26")
+try:
+    got.append(m.r27(p))
+except TypeError as e:
+    got.append(str(e))
+check_eq(got[-1], refused, "r27")

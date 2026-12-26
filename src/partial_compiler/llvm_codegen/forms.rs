@@ -59,6 +59,7 @@ pub(super) fn lower(stmts: &mut Vec<Stmt>, original: &[Stmt], annotations: &AstA
         annotations,
         plain_fns: call_args::plain_functions(original),
         declared,
+        arrow_fns: owned_locals::arrow_fn_names(&[], original),
         c_names,
         mutability: crate::vm::compiler::binding_mutability(&[], original),
         fns: Vec::new(),
@@ -95,6 +96,8 @@ struct Forms<'a> {
     plain_fns: HashMap<String, &'a [Param]>,
     /// モジュールの最上位の名前
     declared: HashSet<String>,
+    /// 関数の外の名前のうち、デコレータの無い `fn` / `gen` の定義だけが束縛するもの（値が C の関数になることは無い）
+    arrow_fns: HashSet<String>,
     /// C の関数か、それを持つモジュールを束縛する名前
     c_names: HashSet<String>,
     /// 関数の外で宣言した名前の可変性
@@ -112,6 +115,8 @@ struct Forms<'a> {
 struct FnScope {
     /// 仮引数と本体で宣言する名前
     own: HashSet<String>,
+    /// そのうち、デコレータの無い `fn` / `gen` の定義だけが束縛するもの
+    arrow_fns: HashSet<String>,
     /// 宣言した名前の可変性（`vm::compiler::binding_mutability`）
     mutability: HashMap<String, bool>,
     /// 最初の仮引数が `self` か
@@ -151,6 +156,12 @@ impl Forms<'_> {
 
     fn is_own(&self, name: &str) -> bool {
         self.fns.iter().any(|f| f.own.contains(name))
+    }
+
+    /// 名前 `name` の値が、必ずこのモジュールの `fn` / `gen` か（いちばん内側の束縛を見る）。
+    fn is_arrow_fn(&self, name: &str) -> bool {
+        let inner = self.fns.iter().rev().find(|f| f.own.contains(name));
+        inner.map_or(&self.arrow_fns, |f| &f.arrow_fns).contains(name)
     }
 
     /// 今いるのがメソッドの本体の直下（その中の `async` の本体を含む）で `self` を持つか（入れ子の関数の中は違う）。
@@ -393,22 +404,35 @@ impl Forms<'_> {
     }
 
     /// `func(args)` が C の関数の呼び出しでありうるなら、書いた値を戻す引数の番号と変数（VM の `record_wb_targets` と同じく、名前で書いた `mut` の変数）。
-    /// ⚠ このモジュールが C の関数を読み込まないなら見ない（ほかのモジュールから受け取った C の関数の値は open_bugs.md #135）。
+    ///
+    /// 関数の値（仮引数・変数・`fs[0]` など）は、ほかのモジュールから受け取った C の関数でありうる。C の関数が書く引数は関数型の `mut` の仮引数
+    /// なので（`let` の仮引数の型へは渡せない・open_bugs.md #47）、型が `mut` と書いた引数だけを見る。例: `f: function[Any, mut float]->int` の
+    /// `f(v, m)` は `m`・`f: function[float]->float` の `f(m)` は無し。
+    /// ⚠ このモジュールの `fn` は、仮引数が `mut` でも対象にしない（C の関数ではなく、対象にすると直接の呼び出しができなくなる）。
+    /// ⚠ 以前は、このモジュールが C の関数を読み込むときだけ見ていて、受け取った C の関数が書いた値が消えた（open_bugs.md #135）。
     fn written_vars(&self, func: &Expr, args: &[CallArg]) -> Vec<(usize, String)> {
-        let may_be_c = !self.c_names.is_empty()
-            && match func {
-                Expr::Ident { name, .. } => {
-                    self.is_own(name) || self.c_names.contains(name) || (self.declared.contains(name) && self.mutability.contains_key(name))
+        let may_be_c = match func {
+            Expr::Ident { name, .. } if self.is_arrow_fn(name) => false,
+            Expr::Ident { name, .. } => {
+                self.is_own(name) || self.c_names.contains(name) || (self.declared.contains(name) && self.mutability.contains_key(name))
+            }
+            // 名前空間の関数だけ（インスタンスのフィールド・クラスの属性の関数は、VM も書き戻さない・open_bugs.md #169）
+            Expr::Attr { object, .. } => {
+                let mut root = &**object;
+                while let Expr::Attr { object, .. } = root {
+                    root = object;
                 }
-                Expr::Attr { object, .. } => {
-                    let mut root = &**object;
-                    while let Expr::Attr { object, .. } = root {
-                        root = object;
-                    }
-                    ident_name(root).is_some_and(|n| self.c_names.contains(n) && !self.is_own(n))
-                }
-                _ => false,
-            };
+                ident_name(root).is_some_and(|n| self.c_names.contains(n) && !self.is_own(n))
+            }
+            Expr::TemplateInstantiate { .. } => false,
+            _ => true,
+        };
+        let params = match self.annotations.resolved_type(func.node_id().unwrap_or(0)) {
+            Some(InferredType::Function { params, .. }) => params.as_ref(),
+            _ => None,
+        };
+        // 型から分からなければ、書きうるとする
+        let may_write = |i: usize| params.is_none_or(|ps| ps.get(i).is_none_or(|p| p.mutable));
         if !may_be_c || args.len() > 30 || !args.iter().all(|a| matches!(a, CallArg::Positional(_))) {
             return Vec::new();
         }
@@ -419,7 +443,7 @@ impl Forms<'_> {
         args.iter()
             .enumerate()
             .filter_map(|(i, a)| match a.expr() {
-                Expr::Ident { name, node_id, .. } if is_mut(name) && replaced_by_writing(self.annotations.resolved_type(*node_id)) => {
+                Expr::Ident { name, node_id, .. } if may_write(i) && is_mut(name) && replaced_by_writing(self.annotations.resolved_type(*node_id)) => {
                     Some((i, name.clone()))
                 }
                 _ => None,
@@ -497,6 +521,7 @@ impl crate::ast_rewrite::Rewriter for Forms<'_> {
     fn enter_fn(&mut self, params: &mut [Param], body: &[Stmt]) {
         self.fns.push(FnScope {
             own: owned_locals::declared_names(params, body),
+            arrow_fns: owned_locals::arrow_fn_names(params, body),
             mutability: crate::vm::compiler::binding_mutability(params, body),
             has_self: params.first().is_some_and(|p| p.name == "self"),
             task: false,
@@ -510,6 +535,7 @@ impl crate::ast_rewrite::Rewriter for Forms<'_> {
     fn enter_task(&mut self, body: &[Stmt]) {
         self.fns.push(FnScope {
             own: owned_locals::declared_names(&[], body),
+            arrow_fns: owned_locals::arrow_fn_names(&[], body),
             mutability: crate::vm::compiler::binding_mutability(&[], body),
             has_self: false,
             task: true,

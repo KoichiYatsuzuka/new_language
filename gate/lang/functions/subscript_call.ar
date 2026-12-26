@@ -76,3 +76,30 @@ check_eq(later(), 2, "forward reference to a later global")
 # ── テンプレートの呼び出しは従来どおり ──
 check_eq(Box[int](5).get(), 5, "template class call")
 check_eq(ident[str]("s"), "s", "template function call")
+
+# ── クラスのメンバー・import したモジュールの変数（open_bugs.md #149。以前は `TemplateError: expression is not a template`） ──
+fn inc(let x: int) -> int:
+    return x + 1
+
+class Table:
+    static mut by_name: dict[str, function[let int]->int] = {"a": inc}
+    const FIXED: dict[str, function[let int]->int] = {"a": inc}
+
+enum Key:
+    A = 1
+
+class Keyed:
+    static mut by_key: dict[Key, function[let int]->int] = {Key.A: inc}
+
+check_eq([Table.by_name[k](1), Table.FIXED[k](2)], [2, 3], "class attributes")
+check_eq(Keyed.by_key[Key.A](4), 5, "an enum member as the key")
+
+fn in_function(let k: str) -> int:
+    return Table.by_name[k](10)
+check_eq(in_function("a"), 11, "a class attribute in a function")
+
+import .test_modules.subscript_call_module as tm
+from .test_modules.subscript_call_module import table, Handlers, Cell
+check_eq([tm.table[k](1), table[k](2)], [2, 3], "a variable of an imported module")
+check_eq([tm.Handlers.reg[k](3), Handlers.reg[k](4)], [4, 5], "a class attribute of an imported module")
+check_eq([tm.Cell[int](5).v, Cell[int](6).v], [5, 6], "an imported template is still a template call")

@@ -56,7 +56,7 @@ struct FrameState {
 
 /// モジュールを（初めてなら）展開して返す（タスク 2-12）。
 ///
-/// ⚠ キャッシュの鍵は実行時の `exec_module` と同じ `(lang, モジュールパス)`。
+/// ⚠ キャッシュの鍵は実行時の `exec_module` と同じ `(crate::module_path::module_lang(lang), モジュールパス)`。
 /// ⚠ 循環 import はパーサが先に弾いているので、ここで展開中のモジュールに再び出会うことは無い。
 pub(super) fn expand_module(
     ex: &mut Expander,
@@ -64,7 +64,7 @@ pub(super) fn expand_module(
     module: &[String],
     body: Vec<Stmt>,
 ) -> Result<Rc<ExpandedModule>, String> {
-    let key = format!("{lang}:{}", module.join("/"));
+    let key = format!("{}:{}", crate::module_path::module_lang(lang), module.join("/"));
     if let Some(m) = ex.module_cache.get(&key) {
         return Ok(Rc::clone(m));
     }

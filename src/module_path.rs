@@ -219,6 +219,16 @@ pub fn is_arrow_source_lang(lang: &str) -> bool {
     matches!(lang, "ar" | "tl" | "ar-auto" | "tl-auto" | "arc" | "tlc")
 }
 
+/// モジュールを区別する鍵に使う言語。Arrow のソースはタグ（`import` / `import[ar]` / `import[arc]`）が違っても同じモジュールなので、1 つにまとめる
+/// （open_bugs.md #157・以前はタグごとに別のモジュールになり、本体が 2 回走って、クラスも別の型だった）。ほかの言語はタグのまま。
+pub fn module_lang(lang: &str) -> &str {
+    if is_arrow_source_lang(lang) {
+        "ar"
+    } else {
+        lang
+    }
+}
+
 /// 言語が**パッケージの階層**を持つか（Arrow / py・CPython 準拠・2026-10-02）。
 ///
 /// これらの言語では `import a.b` が `a` を束縛し、パッケージ `a` → `a.b` を順に読み込む。

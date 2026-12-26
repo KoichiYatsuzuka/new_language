@@ -266,7 +266,8 @@ impl Compiler {
                 self.out.emit(Op::StoreLocal(vtmp));
                 self.compile_expr(object)?; // obj
                 self.compile_expr(index)?; // key
-                self.out.emit(Op::LoadLocal(vtmp)); // value
+                // 値は移す（一時のスロットに残すと、Python の `__setitem__` から見える参照カウントが 1 多い・open_bugs.md #129）
+                self.out.emit(Op::TakeLocal(vtmp)); // value
                 self.out.emit(Op::SetIndex);
                 self.out.free_temp();
             }
@@ -330,7 +331,7 @@ impl Compiler {
                     self.out.emit(Op::StoreLocal(k));
                 }
                 self.out.emit(Op::SubscriptLocal(cont)); // 4. 読み
-                self.out.emit(Op::LoadLocal(rhs_tmp));
+                self.out.emit(Op::TakeLocal(rhs_tmp));
                 self.out.emit(Op::Bin(op.clone())); // 5. 二項演算
                 match key_tmp {
                     Some(k) => {
@@ -402,7 +403,7 @@ impl Compiler {
                         self.compile_expr(object)?; // 2. レシーバ（1 回）
                         self.out.emit(Op::Dup);
                         self.out.emit(Op::GetAttr(ni, ni)); // 3. 読み → [obj, cur]
-                        self.out.emit(Op::LoadLocal(rhs_tmp));
+                        self.out.emit(Op::TakeLocal(rhs_tmp));
                         self.emit_bin_specialized(kind, op); // 4. 二項演算 → [obj, new]
                         let wi = self.out.add_name(attr);
                         self.out.emit(Op::SetAttr(wi, wi)); // 5. 書き
@@ -429,7 +430,7 @@ impl Compiler {
                 self.compile_expr(object)?; // 2. レシーバ（1 回）
                 self.out.emit(Op::Dup);
                 self.out.emit(Op::GetTraitAttr(ti, ai)); // 3. 読み → [obj, cur]
-                self.out.emit(Op::LoadLocal(rhs_tmp));
+                self.out.emit(Op::TakeLocal(rhs_tmp));
                 self.out.emit(Op::Bin(op.clone())); // 4. 二項演算 → [obj, new]
                 self.out.emit(Op::SetTraitAttr(ti, ai)); // 5. 書き
                 self.out.free_temp();

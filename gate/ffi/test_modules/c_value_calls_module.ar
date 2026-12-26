@@ -1,0 +1,38 @@
+# c_value_calls_module.ar — 外から受け取った C の関数の値を呼ぶ関数（このモジュールは C のライブラリを import しない）。
+# ../native_c_value_calls.ar が使う（open_bugs.md #135）
+fn fn_of_nothing(let v: Any, mut m: float) -> int:
+    m = 9.0
+    return 0
+fn by_param(let f: function[Any, mut float]->int, let v: Any) -> float:
+    mut m: float = 0.0
+    f(v, m)
+    return m
+fn by_open(let f: function, let v: Any) -> float:
+    mut m: float = 0.0
+    f(v, m)
+    return m
+fn by_element(let fs: list[function[Any, mut float]->int], let v: Any) -> float:
+    mut m: float = 0.0
+    fs[0](v, m)
+    return m
+fn by_local(let f: function[Any, mut float]->int, let v: Any) -> list[float]:
+    let g = f
+    mut m: float = 0.0
+    let status = g(v, m)
+    fn inner() -> float:
+        mut k: float = 1.0
+        f(v, k)
+        return k
+    return [m, inner(), float(status)]
+mut kept: function[Any, mut float]->int = fn_of_nothing
+fn keep(let f: function[Any, mut float]->int) -> None:
+    kept = f
+fn by_global(let v: Any) -> float:
+    mut m: float = 0.0
+    kept(v, m)
+    return m
+# Arrow の関数の `mut` の数は、書き換えても呼んだ側へ戻らない
+fn by_arrow(let f: function[Any, mut float]->int) -> float:
+    mut m: float = 0.5
+    f(None, m)
+    return m

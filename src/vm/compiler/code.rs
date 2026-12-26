@@ -218,11 +218,6 @@ impl CodeBuilder {
         self.emit(Op::Fail(n));
     }
 
-    /// 見えていない名前 `name` の読み書き。最上位（スコープを積むツリーウォーク）と同じ文言で落とす。
-    pub(super) fn emit_unbound_local(&mut self, name: &str) {
-        self.emit_fail(&format!("NameError: '{name}' is not defined"));
-    }
-
     /// `x is T` / `x is not T` を出す（結果の真偽値を積む）。`at` は値の場所。
     pub(super) fn emit_type_test(&mut self, at: Operand, type_name: &str, negated: bool) {
         let name = self.add_name(type_name);

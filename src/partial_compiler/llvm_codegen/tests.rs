@@ -304,6 +304,35 @@ fn copies(mut v: V) -> str:
     assert!(!label.contains("%_fsr") && !label.contains("@_ar_lazy_"), "{label}");
 }
 
+/// このモジュールの `fn` は、仮引数が `mut` の値でも直接呼ぶ。⚠ C の関数が書いた値を変数へ戻す書き直し（`forms.rs` の `written_vars`・
+/// open_bugs.md #135）の対象にすると、コールバックの呼び出しになって遅くなる（結果は同じなので `gate/` では分からない）。
+#[test]
+fn own_functions_with_mut_parameters_are_called_directly() {
+    let src = "\
+fn bump(mut n: int) -> int:
+    n += 1
+    return n
+
+fn drive(let k: int) -> int:
+    mut i = 0
+    while i < k:
+        i = bump(i)
+    return i
+
+fn through(f: function[mut int]->int, let k: int) -> int:
+    mut i = k
+    f(i)
+    return i
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (ir, _) = generate_llvm_module(&stmts, &AstAnnotations::default()).expect("eligible functions");
+    let body = |f: &str| ir.split(&format!("define internal {{ i64, i64 }} @{f}_impl(")).nth(1).and_then(|b| b.split("\n}\n").next()).unwrap_or_default().to_string();
+    assert!(body("drive").contains(" call { i64, i64 } @bump_impl("), "{}", body("drive"));
+    let forms = format!("i32 0, i32 {}\n", super::CB_CALL_FORM);
+    assert!(body("through").contains(&forms) && !body("drive").contains(&forms), "{}", body("through"));
+}
+
 /// 覚えたポインタ（8-5）は、ポインタを取るコールバックと LLVM の組み込みのほかの `call` を分けて数える。変数の値のブロック（`%_ip_x`）は呼び出しの後も
 /// 捨てないが、エラーを積みうる呼び出しの直後にエラーのフラグを見て、積まれていれば空にする（known_bugs.md #26・object_memory_plan.md 3-1 の
 /// ⅱ と ⅵ の ②。ⅵ の ② の前は読むたびにフラグを見ていた）。読む所は領域が空のときだけ取り直す。

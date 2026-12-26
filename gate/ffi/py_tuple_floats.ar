@@ -1,0 +1,36 @@
+# py_tuple_floats.ar — Python から受け取る組の要素も、宣言が `float` なら int を float にする（open_bugs.md #128）
+#
+# Python の注釈の `float` は int を受け入れるので、宣言が `float` の値は int でも受け取って float にする（リスト・辞書・関数の戻り値と
+# 同じ規則）。以前は組の中を見ず、`{"a": 1.5, "b": 2}` の `items()` の 2 つ目が FfiTypeError になった。
+import[py] .py_tuple_floats_mod as m
+from ..lib.check import check_eq
+
+mut d = m.table()
+mut seen: list[str] = []
+mut total = 0.0
+for k, v in d.items():
+    seen.append(k + "=" + str(v))
+    total += v
+check_eq([seen, total], [["a=1.5", "b=2.0"], 3.5], "items() of a dict[str, float]")
+check_eq([repr(v) for v in d.values()], ["1.5", "2.0"], "values()")
+
+let name, let x = m.pair()
+check_eq([name, repr(x)], ["p", "3.0"], "a tuple result")
+check_eq(repr(m.nested()), "(1, (2.0, 2.5))", "a tuple in a tuple")
+check_eq([repr(p) for p in m.pairs()], ["('x', 1.0)", "('y', 0.5)"], "tuples in a list")
+check_eq([repr(p) for p in m.maybe()], ["('x', 1.0)", "('y', None)"], "an Option in a tuple")
+check_eq([repr(k) for k in m.keyed()], ["(1, 2.0)"], "tuples as keys")
+check_eq([repr(z) for z in m.frozen()], ["1.0"], "a frozenset")
+
+fn message(let which: int) -> str:
+    try:
+        if which == 0:
+            m.bad()
+        else:
+            m.big()
+    except FfiTypeError as e:
+        return "FfiTypeError"
+    except OverflowError as e:
+        return "OverflowError"
+    return "no error"
+check_eq([message(0), message(1)], ["FfiTypeError", "OverflowError"], "a wrong element is still an error")

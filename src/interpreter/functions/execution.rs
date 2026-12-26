@@ -1129,7 +1129,7 @@ impl Interpreter {
         if fv.params.iter().zip(&buf[split..]).any(|(p, v)| Self::may_cast_on_bind(p, v)) {
             let mut evaled = self.take_evaled_buf();
             evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, crate::vm::op::arg_is_mut(mask, i))));
-            let out = self.exec_fn_bound(Rc::clone(&fv), &evaled, None, true, call_span.cloned(), fv.owner_class.clone(), Some(chunk));
+            let out = self.exec_fn_bound(Rc::clone(&fv), &mut evaled, None, true, call_span.cloned(), fv.owner_class.clone(), Some(chunk));
             self.recycle_evaled(evaled);
             self.switch_globals(prev_globals);
             let out = crate::interpreter::exec::vars::coerce_binding(fv.return_type.as_deref(), out?);
@@ -1377,7 +1377,7 @@ impl Interpreter {
         if f.params[1..].iter().zip(&buf[split..]).any(|(p, v)| Self::may_cast_on_bind(p, v)) {
             let mut evaled = self.take_evaled_buf();
             evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, crate::vm::op::arg_is_mut(mask, i))));
-            let out = self.exec_fn_bound(Rc::clone(&f), &evaled, Some(obj), recv_mut, None, None, Some(chunk));
+            let out = self.exec_fn_bound(Rc::clone(&f), &mut evaled, Some(obj), recv_mut, None, None, Some(chunk));
             self.recycle_evaled(evaled);
             self.switch_globals(prev_globals);
             let out = crate::interpreter::exec::vars::coerce_binding(f.return_type.as_deref(), out?);
@@ -1731,11 +1731,11 @@ impl Interpreter {
         let arg_mut = |i: usize| crate::vm::op::arg_is_mut(mut_mask, i);
         let (wants_copy, disjoint) = self.direct_copy_plan(fn_val, args, skip, recv_mut, mut_mask, node_id);
         let prev_globals = self.switch_globals(fn_val.globals);
-        // ⚠ 値は積み場から**移す**ので、ほかに数えない持ち手は無い（`held` = 0。汎用の経路は並びとコピーの 2 つで 1）
+        // ⚠ 値は積み場から**移す**（汎用の経路の `try_fast_bind` も同じ）
         let moved = args.iter_mut().enumerate().map(|(i, v)| (std::mem::replace(v, Value::None), arg_mut(i)));
         let bound = match skip {
-            0 => self.bind_frame::<false>(fn_val, chunk, &self_val, recv_mut, moved, wants_copy, disjoint, 0),
-            _ => self.bind_frame::<true>(fn_val, chunk, &self_val, recv_mut, moved, wants_copy, disjoint, 0),
+            0 => self.bind_frame::<false>(fn_val, chunk, &self_val, recv_mut, moved, wants_copy, disjoint),
+            _ => self.bind_frame::<true>(fn_val, chunk, &self_val, recv_mut, moved, wants_copy, disjoint),
         };
         let out = match bound {
             Ok((buf, base)) => {
@@ -1790,16 +1790,15 @@ impl Interpreter {
         args: impl Iterator<Item = (Value, bool)>,
         wants_copy: bool,
         disjoint: u32,
-        held: usize,
     ) -> Result<(Vec<Value>, usize), String> {
         let mut buf = std::mem::take(&mut self.vm_stack);
-        let base = self.bind_frame_into::<HAS_SELF>(&mut buf, fn_val, chunk, self_val, recv_mut, args, wants_copy, disjoint, held)?;
+        let base = self.bind_frame_into::<HAS_SELF>(&mut buf, fn_val, chunk, self_val, recv_mut, args, wants_copy, disjoint)?;
         Ok((buf, base))
     }
 
     /// 呼ばれる側の枠を `buf` の頂上に作り、レシーバと位置引数を束縛して枠の始まりを返す（`try_fast_bind` と近道〔`run_direct`〕）。
     /// `args` はレシーバを除く引数の（値, `mut` の値か）、`wants_copy` はコピーの判定が要る引数・レシーバがあるか、`disjoint` は
-    /// 重ならない引数のフラグ、`held` は呼ぶ側が各引数の値のほかに持っていて数えない参照カウント。
+    /// 重ならない引数のフラグ。
     /// `HAS_SELF` はレシーバを `self` の仮引数へ束縛するか（レシーバの無い呼び出しの形を別に作る・関数の近道が速い）。
     /// レシーバと引数 1 つずつの束縛の規則は [`Self::bind_self_slot`] / [`Self::bind_call_arg`]（コールスタックの
     /// [`Self::bind_frame_in_place`] と共有する）。⚠ エラーなら作りかけの枠を捨てる（`buf` は呼ぶ前の長さに戻る）。
@@ -1814,7 +1813,6 @@ impl Interpreter {
         args: impl Iterator<Item = (Value, bool)>,
         wants_copy: bool,
         disjoint: u32,
-        held: usize,
     ) -> Result<usize, String> {
         let params = &fn_val.params;
         let has_self = HAS_SELF;
@@ -1832,7 +1830,7 @@ impl Interpreter {
         }
         for (k, (p, (v, arg_mut))) in bind_params.iter().zip(args).enumerate() {
             let disjoint_here = k < 32 && disjoint & (1 << k) != 0;
-            let v = match self.bind_call_arg(chunk, p, v, arg_mut, borrow, disjoint_here, held) {
+            let v = match self.bind_call_arg(chunk, p, v, arg_mut, borrow, disjoint_here) {
                 Ok(v) => v,
                 Err(e) => {
                     buf.truncate(base);
@@ -1905,7 +1903,7 @@ impl Interpreter {
             }
             let v = std::mem::replace(&mut buf[at], Value::None);
             let disjoint_here = k < 32 && disjoint & (1 << k) != 0;
-            match self.bind_call_arg(chunk, p, v, crate::vm::op::arg_is_mut(mask, k), borrow, disjoint_here, 0) {
+            match self.bind_call_arg(chunk, p, v, crate::vm::op::arg_is_mut(mask, k), borrow, disjoint_here) {
                 Ok(v) => buf[at] = v,
                 Err(e) => {
                     buf.truncate(base);
@@ -1955,7 +1953,7 @@ impl Interpreter {
         &mut self,
         fn_val: &Rc<FnValue>,
         chunk: &crate::vm::Chunk,
-        evaled: &[(Option<String>, Value, bool)],
+        evaled: &mut [(Option<String>, Value, bool)],
         self_val: &Option<Value>,
         recv_mut: bool,
     ) -> Result<Option<(Vec<Value>, usize)>, String> {
@@ -1996,11 +1994,12 @@ impl Interpreter {
             0
         };
 
-        // 並びの 1 個は束縛が済むまで誰からも見えないので数えない（`held` = 1）
-        let args = evaled.iter().map(|(_, v, m)| (v.clone(), *m));
+        // 引数の配列から**移す**（写すと、呼び出しが終わるまで配列がもう 1 つ参照を持ち、Python のオブジェクトの
+        // `sys.getrefcount` が CPython より 1 多かった・open_bugs.md #129）
+        let args = evaled.iter_mut().map(|(_, v, m)| (std::mem::replace(v, Value::None), *m));
         match has_self {
-            true => self.bind_frame::<true>(fn_val, chunk, self_val, recv_mut, args, wants_copy, disjoint, 1).map(Some),
-            false => self.bind_frame::<false>(fn_val, chunk, self_val, recv_mut, args, wants_copy, disjoint, 1).map(Some),
+            true => self.bind_frame::<true>(fn_val, chunk, self_val, recv_mut, args, wants_copy, disjoint).map(Some),
+            false => self.bind_frame::<false>(fn_val, chunk, self_val, recv_mut, args, wants_copy, disjoint).map(Some),
         }
     }
 
@@ -2011,8 +2010,7 @@ impl Interpreter {
     }
 
     /// 位置引数 1 つの束縛（`try_fast_bind` と `run_direct` が共有する・speed_plan.md 3-1）。`borrow` は呼ばれる関数が
-    /// 読むだけで走っているタスクが無いか、`disjoint` はこの引数がレシーバ・ほかの引数と重ならないと型検査が言えたか、`held` は呼ぶ側が
-    /// `v` のほかに持っていて数えない参照カウント（[`Self::copy_value_held`]）。
+    /// 読むだけで走っているタスクが無いか、`disjoint` はこの引数がレシーバ・ほかの引数と重ならないと型検査が言えたか。
     #[allow(clippy::too_many_arguments)]
     fn bind_call_arg(
         &mut self,
@@ -2022,7 +2020,6 @@ impl Interpreter {
         arg_mut: bool,
         borrow: bool,
         disjoint: bool,
-        held: usize,
     ) -> Result<Value, String> {
         // 読むだけの関数（4-3）: `mut` の値を `let` 仮引数で受けても複製しない（「可変でない値」として束縛する）。
         // ⚠ `__copy__` を持つクラスの値は今までどおり `__copy__` を呼ぶ（利用者のコードが走る）
@@ -2036,21 +2033,20 @@ impl Interpreter {
             record(CopyKind::LetParamReadonly, &v, true);
             record(CopyKind::LetParam, &v, true);
         }
-        self.bind_param_value(p, v, arg_mut && !skip_copy, held)
+        self.bind_param_value(p, v, arg_mut && !skip_copy)
     }
 
     /// 位置引数 1 つを仮引数 `p` に束縛する値（`try_fast_bind` と、合成した `__init__` の直接格納・10-3 が共有する規則）。
     /// `let` 仮引数 ＋ `mut` の値は `copy_value`（一般経路の複製ループと同一）、それ以外は共有。そのあと `float` 注釈の
     /// 仮引数へ来た `int` を昇格する（案 B・0-B2。⚠ 一般経路の `bind_args` の後のループと同じ規則・同じ位置）。
-    /// `held` は呼ぶ側が `v` のほかに持っていて数えない参照カウント（配列の要素のコピーを渡すなら 1、積み場から移した値なら 0）。
+    /// ⚠ `v` は引数の配列・積み場から移した値を渡すこと（写しを渡すと、作りたての値まで作り直す・`copy_value`）。
     pub(crate) fn bind_param_value(
         &mut self,
         p: &crate::ast::Param,
         v: Value,
         arg_mut: bool,
-        held: usize,
     ) -> Result<Value, String> {
-        // 作り直さない値（`is_plain_scalar`）は、下の検査（Python のオブジェクトか）も複製（`copy_value_held` が同じ値を返す）も
+        // 作り直さない値（`is_plain_scalar`）は、下の検査（Python のオブジェクトか）も複製（`copy_value` が同じ値を返す）も
         // 何もしないので、昇格だけを行う（copy_alloc_speed_plan.md 7-10。生成のたびに仮引数の数だけ通る。以前はこの関数の
         // 自己時間が VM の `Vec3` の生成の 18% だった）。診断の数え方は下と同じにする。
         if Self::is_plain_scalar(&v) {
@@ -2060,9 +2056,7 @@ impl Interpreter {
             return Ok(crate::interpreter::exec::vars::coerce_binding(p.type_ann.as_deref(), v));
         }
         Self::check_param_binding(p.mutable, &p.name, &v)?;
-        // ⚠ `try_fast_bind` は**評価済みの引数の配列の要素の写し**を渡す。配列の 1 個は束縛が済むまで誰からも見えないので、数えない
-        //   （`held` = 1・copy_alloc_speed_plan.md 2-2）。積み場から移した値（`run_direct`）は 0。
-        let v = if !p.mutable && arg_mut { self.copy_value_held(v, held)? } else { v };
+        let v = if !p.mutable && arg_mut { self.copy_value(v)? } else { v };
         Ok(crate::interpreter::exec::vars::coerce_binding(p.type_ann.as_deref(), v))
     }
 
@@ -2211,7 +2205,7 @@ impl Interpreter {
     pub(crate) fn exec_fn_evaled(
         &mut self,
         fn_val: Rc<FnValue>,
-        evaled: &[(Option<String>, Value, bool)],
+        evaled: &mut [(Option<String>, Value, bool)],
         self_val: Option<Value>,
         call_span: Option<Span>,
     ) -> Result<Value, String> {
@@ -2237,7 +2231,7 @@ impl Interpreter {
         fn_name: &str,
         params: &[crate::ast::Param],
         globals: u32,
-        evaled: &[(Option<String>, Value, bool)],
+        evaled: &mut [(Option<String>, Value, bool)],
         self_val: Option<Value>,
         recv_mut: bool,
         // 入れ子の関数なら、既定値の式が読む捕捉（full_compile_plan.md 5-5）。最上位の関数は `None`
@@ -2253,7 +2247,7 @@ impl Interpreter {
         {
             // 読むだけの関数へは `mut` の値を複製せずに渡す（`try_fast_bind` と同じ・4-4）
             let wants_copy = (has_self && !params[0].mutable && recv_mut)
-                || rest.iter().zip(evaled).any(|(p, (_, _, arg_mut))| !p.mutable && *arg_mut);
+                || rest.iter().zip(evaled.iter()).any(|(p, (_, _, arg_mut))| !p.mutable && *arg_mut);
             let borrow = wants_copy && self.may_borrow_for(fn_name);
             let mut out = Vec::with_capacity(params.len());
             if let (true, Some(sv)) = (has_self, self_val) {
@@ -2265,13 +2259,14 @@ impl Interpreter {
                 }
             }
             for (p, (_, v, arg_mut)) in rest.iter().zip(evaled) {
-                Self::check_param_binding(p.mutable, &p.name, v)?;
-                let skip_copy = borrow && !p.mutable && *arg_mut && !self.has_copy_hook(v);
+                // 引数の配列から移す（`try_fast_bind` と同じ）
+                let v = std::mem::replace(v, Value::None);
+                Self::check_param_binding(p.mutable, &p.name, &v)?;
+                let skip_copy = borrow && !p.mutable && *arg_mut && !self.has_copy_hook(&v);
                 if skip_copy {
-                    crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::LetParam, v, true);
+                    crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::LetParam, &v, true);
                 }
-                // 評価済みの引数の配列（`evaled`）が持つ 1 個は数えない（`bind_param_value` と同じ・2-2）
-                let bound = if !p.mutable && *arg_mut && !skip_copy { self.copy_value_held(v.clone(), 1)? } else { v.clone() };
+                let bound = if !p.mutable && *arg_mut && !skip_copy { self.copy_value(v)? } else { v };
                 out.push(if has_cast_methods() { self.cast_for_param(p, bound, globals)? } else { bound });
             }
             return Ok(out);
@@ -2281,6 +2276,7 @@ impl Interpreter {
         self.switch_globals(prev);
         let defaults = defaults?;
         let bindings = Self::bind_args(params, evaled, self_val, recv_mut, &defaults)?;
+        evaled.iter_mut().for_each(|(_, v, _)| *v = Value::None);
         let mut out = Vec::with_capacity(bindings.len());
         for (name, val, param_mutable, arg_is_mutable) in bindings {
             Self::check_param_binding(param_mutable, &name, &val)?;
@@ -2299,7 +2295,7 @@ impl Interpreter {
     pub(crate) fn exec_fn_evaled_recv(
         &mut self,
         fn_val: Rc<FnValue>,
-        evaled: &[(Option<String>, Value, bool)],
+        evaled: &mut [(Option<String>, Value, bool)],
         self_val: Option<Value>,
         recv_mut: bool,
         call_span: Option<Span>,
@@ -2337,7 +2333,7 @@ impl Interpreter {
     fn exec_fn_evaled_inner(
         &mut self,
         fn_val: Rc<FnValue>,
-        evaled: &[(Option<String>, Value, bool)],
+        evaled: &mut [(Option<String>, Value, bool)],
         self_val: Option<Value>,
         recv_mut: bool,
         call_span: Option<Span>,
@@ -2394,8 +2390,8 @@ impl Interpreter {
             return Err(crate::vm::not_runnable(&format!("function '{}'", fn_val.name)));
         }
         // キーワード引数・省いた引数を、宣言の順の位置引数にそろえる（2-12。そろえられない形は一般経路がエラーを出す）
-        let positional = self.positional_evaled(&fn_val.params, evaled, self_val.is_some(), Some(DefaultScope::Fn(&fn_val)))?;
-        let out = self.exec_fn_bound(fn_val, positional.as_deref().unwrap_or(evaled), self_val, recv_mut, call_span, owner, chunk_opt);
+        let mut positional = self.positional_evaled(&fn_val.params, evaled, self_val.is_some(), Some(DefaultScope::Fn(&fn_val)))?;
+        let out = self.exec_fn_bound(fn_val, positional.as_deref_mut().unwrap_or(evaled), self_val, recv_mut, call_span, owner, chunk_opt);
         if let Some(v) = positional {
             self.recycle_evaled(v);
         }
@@ -2411,7 +2407,7 @@ impl Interpreter {
     fn positional_evaled(
         &mut self,
         params: &[crate::ast::Param],
-        evaled: &[(Option<String>, Value, bool)],
+        evaled: &mut [(Option<String>, Value, bool)],
         has_self_val: bool,
         captured: Option<DefaultScope<'_>>,
     ) -> Result<Option<Vec<(Option<String>, Value, bool)>>, String> {
@@ -2447,7 +2443,7 @@ impl Interpreter {
         let mut out = self.take_evaled_buf();
         for (p, g) in rest.iter().zip(given) {
             out.push(match (g, &p.default) {
-                (Some(i), _) => (None, evaled[i].1.clone(), evaled[i].2),
+                (Some(i), _) => (None, std::mem::replace(&mut evaled[i].1, Value::None), evaled[i].2),
                 // 既定値は保守的に mutable 扱い（`bind_args` と同じ）
                 (None, Some(e)) => (None, self.eval_default(e, captured)?, true),
                 (None, None) => unreachable!("checked above"),
@@ -2539,7 +2535,7 @@ impl Interpreter {
     fn exec_fn_bound(
         &mut self,
         fn_val: Rc<FnValue>,
-        evaled: &[(Option<String>, Value, bool)],
+        evaled: &mut [(Option<String>, Value, bool)],
         self_val: Option<Value>,
         recv_mut: bool,
         call_span: Option<Span>,
@@ -2563,6 +2559,8 @@ impl Interpreter {
             recv_mut,
             &evaluated_defaults,
         )?;
+        // 値は `bindings` へ移った。配列に残すと呼び出しの間もう 1 つ参照を持つ（open_bugs.md #129）
+        evaled.iter_mut().for_each(|(_, v, _)| *v = Value::None);
 
         // `let` パラメータ（self 除く）に copy() を適用する。
         // - let param + mutable arg → deepcopy（呼び出し元の mut 変数を保護）
@@ -2572,7 +2570,8 @@ impl Interpreter {
             let (name, val, param_mutable, arg_is_mutable) = binding;
             Self::check_param_binding(*param_mutable, name, val)?;
             if !*param_mutable && name != "self" && *arg_is_mutable {
-                *val = self.copy_value(val.clone())?;
+                let taken = std::mem::replace(val, Value::None);
+                *val = self.copy_value(taken)?;
             }
         }
 
@@ -2612,10 +2611,8 @@ impl Interpreter {
             let mut buf = std::mem::take(&mut self.vm_stack);
             let base = buf.len();
             buf.resize(base + chunk.n_locals, Value::None);
-            for (i, (_, val, _, _)) in bindings.iter().enumerate() {
-                if i < chunk.n_locals {
-                    buf[base + i] = val.clone();
-                }
+            for (slot, (_, val, _, _)) in buf[base..].iter_mut().zip(bindings) {
+                *slot = val;
             }
             Self::bind_captures(&fn_val, chunk, &mut buf, base); // #27-d
             return self.run_vm_method(chunk, buf, base, &self_val, call_span, Some(&fn_val.captured_env), owner);
@@ -2638,7 +2635,7 @@ impl Interpreter {
     pub(crate) fn call_bound_method(
         &mut self,
         bound: &crate::interpreter::value::BoundMethod,
-        evaled: &[(Option<String>, Value, bool)],
+        evaled: &mut [(Option<String>, Value, bool)],
         call_span: Option<Span>,
     ) -> Result<Value, String> {
         use crate::interpreter::value::BoundTarget;
@@ -2694,13 +2691,13 @@ impl Interpreter {
         self_val: Option<Value>,
         call_span: Option<Span>,
     ) -> Result<Value, String> {
-        let evaled = self.eval_call_args(call_args)?;
+        let mut evaled = self.eval_call_args(call_args)?;
         let callee = Value::Function(crate::interpreter::PtRef::new(fn_val));
         if self_val.is_none() {
             self.check_let_args(&callee, &evaled)?;
         }
         let Value::Function(fn_val) = callee else { unreachable!("built above") };
-        self.exec_fn_evaled(fn_val.rc().clone(), &evaled, self_val, call_span)
+        self.exec_fn_evaled(fn_val.rc().clone(), &mut evaled, self_val, call_span)
     }
 
     /// 評価済み引数でジェネレータメソッドを実行する（VM の CallMethod 用）。`exec_generator_evaled` の本体。

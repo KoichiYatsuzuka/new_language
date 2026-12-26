@@ -625,10 +625,7 @@ impl Interpreter {
             "uint" => match vals.as_slice() {
                 [] => Ok(Value::UInt(0)),
                 [Value::UInt(n)] => Ok(Value::UInt(*n)),
-                // 負の数は `uint` に入らない（open_bugs.md #62・以前は黙って `2**64 + n` に折り返した。定数なら静的なエラー）
-                [Value::Int(n)] => u64::try_from(*n)
-                    .map(Value::UInt)
-                    .map_err(|_| format!("OverflowError: can't convert negative int to uint ({n})")),
+                [Value::Int(n)] => Self::int_to_uint(*n),
                 [Value::Bool(b)] => Ok(Value::UInt(if *b { 1 } else { 0 })),
                 [other] => Err(format!(
                     "TypeError: uint() argument must be an integer, not '{}'",
@@ -744,7 +741,7 @@ impl Interpreter {
     pub(crate) fn call_value_evaled(
         &mut self,
         callee: Value,
-        evaled: Vec<(Option<String>, Value, bool)>,
+        mut evaled: Vec<(Option<String>, Value, bool)>,
         fn_name: &str,
         call_span: Option<Span>,
         node_id: u32,
@@ -757,7 +754,7 @@ impl Interpreter {
                     let fn_ref = fn_ref.clone();
                     return self.dispatch_native_evaled_flags(&fn_ref, evaled).map_err(|e| self.native_call_failed(e, call_span.as_ref()));
                 }
-                let r = self.exec_fn_evaled(fn_val.rc().clone(), &evaled, None, call_span);
+                let r = self.exec_fn_evaled(fn_val.rc().clone(), &mut evaled, None, call_span);
                 self.recycle_evaled(evaled);
                 r
             }

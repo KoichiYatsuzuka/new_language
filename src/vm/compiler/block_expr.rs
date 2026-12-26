@@ -110,9 +110,9 @@ impl Compiler {
     ) -> Option<()> {
         refuse_escape("matchexpr-escape", arms.iter().map(|arm| &arm.body[..]))?;
         self.with_stmt_base(entry_depth, |c| {
-            let subj_temp = c.compile_match_subject(subject)?;
-            c.compile_value_branches(ann, |c| c.compile_match_arms(subj_temp, arms))?;
-            c.out.free_temp(); // subj_temp
+            let subject = c.compile_match_subject(subject)?;
+            c.compile_value_branches(ann, |c| c.compile_match_arms(subject, arms))?;
+            c.out.free_temp(); // subject
             Some(())
         })
     }

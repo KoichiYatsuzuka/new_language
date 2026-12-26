@@ -7,7 +7,8 @@
 //
 // 入れ子の関数の解析（`lift.rs`）と生成（`cells.rs`）は、変数を名前で引く。束縛はブロックスコープなので、ブロックを抜けた後の同じ名前は、別の宣言・最上位の
 // 名前・組み込みを指しうる。書き直すのは、入れ子の関数・入れ子の関数が捕まえる変数・`static mut`・関数の中の `enum` の名前のうち、いちばん外の
-// 関数（か最上位の文）の中でほかの束縛も指すものだけ。ほかの名前は 1 つのローカルを使い回せる（`GenCtx::alloca_var`）。
+// 関数（か最上位の文）の中でほかの束縛も指すものと、同じ関数の中で最上位の名前・組み込みとしても使う名前だけ。ほかの名前は 1 つのローカルを使い
+// 回せる（`GenCtx::alloca_var`）。
 //
 // 付け足す `$番号` は利用者の名前に使えない。元の名前は [`shown_name`]（定義の行・枠の名前・`--compile` の理由に書く）。
 //
@@ -17,14 +18,7 @@ use super::*;
 use crate::arc_format as code;
 
 /// 書き直す前の名前。
-///
-/// 例: `shown_name("len$1")` → `"len"`・`shown_name("x")` → `"x"`
-pub(super) fn shown_name(name: &str) -> &str {
-    match name.rsplit_once('$') {
-        Some((base, k)) if !base.is_empty() && !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()) => base,
-        _ => name,
-    }
-}
+pub(super) use crate::nested_decorators::shown_name;
 
 /// `stmts`（`forms::lower` が書き直した後の、モジュールの最上位の文）の名前を書き直す。`sites` は `forms::lower` の結果。
 pub(super) fn lower(stmts: &mut Vec<Stmt>, sites: &[forms::FormSite]) {
@@ -113,11 +107,14 @@ impl Find<'_> {
         }
         let mut names = vec![None; self.bindings.len()];
         for ((root, name), group) in groups {
-            if name == "self" || !group.iter().any(|&b| self.bindings[b].keyed) {
+            // 同じ関数の中で、外側の名前（最上位の変数・組み込み）としても使うか。ブロックの中の `mut late` の後の `late = 50` は、後で宣言する
+            // 最上位の `late` への代入（open_bugs.md #124・以前はブロックの中の変数に書いた）
+            let used_outside = self.free.contains(&(root, name.to_string()));
+            if name == "self" || !(used_outside || group.iter().any(|&b| self.bindings[b].keyed)) {
                 continue;
             }
             // 外側の名前も指すなら全部、そうでなければ 2 つ目からを書き直す
-            let outer = module.contains(name) || self.free.contains(&(root, name.to_string()));
+            let outer = module.contains(name) || used_outside;
             for (k, &b) in group.iter().enumerate().skip(usize::from(!outer)) {
                 names[b] = Some(format!("{name}${}", k + 1));
             }
@@ -212,7 +209,7 @@ impl Apply {
     fn next(&mut self, name: &mut String) -> bool {
         let binding = self.uses.next().expect("the second walk meets the same names");
         let Some(new) = binding.and_then(|b| self.names[b].as_ref()) else { return false };
-        debug_assert_eq!(shown_name(new), name, "the second walk meets the names in the same order");
+        debug_assert_eq!(shown_name(new), shown_name(name), "the second walk meets the names in the same order");
         name.clone_from(new);
         true
     }

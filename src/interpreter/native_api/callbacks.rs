@@ -208,6 +208,7 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     async_submit: status::async_submit,
     extern_typed: ar_extern_typed,
     call_extern: status::call_extern,
+    check_param: status::check_param,
     call_method_fast_lit: status::call_method_fast_lit,
     check_py_attr: status::check_py_attr,
     iter_begin_pinned: status::iter_begin_pinned,

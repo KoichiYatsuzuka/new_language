@@ -11,6 +11,7 @@ use crate::vm::op::{Op, Operand};
 use super::decls::MAX_FINALLY_NEST;
 use super::diag::bail;
 use super::flow::{FlowState, TryKind};
+use super::kinds::may_be_python;
 use super::Compiler;
 
 impl Compiler {
@@ -34,7 +35,7 @@ impl Compiler {
     /// ⚠ 本体の文を回すループは**これを通す**こと（`for s in body { self.compile_stmt(s)?; }` と直接書くと、
     ///   その本体の宣言がブロックの外まで見えたままになる）。途中で失敗してもブロックは抜ける。
     /// ⚠ `bound` はブロックの**頭で**見えるようにする（`for` の `iter` の式の中からは見えない）。
-    ///   `for` を抜けた後の読みは、`NameScopes::is_released` も `Op::Fail` にする（B4）。
+    ///   `for` を抜けた後の読みは、`NameScopes::is_released` も外側の束縛へ向ける（B4）。
     pub(super) fn compile_scope(&mut self, bound: &[String], stmts: &[Stmt]) -> Option<()> {
         self.names.enter_block();
         for name in bound {
@@ -58,7 +59,7 @@ impl Compiler {
         let mut end_jumps = Vec::new();
         for (cond, body) in branches {
             self.compile_expr(cond)?;
-            end_jumps.push(self.compile_guarded_body(body)?);
+            end_jumps.push(self.compile_guarded_body(body, None)?);
         }
         if let Some(body) = else_body {
             self.compile_block_body(body)?;
@@ -67,29 +68,42 @@ impl Compiler {
     }
 
     /// 積んである真偽値が真なら `body`。返すのは、本体の後で終わりへ跳ぶ命令の位置。偽なら、その直後（次の分岐）へ進む。
-    fn compile_guarded_body(&mut self, body: &[Stmt]) -> Option<usize> {
+    /// `done` は、本体の前に手放す一時のスロット。
+    fn compile_guarded_body(&mut self, body: &[Stmt], done: Option<u16>) -> Option<usize> {
         let jf = self.out.emit(Op::JumpIfFalse(0));
+        self.emit_release_temp(done);
         self.compile_block_body(body)?;
         let end = self.out.emit(Op::Jump(0));
         self.out.patch_jumps_here(vec![jf]);
         Some(end)
     }
 
+    /// 一時のスロット `temp` の値を捨てる（`None` なら何も出さない）。
+    fn emit_release_temp(&mut self, temp: Option<u16>) {
+        if let Some(s) = temp {
+            self.out.emit(Op::TakeLocal(s));
+            self.out.emit(Op::Pop);
+        }
+    }
+
     /// `match` のサブジェクトを一度だけ評価して temp に退避する（各アームの照合で使い回す）。temp は呼ぶ側が返す。
-    pub(super) fn compile_match_subject(&mut self, subject: &Expr) -> Option<u16> {
+    /// 真偽値は、アームの本体の前に temp を手放すか: Python のオブジェクトでありうるなら、CPython と同じく本体の間は持たない（open_bugs.md #130）。
+    pub(super) fn compile_match_subject(&mut self, subject: &Expr) -> Option<(u16, bool)> {
         let temp = self.out.alloc_temp()?;
         self.compile_expr(subject)?;
         self.out.emit(Op::StoreLocal(temp));
-        Some(temp)
+        Some((temp, may_be_python(&self.annotations, subject)))
     }
 
-    /// `match` のアーム（文と式で共有）: `subject`（一時のスロット）を順に照合する。返すのは、終わりへ跳ぶ命令の位置。
-    pub(super) fn compile_match_arms(&mut self, subject: u16, arms: &[MatchArm]) -> Option<Vec<usize>> {
+    /// `match` のアーム（文と式で共有）: `subject`（[`Self::compile_match_subject`]）を順に照合する。返すのは、終わりへ跳ぶ命令の位置。
+    pub(super) fn compile_match_arms(&mut self, (subject, release): (u16, bool), arms: &[MatchArm]) -> Option<Vec<usize>> {
         let mut end_jumps = Vec::new();
+        let done = release.then_some(subject);
         for arm in arms {
             match &arm.pattern {
                 // ワイルドカード `case _:` は無条件マッチ。
                 MatchPattern::Case(Expr::Ident { name, .. }) if name == "_" => {
+                    self.emit_release_temp(done);
                     self.compile_block_body(&arm.body)?;
                     end_jumps.push(self.out.emit(Op::Jump(0)));
                     // 以降のアームは到達不能だが害はない（emit を続けても正しさは保たれる）。
@@ -98,15 +112,17 @@ impl Compiler {
                 MatchPattern::Case(pattern) => self.emit_case_test(subject, pattern)?,
                 MatchPattern::IsType(type_name) => self.out.emit_type_test(Operand::Local(subject), type_name, false),
             }
-            end_jumps.push(self.compile_guarded_body(&arm.body)?);
+            end_jumps.push(self.compile_guarded_body(&arm.body, done)?);
         }
+        // どのアームにも合わなかった経路
+        self.emit_release_temp(done);
         Some(end_jumps)
     }
 
     /// `match` 文を temp slot + ジャンプ列にコンパイルする（`exec_match_stmt`＝#33 で削除、と同一意味論）。
     pub(super) fn compile_match(&mut self, subject: &Expr, arms: &[MatchArm]) -> Option<()> {
-        let temp = self.compile_match_subject(subject)?;
-        let end_jumps = self.compile_match_arms(temp, arms)?;
+        let subject = self.compile_match_subject(subject)?;
+        let end_jumps = self.compile_match_arms(subject, arms)?;
         self.out.patch_jumps_here(end_jumps);
         self.out.free_temp();
         Some(())

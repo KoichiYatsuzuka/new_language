@@ -1,0 +1,11 @@
+# subscript_call_module.ar — subscript_call.ar が import する、関数の表と同じ形のテンプレート
+fn inc(let x: int) -> int:
+    return x + 1
+
+const table: dict[str, function[let int]->int] = {"a": inc}
+
+class Handlers:
+    static mut reg: dict[str, function[let int]->int] = {"a": inc}
+
+class Cell[T]:
+    let v: T

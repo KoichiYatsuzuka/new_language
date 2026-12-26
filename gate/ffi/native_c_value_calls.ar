@@ -1,0 +1,17 @@
+# native_c_value_calls.ar — C のライブラリを import していないコンパイル済みのモジュールが、受け取った C の関数の値を呼ぶ（open_bugs.md #135）
+#
+# C の関数が書き込みポインタの引数へ書いた値は、`mut` の変数へ戻る。以前は、そのモジュールが C のライブラリを import していなければ
+# 戻らず、`0.0` のままだった（VM は書いた値）。
+import[cpp-lib] .test_modules.vec_math as vm
+import .test_modules.c_value_calls_module as c
+from ..lib.check import check_eq, check_compiled
+
+let v = V3(3.0, 4.0, 0.0)
+check_compiled(repr(c.by_param), "<native function 'by_param'>", "the module is compiled")
+check_eq(c.by_param(vm.v3_norm, v), 5.0, "a parameter")
+check_eq(c.by_open(vm.v3_norm, v), 5.0, "a parameter declared `function`")
+check_eq(c.by_element([vm.v3_norm], v), 5.0, "an element of a list")
+check_eq(c.by_local(vm.v3_norm, v), [5.0, 5.0, 0.0], "a local variable and a nested function")
+c.keep(vm.v3_norm)
+check_eq(c.by_global(v), 5.0, "a variable of the module")
+check_eq(c.by_arrow(c.fn_of_nothing), 0.5, "an Arrow function does not write back")

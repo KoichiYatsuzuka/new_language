@@ -439,7 +439,7 @@ impl Parser {
             Token::Import | Token::From => {
                 let is_from = *self.current() == Token::From;
                 let st = if is_from { self.parse_from_import_stmt()? } else { self.parse_import_stmt()? };
-                self.note_imported_templates(&st);
+                self.note_imported_names(&st);
                 Ok(st)
             }
             Token::Ident(_) if self.at_tag_def() => self.parse_tag_def(),

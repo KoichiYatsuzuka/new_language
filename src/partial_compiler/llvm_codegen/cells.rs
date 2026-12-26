@@ -53,6 +53,8 @@ pub(super) struct CellTables {
     pub(super) frames: Frames,
     pub(super) rows: Vec<ClosureRow>,
     pub(super) task_rows: Vec<tasks::TaskRow>,
+    /// 入れ子の関数・`async` の本体の、捕まえた変数の仮引数を除いた仮引数の数（`async` の本体は 0）
+    pub(super) own_params: HashMap<String, usize>,
 }
 
 impl CellTables {
@@ -71,6 +73,7 @@ impl CellTables {
                 is_gen: d.is_gen(),
                 internal: true,
             });
+            self.own_params.insert(d.symbol.clone(), d.params.len() - d.extra_args().len());
             let inner = d.frame.as_deref();
             self.add(&d.symbol, &d.params, inner, eligible);
             // 本体の中の再帰
@@ -88,6 +91,7 @@ impl CellTables {
                 is_gen: false,
                 internal: true,
             });
+            self.own_params.insert(t.symbol.clone(), 0);
             self.add(&t.symbol, &t.params, t.frame.as_deref(), eligible);
         }
     }

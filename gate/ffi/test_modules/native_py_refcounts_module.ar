@@ -55,6 +55,60 @@ fn in_function() -> dict[str, int]:
     got["value of a dict"] = d["a"].count_self()
     return got
 
+# ── 調べただけで捨てた値（open_bugs.md の #130）──
+# 読んだ値が文の後まで残っていると、後の `d["a"]["k"] = 1` の中の数が増える
+fn takes(mut n: pm.Node) -> int:
+    return 1
+
+fn after_reads() -> dict[str, int]:
+    mut got: dict[str, int] = {}
+    mut d = {"a": pm.node()}
+    mut hits = 0
+    if d["a"] is pm.Node:
+        hits += 1
+    d["a"]["k"] = 1
+    got["after a type test"] = pm.last_seen()
+    if len(d) > 0 and d["a"] is not None:
+        hits += 1
+    d["a"]["k"] = 1
+    got["after a None test"] = pm.last_seen()
+    if d["a"] == d["a"]:
+        hits += 1
+    d["a"]["k"] = 1
+    got["after a comparison"] = pm.last_seen()
+    while d["a"] is None:
+        break
+    d["a"]["k"] = 1
+    got["after a while condition"] = pm.last_seen()
+    match d["a"]:
+        case None:
+            hits = -1
+        case _:
+            hits += 1
+            d["a"]["k"] = 1
+            got["in a match arm"] = pm.last_seen()
+    d["a"]["k"] = 1
+    got["after a match"] = pm.last_seen()
+    let same = d["a"] is pm.Node
+    d["a"]["k"] = 1
+    got["after a stored test"] = pm.last_seen()
+    let text = str(d["a"])
+    d["a"]["k"] = 1
+    got["after str()"] = pm.last_seen()
+    d["a"].me()
+    d["a"]["k"] = 1
+    got["after a discarded result"] = pm.last_seen()
+    let one = takes(d["a"])
+    d["a"]["k"] = 1
+    got["after a compiled call"] = pm.last_seen()
+    mut held = d["a"].me()
+    let after = one + len(text)
+    held["k"] = 1
+    got["a kept result"] = pm.last_seen()
+    if same and after > 1:
+        got["hits"] = hits
+    return got
+
 # ── フィールド ──
 class Box:
     mut n: pm.Node

@@ -5,7 +5,7 @@
 // どれも `llvm_codegen/` にあり、書き直すのは生成コードへ渡す写しだけで、VM が走らせる構文木は変えない。
 // ⚠ この 4 つは入れ子の定義の順を変えないこと: 入れ子の関数の番号は、書き直した木と元の木で同じ順に数える（`nested_defs`）。
 //
-// `default_fns.rs`（仮引数の既定値を関数に出す・6-4）は、型検査の直後に、走らせる構文木そのものを書き直す。
+// `default_fns.rs`（仮引数の既定値を関数に出す・6-4）と `nested_decorators.rs`（関数の中のデコレータつきの `fn`）は、型検査の直後に、走らせる構文木そのものを書き直す。
 
 use crate::ast::{CallArg, CodePiece, DictEntry, Expr, MatchArm, MatchPattern, Param, SeqEntry, Stmt};
 

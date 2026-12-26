@@ -37,3 +37,16 @@ fn to_uint(n: int) -> str:
 
 check_eq(to_uint(6), "6", "uint() of a non-negative variable")
 check_eq(to_uint(-2), "can't convert negative int to uint (-2)", "uint() of a negative variable")
+
+
+# `mustbe uint` も同じ（open_bugs.md #140・以前は負の `int` をそのまま `uint` として通した）
+fn must_uint(let v: Any) -> str:
+    try:
+        let u: uint = v mustbe uint
+        return f"{u} {u is uint}"
+    except OverflowError as e:
+        return str(e)
+
+check_eq(must_uint(6), "6 True", "a non-negative int becomes a uint")
+check_eq(must_uint(uint(6)), "6 True", "a uint stays a uint")
+check_eq(must_uint(-2), "can't convert negative int to uint (-2)", "mustbe uint of a negative int")

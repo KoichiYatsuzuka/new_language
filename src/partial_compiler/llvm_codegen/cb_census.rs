@@ -165,6 +165,7 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_END_HANDLING, "END_HANDLING", Runtime),
     (CB_CALL_METHOD_FAST_LIT, "CALL_METHOD_FAST_LIT", Handle),
     (CB_CHECK_PY_ATTR, "CHECK_PY_ATTR", Handle),
+    (CB_CHECK_PARAM, "CHECK_PARAM", Handle),
     (CB_INT_OVERFLOW, "INT_OVERFLOW", Runtime),
     (CB_DROP_TAGGED, "DROP_TAGGED", Runtime),
     (CB_STR_LIT_INTO, "STR_LIT_INTO", Runtime),

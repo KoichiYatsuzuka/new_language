@@ -1,0 +1,18 @@
+# cpp_shared_lib_native_module.ar — cpp_shared_lib_module.ar と同じ中身のコンパイルする側: エントリも import する C++ のライブラリを import し、構造体のクラスを最上位・関数・タスクで使う
+# （cpp_shared_lib.ar・open_bugs.md #143）
+import[cpp-lib] .vec_math as vm
+
+let top = V3(1.0, 2.0, 3.0)
+
+mut mng = AsyncManager()
+mng <- async->float:
+    let v = V3(4.0, 5.0, 6.0)
+    block_return v.y
+mng.wait_for_finish()
+let in_task = mng.results
+
+fn added(let k: float) -> float:
+    mut r = V3(0.0, 0.0, 0.0)
+    let b = V3(k, k, k)
+    vm.v3_add(r, top, b)
+    return r.z

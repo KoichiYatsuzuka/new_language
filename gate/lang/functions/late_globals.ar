@@ -1,0 +1,99 @@
+# late_globals.ar — ブロックの中で宣言した名前を、そのブロックの後で使うと、最上位の同じ名前の変数（関数より後で宣言する）を指す
+# （open_bugs.md #124）
+#
+# 以前は、型検査は通るのに VM が「NameError: 'late' is not defined」で止まった。コンパイル済みの分: gate/ffi/late_globals.ar
+from ...lib.check import check_eq
+
+fn assign(let c: bool) -> int:
+    if c:
+        mut late: int = 7
+        late += 1
+    late = 50
+    return late
+
+fn compound(let c: bool) -> int:
+    if c:
+        mut late: int = 7
+        late += 1
+    late += 1
+    return late
+
+fn after_for() -> int:
+    mut seen: int = 0
+    for late in range(3):
+        seen += late
+    late += seen
+    return late
+
+fn read_after_for() -> int:
+    mut seen: int = 0
+    for late in range(3):
+        seen += late
+    return late * 10 + seen
+
+fn captured(let c: bool) -> int:
+    if c:
+        mut late: int = 3
+        fn inner() -> int:
+            late = late + 1
+            return late
+        return inner() * 1000 + late
+    fn outer() -> int:
+        late = late + 5
+        return late
+    return outer()
+
+fn append_text(let c: bool) -> str:
+    if c:
+        mut text: str = "inner"
+        text += "!"
+    text += "+"
+    return text
+
+fn put_item(let c: bool) -> int:
+    if c:
+        mut items: list[int] = [1, 2]
+        items.append(3)
+    items.append(4)
+    items[0] = 9
+    return len(items)
+
+fn before_block(let c: bool) -> int:
+    late = 1
+    if c:
+        mut late: int = 70
+        late += 1
+    return late
+
+mut late: int = 200
+mut text: str = "t"
+mut items: list[int] = [0]
+
+fn current() -> int:
+    return late
+
+fn set_late(let v: int) -> None:
+    late = v
+
+fn current_items() -> list[int]:
+    return items.copy()
+
+check_eq(assign(True), 50, "assign")
+check_eq(current(), 50, "assign writes the global")
+check_eq(late, 50, "the module's global")
+set_late(200)
+check_eq(compound(True), 201, "compound")
+check_eq(compound(False), 202, "compound, block not taken")
+check_eq(after_for(), 205, "after for")
+check_eq(current(), 205, "after for writes the global")
+check_eq(read_after_for(), 2053, "read after for")
+check_eq(captured(True), 4004, "captured in the block")
+check_eq(current(), 205, "the block's variable is separate")
+check_eq(captured(False), 210, "captured after the block")
+check_eq(current(), 210, "the nested function writes the global")
+check_eq(append_text(True), "t+", "text")
+check_eq(append_text(False), "t++", "text again")
+check_eq(put_item(True), 2, "items")
+check_eq(current_items(), [9, 4], "items of the global")
+check_eq(before_block(True), 1, "assigned before the block")
+check_eq(current(), 1, "assigned before the block, global")

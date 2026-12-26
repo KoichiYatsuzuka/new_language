@@ -178,9 +178,17 @@ impl TypeChecker {
         //    が黙って通っていた。引数・戻り値は `fn_sigs` に揃っている。
         //    ⚠ `fn_value_type` が `None` を返す場合（オーバーロード・テンプレート関数）は
         //    従来どおり `Unresolved`。関数値としての型が 1 つに決まらないため。
-        self.declare_fn_value(name, params, template_params, !decorators.is_empty(), |c| {
-            return_type.and_then(InferredType::from_ann).map(|t| c.registry.resolve_protocol_ann(t))
-        });
+        // ⚠ 関数・ブロックの中のデコレータつきの `fn` は、定義の後で束縛する（`nested_decorators.rs`・open_bugs.md #151）ので、本体からは
+        //    自分の名前が見えない。本体の検査の後で宣言する。
+        let bound_after = !decorators.is_empty() && self.state.scope_depth() > 0 && !self.state.in_class_body();
+        let declare = |c: &mut Self| {
+            c.declare_fn_value(name, params, template_params, !decorators.is_empty(), |c| {
+                return_type.and_then(InferredType::from_ann).map(|t| c.registry.resolve_protocol_ann(t))
+            });
+        };
+        if !bound_after {
+            declare(self);
+        }
         self.push_scope();
         // ⚠ 関数自身の型変数（`fn f[T]`）を積む。囲みクラスの型変数は `ClassDef` 側が
         //    既に積んでいるので、ここでは追加するだけでよい。
@@ -241,6 +249,9 @@ impl TypeChecker {
         self.state.exit_fn(prev_fn);
         self.state.pop_type_params(saved_tp);
         self.pop_scope();
+        if bound_after {
+            declare(self);
+        }
     }
 
     /// 前提条件 `{x is not None and is_even(x)}` の式に型を付け、型テストが本体で成り立つことを使う（early return と同じ絞り込み）。

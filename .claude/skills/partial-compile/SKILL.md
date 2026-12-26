@@ -254,7 +254,7 @@ find the same modules under the same names. It also copies the launcher next to 
   holding only those search paths is written where the original config was.
 - Nothing is written unless everything compiles. A `modules` folder that `--standalone` did not make is never replaced.
 - `Parser::compiled_entry` (the entry is a `.arc`): `import[ar]` falls back to the `.arc`, since the folder has no `.ar`, and binds
-  its machine code (6-1). `import m` and `import[ar] m` are two modules, so `NATIVE_CACHE` is keyed by the tag too.
+  its machine code (6-1). `NATIVE_CACHE` is keyed by the tag too, because `import[ar]` reads the source; `import m` and `import[ar] m` are one module (`module_path::module_lang`, open_bugs.md #157).
 - **Template instances requested by other modules** (6-1, `src/meta_expand/shared_instances.rs`): the expander puts `m.Box[int]` at the
   end of the *requesting* `import m` statement's body, while `m.arc` is compiled from `m`'s own source. `share_instances` collects the
   trailing instances of every import body in the expanded program and gives every body of a module the same list. The build
@@ -305,9 +305,8 @@ of the same IR with `dllexport` removed, `public_names::for_linking`), and `link
   `arrow-core` would also be exported by `arrow_runtime.dll`. The id reaches that crate through `links` / `DEP_ARROW_CORE_BUILD_ID`.
 - The rest of `modules/` (image, `standalone.json`, Python files, empty package directories — no `.arc`) is appended as a bundle
   (below). `ModuleCode.code` in the image says where a module's code is: `Arc(path)` or `Linked(label)`.
-- ⚠ A program that reads one file as two modules (`import m` and `import[ar] m`, or the entry imported again) needs two copies of its
-  machine code, because the globals in it (type descriptors, closure tables, inline caches) belong to one module: `module_labels` gives the
-  second the label `m:2` and it is compiled again. (A DLL is simply loaded twice.)
+- Modules whose names become the same symbol (`a b.ar` and `a/20b.ar`) get the labels `m` and `m:2` (`module_labels`): the globals in the machine
+  code (type descriptors, closure tables, inline caches) belong to one module. A file read through two tags is one module with one label.
 - ⚠ When a new dependency needs another Windows import library, the link fails with `undefined symbol`: add it to `linker::SYSTEM_LIBS`
   (`cargo rustc --release -p arrow-standalone --lib -- --print native-static-libs` lists them).
 - ⚠ Do not add `-ffunction-sections` for the modules: `/OPT:ICF` would fold equal functions, and run-time tables use their addresses as keys.
@@ -1925,6 +1924,11 @@ The generator works on a copy of the module's statements. Three passes rewrite t
   - ⚠ Later passes see `$N(..)` as a call of an unknown function (its arguments escape), so a form costs a callback and the values are handles. Give a form
     a dedicated path when it shows up in a hot loop.
 - **`for_mut`**: `for mut` loops (below).
+
+**Evaluation order of calls** (`expr/callee_first.rs`): the call paths evaluate the arguments first and the callee (the receiver of a method call) last. When
+both contain a call, `gen_call_expr` evaluates the callee first and keeps the value in `callee_vals`; `gen_expr` returns it when a path asks for the same
+expression. A path that reads the receiver without `gen_expr` must check `callee_is_evaluated` (otherwise the assertion in `end_callee_first` stops the
+compilation). A receiver that is a variable or a field is still read after the arguments (open_bugs.md #167).
 
 **C functions that write their arguments** (`import[cpp-lib]` / `[cpp-dll]`, `forms.rs` `written_vars`): a call that may be a C function and gets `mut` variables of a
 replaceable type (numbers, `str` …) becomes `block: let $wb = $N(..); if $wb[1]: m = $wb[2]; block_return $wb[0]`. The callback returns

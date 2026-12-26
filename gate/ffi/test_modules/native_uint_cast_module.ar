@@ -14,3 +14,11 @@ fn bumped(n: int) -> int:
 
 fn square(n: int) -> int:
     return n * n
+
+
+fn must_uint(let v: Any) -> str:
+    try:
+        let u: uint = v mustbe uint
+        return f"{u} {u is uint}"
+    except OverflowError as e:
+        return str(e)

@@ -290,10 +290,16 @@ pub(crate) fn check_common(value: &Value, declared: &InferredType) -> Verdict {
 
 /// CPython のオブジェクトのコレクションの要素 `v` が宣言 `elem` に合うか（`float` には int も入る・PEP 484）。
 fn py_elem_ok(v: &Value, elem: &InferredType) -> bool {
-    if matches!(elem, InferredType::Float) && matches!(v, Value::Int(_)) {
-        return true;
+    let ok = |v: &Value| matches!(check_common(v, elem), Verdict::Ok | Verdict::Unverifiable);
+    match (elem, v) {
+        (InferredType::Float, Value::Int(_)) => true,
+        // 組・`Option` の中の `float` も同じ（`list[tuple[str, float]]` の `("x", 1)`・open_bugs.md #128）。要素は読むときに寄せる
+        _ => match coerce_numbers(v, elem, NumberRepr::Python) {
+            Ok(Some(c)) => ok(&c),
+            Ok(None) => ok(v),
+            Err(()) => false,
+        },
     }
-    matches!(check_common(v, elem), Verdict::Ok | Verdict::Unverifiable)
 }
 
 /// CPython の list / dict / set なら `"list"` / `"dict"` / `"set"`（`py_list` などの中身・D-12）。
@@ -585,6 +591,18 @@ fn coerce_numbers(value: &Value, declared: &InferredType, repr: NumberRepr) -> R
             }
             Ok(changed.then(|| Value::Set(crate::interpreter::SetRef::new(out.into()))))
         }
+        // 組の要素も寄せる（Python の `tuple[str, float]`・`py_dict[str, float]` の `items()` の `("b", 2)`・open_bugs.md #128。以前は
+        // 組の中を見ず、int の要素で FfiTypeError になっていた）
+        (InferredType::Tuple(types), Value::Tuple(td)) if td.all_values().len() == types.len() => {
+            let mut changed = false;
+            let mut out = Vec::with_capacity(types.len());
+            for (v, t) in td.all_values().iter().zip(types) {
+                let c = recur(v, t)?;
+                changed |= c.is_some();
+                out.push(c.unwrap_or_else(|| v.clone()));
+            }
+            Ok(changed.then(|| Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::value::TupleData::new(out)))))
+        }
         // JS にタプルは無い（配列で返る）ので、宣言がタプルなら同じ長さの配列をタプルにする（5-2）
         (InferredType::Tuple(types), Value::List(items))
             if repr == NumberRepr::JavaScript && items.borrow().len() == types.len() =>
@@ -603,7 +621,9 @@ fn coerce_numbers(value: &Value, declared: &InferredType, repr: NumberRepr) -> R
             }
             for t in variants {
                 if let Ok(Some(v)) = recur(value, t) {
-                    return Ok(Some(v));
+                    if matches!(check_common(&v, t), Verdict::Ok) {
+                        return Ok(Some(v));
+                    }
                 }
             }
             Ok(None)

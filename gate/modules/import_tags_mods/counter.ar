@@ -12,3 +12,11 @@ class Box[T]:
 
     fn get(let self) -> T:
         return self.v
+
+
+class Tag:
+    static mut made: int = 0
+    let n: int
+    fn __init__(mut self, let n: int) -> None:
+        self.n = n
+        Tag.made += 1

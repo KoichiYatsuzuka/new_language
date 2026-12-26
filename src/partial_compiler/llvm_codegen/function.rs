@@ -128,6 +128,7 @@ impl<'a> GenCtx<'a> {
             let ptr = self.alloca_var(&p.name, st);
             self.store_val(pt, &format!("%_h{i}"), &ptr.clone());
         }
+        self.emit_python_param_checks(name, params);
         // ポインタを受け取る変種（copy_alloc_speed_plan.md 7-19）: `mut self` のメソッドで、前の反復で `self.属性` のポインタを覚えたなら、
         // 本体は `@{name}_pre(.., ptr ..)` として出し、その領域を仮引数のポインタで始める（領域は本体を出すまで決まらないので、
         // ここにフラグを置いて後で差し替える。仮引数を変数へ書いた後なので、`finish_block_cache` が足す「空にする」の後になる）

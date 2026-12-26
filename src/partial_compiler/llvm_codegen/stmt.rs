@@ -24,7 +24,9 @@ impl<'a> GenCtx<'a> {
         }
         let prev = std::mem::replace(&mut self.cur_stmt_span, pos);
         let prev_call = self.cur_call_span.take();
+        let temps = self.begin_stmt_py_temps(stmt);
         self.gen_stmt_at(stmt);
+        self.end_stmt_py_temps(stmt, temps);
         self.promote_declared(stmt);
         self.cur_stmt_span = prev;
         self.cur_call_span = prev_call;
@@ -691,7 +693,7 @@ impl<'a> GenCtx<'a> {
                     } else {
                         merge.clone()
                     };
-                    let cc = self.gen_cond(cond);
+                    let cc = self.gen_branch_cond(cond);
                     self.br_cond(&cc, &then_blk, &next_blk);
                     self.start_block(&then_blk);
                     self.gen_stmts(body);
@@ -711,18 +713,7 @@ impl<'a> GenCtx<'a> {
                 let cond_blk = self.fresh_blk();
                 let body_blk = self.fresh_blk();
                 let exit_blk = self.fresh_blk();
-                let pre_pos = self.loop_pre_pos();
-                self.br(&cond_blk);
-                self.start_block(&cond_blk);
-                let cond_pushes = self.push_sites;
-                let cc = self.gen_cond(cond);
-                // 条件が積まなければ、保存点を遅らせて取る（3-14 の ⅶ）
-                let lazy = self.push_sites == cond_pushes;
-                self.br_cond(&cc, &body_blk, &exit_blk);
-                self.start_block(&body_blk);
-                self.loop_lazy = lazy;
-                self.gen_loop_body(body, &cond_blk, &exit_blk, pre_pos, &mut |_| {}, |_| {});
-                self.start_block(&exit_blk);
+                self.gen_while_loop(cond, body, [&cond_blk, &body_blk, &exit_blk], None);
             }
 
             Stmt::For { targets, iter, body, mut_targets: _, span: _ } => {
@@ -824,23 +815,8 @@ impl<'a> GenCtx<'a> {
             }
 
             Stmt::Match { subject, arms, .. } => {
-                let subj  = self.begin_match(subject, arms);
                 let merge = self.fresh_blk();
-                for (i, arm) in arms.iter().enumerate() {
-                    let is_last  = i == arms.len() - 1;
-                    let body_blk = self.fresh_blk();
-                    let next_blk = if is_last { merge.clone() } else { self.fresh_blk() };
-                    self.emit_match_arm(&subj, &arm.pattern, &body_blk, &next_blk);
-
-                    self.start_block(&body_blk);
-                    self.gen_stmts(&arm.body);
-                    self.br(&merge);
-
-                    if !is_last {
-                        self.start_block(&next_blk);
-                    }
-                }
-                self.start_block(&merge);
+                self.gen_match(subject, arms, &merge, None);
             }
 
             _ => {} // ineligible statements are filtered before we get here
@@ -2773,24 +2749,6 @@ impl<'a> GenCtx<'a> {
             self.br_cond(&pushed, &b_comp, &b_next);
             self.start_block(&b_comp);
             self.ec(&format!("store i8 0, ptr {dirty}"));
-            let n = live.len();
-            let (ins, outs) = if n == 0 {
-                ("null".to_string(), "null".to_string())
-            } else {
-                let ins = format!("%_lin{}", self.reg);
-                let outs = format!("%_lout{}", self.reg);
-                self.reg += 1;
-                self.ea(&format!("{ins} = alloca [{n} x i64], align 8"));
-                self.ea(&format!("{outs} = alloca [{n} x i64], align 8"));
-                for (i, p) in live.iter().enumerate() {
-                    let v = self.fresh_reg();
-                    let slot = self.fresh_reg();
-                    self.ec(&format!("{v} = load i64, ptr {p}"));
-                    self.ec(&format!("{slot} = getelementptr inbounds [{n} x i64], ptr {ins}, i32 0, i32 {i}"));
-                    self.ec(&format!("store i64 {v}, ptr {slot}"));
-                }
-                (ins, outs)
-            };
             // 遅らせて取ったループは領域を読む（フラグが立っていれば、積む箇所の前で取ってある）
             let save = match (&save, &lazy_slot) {
                 (Some(s), _) => s.clone(),
@@ -2801,16 +2759,7 @@ impl<'a> GenCtx<'a> {
                 }
                 (None, None) => unreachable!("an eager loop has its save point"),
             };
-            self.call_cb(CB_COMPACT_MANY, &[
-                format!("ptr {ins}"), format!("i32 {n}"), format!("i64 {save}"), format!("ptr {outs}"),
-            ]);
-            for (i, p) in live.iter().enumerate() {
-                let slot = self.fresh_reg();
-                let v = self.fresh_reg();
-                self.ec(&format!("{slot} = getelementptr inbounds [{n} x i64], ptr {outs}, i32 0, i32 {i}"));
-                self.ec(&format!("{v} = load i64, ptr {slot}"));
-                self.ec(&format!("store i64 {v}, ptr {p}"));
-            }
+            self.compact_live(&live, &save);
             self.br(&b_next);
             self.start_block(&b_next);
         } else if dirty.is_some() {
@@ -2819,6 +2768,38 @@ impl<'a> GenCtx<'a> {
             self.code_buf.extend(tail.split_inclusive('\n').filter(|l| !l.trim_end().ends_with(tag.as_str())));
         }
         self.br(header);
+    }
+
+    /// アリーナを保存点 `save` まで巻き戻し、ローカル変数 `live`（ハンドルの領域）の値だけを残す（新しいハンドルを書き戻す）。
+    pub(super) fn compact_live(&mut self, live: &[String], save: &str) {
+        let n = live.len();
+        let (ins, outs) = if n == 0 {
+            ("null".to_string(), "null".to_string())
+        } else {
+            let ins = format!("%_lin{}", self.reg);
+            let outs = format!("%_lout{}", self.reg);
+            self.reg += 1;
+            self.ea(&format!("{ins} = alloca [{n} x i64], align 8"));
+            self.ea(&format!("{outs} = alloca [{n} x i64], align 8"));
+            for (i, p) in live.iter().enumerate() {
+                let v = self.fresh_reg();
+                let slot = self.fresh_reg();
+                self.ec(&format!("{v} = load i64, ptr {p}"));
+                self.ec(&format!("{slot} = getelementptr inbounds [{n} x i64], ptr {ins}, i32 0, i32 {i}"));
+                self.ec(&format!("store i64 {v}, ptr {slot}"));
+            }
+            (ins, outs)
+        };
+        self.call_cb(CB_COMPACT_MANY, &[
+            format!("ptr {ins}"), format!("i32 {n}"), format!("i64 {save}"), format!("ptr {outs}"),
+        ]);
+        for (i, p) in live.iter().enumerate() {
+            let slot = self.fresh_reg();
+            let v = self.fresh_reg();
+            self.ec(&format!("{slot} = getelementptr inbounds [{n} x i64], ptr {outs}, i32 0, i32 {i}"));
+            self.ec(&format!("{v} = load i64, ptr {slot}"));
+            self.ec(&format!("store i64 {v}, ptr {p}"));
+        }
     }
 
     /// 属性の値を読む（複合代入の左辺）。`trait_name` があれば `obj::Trait.attr`（VM の `GetTraitAttr`）。

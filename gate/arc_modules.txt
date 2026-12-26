@@ -277,3 +277,10 @@ native gate/ffi/test_modules/native_reassign_hand_init_module.ar
 native gate/ffi/test_modules/native_reassign_nested_module.ar
 native gate/ffi/test_modules/template_foreign_native_module.ar
 native gate/ffi/test_modules/template_same_name_native_module.ar
+native gate/ffi/test_modules/native_callee_first_module.ar
+native gate/ffi/test_modules/cpp_shared_lib_native_module.ar
+native gate/ffi/test_modules/native_nested_decorators_module.ar
+native gate/ffi/test_modules/late_globals_module.ar
+native gate/ffi/test_modules/native_py_params_module.ar
+native gate/ffi/test_modules/c_value_calls_module.ar
+native gate/ffi/test_modules/native_block_enums_module.ar

@@ -1,0 +1,109 @@
+# enum_in_blocks.ar — 別々のブロック・関数で宣言した、同じ名前の `enum`（open_bugs.md #136）
+#
+# 型検査の表が名前ごとに 1 つしか無く、最後に宣言した `enum` のメンバーだけを見ていたので、以前は 2 つ目のブロックのほうが
+# `enum 'E' has no member 'A'` になった。ブロックの中で大域と同じ名前の `enum` を宣言すると、実行時に大域のほうを読んだ。
+# 禁止の形: enum_in_blocks_error.ar。コンパイル済み: gate/ffi/native_block_enums.ar
+from ...lib.check import check_eq
+
+fn branches(let c: bool) -> int:
+    if c:
+        enum E:
+            A = 1
+        let e: E = E.A
+        fn h() -> int:
+            return E.A.value
+        return h() + e.value
+    else:
+        enum E:
+            B = 20
+        return E.B.value
+check_eq([branches(True), branches(False)], [2, 20], "one enum per branch")
+
+fn in_try() -> int:
+    try:
+        enum Q:
+            B = 5
+        let e: Q = Q.B
+        return e.value
+    except Exception:
+        return 0
+check_eq(in_try(), 5, "a type annotation in a try block")
+
+# ── 大域の同じ名前 ──
+enum Shade:
+    Dark = 1
+
+fn hides() -> int:
+    enum Shade:
+        Dark = 5
+        Mid = 7
+    return Shade.Mid.value * 10 + Shade.Dark.value
+
+fn keeps(let a: Shade) -> int:
+    if True:
+        enum Shade:
+            Mid = 7
+        check_eq(Shade.Mid.value, 7, "the enum of the block")
+    return a.value + Shade.Dark.value
+check_eq([hides(), keeps(Shade.Dark), Shade.Dark.value], [75, 2, 1], "the global enum is not touched")
+
+fn by_match() -> int:
+    enum Shade:
+        Mid = 7
+        Low = 8
+    let a = Shade.Low
+    match a:
+        case Shade.Mid:
+            return 1
+        case Shade.Low:
+            return 2
+check_eq(by_match(), 2, "match covers the members of the inner enum")
+
+# ── 最上位のブロック ──
+mut seen: list[int] = []
+if True:
+    enum F:
+        A = 1
+    seen.append(F.A.value)
+if True:
+    enum F:
+        B = 2
+    seen.append(F.B.value)
+for i in range(2):
+    enum F:
+        C = 3
+    seen.append(F.C.value + i)
+if True:
+    enum Shade:
+        Light = 9
+    seen.append(Shade.Light.value)
+check_eq([seen, Shade.Dark.value], [[1, 2, 3, 4, 9], 1], "blocks at the top level")
+
+# ── メソッド・`match` のアーム・ブロック式 ──
+class K:
+    fn m(self, let c: int) -> int:
+        match c:
+            case 1:
+                enum Shade:
+                    B = 20
+                fn g() -> int:
+                    return Shade.B.value
+                return g()
+            case _:
+                return Shade.Dark.value
+    static fn s() -> int:
+        mut total = 0
+        for i in range(2):
+            enum Shade:
+                B = 30
+            total += Shade.B.value
+        return total + Shade.Dark.value
+check_eq([K().m(1), K().m(2), K.s()], [20, 1, 61], "in methods")
+
+fn by_block() -> int:
+    let v = block ->int:
+        enum Shade:
+            Z = 4
+        block_return Shade.Z.value
+    return v + Shade.Dark.value
+check_eq(by_block(), 5, "in a block expression")

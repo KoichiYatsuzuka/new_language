@@ -35,11 +35,12 @@ pub(super) fn register_enum(reg: &mut TypeRegistry, name: &str, variants: &[(Str
     //    実行時もメンバーのクラス名は enum 名（`build_enum_classes`）。
     // ⚠⚠ **フィールドの表とは別の表に入れる**（タスク 2-1）。メンバーは型の値
     //    （`Color.Red`）からだけ引け、インスタンス（`m.Red`）からは引けない。
-    let members = variants
-        .iter()
-        .map(|(vname, _)| (vname.clone(), InferredType::NamedInstance(name.to_string())))
-        .collect();
-    reg.enum_members.insert(name.to_string(), members);
+    reg.enum_members.insert(name.to_string(), enum_member_types(name, variants));
+}
+
+/// `enum` の `name` のメンバー名 → 型（`name` の値）。
+pub(in crate::type_check) fn enum_member_types(name: &str, variants: &[(String, Option<Expr>)]) -> HashMap<String, InferredType> {
+    variants.iter().map(|(v, _)| (v.clone(), InferredType::NamedInstance(name.to_string()))).collect()
 }
 
 /// クラス `original` のメンバーの表を `name` へ写す（クラスから作った `new_type`・`original` がクラスでなければ何もしない）。

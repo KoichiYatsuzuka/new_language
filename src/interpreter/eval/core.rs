@@ -58,6 +58,8 @@ impl Interpreter {
     /// `mustbe` の数の変換（open_bugs.md #138・2026-12-23 の利用者の決定）: `int` を求めた所の `uint` は `int` に、`float` を求めた所の
     /// `int` / `uint` は `float` にする。変換しない組は `None`（型の照合へ）。C の幅つきの型（`int32` / `float64` …）は基底の型と同じ。
     ///
+    /// `uint` を求めた所の `int` は `uint` にし、負の数は `uint(n)` と同じ `OverflowError`（open_bugs.md #140・以前は負の数をそのまま通した）。
+    ///
     /// 例: `uint(5) mustbe int` → `5`（`int`）・`3 mustbe float` → `3.0`・`True mustbe float` → `None`（`bool` は数とみなさず `TypeError`）
     /// ⚠ `int` に収まらない `uint` は `OverflowError`（[`Self::uint_to_int`]）。`float` は組み込みの `float(n)` と同じ丸め。
     /// ⚠ `is` は変換しない（`3 is float` は偽のまま）。
@@ -66,8 +68,15 @@ impl Interpreter {
             (Value::UInt(_), "int") => Some(self.uint_to_int(val.clone())),
             (Value::Int(n), "float") => Some(Ok(Value::Float(*n as f64))),
             (Value::UInt(n), "float") => Some(Ok(Value::Float(*n as f64))),
+            (Value::Int(n), "uint") => Some(Self::int_to_uint(*n)),
             _ => None,
         }
+    }
+
+    /// `int` を `uint` にする（`uint(n)` と `mustbe uint`）。負の数は `uint` に入らない（open_bugs.md #62・以前の `uint(n)` は黙って `2**64 + n` に
+    /// 折り返した。定数なら静的なエラー）。
+    pub(crate) fn int_to_uint(n: i64) -> Result<Value, String> {
+        u64::try_from(n).map(Value::UInt).map_err(|_| format!("OverflowError: can't convert negative int to uint ({n})"))
     }
 
     /// VM: リテラルから List を構築する（`Expr::List` と同一意味論）。

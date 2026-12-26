@@ -19,6 +19,7 @@ pub(super) mod entry_types;
 mod scopes;
 mod signature;
 mod value_types;
+pub(super) use value_types::enum_member_types;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};

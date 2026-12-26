@@ -8,6 +8,7 @@ pandas は `sys.getrefcount(self)` で連鎖代入を見分け、numpy の `resi
 import sys
 
 SEEN = []
+VALUES = []
 
 
 class Probe:
@@ -16,6 +17,7 @@ class Probe:
 
     def __setitem__(self, key, value) -> None:
         SEEN.append(sys.getrefcount(self))
+        VALUES.append(sys.getrefcount(value))
 
 
 def make() -> Probe:
@@ -28,6 +30,34 @@ def count_arg(x) -> int:
 
 def last_seen() -> int:
     return SEEN[-1]
+
+
+def last_value() -> int:
+    return VALUES[-1]
+
+
+def through(x) -> int:
+    return x.count_self()
+
+
+def with_default(x, n=1) -> int:
+    return x.count_self()
+
+
+def with_more(x, *rest) -> int:
+    return x.count_self()
+
+
+def nested(x) -> int:
+    def inner(y) -> int:
+        return y.count_self()
+
+    return inner(x)
+
+
+class Holder:
+    def go(self, x) -> int:
+        return x.count_self()
 
 
 def expected() -> dict[str, int]:
@@ -47,4 +77,20 @@ def expected() -> dict[str, int]:
     xs = [p, p]
     out["arg_with_more_holders"] = count_arg(p)
     del q, r, xs
+    out["first_call"] = through(p)
+    out["second_call"] = through(p)
+    out["temporary_through_a_function"] = through(make())
+    out["default_argument"] = with_default(p)
+    out["keyword_argument"] = with_default(n=2, x=p)
+    out["variadic"] = with_more(p, 1, 2)
+    out["nested_function"] = nested(p)
+    h = Holder()
+    out["method_argument"] = h.go(p)
+    go = h.go
+    out["bound_method_argument"] = go(p)
+    out["overload"] = through(p)
+    p["b"] = make()
+    out["setitem_value_temporary"] = last_value()
+    p["c"] = p
+    out["setitem_value_variable"] = last_value()
     return out

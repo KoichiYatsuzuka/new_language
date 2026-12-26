@@ -210,7 +210,7 @@ impl Interpreter {
         // 引数は宣言どおりに束縛し、`let` 仮引数は VM と同じ規則で複製する（6-3）。レシーバは作ったばかりの値。
         // 表に無ければ `None`（表を引くのは 1 回だけ）。
         if let Some(result) = crate::interpreter::native_api::try_dispatch_native_method_evaled(
-            self, inst_val.clone(), "__init__", &evaled, true,
+            self, inst_val.clone(), "__init__", &mut evaled, true,
         ) {
             self.recycle_evaled(evaled);
             result?;
@@ -219,7 +219,7 @@ impl Interpreter {
         // 候補は借りて、1 つなら関数の値だけを写して呼ぶ（`lookup_method_in_class` は候補の `Vec` を写す・6-3 と同じ）
         match class.methods.get("__init__").map(Vec::as_slice) {
             Some([init]) => {
-                let r = self.exec_fn_evaled(init.clone(), &evaled, Some(inst_val.clone()), None);
+                let r = self.exec_fn_evaled(init.clone(), &mut evaled, Some(inst_val.clone()), None);
                 self.recycle_evaled(evaled);
                 r?;
             }

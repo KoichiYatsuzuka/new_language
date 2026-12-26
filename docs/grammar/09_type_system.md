@@ -334,7 +334,7 @@ let r = g()                          # 静的な型: int
   要素の型つきのもの（`[1, 2]` は `list[int]`）と `==` / `!=` で比べられます。`set` と `list[int]` のように種類が違えば静的エラーです。
 - 数は求めた型に変えて返します。`mustbe int` に来た `uint` は `int` に、`mustbe float` に来た `int` / `uint` は `float` になります
   （`3 mustbe float` は `3.0`）。`bool` は数とみなさず `TypeError`、`float` を `int` にはしません。`int` に収まらない `uint`（2^63 以上）を
-  `mustbe int` で受けると `OverflowError` です。`is` は変換しません（`3 is float` は `False`）。
+  `mustbe int` で受けると `OverflowError` です。`mustbe uint` に来た `int` は `uint` になり、負の数は `uint(n)` と同じ `OverflowError` です。`is` は変換しません（`3 is float` は `False`）。
 - 決して成功しない `mustbe`（`"s" mustbe int` や、`Box[int]` の値の `mustbe Box[str]` のように、型が分かっていて合わない）は静的なエラー `MustBeCanNeverSucceed` です。
 
 ---

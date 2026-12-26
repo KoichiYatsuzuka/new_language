@@ -1,0 +1,108 @@
+# nested_decorators.ar — 関数・ブロックの中の、デコレータの付いた `fn`（open_bugs.md #151）
+#
+# 以前は型検査を通ったあとで `VmForceError: cannot compile function 'outer' to bytecode` になった（コンパイルしたモジュールでは
+# `outer` が機械語にならない）。定義と `let f = deco(f)` に分けて走らせる（`src/nested_decorators.rs`）。
+# 禁止の形: nested_decorators_error.ar。コンパイル済み: gate/ffi/native_nested_decorators.ar
+from ...lib.check import check_eq
+
+mut log: list[str] = []
+
+fn inc(let f: function[let int]->int) -> function[let int]->int:
+    fn w(let x: int) -> int:
+        return f(x) + 1
+    return w
+
+fn mk(let n: int) -> function[function[let int]->int]->function[let int]->int:
+    log.append("eval " + str(n))
+    fn deco(let f: function[let int]->int) -> function[let int]->int:
+        log.append("apply " + str(n) + " " + f.__name__)
+        fn w(let x: int) -> int:
+            return f(x) + n
+        return w
+    return deco
+
+# ── 評価は上から、掛けるのは下から（CPython と同じ） ──
+fn outer(let k: int) -> int:
+    @mk(1)
+    @mk(10)
+    fn f(let x: int) -> int:
+        return x * k
+    return f(100)
+
+check_eq(outer(2), 211, "stacked decorators on a nested function")
+check_eq(log, ["eval 1", "eval 10", "apply 10 f", "apply 1 w"], "evaluated top to bottom, applied bottom to top")
+
+# 最上位の `fn` も同じ順（以前は下から 1 つずつ評価して掛けていた）
+log.clear()
+@mk(3)
+@mk(4)
+fn top(let x: int) -> int:
+    return x
+check_eq([top(1), len(log)], [8, 4], "a top-level function")
+check_eq(log, ["eval 3", "eval 4", "apply 4 top", "apply 3 w"], "the same order at the top level")
+
+# ── ループの反復ごと・別のブロックの同じ名前 ──
+fn many() -> list[int]:
+    mut out: list[int] = []
+    for i in range(3):
+        @inc
+        fn g(let x: int) -> int:
+            return x + i
+        out.append(g(10))
+    if True:
+        @inc
+        fn g(let x: int) -> int:
+            return x * 2
+        out.append(g(10))
+    return out
+check_eq(many(), [11, 12, 13, 21], "each round and each block has its own function")
+
+# ── 最上位のブロック・メソッド・ジェネレータ・ブロック式・返した関数 ──
+if True:
+    @inc
+    fn in_block(let x: int) -> int:
+        return x
+    check_eq(in_block(1), 2, "a block at the top level")
+
+class C:
+    let k: int
+    fn m(self) -> int:
+        @inc
+        fn h(let x: int) -> int:
+            return x + self.k
+        return h(1)
+check_eq(C(5).m(), 7, "in a method")
+
+gen each() -> int:
+    @inc
+    fn z(let x: int) -> int:
+        return x
+    yield z(1)
+check_eq(list(each()), [2], "in a generator")
+
+fn by_block() -> int:
+    return block ->int:
+        @inc
+        fn z(let x: int) -> int:
+            return x
+        block_return z(7)
+check_eq(by_block(), 8, "in a block expression")
+
+fn kept(let k: int) -> function[let int]->int:
+    @inc
+    fn z(let x: int) -> int:
+        return x * k
+    return z
+let two = kept(2)
+let three = kept(3)
+check_eq([two(4), three(4)], [9, 13], "returned from the function")
+
+# ── 前に定義したデコレータつきの関数を、後の関数が呼ぶ ──
+fn chain() -> int:
+    @inc
+    fn a(let x: int) -> int:
+        return x
+    fn b(let x: int) -> int:
+        return a(x) * 10
+    return b(1)
+check_eq(chain(), 20, "a later function captures the decorated one")

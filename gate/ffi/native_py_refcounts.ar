@@ -19,6 +19,7 @@ same(m.top, "at the top level")
 for turn in range(2):
     same(m.in_function(), "in a function")
     same(m.box.look(), "in a method")
+    check_eq(m.after_reads(), pm.expected_after_reads() => dict[str, int], "after reads whose values are not kept")
 
 # このファイル自身も、入口としてコンパイルしたとき（`--standalone`）に同じ形を通る
 mut a = np.zeros(2)

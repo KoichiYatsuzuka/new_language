@@ -23,7 +23,7 @@ impl Interpreter {
         &mut self,
         obj: Value,
         method_name: &str,
-        evaled: Vec<(Option<String>, Value, bool)>,
+        mut evaled: Vec<(Option<String>, Value, bool)>,
         cache: Option<&crate::ast::AttrCache>,
         call_span: Option<crate::token::Span>,
         recv_mut: bool,
@@ -63,7 +63,7 @@ impl Interpreter {
                             || inst_rc.borrow().flags() & crate::interpreter::value::INST_IMMUTABLE == 0);
                     if callable {
                         let f = overloads[0].clone();
-                        let r = self.exec_fn_evaled_recv(f, &evaled, Some(obj), recv_mut, call_span);
+                        let r = self.exec_fn_evaled_recv(f, &mut evaled, Some(obj), recv_mut, call_span);
                         self.recycle_evaled(evaled);
                         return r;
                     }
@@ -95,7 +95,7 @@ impl Interpreter {
             self,
             obj.clone(),
             method_name,
-            &evaled,
+            &mut evaled,
             recv_mut,
         ) {
             return result;
@@ -141,7 +141,7 @@ impl Interpreter {
             if let Some(c) = cache {
                 Self::fill_method_ic(c, &class, n_overloads, level, method_name);
             }
-            let r = self.exec_fn_evaled_recv(f, &evaled, Some(obj), recv_mut, call_span);
+            let r = self.exec_fn_evaled_recv(f, &mut evaled, Some(obj), recv_mut, call_span);
             self.recycle_evaled(evaled);
             return r;
         }

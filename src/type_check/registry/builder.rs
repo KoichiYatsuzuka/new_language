@@ -52,6 +52,12 @@ pub(in crate::type_check) struct TypeRegistryBuilder {
     /// 検査するときに作って、そのスコープへ宣言する（`CheckState::declare_local_fn`）。
     /// ⚠ テンプレートの入れ子の関数は今までどおり載せる（実体化が名前で引く）。
     fn_depth: u32,
+    /// `if` / `for` / `match` / `block:` などの本体を集めている深さ（関数の本体は `fn_depth`）。
+    block_depth: u32,
+    /// 関数・ブロックの中の `enum`（名前・メンバー）。表は名前がキーなので、最上位の宣言を全部集めてから、まだ無い名前だけを登録する
+    /// （[`Self::build`]）。メンバーは検査器がスコープから引く（`CheckState::declare_local_enum`・open_bugs.md #136）。以前は後に
+    /// 集めた宣言が前のものを置き換え、同じ名前の最上位の `enum` のメンバーまで「無い」になっていた。
+    nested_enums: Vec<(String, Vec<(String, Option<Expr>)>)>,
     /// 今集めている外部言語のスタブの言語タグ（エラーの文で `C# method` / `Rust method` と呼び分ける・2-5）。
     pub(super) foreign_lang: Option<String>,
     /// 型をモジュールの名前で修飾して登録する、外部言語のスタブのモジュール（`entry_types::passed_stubs`・open_bugs.md の #107）。
@@ -225,6 +231,34 @@ pub(super) fn names_types_by_module(lang: &str) -> bool {
     is_arrow_source_lang(lang) || lang == "py"
 }
 
+/// 最上位の文 `stmt` の中（関数・メソッド・ブロック・式の本体）で宣言した `enum`。別のモジュールの本体には降りない（そのモジュールを
+/// 集めるときに見る）。⚠ 以前は `if` などの本体と関数の本体だけを見ていたので、`try:` や `block ->T:` の中の `enum` は、注釈に
+/// 書くと「未知の型」だった（open_bugs.md #136）。
+fn nested_enums(stmt: &Stmt, out: &mut Vec<(String, Vec<(String, Option<Expr>)>)>) {
+    fn in_body(body: &[Stmt], out: &mut Vec<(String, Vec<(String, Option<Expr>)>)>) {
+        for st in body {
+            if let Stmt::EnumDef { name, variants, .. } = st {
+                out.push((name.clone(), variants.clone()));
+            }
+            nested_enums(st, out);
+        }
+    }
+    fn in_expr(e: &Expr, out: &mut Vec<(String, Vec<(String, Option<Expr>)>)>) {
+        use crate::expr_walk::SubPart as P;
+        crate::expr_walk::each_subpart(e, &mut |part| match part {
+            P::Plain(x) | P::Control(x) | P::MatchPattern(x) => in_expr(x, out),
+            P::Body(b) => in_body(b, out),
+            P::ForTarget(_) => {}
+        });
+    }
+    use crate::stmt_walk::StmtPart as P;
+    crate::stmt_walk::each_subpart(stmt, &mut |part| match part {
+        P::Expr(e) | P::MatchPattern(e) => in_expr(e, out),
+        P::Control(b) | P::GenBody(b) | P::TypeBody(b) | P::AsyncBody(b) | P::FnBody { body: b, .. } => in_body(b, out),
+        P::ForTarget(_) | P::ExceptAlias(_) | P::TargetName(_) | P::ProtocolBody(_) | P::ModuleBody(_) => {}
+    });
+}
+
 impl TypeRegistryBuilder {
     /// 組み込みクラス（例外クラス・`path`/`Index`/`Size`・`slice`）を登録した状態で生成する。
     pub(in crate::type_check) fn with_builtins() -> Self {
@@ -234,6 +268,8 @@ impl TypeRegistryBuilder {
             seen_instances: HashSet::new(),
             foreign_depth: 0,
             fn_depth: 0,
+            block_depth: 0,
+            nested_enums: Vec::new(),
             foreign_lang: None,
             qualified_stubs: HashSet::new(),
             cur_scope: 0,
@@ -244,6 +280,12 @@ impl TypeRegistryBuilder {
 
     /// 収集を終えてレジストリを凍結する。
     pub(in crate::type_check) fn build(mut self) -> TypeRegistry {
+        for (name, variants) in std::mem::take(&mut self.nested_enums) {
+            if !self.reg.known_class_names.contains(&name) {
+                self.shadow_builtin_protocol(&name);
+                register_enum(&mut self.reg, &name, &variants);
+            }
+        }
         self.reg.link_py_class_homes();
         self.reg
     }
@@ -275,6 +317,9 @@ impl TypeRegistryBuilder {
     /// 文のスライスを先行スキャンして関数・クラス・trait のシグネチャ情報を収集する。
     pub(in crate::type_check) fn collect(&mut self, stmts: &[Stmt]) {
         for stmt in stmts {
+            if self.fn_depth + self.block_depth == 0 {
+                nested_enums(stmt, &mut self.nested_enums);
+            }
             // テンプレートの具体化は、ほかの宣言と `import` を全部集めてから登録する（下のループ）
             if instance_decl_name(stmt).is_some() {
                 continue;
@@ -290,6 +335,8 @@ impl TypeRegistryBuilder {
                 Stmt::ClassDef { name, bases, base_args, body, template_params, decorators, .. } => {
                     self.collect_class(name, bases, base_args, body, template_params, decorators);
                 }
+                // 関数・ブロックの中のものは `nested_enums` に集めてある
+                Stmt::EnumDef { .. } if self.fn_depth + self.block_depth > 0 => {}
                 Stmt::EnumDef { name, variants, .. } => {
                     self.shadow_builtin_protocol(name);
                     register_enum(&mut self.reg, name, variants);
@@ -312,7 +359,7 @@ impl TypeRegistryBuilder {
                 }
                 Stmt::Match { arms, .. } => {
                     for arm in arms {
-                        self.collect(&arm.body);
+                        self.collect_block(&arm.body);
                     }
                 }
                 Stmt::If {
@@ -321,14 +368,14 @@ impl TypeRegistryBuilder {
                     span: _,
                 } => {
                     for (_, body) in branches {
-                        self.collect(body);
+                        self.collect_block(body);
                     }
                     if let Some(body) = else_body {
-                        self.collect(body);
+                        self.collect_block(body);
                     }
                 }
                 Stmt::While { body, .. } | Stmt::For { body, .. } | Stmt::Block(body) => {
-                    self.collect(body);
+                    self.collect_block(body);
                 }
                 Stmt::Import { lang, module, body, .. } | Stmt::FromImport { lang, module, body, .. } => {
                     self.collect_import(stmt, lang, module, body);
@@ -405,6 +452,13 @@ impl TypeRegistryBuilder {
         }
         let sig = FnSig { decorated, ..self.sig_of(params, ret) };
         self.register_fn(name, sig, template_params, body);
+    }
+
+    /// `if` などのブロックの本体を集める（[`Self::block_depth`]）。
+    fn collect_block(&mut self, body: &[Stmt]) {
+        self.block_depth += 1;
+        self.collect(body);
+        self.block_depth -= 1;
     }
 
     /// 関数（`fn` / `gen` / メソッド）の本体を集める（中の `fn` / `gen` は入れ子の関数・[`Self::fn_depth`]）。

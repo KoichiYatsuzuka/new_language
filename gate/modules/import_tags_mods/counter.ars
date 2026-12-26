@@ -8,3 +8,10 @@ class Box[T]:
     fn get(self) -> T:
         ...
 
+
+class Tag:
+    static mut made: int = ...
+    let n: int
+    fn __init__(mut self, n: int) -> None:
+        ...
+

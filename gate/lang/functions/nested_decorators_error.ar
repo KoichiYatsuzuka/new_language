@@ -1,0 +1,15 @@
+# nested_decorators_error.ar — 関数の中のデコレータつきの `fn` の禁止の形（open_bugs.md #151）
+#
+# 正常系: nested_decorators.ar。デコレータを掛けた値を束縛するのは定義の後なので、本体から自分の名前は見えない（入れ子の関数は、
+# 定義した後に束縛する外側の変数を捕まえられない・name_scope_plan.md の D-1）。
+fn inc(let f: function[let int]->int) -> function[let int]->int:
+    return f
+
+fn outer() -> int:
+    @inc
+    fn down(let x: int) -> int:
+        if x == 0:
+            return 0
+        return down(x - 1)       # expect: static UndefinedName
+    let s: str = down(1)         # expect: static VarTypeMismatch
+    return down("s")             # expect: static CallArgTypeMismatch

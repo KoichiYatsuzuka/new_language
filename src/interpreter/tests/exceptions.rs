@@ -635,3 +635,17 @@ fn an_expression_statement_error_points_at_its_column() {
     let bound = "fn g(let xs: list[int]) -> None:\n    let y = xs[5]\ng([1])\n";
     assert_eq!(innermost_frame(bound), (2, 5));
 }
+
+/// 内包の中（要素・`if`・2 つ目の `for`）で起きたエラーは、内包を書いた文の位置を指す（open_bugs.md #126）。
+/// ⚠ 以前は、内包を直した `loop_yield` などが位置を持たず、関数のフレームが `File "", in f`（位置 0）になり、最上位ではトレースバックが出なかった。
+#[test]
+fn an_error_in_a_comprehension_points_at_its_statement() {
+    let elem = "fn f() -> list[int]:\n    return [1 // i for i in range(2)]\nf()\n";
+    assert_eq!(innermost_frame(elem), (2, 5));
+    let cond = "fn f() -> list[int]:\n    let ys = [i for i in range(2)\n        if 1 // i > 0]\n    return ys\nf()\n";
+    assert_eq!(innermost_frame(cond), (2, 5));
+    let inner = "fn f() -> set[int]:\n    if True:\n        return {a for a in range(2) for b in [1 // a]}\n    return {0}\nf()\n";
+    assert_eq!(innermost_frame(inner), (3, 9));
+    let at_top = "let a = 1\nlet b = [1 // i for i in range(2)]\n";
+    assert_eq!(innermost_frame(at_top), (2, 1));
+}

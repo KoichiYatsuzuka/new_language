@@ -188,11 +188,11 @@ impl Interpreter {
                 let Some(Value::Function(fn_val)) = self.find_instance(tmpl.id, type_args) else {
                     return Err(Self::not_instantiated(&tmpl.name, type_args));
                 };
-                let evaled = call_args.into_evaled(self)?;
+                let mut evaled = call_args.into_evaled(self)?;
                 let callee = Value::Function(fn_val);
                 self.check_let_args(&callee, &evaled)?;
                 let Value::Function(fn_val) = callee else { unreachable!("built above") };
-                self.exec_fn_evaled(fn_val.rc().clone(), &evaled, None, None)
+                self.exec_fn_evaled(fn_val.rc().clone(), &mut evaled, None, None)
             }
             Value::TemplateClass(tmpl) => {
                 // テンプレートクラス: 制約を検証し、展開時に作った具体化（普通のクラス）をインスタンス化する。

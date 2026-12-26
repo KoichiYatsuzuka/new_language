@@ -50,6 +50,21 @@ class Box:
         self.xs = [node()]
 
 
+def expected_after_reads() -> dict[str, int]:
+    """native_py_refcounts_module.ar の `after_reads` と同じ形を CPython で書いたときの数。"""
+    d = {"a": node()}
+    d["a"]["k"] = 1
+    one = last_seen()
+    shapes = ["after a type test", "after a None test", "after a comparison", "after a while condition", "in a match arm",
+              "after a match", "after a stored test", "after str()", "after a discarded result", "after a compiled call"]
+    out = {s: one for s in shapes}
+    kept = d["a"].me()
+    kept["k"] = 1
+    out["a kept result"] = last_seen()
+    out["hits"] = 4
+    return out
+
+
 def expected() -> dict[str, int]:
     """native_py_refcounts_module.ar と同じ形を CPython で書いたときの数。"""
     out = {}

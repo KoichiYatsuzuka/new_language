@@ -137,6 +137,8 @@ pub struct Parser {
     imported_templates: crate::template_imports::ModuleExports,
     /// このファイルで変数として束縛する名前（`x[..](..)` を添字の呼び出しと読むか・open_bugs.md #84・`subscript_call.rs`）。
     known_variables: HashSet<String>,
+    /// クラス・trait・`enum` などの名前（`C`・import した `m.C`）。メンバーの `C.reg[k]()` は添字の呼び出し（open_bugs.md #149）。
+    known_classes: HashSet<String>,
     /// Names declared with `protocol` — instantiation of these is a parse-time error.
     known_protocols: HashSet<String>,
     /// 現在パース中のファイルのディレクトリ（相対 import の起点・[`crate::module_path`]）。
@@ -258,6 +260,7 @@ impl Parser {
         //    さらに `trait X[T]` は**登録すらされていなかった**（class だけ登録していた）。
         let known_templates = Self::scan_template_names(&tokens);
         let known_variables = Self::scan_variable_names(&tokens);
+        let known_classes = Self::scan_class_names(&tokens);
         let tokens_rc = std::sync::Arc::new(tokens);
         Self {
             tokens: std::sync::Arc::clone(&tokens_rc),
@@ -274,6 +277,7 @@ impl Parser {
             known_templates,
             imported_templates: Default::default(),
             known_variables,
+            known_classes,
             known_protocols: HashSet::new(),
             source_dir: resolved.clone(),
             has_source_dir,

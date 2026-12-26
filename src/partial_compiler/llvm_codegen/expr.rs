@@ -9,11 +9,13 @@ use direct_calls::PreArgs;
 pub(super) mod dispatch;
 mod builtins;
 mod fields;
+mod callee_first;
 mod calls;
 mod methods;
 mod len_of;
 
 pub(super) use self::fields::*;
+pub(super) use self::callee_first::CalleeVal;
 pub(super) use self::calls::*;
 pub(super) use self::ops::{ConcatParts, PartLen};
 
@@ -65,6 +67,10 @@ impl<'a> GenCtx<'a> {
     }
 
     pub fn gen_expr(&mut self, expr: &Expr) -> (String, Ty) {
+        // 引数より先に評価した呼び先（`callee_first.rs`）
+        if let Some(v) = self.take_callee_val(expr) {
+            return v;
+        }
         // 呼んだ関数が失敗したときに足す枠の位置（4-2 の ⅰ・`push_frame_at`）。引数の中の呼び出しを抜けたら戻す
         let out = match expr {
             Expr::Call { span, .. } if span.line > 0 => {
@@ -572,7 +578,7 @@ impl<'a> GenCtx<'a> {
                 for (cond, body) in branches {
                     let then_blk = self.fresh_blk();
                     let next_blk = self.fresh_blk();
-                    let cc = self.gen_cond(cond);
+                    let cc = self.gen_branch_cond(cond);
                     self.br_cond(&cc, &then_blk, &next_blk);
                     self.start_block(&then_blk);
                     self.gen_stmts(body);
@@ -646,23 +652,11 @@ impl<'a> GenCtx<'a> {
                 let cond_blk = self.fresh_blk();
                 let body_blk = self.fresh_blk();
                 let exit_blk = self.fresh_blk();
-                let pre_pos = self.loop_pre_pos();
-                self.br(&cond_blk);
-                self.start_block(&cond_blk);
-                let cond_pushes = self.push_sites;
-                let cc = self.gen_cond(cond);
-                // 条件が積まなければ、保存点を遅らせて取る（3-14 の ⅶ）
-                let lazy = self.push_sites == cond_pushes;
-                self.br_cond(&cc, &body_blk, &exit_blk);
-                self.start_block(&body_blk);
-                self.block_stack.push(BlockCtx {
+                let ctx = BlockCtx {
                     try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty: Ty::Handle, exit_label: exit_blk.clone(), list_al: list_al.clone(),
                     iter_depth: self.iter_scopes.len(), owned_depth: self.owned_scopes.len(),
-                });
-                self.loop_lazy = lazy;
-                self.gen_loop_body(body, &cond_blk, &exit_blk, pre_pos, &mut |_| {}, |_| {});
-                self.block_stack.pop();
-                self.start_block(&exit_blk);
+                };
+                self.gen_while_loop(cond, body, [&cond_blk, &body_blk, &exit_blk], Some(ctx));
                 let r = self.fresh_reg();
                 if let Some(la) = &list_al {
                     self.ec(&format!("{r} = load i64, ptr {la}"));
@@ -680,20 +674,8 @@ impl<'a> GenCtx<'a> {
                 let result_ty = self.block_result_ty(return_type.as_deref(), &bodies, has_default);
                 self.alloca_block_result(&result_al, result_ty);
                 let merge = self.fresh_blk();
-                let subj = self.begin_match(subject, arms);
-                self.block_stack.push(BlockCtx { try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty, exit_label: merge.clone(), list_al: None, iter_depth: self.iter_scopes.len(), owned_depth: self.owned_scopes.len() });
-                for (i, arm) in arms.iter().enumerate() {
-                    let is_last = i == arms.len() - 1;
-                    let body_blk = self.fresh_blk();
-                    let next_blk = if is_last { merge.clone() } else { self.fresh_blk() };
-                    self.emit_match_arm(&subj, &arm.pattern, &body_blk, &next_blk);
-                    self.start_block(&body_blk);
-                    self.gen_stmts(&arm.body);
-                    self.br(&merge);
-                    if !is_last { self.start_block(&next_blk); }
-                }
-                self.block_stack.pop();
-                self.start_block(&merge);
+                let ctx = BlockCtx { try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty, exit_label: merge.clone(), list_al: None, iter_depth: self.iter_scopes.len(), owned_depth: self.owned_scopes.len() };
+                self.gen_match(subject, arms, &merge, Some(ctx));
                 let r = self.fresh_reg();
                 self.ec(&format!("{r} = load {}, ptr {result_al}", llvm_ty(result_ty)));
                 (r, result_ty)

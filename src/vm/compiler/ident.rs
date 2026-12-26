@@ -72,16 +72,14 @@ impl Compiler {
             self.out.emit(Op::LoadStatic(si));
             return Some(());
         }
-        // ループを抜けて解放された `for` ターゲットの読み（規則 2・B4）。
+        // ループを抜けて解放された `for` ターゲットの読み（規則 2・B4）: 見えていない名前と同じく、外側の束縛（後で宣言する最上位の変数・
+        // 組み込み）を読む。無ければ実行時に `NameError`。
         //
         // ⚠⚠ **リゾルバの注釈より優先させる**。リゾルバはループ変数に
         //    フレーム slot を振ったままなので、ここを `Resolution::Local` より
         //    後ろに置くと `LOAD_LOCAL <未書き込み slot>` が出て**黙って `None`** になる（実測）。
-        // ⚠ bail せず `Op::Fail` にするのは、bail だと `VmForceError` になり
-        //   同じコードが最上位だと `NameError` という食い違いになるため
-        //   （`Stmt::Break` が囲むループ無しのときに `Op::Fail` を使うのと同じ理由）。
         if self.names.is_released(name) {
-            self.out.emit_unbound_local(name);
+            self.emit_callee_load(name);
             return Some(());
         }
         // 最上位の `const` の数・真偽値の読みは定数（speed_plan.md 2-14。型検査が読みのノードに値を書く）
@@ -207,7 +205,7 @@ impl Compiler {
     /// ⚠ 順序が重要（`NameScopes::storage`）。ループ本体の `let` は毎回スコープに入る**ローカル**なので、
     /// 同名グローバルより先に slot を見なければならない。
     pub(super) fn store_target(&mut self, name: &str) -> Option<StoreTarget> {
-        match self.names.storage(name) {
+        match self.names.assigned_storage(name) {
             Storage::Cell(i) => Some(StoreTarget::Cell(i)),
             Storage::Static(span) => Some(StoreTarget::Static(self.out.add_span(&span))),
             Storage::Local(slot) => Some(StoreTarget::Local(slot)),
@@ -230,7 +228,7 @@ impl Compiler {
     /// ⚠ `static mut` は対象外（`Interpreter::static_cells` を span キーで直読みする別経路。
     /// native 書き戻しの実例が無いので `None` にして黙って見送る）。
     pub(super) fn wb_store_target(&mut self, name: &str) -> Option<WbStore> {
-        match self.names.storage(name) {
+        match self.names.assigned_storage(name) {
             Storage::Cell(i) => Some(WbStore::Cell(i)),
             Storage::Static(_) => None,
             Storage::Local(slot) => Some(WbStore::Local(slot)),

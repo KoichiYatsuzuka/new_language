@@ -163,7 +163,7 @@ Whether a class has `__copy__` / `__freeze__` is answered by `ClassValue::has_co
 
 ### Call flow (`exec_fn_evaled`)
 
-1. Evaluate default parameter expressions in the caller's scope. Defaults run in the tree-walk evaluator, which has no control flow, so `src/default_fns.rs` (called from `resolver::resolve_program`) has already moved a default with a comprehension into a parameterless function `f$default{n}` placed before the definition.
+1. Evaluate default parameter expressions in the caller's scope. Defaults run in the tree-walk evaluator, which has no control flow, so `src/default_fns.rs` (called from `resolver::resolve_program`) has already moved a default with a comprehension into a parameterless function `f$default{n}` placed before the definition. The same pass runs `src/nested_decorators.rs`: a decorated `fn` inside a function or a block (`@d fn f`) becomes the definition `f$0` and `let f = d(f$0)`, so neither the VM nor codegen sees decorators there; names shown to the user go through `nested_decorators::shown_name`.
 2. `bind_args` — map positional/keyword args onto parameter list; fill defaults; check mutability (`mut` param requires mutable argument).
 3. Save and clear non-global scopes (`scopes.truncate(1)`); push a fresh local scope.
 4. Bind `self` if present. The class context is not switched: `class_context()` derives it from the top call frame

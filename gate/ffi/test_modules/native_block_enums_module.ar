@@ -1,0 +1,56 @@
+# native_block_enums_module.ar — 別々のブロックの同じ名前の `enum`・クラスの `static mut` / `const` の関数の呼び出し
+# （コンパイルする側・native_block_enums.ar）
+fn branches(let c: bool) -> int:
+    if c:
+        enum E:
+            A = 1
+        let e: E = E.A
+        return E.A.value + e.value
+    else:
+        enum E:
+            B = 20
+        return E.B.value
+
+enum Shade:
+    Dark = 1
+
+fn hides() -> int:
+    enum Shade:
+        Dark = 5
+        Mid = 7
+    return Shade.Mid.value * 10 + Shade.Dark.value
+
+fn keeps(let a: Shade) -> int:
+    mut n = 0
+    if True:
+        enum Shade:
+            Mid = 7
+        n = Shade.Mid.value
+    return a.value + Shade.Dark.value + n
+
+fn by_match() -> int:
+    enum Shade:
+        Mid = 7
+        Low = 8
+    let a = Shade.Low
+    match a:
+        case Shade.Mid:
+            return 1
+        case Shade.Low:
+            return 2
+
+fn inc(let x: int) -> int:
+    return x + 1
+
+fn twice(let x: int) -> int:
+    return x * 2
+
+class Reg:
+    static mut cb: function[let int]->int = inc
+    const K: function[let int]->int = inc
+    static mut by_name: dict[str, function[let int]->int] = {"a": inc}
+
+fn through_class(let k: str) -> list[int]:
+    let first = [Reg.cb(5), Reg.K(6), Reg.by_name[k](7)]
+    Reg.cb = twice
+    return first + [Reg.cb(5)]

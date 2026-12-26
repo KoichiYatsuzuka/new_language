@@ -961,6 +961,10 @@ struct GenCtx<'a> {
     spec_dispatch: std::rc::Rc<HashMap<(String, usize), spec::Dispatch>>,
     /// `import[py]` で束縛した名前（モジュール・関数・クラス）。空なら、Python のオブジェクトのためのフラグ（[`GenCtx::python_result`]）を出さない
     py_names: std::rc::Rc<HashSet<String>>,
+    /// 注釈に書ける名前のうち、Arrow のクラスのもの（`py_params.rs`）
+    arrow_classes: std::rc::Rc<HashSet<String>>,
+    /// 入れ子の関数・`async` の本体の、捕まえた変数の仮引数を除いた仮引数の数（[`cells::CellTables::own_params`]）
+    own_params: std::rc::Rc<HashMap<String, usize>>,
     /// 引数の評価（`gen_addr_call_args`）が評価せずに `0` を置く引数の式のポインタ（0 は無し・タグで分ける呼び出しのタグ付きのローカル・3-27 の ⅸ）
     deferred_arg: usize,
     /// タグで分けた呼び出し（3-27 の ⅸ）が、クラスの変種のブロックも受け取る仮引数へ渡すブロック: (引数の位置, 型記述子で確かめたブロックのポインタ)。
@@ -1014,6 +1018,8 @@ struct GenCtx<'a> {
     /// 外の生成が、スロットへ移すつもりで評価する子の生成の呼び出し（呼び出しの `func` の式のポインタ・3-10 の ⅰ）。子の `gen_call` が取り出し、
     /// 当てはまればアリーナに積まずに作る。
     owned_build_for: HashSet<usize>,
+    /// 引数より先に評価した呼び先（`expr/callee_first.rs`）。いま出している呼び出しの分だけがある。
+    callee_vals: Vec<expr::CalleeVal>,
     /// この関数でポインタで持てるローカル → 初期化式の呼び出しの `func` の式のポインタ（object_memory_plan.md 3-10 の ⅱ・
     /// `owned_locals.rs` の [`GenCtx::addr_local_candidates`]。関数を出し始める所で決める）。
     addr_local_cands: HashMap<String, (usize, bool)>,
@@ -2347,7 +2353,9 @@ fn generate_lowered<'s>(
     for (k, e) in init.eligible_fns(&init_ok) {
         push_with_nested(&mut eligible, e, init_frames[k].as_ref().ok().and_then(Option::as_ref), &mut tables);
     }
-    let cells::CellTables { calls: lifted_calls, frames: cell_frames, rows: closure_rows, task_rows } = tables;
+    let cells::CellTables { calls: lifted_calls, frames: cell_frames, rows: closure_rows, task_rows, own_params } = tables;
+    let own_params = std::rc::Rc::new(own_params);
+    let arrow_classes = std::rc::Rc::new(py_params::arrow_class_names(stmts));
     let cell_frames = std::rc::Rc::new(cell_frames);
     // セルか関数の値を持つ関数は、仮引数を受け取る形を変えない（下の候補の判定は、入れ子の関数の中の使い方を見ない）
     let plain_frame = |f: &&EligibleFn| !cell_frames.contains_key(&f.symbol);
@@ -2523,6 +2531,8 @@ fn generate_lowered<'s>(
         let mut ctx = GenCtx::new(&module_fns, &fn_sigs, &class_fields, &class_fields_ord, &all_class_fields, &fast_fns, annotations);
         ctx.src_file = src_file.to_string();
         ctx.py_names = py_names.clone();
+        ctx.arrow_classes = arrow_classes.clone();
+        ctx.own_params = own_params.clone();
         ctx.owned_test = owned_test;
         ctx.pushing_fns = pushing.clone();
         ctx.own_rewinding_fns = own_rewinding.clone();
@@ -2903,6 +2913,9 @@ mod self_zero;
 mod text_runs;
 mod text_cmp;
 mod text_repeat;
+mod py_params;
+mod py_temps;
+mod branches;
 mod cb_census;
 pub(crate) mod int_ext;
 mod cb_entries;
