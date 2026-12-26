@@ -1,0 +1,9 @@
+# native_package_submodule.ar — パッケージの `__init__` が取り込む、コンパイル済みのサブモジュール（正例・open_bugs.md の #195）
+#
+# inner.ar だけをコンパイルすると、`from ..native_package.leaf import leaf` の前にパッケージを読み込む文が置かれる。プログラムの中では、
+# パッケージを読んでいる途中なので置かれない。以前は、その違いで「the compiled code does not match the module」の NativeError になった。
+from ..lib.check import check_eq
+from .test_modules.native_package import scaled
+import .test_modules.native_package.inner as inner
+
+check_eq([scaled(3), inner.scaled(2), inner.base], [60, 30, 10], "a compiled submodule of its own package")

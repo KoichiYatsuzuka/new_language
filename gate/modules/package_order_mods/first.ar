@@ -1,0 +1,4 @@
+# 自分のパッケージの、ほかのサブモジュールと関数を使う（package_order.ar）
+import package_order_mods.util
+fn use() -> int:
+    return package_order_mods.early() + package_order_mods.util.seven()

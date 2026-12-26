@@ -1,0 +1,2 @@
+fn leaf() -> int:
+    return 1

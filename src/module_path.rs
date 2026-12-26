@@ -97,6 +97,14 @@ pub fn program_absolute(spelling: String) -> String {
     })
 }
 
+/// モジュール `module` の、プログラムの中での名前: 今コンパイルしているモジュールは入口（空文字列）として読んでいるので、その名前にする。
+fn program_name(module: &str) -> std::borrow::Cow<'_, str> {
+    match PROGRAM_MODULE.with_borrow(|m| m.clone()) {
+        Some(name) if module.is_empty() => std::borrow::Cow::Owned(name),
+        _ => std::borrow::Cow::Borrowed(module),
+    }
+}
+
 /// 入口のファイルをモジュール `__main__` として登録した型レジストリで `f` を走らせる: `__mod__.__main__.Tag` と `__mod__.__entry__.Tag` は、
 /// 素の名前でなく `__main__.Tag` になる。単独で動くプログラムのモジュールを 1 つずつ検査するとき、素の名前はそのモジュール自身の型なので使う
 /// （`TypeChecker::check_module_with_instances`）。
@@ -143,7 +151,11 @@ const HOME_PREFIX: &str = "__home__";
 ///
 /// - `home_alias("m.heir", "m.tm")` == `"__home__0__tm"`（`m/heir.ar` を入口にすれば `home_alias("", "tm")` で、同じ）
 /// - `home_alias("m.heir", "tm")` == `"__home__1__tm"`
+///
+/// 単独で動くプログラムのモジュールを 1 つずつコンパイルするとき（[`with_program_module`]）、入口として読んでいるモジュール（空文字列）の
+/// 名前はプログラムの中での名前にする: `to` はプログラムの入口からの名前で、別名は走らせるプログラムのものと同じでなければならない。
 pub fn home_alias(from: &str, to: &str) -> String {
+    let from = &*program_name(from);
     let ups = |path: &[&str]| path.iter().take_while(|s| **s == PARENT_SEGMENT).count();
     let from: Vec<&str> = from.split('.').collect();
     let dir = &from[..from.len() - 1];
@@ -159,6 +171,10 @@ pub fn home_alias(from: &str, to: &str) -> String {
 
 /// 文字列の中の、モジュール `from` に置いた [`home_alias`] を、モジュールの名前にする（`from` が `m.heir` なら `__home__0__tm.Tag` → `m.tm.Tag`）。
 pub fn resolve_home<'a>(from: &str, text: &'a str) -> std::borrow::Cow<'a, str> {
+    if !text.contains(HOME_PREFIX) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let from = &*program_name(from);
     let dir: Vec<&str> = from.split('.').collect();
     let dir = &dir[..dir.len() - 1];
     map_home(text, |up, rest| {
@@ -488,6 +504,12 @@ mod tests {
         assert_eq!(home_alias("m.sub.heir", "m.lib.tm"), home_alias("", "__parent__.lib.tm"));
         // パッケージそのもの（`m/__init__.ar`）
         assert_eq!(home_alias("m.heir", "m"), "__home__1__m");
+        // 単独で動くプログラムのモジュールは、入口として読んでも、プログラムの中と同じ別名になる
+        with_program_module("m.heir", || {
+            assert_eq!(home_alias("", "m.tm"), home_alias("m.heir", "m.tm"));
+            assert_eq!(home_alias("m.other", "tm"), "__home__1__tm");
+            assert_eq!(resolve_home("", "__home__0__tm.Tag"), "m.tm.Tag");
+        });
         for (from, to) in [
             ("m.heir", "m.tm"),
             ("", "a.b.tm"),

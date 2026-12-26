@@ -127,7 +127,13 @@ pub fn analyze(
     root_dir: Option<&Path>,
     scan: Option<&Rc<RefCell<StandaloneScan>>>,
 ) -> Result<(Vec<Stmt>, AstAnnotations, Option<Vec<Stmt>>), String> {
-    let (mut stmts, ..) = parse_and_expand(source, filename, source_dir, root_dir, scan)?;
+    let (mut stmts, ..) = parse_and_expand(source, filename, source_dir, scan, |p| {
+        if let Some(root) = root_dir {
+            p.set_root_dir(root.to_path_buf());
+        }
+        p.reading_package_init(Path::new(filename));
+        Ok(())
+    })?;
     let written = (crate::dep_syntax::seen() || stmts.iter().any(crate::nested_templates::any_in)).then(|| stmts.clone());
     let (annotations, _) = check(&mut stmts)?;
     Ok((stmts, annotations, written))
@@ -136,19 +142,17 @@ pub fn analyze(
 /// [`parse_and_expand`] の答え: 展開した文・式の番号のカウンタ・展開で消えたメタ関数（名前 → コードを置くものか）。
 type Expanded = (Vec<Stmt>, Rc<Cell<u32>>, HashMap<String, bool>);
 
-/// [`analyze`] の構文解析と展開。
+/// [`analyze`] の構文解析と展開。`prepare` は、読み始める前のパーサに import の探索の条件を付ける。
 fn parse_and_expand(
     source: &str,
     filename: &str,
     source_dir: Option<PathBuf>,
-    root_dir: Option<&Path>,
     scan: Option<&Rc<RefCell<StandaloneScan>>>,
+    prepare: impl FnOnce(&mut Parser) -> Result<(), String>,
 ) -> Result<Expanded, String> {
     let mut parser = Parser::new(Lexer::new(source, filename).tokenize(), source_dir);
-    if let Some(root) = root_dir {
-        parser.set_root_dir(root.to_path_buf());
-    }
     parser.standalone = scan.cloned();
+    prepare(&mut parser).map_err(|e| format!("ParseError: {e}"))?;
     let stmts = parser.parse_program().map_err(|e| format!("ParseError: {e}{}", parser.error_location(&e)))?;
     // ⚠ 置いたコードも**同じカウンタ**から採番する（設計書 §0.3 / タスク 2-1）。
     let (node_counter, known_traits) = (parser.node_counter(), parser.known_traits());
@@ -297,7 +301,7 @@ fn compile_program(entry: &Path, form: Form) -> Result<Program, String> {
     let root_dir = entry.parent().unwrap_or(Path::new("")).to_path_buf();
     let scan = Rc::new(RefCell::new(StandaloneScan::default()));
     let (mut stmts, _, metafns) =
-        parse_and_expand(&entry_module.source, &entry_module.filename, Some(root_dir.clone()), None, Some(&scan))?;
+        parse_and_expand(&entry_module.source, &entry_module.filename, Some(root_dir.clone()), Some(&scan), |_| Ok(()))?;
     let mut instances = used_instances(&mut stmts);
     let (annotations, warnings) = check(&mut stmts)?;
     keep_used_methods(&stmts, &mut instances);
@@ -734,7 +738,9 @@ fn compile_module(job: &Job, used: Option<UsedInstances>, root_dir: &Path, form:
     let file = Path::new(&m.filename);
     let dir = file.parent().map(Path::to_path_buf);
     // メタ関数の `print` は、プログラム全体を展開したときに出した
-    let (mut stmts, counter, _) = meta_expand::without_prints(|| parse_and_expand(&m.source, &m.filename, dir, Some(root_dir), None))?;
+    let (mut stmts, counter, _) = meta_expand::without_prints(|| {
+        parse_and_expand(&m.source, &m.filename, dir, None, |p| p.read_as_scanned(root_dir.to_path_buf(), m))
+    })?;
     let annotations = match used {
         Some(used) => check_with_instances(&mut stmts, used, &counter)?,
         None => check(&mut stmts)?.0,

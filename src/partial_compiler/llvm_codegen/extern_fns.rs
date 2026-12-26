@@ -47,7 +47,9 @@ impl<'a> ExternFns<'a> {
                     unsure.insert(n.to_string());
                 }
             });
-            if let Stmt::Import { lang, module, body, .. } = s {
+            // ⚠ パッケージを読み込むために置いた文（`is_package_import`）の関数は入れない。その文があるかは読み込む順で変わり、無ければ、
+            // 読み込む側が宣言を照らせない（`import a.b` だけで `a.f()` と書いた呼び出しは、名前で引く。open_bugs.md #195）
+            if let Stmt::Import { lang, module, body, bind: Some(_), .. } = s {
                 if arrow(lang) {
                     bodies.insert(module, body);
                 }
@@ -64,7 +66,7 @@ impl<'a> ExternFns<'a> {
         };
         for s in stmts {
             if let Stmt::Import { lang, module, bind: Some(bind), .. } = s {
-                // `import a.b.c` は `a` を束縛する: `a` … `a.b.c` のどの関数も道で呼べる
+                // `import a.b.c` は `a` を束縛する: `a` … `a.b.c` のうち、自分で import したモジュールの関数を道で呼べる
                 if !arrow(lang) || !module.starts_with(&bind.module) {
                     continue;
                 }

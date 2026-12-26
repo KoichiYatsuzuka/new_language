@@ -1,0 +1,2 @@
+fn seven() -> int:
+    return 7

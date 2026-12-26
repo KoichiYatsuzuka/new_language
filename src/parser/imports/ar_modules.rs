@@ -180,6 +180,16 @@ impl Parser {
             return Err(kind.not_found(&module_path::written_spelling(level, module), &paths));
         };
 
+        // パッケージ（`a`・`a.b`）を、モジュール `a.b.c` より先に読む（CPython と同じ順・[`Self::package_chain`] が置く文の順とも同じ）。
+        // `__init__` が `a.b.c` を読めば、下はそれを使う。先に `a.b.c` を読むと、その中の `import a.b.d` が `__init__` を、`__init__` が
+        // 読みかけの `a.b.c` を読みに行き、循環 import のエラーになった（open_bugs.md #196）
+        for i in 1..module.len() {
+            let prefix = &module[..i];
+            let dir = root.join(prefix.iter().collect::<PathBuf>());
+            if !self.package_in_progress(kind.lang(), &dir) {
+                self.load_ar_package(kind.lang(), &dir, prefix)?;
+            }
+        }
         let mut loaded = self.load_found_ar(kind, found, is_compiled, module)?;
         loaded.root = Some(root);
         Ok(loaded)
@@ -284,7 +294,13 @@ impl Parser {
         };
         #[cfg(not(feature = "editor"))]
         if let Some(scan) = &self.standalone {
-            scan.borrow_mut().note_module(kind.lang(), abs_path.clone(), &source, &filename, &name);
+            scan.borrow_mut().note_module(super::ScannedModule {
+                path: abs_path.clone(),
+                source: source.clone(),
+                filename: filename.clone(),
+                name: name.join("."),
+                lang: kind.lang(),
+            });
         }
 
         let body = self.parse_sub_module(&shown_path, &abs_path, &source, &filename, &name, cache_key)?;

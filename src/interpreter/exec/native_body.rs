@@ -51,7 +51,7 @@ mod bound {
     use crate::ast::Expr;
     use crate::interpreter::native_api;
     use crate::interpreter::Value;
-    use crate::toplevel_code::{stmt_label, toplevel_code, ToplevelCode};
+    use crate::toplevel_code::{is_package_import, stmt_label, toplevel_code, ToplevelCode, UNNAMED_IMPORT};
 
     /// 定義文の中の式と、その値を計算する機械語の入口（`_tl`）。
     pub(crate) type DefinitionEntry = (*const Expr, usize);
@@ -84,10 +84,16 @@ mod bound {
             false
         }
 
-        /// `label` の文の手前にある、メソッドの具体化のために置いた関数を走らせる。1 つのモジュールだけをコンパイルした `.arc` は、これを
-        /// 最上位の文に数えていない（取り込む側も足すので・`nested_templates::is_instance_helper`）。
+        /// `label` の文の手前にある、生成コードが最上位の文に数えていない文を走らせる:
+        /// - メソッドの具体化のために置いた関数（1 つのモジュールだけをコンパイルした `.arc`。取り込む側も足すので・
+        ///   `nested_templates::is_instance_helper`）
+        /// - パッケージを先に読み込む文（`toplevel_code::is_package_import`。古い `.arc` は `UNNAMED_IMPORT` の名前で数えている）
         fn run_helpers(&mut self, label: &str) -> Result<ExecResult, String> {
-            while let Some(s) = self.body.get(self.done).filter(|s| crate::nested_templates::is_instance_helper(s) && stmt_label(s) != label) {
+            let uncounted = |s: &&Stmt| match is_package_import(s) {
+                true => label != UNNAMED_IMPORT,
+                false => crate::nested_templates::is_instance_helper(s) && stmt_label(s) != label,
+            };
+            while let Some(s) = self.body.get(self.done).filter(uncounted) {
                 // SAFETY: `step_result` と同じ
                 let interp = unsafe { &mut *self.interp };
                 if let r @ ExecResult::Raise(_) = (self.step)(interp, s)? {
@@ -106,7 +112,10 @@ mod bound {
             }
             let found = self.body.get(self.done).filter(|_| index == self.steps);
             let shown = found.map_or("nothing".to_string(), stmt_label);
-            let same = found.map(|s| (s, toplevel_code(s))).filter(|(_, c)| shown == label && c.entries() == entries.len());
+            let same = found.map(|s| (s, toplevel_code(s))).filter(|(s, c)| {
+                let named = shown == label || label == UNNAMED_IMPORT && matches!(s, Stmt::Import { .. });
+                named && c.entries() == entries.len()
+            });
             let Some((stmt, code)) = same else {
                 return Err(format!(
                     "NativeError: the compiled code does not match the module: statement {} is '{label}' in the compiled code and '{shown}' in the source (compile the module again)",

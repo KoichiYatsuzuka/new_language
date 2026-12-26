@@ -1984,7 +1984,8 @@ written directly makes clang reject the whole module.
 
 ### Module initialisation (`module_init.rs`, full_compile_plan.md 5-3, 5-4 / D-10, D-11)
 
-`ModuleInit` lists the top-level statements. Each part of a statement (`toplevel_code`) becomes an internal function `$top{k}` without
+`ModuleInit` lists the top-level statements (except package imports, `toplevel_code::is_package_import`, which the interpreter runs before the next
+statement; open_bugs.md #195). Each part of a statement (`toplevel_code`) becomes an internal function `$top{k}` without
 parameters and with the frame name `<module>`: `return <expr>` for a value inside a definition and for the right-hand side of a declaration, the
 statement itself for any other statement. The parts are checked with the same eligibility rules as a function; the `_tl` entry goes into the
 constant array `@_ar_tops` (null when the part stays in the VM). Names declared in a block of a top-level statement are locals of its function;

@@ -38,9 +38,42 @@ pub struct StandaloneScan {
     pub python_files: Vec<(PathBuf, PathBuf)>,
 }
 
+impl crate::parser::Parser {
+    /// 記録したモジュール `module` を、入口のディレクトリが `root_dir` のプログラムから import したときのように読めるようにする: 探索の起点を
+    /// そろえ、`module` を含むパッケージを先に読む（`load_ar` と同じ順。読まないと、パッケージの `__init__` が `module` の import する相手を
+    /// 取り込むとき、正しいプログラムが循環 import のエラーになる・open_bugs.md #196）。
+    pub(crate) fn read_as_scanned(&mut self, root_dir: PathBuf, module: &ScannedModule) -> Result<(), String> {
+        self.set_root_dir(root_dir);
+        if module.lang.is_empty() {
+            return Ok(());
+        }
+        let name: Vec<String> = module.name.split('.').map(str::to_string).collect();
+        let is_init = module.path.file_stem().is_some_and(|s| s == "__init__");
+        // `a/b/c.ar`（`a.b.c`）も `a/b/__init__.ar`（`a.b`）も、`a/b` と `a`。`__init__` 自身も import したモジュールとして読んでおく: 入口として
+        // 読んでいる間に、そのサブモジュールが同じパッケージのほかのモジュールを取り込むと、`__init__` をもう 1 度読みに来る
+        let packages = if is_init { name.len() } else { name.len() - 1 };
+        let dirs: Vec<&std::path::Path> = module.path.ancestors().skip(1).take(packages).collect();
+        for (i, dir) in dirs.iter().rev().enumerate() {
+            let prefix = &name[..=i];
+            if prefix[i] != module_path::PARENT_SEGMENT {
+                self.load_ar_package(module.lang, dir, prefix)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `--compile` に渡したファイル `file` がパッケージの `__init__` なら、読みかけのモジュールにする: サブモジュールが同じパッケージのほかの
+    /// モジュールを取り込んでも、`__init__` を import 先として読み直さない（読み直すと循環 import のエラーになる・open_bugs.md #196）。
+    pub(crate) fn reading_package_init(&mut self, file: &std::path::Path) {
+        if file.file_stem().is_some_and(|s| s == "__init__") {
+            self.loading.insert(module_path::absolute(file));
+        }
+    }
+}
+
 impl StandaloneScan {
-    pub(super) fn note_module(&mut self, lang: &'static str, path: PathBuf, source: &str, filename: &str, name: &[String]) {
-        self.modules.push(ScannedModule { path, source: source.to_string(), filename: filename.to_string(), name: name.join("."), lang });
+    pub(super) fn note_module(&mut self, module: ScannedModule) {
+        self.modules.push(module);
     }
 
     pub(super) fn note_python_file(&mut self, dir: PathBuf, file: PathBuf) {

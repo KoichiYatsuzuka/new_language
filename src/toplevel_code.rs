@@ -110,9 +110,21 @@ pub fn toplevel_code(stmt: &Stmt) -> ToplevelCode<'_> {
     }
 }
 
+/// 束縛する名前の無い `import` 文の名前。⚠ open_bugs.md #195 より前の `.arc` は、どの `import` 文にもこの名前を書いている。
+pub const UNNAMED_IMPORT: &str = "import";
+
+/// パッケージを先に読み込むために置いた、束縛しない `import` 文か（`parser::imports::packages`）。
+///
+/// これがあるかは読み込む順で変わる: パッケージの `__init__` を読み込んでいる間に読んだモジュールには、そのパッケージのものを置かない
+/// （モジュールだけをコンパイルしたときには置く）。だから `.arc` の生成コードは最上位の文に数えず、走らせる側が、次の文の前に走らせる
+/// （`exec/native_body.rs`・open_bugs.md #195）。
+pub fn is_package_import(stmt: &Stmt) -> bool {
+    matches!(stmt, Stmt::Import { bind: None, .. })
+}
+
 /// 最上位の文 `stmt` を見分ける名前（`class Point`・`let x`・`statement at line 12`）。生成コードが書いた並びと、走らせる側が読んだ本体が
 /// 同じことを確かめるのと、`--compile` の表示に使う。
-/// ⚠ import したモジュールの名前は入れない: 入口のファイルのディレクトリからの名前なので、同じ `.arc` でも入口によって違う。
+/// ⚠ import したモジュールの名前は入れない（束縛する名前だけ）: 入口のファイルのディレクトリからの名前なので、同じ `.arc` でも入口によって違う。
 pub fn stmt_label(stmt: &Stmt) -> String {
     match stmt {
         Stmt::FnDef { name, .. } => format!("fn {name}"),
@@ -122,7 +134,8 @@ pub fn stmt_label(stmt: &Stmt) -> String {
         Stmt::ProtocolDef { name, .. } => format!("protocol {name}"),
         Stmt::NewTypeDef { name, .. } => format!("new_type {name}"),
         Stmt::EnumDef { name, .. } => format!("enum {name}"),
-        Stmt::Import { .. } => "import".to_string(),
+        Stmt::Import { bind: Some(b), .. } => format!("{UNNAMED_IMPORT} {}", b.name),
+        Stmt::Import { bind: None, .. } => UNNAMED_IMPORT.to_string(),
         Stmt::FromImport { names, .. } => {
             let names: Vec<&str> = names.iter().map(|(n, _)| n.as_str()).collect();
             format!("from .. import {}", names.join(", "))

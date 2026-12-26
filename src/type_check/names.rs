@@ -237,10 +237,10 @@ pub(super) fn collect_module_children(
     for st in stmts {
         if let Stmt::Import { lang, module, body, .. } | Stmt::FromImport { lang, module, body, .. } = st {
             if crate::module_path::has_packages(lang) {
-                if let Some((last, parent)) = module.split_last() {
-                    if !parent.is_empty() {
-                        out.entry(parent.join(".")).or_default().insert(last.clone());
-                    }
+                // 途中のパッケージも親の子（`a.b.c` なら `a` の `b`）: パッケージの `__init__` を読んでいる間に読んだモジュールの前には、
+                // パッケージを読み込む文が無い（`parser::imports::packages`）
+                for i in 1..module.len() {
+                    out.entry(module[..i].join(".")).or_default().insert(module[i].clone());
                 }
             }
             collect_module_children(body, out);

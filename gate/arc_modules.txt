@@ -297,3 +297,4 @@ native gate/ffi/test_modules/trait_heir_module.ar
 native gate/ffi/test_modules/trait_heir_native_module.ar
 native gate/ffi/test_modules/native_nested_template_module.ar
 native gate/ffi/test_modules/native_template_method_module.ar
+native gate/ffi/test_modules/native_package/inner.ar

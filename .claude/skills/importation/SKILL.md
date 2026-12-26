@@ -219,6 +219,9 @@ as the child's `source_dir`) and a key (absolute + normalized, `found_paths`). �
 `pkg/../a.ar` vs `a.ar` would otherwise parse twice, and a `..` cycle would evade circular-import detection.
 
 **Circular import detection**: `self.loading` is a `HashSet<PathBuf>` of keys. Before parsing a module, its key is inserted; it is removed after parsing completes. If a key is already in `loading`, an error is returned immediately.
+Packages are loaded before their submodules (`load_ar`, as in CPython; open_bugs.md #196); a package that is already in `loading` is skipped, so
+a module read while its package's `__init__` is being read has no package import (`bind: None`) in front of its imports. Compiled code does not count
+those statements (`toplevel_code::is_package_import`, #195), because the same module compiled alone does have them.
 
 **Cache key**: `("ar-auto", key)` for ar-auto, `("ar", key)` for forced source, `("arc", key)` for forced compiled.
 
@@ -514,7 +517,8 @@ All import variants go through `exec_module(lang, module, body, origin)`. Cache 
 `module` is the per-file name the parser assigned, so two different files never share an entry.
 
 States:
-- `ModuleState::Loading` — set before execution to catch circular imports at runtime
+- `ModuleState::Loading(names)` — set before execution to catch circular imports at runtime; `names` are the module's top-level names, from which
+  `loaded_module` makes a live namespace when a submodule binds its package while `__init__` is still running (open_bugs.md #197)
 - `ModuleState::Loaded(NamespaceData)` — cached after first execution
 
 **For `.ar` / `.arc` imports**: runs the body AST in the module's own globals, collects the declared top-level names as `NamespaceData.members`. Names bound by the module's own imports are members too (re-exports, CPython). After loading, `attach_submodule` makes the module an attribute of its parent package; binding follows `Stmt::Import::bind` (a package `a` for `import a.b`).

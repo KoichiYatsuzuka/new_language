@@ -14,7 +14,7 @@
 // ⚠ 機械語にならない部分は、入口を空（`null`）にして VM に任せ、理由を `report` に出す（`FnOutcome::DefInterpreted` / `TopInterpreted`）。
 
 use super::*;
-use crate::toplevel_code::{leading_span, stmt_label, toplevel_code, ToplevelCode};
+use crate::toplevel_code::{is_package_import, leading_span, stmt_label, toplevel_code, ToplevelCode};
 use std::borrow::Cow;
 
 /// 初期化関数の記号。
@@ -66,7 +66,7 @@ impl<'s> ModuleInit<'s> {
         let whole = crate::module_path::in_program_module();
         let stmts = stmts
             .iter()
-            .filter(|s| whole || !crate::nested_templates::is_instance_helper(s))
+            .filter(|s| !is_package_import(s) && (whole || !crate::nested_templates::is_instance_helper(s)))
             .map(|s| {
                 let code = toplevel_code(s);
                 InitStmt {

@@ -78,11 +78,27 @@ impl Interpreter {
     }
 
     /// 読み込み済みのモジュール（`module` の名前で、言語を問わず）。
+    ///
+    /// 読み込み中の Arrow のパッケージなら（その `__init__` が取り込んだサブモジュールの `import a.b` が束縛する `a`）、どの名前も今の値を
+    /// 大域から読む名前空間: まだ束縛していない名前は `AttributeError` で、`__init__` が進めば見える（CPython と同じ・open_bugs.md #197）。
     pub(crate) fn loaded_module(&self, module: &[String]) -> Option<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>> {
-        let key = PathBuf::from(module.join("/"));
-        self.module_cache.iter().find_map(|((_, path), state)| match state {
-            ModuleState::Loaded(ns) if *path == key => Some(ns.clone()),
-            _ => None,
+        let path = PathBuf::from(module.join("/"));
+        let entries = || self.module_cache.iter().filter(|((_, p), _)| *p == path);
+        let loaded = entries().find_map(|(_, state)| match state {
+            ModuleState::Loaded(ns) => Some(ns.clone()),
+            ModuleState::Loading(_) => None,
+        });
+        loaded.or_else(|| {
+            entries().find_map(|(key, state)| {
+                let (ModuleState::Loading(names), Some(&globals)) = (state, self.module_globals_ids.get(key)) else { return None };
+                let live = Some(crate::interpreter::value::NsLive::Globals(globals, std::sync::Arc::clone(names)));
+                Some(crate::interpreter::value::ShRc::new(NamespaceData {
+                    id: Default::default(),
+                    name: module.join("."),
+                    members: HashMap::new(),
+                    live,
+                }))
+            })
         })
     }
 
@@ -152,7 +168,7 @@ impl Interpreter {
         let ns = match self.module_cache.get(&cache_key).cloned() {
             Some(ModuleState::Loaded(cached)) => cached,
             _ => {
-                self.module_cache.insert(cache_key.clone(), ModuleState::Loading);
+                self.module_cache.insert(cache_key.clone(), ModuleState::Loading(Default::default()));
                 let ns = self.load_cpp_module(lang, file_path, source_module)?;
                 self.module_cache.insert(cache_key, ModuleState::Loaded(ns.clone()));
                 ns
@@ -466,7 +482,7 @@ impl Interpreter {
         let cache_key = (crate::module_path::module_lang(lang).to_string(), PathBuf::from(module.join("/")));
 
         match self.module_cache.get(&cache_key).cloned() {
-            Some(ModuleState::Loading) => {
+            Some(ModuleState::Loading(_)) => {
                 return Err(format!(
                     "RuntimeError: circular import detected: '{}'",
                     module.join(".")
@@ -487,7 +503,7 @@ impl Interpreter {
         }
 
         self.module_cache
-            .insert(cache_key.clone(), ModuleState::Loading);
+            .insert(cache_key.clone(), ModuleState::Loading(Default::default()));
 
         if lang == "py" {
             // Python のモジュールは CPython が import して実行する（pandas_import_plan.md の D-1 / D-6）。
@@ -523,6 +539,7 @@ impl Interpreter {
         let _mod_guard = crate::interpreter::tw_stats::enabled()
             .then(crate::interpreter::tw_stats::ModuleBodyGuard::new);
         let module_globals = crate::interpreter::resolver::toplevel_declared_globals(body);
+        self.module_cache.insert(cache_key.clone(), ModuleState::Loading(std::sync::Arc::new(module_globals.keys().cloned().collect())));
         #[cfg(feature = "native")]
         let (native, bound) = match dll.map(|d| self.begin_native_defs(d, body)).transpose() {
             Ok(descs) => (descs, Ok(())),

@@ -86,13 +86,32 @@ impl Parser {
             None => ImportBind {
                 // ⚠ CPython: `import a.b.c` は `a` を束縛する（`a.b.c` は属性でたどる）。
                 name: module[0].clone(),
-                module: chain
-                    .first()
-                    .map(|(name, _)| name.clone())
-                    .unwrap_or_else(|| loaded.name.clone()),
+                module: self.first_package_name(lang, module, loaded, &chain)?,
             },
         };
         Ok((chain.into_iter().map(|(_, st)| st).collect(), bind))
+    }
+
+    /// `import a.b.c` が束縛する `a` のモジュールの名前。`a` が今読み込み中のパッケージなら、連鎖 `chain` に文が無いので、ディレクトリから決める
+    /// （以前は `a` に `a.b.c` を束縛していた・open_bugs.md #197）。
+    fn first_package_name(
+        &self,
+        lang: &str,
+        module: &[String],
+        loaded: &LoadedModule,
+        chain: &[(Vec<String>, Stmt)],
+    ) -> Result<Vec<String>, String> {
+        if module.len() == 1 {
+            return Ok(loaded.name.clone());
+        }
+        let first = &module[..1];
+        match &loaded.root {
+            Some(root) if self.package_in_progress(lang, &root.join(&module[0])) => match lang {
+                "py" => Ok(first.to_vec()),
+                _ => self.name_module_dir(&root.join(&module[0]), first, true),
+            },
+            _ => Ok(chain.first().expect("the chain has the package `a` of `import a.b`").0.clone()),
+        }
     }
 
     /// 連鎖のパッケージ（`module` の真の接頭辞 `a`・`a.b`）を読み込む文（束縛しない `Stmt::Import`）。
@@ -111,7 +130,7 @@ impl Parser {
             // ⚠ **読み込み中のパッケージ**（その `__init__` の中からの import）はもう一度読まない。
             //   CPython ではパッケージの `__init__` が自分のサブモジュールを読める（初期化中の
             //   パッケージがそのまま使われる）。読みに行くと循環 import のエラーになる（実測）。
-            if self.package_in_progress(lang, prefix, loaded) {
+            if loaded.root.as_ref().is_some_and(|r| self.package_in_progress(lang, &r.join(prefix.iter().collect::<PathBuf>()))) {
                 continue;
             }
             let pkg = self.load_package(lang, level, prefix, loaded)?;
@@ -163,10 +182,8 @@ impl Parser {
         self.load_ar_package(lang, &dir, prefix)
     }
 
-    /// パッケージ `prefix` の `__init__` が**今読み込み中**か（`self.loading` に入っている）。
-    fn package_in_progress(&self, lang: &str, prefix: &[String], loaded: &LoadedModule) -> bool {
-        let Some(root) = loaded.root.as_ref() else { return false };
-        let dir = root.join(prefix.iter().collect::<PathBuf>());
+    /// パッケージのディレクトリ `dir` の `__init__` が**今読み込み中**か（`self.loading` に入っている）。
+    pub(crate) fn package_in_progress(&self, lang: &str, dir: &Path) -> bool {
         let inits: &[&str] = match lang {
             "py" => &["__init__.py"],
             _ => &["__init__.ar", "__init__.arc"],

@@ -1,0 +1,4 @@
+# パッケージの `__init__` は取り込まないサブモジュール（package_order.ar が先に取り込む）
+from .first import use
+fn more() -> int:
+    return use() + 1

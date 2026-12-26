@@ -1,0 +1,5 @@
+# 自分のパッケージの名前を通して、隣のモジュールを取り込む（package_order.ar）
+from ..sub.leaf import leaf
+from ..util import seven
+fn eight() -> int:
+    return seven() + leaf()

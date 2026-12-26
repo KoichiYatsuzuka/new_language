@@ -1,0 +1,8 @@
+# コンパイルする。自分のパッケージの名前を通して、隣のモジュールを取り込む（native_package_submodule.ar）
+from ..native_package.leaf import leaf
+let base: int = 10
+fn scaled(let n: int) -> int:
+    mut total: int = 0
+    for i in range(n):
+        total += leaf(i) * base
+    return total

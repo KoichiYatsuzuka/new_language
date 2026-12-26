@@ -1,0 +1,17 @@
+# package_order.ar — パッケージの `__init__` は、サブモジュールより先に読み込む（正例・open_bugs.md の #195・#196）
+#
+# CPython と同じ順。以前はサブモジュールを先に読んだので、サブモジュールの import が `__init__` を、`__init__` が読みかけのサブモジュールを
+# 読みに行き、「circular import detected」の ParseError になった（#196）。
+# `__init__` を読んでいる間に読んだモジュールには、パッケージを読み込む文が無い。モジュールを 1 つずつコンパイルする単独のプログラムでは
+# それが食い違って、起動できなかった（#195・scripts/standalone_gate.ps1）。
+from ..lib.check import check_eq
+
+# パッケージより深いモジュールを、最初に取り込む
+import package_order_mods.third
+import package_order_mods.sub.inner as inner
+from package_order_mods import done, late
+from package_order_mods.sub import eight
+
+check_eq(package_order_mods.third.more(), 13, "a submodule imported before its package")
+check_eq([package_order_mods.early(), package_order_mods.first_use(), late(), done], [5, 12, 12, 1], "the package itself")
+check_eq([inner.eight(), eight(), package_order_mods.util.seven()], [8, 8, 7], "a submodule that names its own package")

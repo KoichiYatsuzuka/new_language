@@ -137,8 +137,8 @@ pub enum NsLive {
 /// モジュールキャッシュのエントリ状態。
 #[derive(Debug, Clone)]
 pub enum ModuleState {
-    /// 現在ロード中（循環 import 検出用）
-    Loading,
+    /// 現在ロード中（循環 import の検出と、読んでいる間に束縛する名前空間のため）。Arrow のモジュールなら、本体の最上位の名前
+    Loading(std::sync::Arc<std::collections::HashSet<String>>),
     /// ロード済み
     Loaded(crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>),
 }

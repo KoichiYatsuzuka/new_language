@@ -1,0 +1,8 @@
+# サブモジュールを読む前に走るパッケージ（package_order.ar）
+fn early() -> int:
+    return 5
+import package_order_mods.first as first
+from .first import use as first_use
+let done: int = 1
+fn late() -> int:
+    return first.use()
