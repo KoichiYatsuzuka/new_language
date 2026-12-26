@@ -20,6 +20,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "build/fnv.rs"]
+mod fnv;
 #[path = "build/py_elf.rs"]
 mod py_elf;
 #[path = "build/py_macho.rs"]
@@ -167,6 +169,9 @@ fn macos_python(arch: &str) -> LazyPython {
 /// ビルドの識別子 `ARROW_BUILD_ID`（`arrow::runtime_version` に入る・full_compile_plan.md 3-4）: `src/` の全ファイル・`build.rs`・`build/`・
 /// `Cargo.toml`・`Cargo.lock`・有効な feature・プロファイル・ターゲットの FNV-1a（64 bit）。`arrow.exe` と付属 DLL は同じ lib から
 /// 作るので、同じソースから作れば同じになる（VM の無い `arrow-core` から作っても同じ: feature `vm` は混ぜない・6-3）。`--standalone` が付属 DLL の古さを見分け、起動用 exe が `.arc` を作った arrow と DLL を照らす。
+/// ⚠ ファイルの名前の区切りと改行は揃えてから混ぜる: 作る側の OS と git の取り出し方（`core.autocrlf`）が違っても、同じソースなら同じにする
+///   （別の相手の部品は、別の機械で作った arrow からも使う・D-28）。ターゲットは最後に混ぜる: 混ぜる前の値 `ARROW_BUILD_SEED` から、
+///   `src/build_id.rs` がほかの相手の部品の識別子を計算する（8-3）。
 /// ⚠ `src/` の何を変えても、このスクリプトは走り直す（ディレクトリの `rerun-if-changed` は下を全部見る）。
 fn emit_build_id() {
     // `src/` のあるフォルダ（`crates/arrow-core` からは 2 つ上）
@@ -178,32 +183,30 @@ fn emit_build_id() {
     let mut files = Vec::new();
     collect_files(&root.join("src"), &mut files);
     files.sort();
-    let manifests = ["build.rs", "build/py_elf.rs", "build/py_macho.rs", "Cargo.toml", "Cargo.lock", "crates/arrow-core/Cargo.toml"].map(|f| root.join(f));
+    let manifests = ["build.rs", "build/fnv.rs", "build/py_elf.rs", "build/py_macho.rs", "Cargo.toml", "Cargo.lock", "crates/arrow-core/Cargo.toml"].map(|f| root.join(f));
     files.extend(manifests.iter().filter(|p| p.is_file()).cloned());
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut feed = |bytes: &[u8]| {
-        for b in bytes.iter().chain([&0u8]) {
-            hash = (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
-        }
-    };
-    for f in &files {
-        let rel = f.strip_prefix(root).unwrap_or(f);
-        feed(rel.to_string_lossy().as_bytes());
-        feed(&std::fs::read(f).unwrap_or_else(|e| panic!("build.rs: cannot read '{}': {e}", f.display())));
+    let named = |f: &Path| f.strip_prefix(root).unwrap_or(f).to_string_lossy().replace('\\', "/");
+    let mut files: Vec<(String, PathBuf)> = files.into_iter().map(|f| (named(&f), f)).collect();
+    files.sort();
+    let mut seed = fnv::START;
+    for (rel, f) in &files {
+        let mut bytes = std::fs::read(f).unwrap_or_else(|e| panic!("build.rs: cannot read '{}': {e}", f.display()));
+        bytes.retain(|b| *b != b'\r');
+        seed = fnv::feed(fnv::feed(seed, rel.as_bytes()), &bytes);
     }
     let mut keys: Vec<String> = std::env::vars().map(|(k, _)| k)
         .filter(|k| k.starts_with("CARGO_FEATURE_") && k != "CARGO_FEATURE_VM")
         .collect();
     keys.sort();
-    keys.extend(["PROFILE", "TARGET"].map(|k| std::env::var(k).unwrap_or_default()));
-    for k in &keys {
-        feed(k.as_bytes());
-    }
+    keys.push(std::env::var("PROFILE").unwrap_or_default());
+    seed = keys.iter().fold(seed, |h, k| fnv::feed(h, k.as_bytes()));
+    let hash = fnv::feed(seed, std::env::var("TARGET").unwrap_or_default().as_bytes());
     println!("cargo:rerun-if-changed={}", root.join("src").display());
     for m in &manifests {
         println!("cargo:rerun-if-changed={}", m.display());
     }
     println!("cargo:rustc-env=ARROW_BUILD_ID={hash:016x}");
+    println!("cargo:rustc-env=ARROW_BUILD_SEED={seed:016x}");
     // `arrow-core`（`links = "arrow_core"`）に頼るクレートのビルドスクリプトが `DEP_ARROW_CORE_BUILD_ID` で読む（`crates/arrow-standalone`・6-7）
     println!("cargo:build_id={hash:016x}");
     println!("cargo:rustc-env=ARROW_VERSION={}", package_version(&root.join("Cargo.toml")));

@@ -3,7 +3,21 @@
 // `.arc` の形式には書いていないので、機械語のファイルそのもの（Windows の PE・Linux の ELF・macOS の Mach-O）の先頭から読む。違う機械で作った
 // `.arc` を OS のローダーに渡すと、`invalid ELF header` のような、何をすればよいか分からないエラーになる。
 
+use crate::build_target::Target;
+
+/// 実行ファイル・共有ライブラリの中身 `bytes` が `target` 向けか。違えば、何か（エラーに出す）。
+pub fn check_target(bytes: &[u8], target: Target) -> Result<(), String> {
+    // 知らない OS の ELF を Linux と同じに扱うのは `Target::HOST` と同じ
+    let format = match target_of(bytes) {
+        None => return Err("not a program this arrow knows (not PE, ELF or Mach-O)".to_string()),
+        Some((os @ ("windows" | "macos"), cpu)) => (os, cpu),
+        Some((_, cpu)) => ("linux", cpu),
+    };
+    if format == (target.os.name(), target.cpu) { Ok(()) } else { Err(format!("for {}-{}", format.0, format.1)) }
+}
+
 /// 機械語 `bytes` がこの arrow の OS・CPU 向けか。違えば、どちら向けかと、直し方のエラー。
+#[cfg(feature = "native")]
 pub fn check(bytes: &[u8]) -> Result<(), String> {
     let here = (std::env::consts::OS, std::env::consts::ARCH);
     match target_of(bytes) {
@@ -18,6 +32,7 @@ pub fn check(bytes: &[u8]) -> Result<(), String> {
     }
 }
 
+#[cfg(feature = "native")]
 fn os_name(os: &str) -> &str {
     match os {
         "windows" => "Windows",

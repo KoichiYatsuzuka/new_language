@@ -1,9 +1,11 @@
 """cross_build.py — Windows（x86-64）の上で、Linux と Windows AArch64 向けの arrow 一式をビルドする（full_compile_plan.md 7-2・7-6・7-8）。
 
-    python scripts/platforms/cross_build.py linux-x86_64 [linux-aarch64 linux-riscv64 windows-aarch64] [--check] [--package <フォルダ>]
+    python scripts/platforms/cross_build.py linux-x86_64 [linux-aarch64 linux-riscv64 windows-aarch64] [--check] [--parts <arrow のフォルダ>] [--package <フォルダ>]
 
 出力: target/<rust の target>/release/ の arrow・libarrow_runtime.so・arrow_launcher・arrow_standalone・libarrow_standalone_rt.a
 （Windows では arrow.exe・arrow_runtime.dll など）。--package は、それを <フォルダ>/arrow-<版>-<OS>-<CPU>.tar.gz に入れる（配るときの形）
+--parts は、その OS・CPU 向けのプログラムを作るための部品（target_parts.py・8-3）を <arrow のフォルダ>/targets/<OS>-<CPU>/ に置く。--package も
+付けると、それを <フォルダ>/arrow-<版>-target-<OS>-<CPU>.tar.gz にも入れる（使う人は arrow のフォルダで展開する）。今は Linux だけ
 
 - 要るもの: clang と lld（PATH）・rustup の target（無ければ足し方を出して止まる）。C のヘッダと glibc は Ubuntu 24.04 のパッケージを
   target/platforms/sysroot/<CPU> に展開して使う（初めの 1 回だけ取る。ハッシュは Ubuntu の Packages の索引と照らす）。
@@ -24,6 +26,8 @@ import tarfile
 import urllib.request
 import zipfile
 
+import target_parts
+
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORK = os.path.join(REPO, "target", "platforms")
 SUITE = "noble"  # Ubuntu 24.04（glibc 2.39・Python 3.12）。仮想マシンのイメージと同じ
@@ -39,8 +43,22 @@ class Target:
         self.mirror = mirror
         self.sysroot = os.path.join(WORK, "sysroot", deb).replace("\\", "/")
 
+    @property
+    def libdir(self):
+        return f"{self.sysroot}/usr/lib/{self.gnu}"
+
+    @property
+    def cpu(self):
+        return self.gnu.split("-")[0]
+
     def prepare(self):
         make_sysroot(self)
+        # リンクには、名前だけのライブラリ（glibc の古い版の名前だけを持つ）を使う（target_parts.py）
+        target_parts.linux_libs(self.cpu, self.libdir, self.link_libs)
+
+    @property
+    def link_libs(self):
+        return os.path.join(WORK, "link", self.deb).replace("\\", "/")
 
     def env(self):
         return env_for(self)
@@ -160,9 +178,8 @@ def make_sysroot(t):
         with open(out, "wb") as f:
             f.write(body)
     # glibc のリンカースクリプト（libc.so・libm.so）は /lib/… と /usr/lib/… の絶対パスを書く。sysroot の中を指すが、/lib が無いので直す
-    libdir = f"{t.sysroot}/usr/lib/{t.gnu}"
     for n in ("libc.so", "libm.so"):
-        p = f"{libdir}/{n}"
+        p = f"{t.libdir}/{n}"
         if os.path.exists(p) and (body := open(p, "rb").read()).startswith(b"/*"):
             open(p, "wb").write(re.sub(rb"(?<![\w/])/(lib|lib64)/", rb"/usr/\1/", body))
     with open(done, "w") as f:
@@ -180,42 +197,61 @@ def env_for(t):
         f"CARGO_TARGET_{key.upper()}_LINKER": "clang",
         # `--target` のあるビルドなので、build script と proc-macro には効かない
         f"CARGO_TARGET_{key.upper()}_RUSTFLAGS": " ".join(
-            ["-Clink-arg=" + a for a in flags.split()] + ["-Clink-arg=-fuse-ld=lld"]
+            ["-Clink-arg=" + a for a in flags.split()] + ["-Clink-arg=-fuse-ld=lld", f"-Clink-arg=-L{t.link_libs}", "-Clink-arg=-lld"]
             + (["-Clinker-features=-lld"] if t.deb == "amd64" else [])
         ),
         # pyo3 は、実行できない CPU の Python に尋ねられないので、版だけを渡す（build.rs も読む）
         "PYO3_CROSS_PYTHON_VERSION": "3.12",
         # build.rs（build/py_elf.rs）が、CPython の名前を読む共有ライブラリ
-        "ARROW_PY_LIB": f"{t.sysroot}/usr/lib/{t.gnu}/libpython3.12.so.1.0",
+        "ARROW_PY_LIB": f"{t.libdir}/libpython3.12.so.1.0",
     })
     env.pop("PYO3_PYTHON", None)
     env.pop("RUSTFLAGS", None)
     return env
 
 
-def package(name, t, out):
-    """配るもの 1 組（arrow と、--standalone・--standalone-exe・--bundle が使うもの・JS の中継・typeshed のライセンス）"""
+def version():
     with open(os.path.join(REPO, "Cargo.toml"), encoding="utf-8") as f:
-        version = re.search(r'^version = "([^"]+)"', f.read(), re.M).group(1)
+        return re.search(r'^version = "([^"]+)"', f.read(), re.M).group(1)
+
+
+def archive(path, files):
+    """アーカイブの中の名前 → ファイル を 1 つの .tar.gz にする"""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with tarfile.open(path, "w:gz", compresslevel=6) as tar:
+        for arc, src in files.items():
+            info = tar.gettarinfo(src, arc)
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            info.mode = 0o644 if arc.endswith((".a", ".lib", ".o", ".cjs", ".txt", ".html")) else 0o755
+            with open(src, "rb") as f:
+                tar.addfile(info, f)
+    print(f"{path} ({os.path.getsize(path) / 1e6:.0f} MB)")
+
+
+def package(name, t, out):
+    """配るもの 1 組（arrow と、--standalone・--standalone-exe・--bundle が使うもの・JS の中継・ライセンス）"""
     windows = name.startswith("windows")
     built = ["arrow.exe", "arrow_runtime.dll", "arrow_launcher.exe", "arrow_standalone.exe", "arrow_standalone_rt.lib"] if windows else [
         "arrow", "libarrow_runtime.so", "arrow_launcher", "arrow_standalone", "libarrow_standalone_rt.a"]
-    root = f"arrow-{version}-{name}"
-    files = {f: os.path.join(REPO, "target", t.triple, "release", f) for f in built}
-    files["bridge/js_bridge.cjs"] = os.path.join(REPO, "bridge", "js_bridge.cjs")
-    # arrow は typeshed から作った型スタブを埋め込むので、そのライセンス（Apache-2.0）を隣に置く（release.ps1 と同じ）
-    files["third_party/LICENSE-typeshed.txt"] = os.path.join(REPO, "stubs", "generated", "LICENSE-typeshed.txt")
-    os.makedirs(out, exist_ok=True)
-    path = os.path.join(out, root + ".tar.gz")
-    with tarfile.open(path, "w:gz", compresslevel=6) as tar:
-        for arc, src in files.items():
-            info = tar.gettarinfo(src, f"{root}/{arc}")
-            info.uid = info.gid = 0
-            info.uname = info.gname = ""
-            info.mode = 0o644 if arc.endswith((".a", ".lib", ".cjs", ".txt")) else 0o755
-            with open(src, "rb") as f:
-                tar.addfile(info, f)
-    print(f"{name}: {path} ({os.path.getsize(path) / 1e6:.0f} MB)")
+    root = f"arrow-{version()}-{name}"
+    files = {f"{root}/{f}": os.path.join(REPO, "target", t.triple, "release", f) for f in built}
+    files[f"{root}/bridge/js_bridge.cjs"] = os.path.join(REPO, "bridge", "js_bridge.cjs")
+    notices = os.path.join(WORK, "third_party", name)
+    target_parts.write_third_party(t.triple, notices)
+    files.update({f"{root}/third_party/{f}": os.path.join(notices, f) for f in sorted(os.listdir(notices))})
+    archive(os.path.join(out, root + ".tar.gz"), files)
+
+
+def package_parts(name, folder, out):
+    """部品 1 組。使う人が arrow のフォルダで展開すると、targets/<相手>/ ができる"""
+    files = {}
+    for base, dirs, names in os.walk(folder):
+        dirs.sort()
+        for f in sorted(names):
+            path = os.path.join(base, f)
+            files[f"targets/{name}/" + os.path.relpath(path, folder).replace(os.sep, "/")] = path
+    archive(os.path.join(out, f"arrow-{version()}-target-{name}.tar.gz"), files)
 
 
 def main():
@@ -223,7 +259,11 @@ def main():
     ap.add_argument("targets", nargs="+", choices=list(TARGETS))
     ap.add_argument("--check", action="store_true", help="cargo check だけ")
     ap.add_argument("--package", default="", help="できたものを <フォルダ> に 1 つの .tar.gz にまとめる")
+    ap.add_argument("--parts", default="", help="プログラムを作るための部品を、この arrow のフォルダの targets/ に置く（Linux だけ）")
+    ap.add_argument("--no-build", action="store_true", help="前にビルドしたものから --package と --parts だけをする")
     a = ap.parse_args()
+    if a.parts and any(not isinstance(TARGETS[n], Target) for n in a.targets):
+        raise SystemExit("--parts: only the linux targets can be made yet (full_compile_plan.md 8-6, 8-7)")
     have = subprocess.run(["rustup", "target", "list", "--installed"], capture_output=True, text=True, check=True).stdout.split()
     for name in a.targets:
         t = TARGETS[name]
@@ -232,12 +272,20 @@ def main():
         t.prepare()
         cmd = ["cargo", "check" if a.check else "build", "--release", "--target", t.triple]
         cmd += [x for p in PACKAGE_NAMES for x in ("-p", p)]
-        r = subprocess.run(cmd, cwd=REPO, env=t.env())
-        if r.returncode != 0:
-            raise SystemExit(f"{name}: cargo failed ({r.returncode})")
-        print(f"{name}: OK (target/{t.triple}/release)")
-        if a.package and not a.check:
+        if not a.no_build:
+            r = subprocess.run(cmd, cwd=REPO, env=t.env())
+            if r.returncode != 0:
+                raise SystemExit(f"{name}: cargo failed ({r.returncode})")
+            print(f"{name}: OK (target/{t.triple}/release)")
+        if a.check:
+            continue
+        if a.package:
             package(name, t, a.package)
+        if a.parts:
+            folder = target_parts.lay_out(name, t.cpu, t.triple, t.libdir, os.path.join(REPO, "target", t.triple, "release"), a.parts)
+            print(f"{name}: parts in {folder}")
+            if a.package:
+                package_parts(name, folder, a.package)
 
 
 if __name__ == "__main__":

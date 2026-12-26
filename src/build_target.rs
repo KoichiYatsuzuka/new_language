@@ -16,15 +16,15 @@ pub struct Target {
     pub cpu: &'static str,
 }
 
-/// 名前で指定できる相手: (OS, CPU, clang の `--target`)。
-const KNOWN: &[(TargetOs, &str, &str)] = &[
-    (TargetOs::Windows, "x86_64", "x86_64-pc-windows-msvc"),
-    (TargetOs::Windows, "aarch64", "aarch64-pc-windows-msvc"),
-    (TargetOs::Linux, "x86_64", "x86_64-linux-gnu"),
-    (TargetOs::Linux, "aarch64", "aarch64-linux-gnu"),
-    (TargetOs::Linux, "riscv64", "riscv64-linux-gnu"),
-    (TargetOs::MacOs, "x86_64", "x86_64-apple-macos"),
-    (TargetOs::MacOs, "aarch64", "arm64-apple-macos"),
+/// 名前で指定できる相手: (OS, CPU, clang の `--target`, 部品を作る Rust のターゲット)。
+const KNOWN: &[(TargetOs, &str, &str, &str)] = &[
+    (TargetOs::Windows, "x86_64", "x86_64-pc-windows-msvc", "x86_64-pc-windows-msvc"),
+    (TargetOs::Windows, "aarch64", "aarch64-pc-windows-msvc", "aarch64-pc-windows-msvc"),
+    (TargetOs::Linux, "x86_64", "x86_64-linux-gnu", "x86_64-unknown-linux-gnu"),
+    (TargetOs::Linux, "aarch64", "aarch64-linux-gnu", "aarch64-unknown-linux-gnu"),
+    (TargetOs::Linux, "riscv64", "riscv64-linux-gnu", "riscv64gc-unknown-linux-gnu"),
+    (TargetOs::MacOs, "x86_64", "x86_64-apple-macos", "x86_64-apple-darwin"),
+    (TargetOs::MacOs, "aarch64", "arm64-apple-macos", "aarch64-apple-darwin"),
 ];
 
 impl Target {
@@ -42,10 +42,19 @@ impl Target {
 
     /// `linux-aarch64` の形の名前を読む。
     pub fn parse(name: &str) -> Result<Target, String> {
-        let all = || KNOWN.iter().map(|&(os, cpu, _)| Target { os, cpu });
+        let all = || KNOWN.iter().map(|&(os, cpu, ..)| Target { os, cpu });
         all().find(|t| t.name() == name).ok_or_else(|| {
             format!("unknown target '{name}' (the targets are {})", all().map(Target::name).collect::<Vec<_>>().join(", "))
         })
+    }
+
+    fn known(self) -> Option<&'static (TargetOs, &'static str, &'static str, &'static str)> {
+        KNOWN.iter().find(|k| (k.0, k.1) == (self.os, self.cpu))
+    }
+
+    /// 相手の部品を作るときの Rust のターゲット。`None` は、名前で指定できないこの機械。
+    pub fn rust_triple(self) -> Option<&'static str> {
+        Some(self.known()?.3)
     }
 
     pub fn name(self) -> String {
@@ -57,7 +66,7 @@ impl Target {
         if self == Self::HOST {
             return Vec::new();
         }
-        let triple = KNOWN.iter().find(|k| (k.0, k.1) == (self.os, self.cpu)).expect("`parse` gives only the known targets").2;
+        let triple = self.known().expect("`parse` gives only the known targets").2;
         // リンカーは、どの相手の形も作れる lld（`-c` では使わないので、その警告は止める）
         let mut flags = vec![format!("--target={triple}"), "-fuse-ld=lld".to_string(), "-Wno-unused-command-line-argument".to_string()];
         if self.cpu == "riscv64" {
@@ -110,7 +119,7 @@ mod tests {
 
     #[test]
     fn names_are_read_back() {
-        for (os, cpu, _) in KNOWN {
+        for (os, cpu, ..) in KNOWN {
             let t = Target { os: *os, cpu };
             assert_eq!(Target::parse(&t.name()), Ok(t));
         }

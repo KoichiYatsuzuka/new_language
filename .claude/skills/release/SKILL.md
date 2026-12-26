@@ -28,7 +28,7 @@ description: Use when the user asks to raise Arrow's version (e.g. "v0.4.1 に�
 | 2 | リリースビルド | `cargo build --release -p arrow -p arrow-runtime -p arrow-launcher -p arrow-standalone`（`arrow.exe` と、`--standalone` が写す付属 DLL `arrow_runtime.dll`・起動用 exe `arrow_launcher.exe`（full_compile_plan.md 3-6）と、`--standalone-exe` がリンクする静的ライブラリ `arrow_standalone_rt.lib`（6-7・約 53 MB）、`--bundle` が元にする `arrow_standalone.exe`（4-1））と `make-vsix.ps1`（tsc・wasm の再ビルド込み・`arrow-<版>.vsix`）。どちらも時間制限つき（`-TimeoutSec`・既定 1 時間・超えたらプロセスの木ごと kill） |
 | 3 | コミット | 版上げ・新しい VSIX・`out/` の追跡済み JS を今のブランチにコミット（古い VSIX は `git rm`）。**push しない** |
 | 4 | タグ | そのコミットに注釈つきタグ（`git tag -a <Tag> -m "Arrow <版>"`） |
-| 5 | 退避と配置 | 配布先の `arrow.exe`・`arrow-<前の版>.vsix`・`ar_config.json`（と、あれば `arrow_runtime.dll`・`arrow_launcher.exe`・`arrow_standalone_rt.lib`・`arrow_standalone.exe`）を `old/v<前の版>/` へ**移動**し、新しい exe・付属 DLL・起動用 exe・`arrow_standalone_rt.lib`・`arrow_standalone.exe`・VSIX・配布用の `ar_config.json` を置く。付属 DLL と起動用 exe は `arrow.exe` と同じビルドのものでないと `--standalone` が断る（版を照らす。静的ライブラリは違うビルドのものならリンクできない）ので、必ず一緒に置く。`bridge/js_bridge.cjs` が変わっていればそれも差し替える（古いものは `old/v<前の版>/bridge/`）。`third_party/LICENSE-typeshed.txt` を書く（exe が typeshed から作った型スタブを埋め込むため・Apache-2.0） |
+| 5 | 退避と配置 | 配布先の `arrow.exe`・`arrow-<前の版>.vsix`・`ar_config.json`（と、あれば `arrow_runtime.dll`・`arrow_launcher.exe`・`arrow_standalone_rt.lib`・`arrow_standalone.exe`）を `old/v<前の版>/` へ**移動**し、新しい exe・付属 DLL・起動用 exe・`arrow_standalone_rt.lib`・`arrow_standalone.exe`・VSIX・配布用の `ar_config.json` を置く。付属 DLL と起動用 exe は `arrow.exe` と同じビルドのものでないと `--standalone` が断る（版を照らす。静的ライブラリは違うビルドのものならリンクできない）ので、必ず一緒に置く。`bridge/js_bridge.cjs` が変わっていればそれも差し替える（古いものは `old/v<前の版>/bridge/`）。`third_party/` に、exe に入っている Rust のクレート・Rust の標準ライブラリ・typeshed のライセンスを書く（`scripts/platforms/target_parts.py`・full_compile_plan.md 8-3。`--standalone` などで作ったプログラムを配る人も添える） |
 | 6 | 動作確認 | `scripts/release_smoke.ps1 -ArrowDir <DeployDir>`: 配布先の exe で 1 行のスクリプトを実行し（`3` が出るか）、同じスクリプトを `--standalone` で一時フォルダにビルドして、PATH を System32 だけにして出来た `<名前>.exe` を走らせる（`3` が出るか）。付属 DLL・起動用 exe が無い・別のビルドのものなら落ちる。`--standalone-exe` で 1 つの exe にもし、そのフォルダに exe だけがあり `3` が出るかを見る（`arrow_standalone_rt.lib` が無い・別のビルドなら落ちる・full_compile_plan.md 6-7）。フォルダを `--bundle` で 1 つの exe にもして、`3` が出るかを見る（`arrow_standalone.exe`・4-1）。単独でも走らせられる（既定は `target/release`） |
 | 7 | タグの push | `git push <Remote> refs/tags/<Tag>:refs/tags/<Tag>`。**タグだけで、ブランチは push しない**。リモートに同じコミットのタグがもうあれば飛ばす。違うコミットのタグがあれば上書きせずに止まる。最後の段なので、ビルドや配置が失敗したときはタグが公開されない。`-NoPushTag` で飛ばせる |
 
@@ -37,10 +37,13 @@ description: Use when the user asks to raise Arrow's version (e.g. "v0.4.1 に�
 `release.ps1` が作って置くのは Windows x86-64 のものだけ。ほかの OS・CPU のものは、版を上げた後に手で作る（1 つの向け先で約 8 分）:
 
 ```powershell
-python scripts/platforms/cross_build.py linux-x86_64 linux-aarch64 linux-riscv64 windows-aarch64 --package <DeployDir>\platforms
+python scripts/platforms/cross_build.py linux-x86_64 linux-aarch64 linux-riscv64 --package <DeployDir>\platforms --parts <DeployDir>
+python scripts/platforms/cross_build.py windows-aarch64 --package <DeployDir>\platforms
 ```
 
-`arrow-<版>-<OS>-<CPU>.tar.gz` が 1 つずつできる。Linux の試験は `scripts/platforms/vm.py` と `platform_gate.py`、macOS と Windows AArch64 の試験は CI
+`arrow-<版>-<OS>-<CPU>.tar.gz` が 1 つずつできる。`--parts` は、その OS・CPU 向けのプログラムを作るための部品を `<DeployDir>\targets\<OS>-<CPU>\` に置き、
+`arrow-<版>-target-<OS>-<CPU>.tar.gz` にも入れる（full_compile_plan.md 8-3。使う人は arrow のフォルダで展開する。今は Linux だけ）。⚠ 部品は、使う `arrow` と
+**同じソース・同じ版**から作ること（違えば `arrow` が断る）。改行の違い（`core.autocrlf`）は影響しない。Linux の試験は `scripts/platforms/vm.py` と `platform_gate.py`、macOS と Windows AArch64 の試験は CI
 （`.github/workflows/platforms.yml`・full_compile_plan.md 7-8）。
 
 ## 名前の決まり

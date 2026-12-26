@@ -163,7 +163,7 @@ fn the_nearest_manifest_names_the_entry() {
 }
 
 /// 起動用 exe を入口の名前で、付属 DLL をそのままの名前で写す。作り直すと置き換わり、ほかの人のフォルダのファイルは上書きしない（3-4）。
-/// 写すファイルの中身は見ない（版を照らすのは `RuntimeFiles::beside_this_exe`）ので、ここでは文字列のファイルで代える。
+/// 写すファイルの中身は見ない（版を照らすのは `TargetParts::runtime_files`）ので、ここでは文字列のファイルで代える。
 #[test]
 fn the_launcher_and_the_dll_are_copied_into_the_folder() {
     let program = format!("hello{}", std::env::consts::EXE_SUFFIX);
