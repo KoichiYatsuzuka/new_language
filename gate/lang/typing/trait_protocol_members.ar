@@ -1,6 +1,6 @@
 # trait_protocol_members.ar — trait・protocol の型の値から、宣言したメンバーを使う（open_bugs.md の #39 / #52）
 #
-# 対になるエラーの例: trait_protocol_members_error.ar。trait の本体の `self` は、実装するクラスのメンバーも使える。
+# 対になるエラーの例: trait_protocol_members_error.ar。trait の本体の `self` も同じ（#97）。
 from ...lib.check import check_eq
 
 trait Shape:
@@ -9,6 +9,9 @@ trait Shape:
     mut size: int
     fn area(let self) -> int:
         return self.size * self.factor()
+
+    fn factor(let self) -> int:
+        ...
 
 class Square(Shape):
     mut name: str

@@ -169,6 +169,7 @@ impl TypeChecker {
         }
         if let Some(class_name) = &class_name_opt {
             self.check_member_access_static(class_name, attr, Some(span.clone()));
+            self.check_trait_name_member(object, &obj_ty, attr, span);
             // ⚠ メンバーの存在検査（タスク 7.5・検体 `M1` / `M2`）。
             // `__getattr__` を上書きした Python のクラスのインスタンスから読む無い名前は、上書きが答える（#11）。
             // ⚠ 代入の左辺は読みではない（`__setattr__` が無ければ宣言していない名前は書けない）。クラスから読む
@@ -180,7 +181,7 @@ impl TypeChecker {
                 self.annotations.set_resolved(node_id, ty.clone());
                 return ty;
             }
-            if !self.member_exists(class_name, attr) && !self.is_trait_self(object) {
+            if !self.member_exists(class_name, attr) {
                 // クラスの値の `name` はクラスの名前（同じ名前のメンバーが無いときだけ・実行時の `class_attr`）
                 if attr == "name" && !is_assign_target && matches!(obj_ty, InferredType::TypeValOf(_)) && !self.is_python_value(&obj_ty) {
                     self.annotations.set_resolved(node_id, InferredType::Str);
@@ -411,8 +412,8 @@ impl TypeChecker {
             return p.fields.iter().any(|f| f.name == member)
                 || p.methods.iter().any(|m| m.name == member);
         }
-        // trait の値（`t: T`）・trait（`T.K`）から使えるのは、trait が宣言したものだけ（open_bugs.md の #39）。trait の本体の `self` は
-        // 実装するクラスのメンバーも使えるので、呼ぶ側が外す（`is_trait_self`）。
+        // trait の値（`t: T`）・trait（`T.K`）から使えるのは、trait が宣言したものだけ（open_bugs.md の #39）。trait の本体の `self` も
+        // 同じ（#97・利用者の決定 2026-12-26。以前は実装するクラスのメンバーも使え、無いメンバーは実装するクラスごとに知らせた）。
         // ⚠ 以前は「メンバーを知らない型」として通し、実行時の `AttributeError` になっていた。
         if self.registry.is_known_trait(class_name) {
             return self.registry.trait_field_details(class_name).is_some_and(|m| m.contains_key(member))
@@ -489,7 +490,7 @@ impl TypeChecker {
         let members_known = self.registry.trait_field_details(trait_name).is_some()
             || self.registry.trait_methods(trait_name).is_some();
         if let Some((class, _)) = class_subst {
-            if !self.registry_incomplete && members_known && !self.is_trait_self(object) {
+            if !self.registry_incomplete && members_known {
                 self.report_error(StaticTypeError {
                     kind: TypeErrorKind::NoSuchMember { class_name: format!("{class}::{trait_name}"), member: attr.to_string() },
                     span: None,

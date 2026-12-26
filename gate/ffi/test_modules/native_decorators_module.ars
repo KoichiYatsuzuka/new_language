@@ -68,6 +68,37 @@ fn swap(c: type) -> type:
 fn register(c: type) -> type:
     ...
 
+class Tally:
+    let f: function[let param1:int]->int
+    mut calls: int
+    fn __init__(mut self, f: function[let param1:int]->int) -> None:
+        ...
+    fn __call__(mut self, a: int) -> int:
+        ...
+    fn __init__(mut self, f: function[let param1:int]->int, mut calls: int) -> None:
+        ...
+
+
+class Shift:
+    let n: int
+    fn __call__(self, f: function[let param1:int]->int) -> function[let param1:int]->int:
+        ...
+    fn __init__(mut self, n: int) -> None:
+        ...
+
+
+fn tallied(a: int) -> int:
+    ...
+
+fn shifted(a: int) -> int:
+    ...
+
+fn call_tallied(a: int) -> int:
+    ...
+
+fn tallied_as_value(a: int) -> int:
+    ...
+
 class Swapped:
     mut v: int
     fn get(self) -> int:

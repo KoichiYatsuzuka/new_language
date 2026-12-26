@@ -237,6 +237,12 @@ impl Interpreter {
             Value::Trait(desc) => match self.trait_var(*desc, attr) {
                 Some(crate::interpreter::exec::TraitVar::Const(v)) => Ok(v.clone()),
                 Some(crate::interpreter::exec::TraitVar::Static(cell)) => Ok(cell.borrow().clone()),
+                // `T.m` を値として読むと、trait を束縛した関数。呼ぶと `T.m(..)` と同じ入口（`call_trait_method`）へ届く
+                Some(crate::interpreter::exec::TraitVar::Method(_)) => {
+                    Ok(crate::interpreter::FnValue::bind(obj.clone(), BoundTarget::Builtin(attr.to_string())))
+                }
+                // クラスの値（`class_attr`）と同じく、trait の名前
+                None if matches!(attr, "__name__" | "__qualname__" | "name") => Ok(Value::str(desc.name())),
                 None => Err(format!("AttributeError: trait '{}' has no attribute '{attr}'", desc.name())),
             },
             Value::Class(cls) => self.class_attr(&obj, cls, attr),
@@ -701,6 +707,9 @@ impl Interpreter {
                 Some(crate::interpreter::exec::TraitVar::Const(_)) => {
                     Err(format!("TypeError: cannot assign to class variable '{attr}' (declared const)"))
                 }
+                Some(crate::interpreter::exec::TraitVar::Method(_)) => {
+                    Err(format!("TypeError: cannot assign to method '{attr}' of trait '{}'", desc.name()))
+                }
                 None => Err(format!("AttributeError: trait '{}' has no static field '{attr}'", desc.name())),
             },
             Value::Class(cls) => {
@@ -824,7 +833,7 @@ impl Interpreter {
                 let result = self.apply_binop_dyn(op, lhs, rhs)?;
                 self.eval_setitem(obj, key, result)
             }
-            _ => Err("SyntaxError: invalid assignment target".to_string()),
+            _ => Err("internal error: invalid assignment target".to_string()),
         }
     }
 
@@ -845,7 +854,7 @@ impl Interpreter {
             let key = self.eval(index)?;
             self.eval_setitem(obj_val, key, rhs)
         } else {
-            Err("SyntaxError: invalid assignment target".to_string())
+            Err("internal error: invalid assignment target".to_string())
         }
     }
 

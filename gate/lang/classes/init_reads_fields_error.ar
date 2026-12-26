@@ -1,0 +1,58 @@
+# init_reads_fields_error.ar — `__init__` の中で、代入する前のフィールドを読むのは静的なエラー（open_bugs.md の #67・利用者の決定 2026-12-26）
+#
+# ⚠ 以前は型検査を通り、実行時の `AttributeError: 'A' object has no attribute 'y'` だった。
+# 対になる正常系: init_reads_fields.ar
+
+trait Named:
+    let name: str
+
+class A(Named):
+    let x: int
+    mut y: int
+    mut xs: list[int]
+    let f: function[let int]->int
+
+    fn __init__(mut self, let n: int) -> None:
+        self.x = self.y + 1                              # expect: static FieldReadBeforeAssigned "'y'"
+        self.y += 1                                      # expect: static FieldReadBeforeAssigned "'y'"
+        self.y = 2
+        self.xs.append(1)                                # expect: static FieldReadBeforeAssigned "'xs'"
+        self.xs[0] = 1                                   # expect: static FieldReadBeforeAssigned "'xs'"
+        self.xs = []
+        print(self.f(1))                                 # expect: static FieldReadBeforeAssigned "'f'"
+        fn g(let k: int) -> int:
+            return k
+        self.f = g
+        print(self.name)                                 # expect: static FieldReadBeforeAssigned "'Named.name'"
+        self.name = "a"
+        print(self.x, self.y, self.name)
+
+# 代入しない経路がある
+class B:
+    mut v: int
+    mut w: int
+
+    fn __init__(mut self, let n: int) -> None:
+        if n > 0:
+            self.v = 1
+        let a = [i + self.v for i in range(2)]           # expect: static FieldReadBeforeAssigned "'v'"
+        for i in range(n):
+            print(self.w)                                # expect: static FieldReadBeforeAssigned "'w'"
+            self.w = i
+        self.v = 0
+        self.w = 0
+
+# `try` の本体で代入したフィールドは、`except` では済んだことにならない
+class C:
+    mut v: int
+
+    fn __init__(mut self, let s: str) -> None:
+        try:
+            self.v = int(s)
+        except ValueError:
+            print(self.v)                                # expect: static FieldReadBeforeAssigned "'v'"
+            self.v = 0
+        let k = if self.v > 0->int:
+            block_return self.v
+        else:
+            block_return 0

@@ -29,8 +29,8 @@ fn codes()->list[int]:
 
 print(codes())                    # [0, 5, 6]
 
-print("=== 3. the enum name is a function-local (a global of the same name is not touched) ===")
-enum Color:
+print("=== 3. the enum name is a function-local ===")
+enum Paint:
     Red = 100
     Green = 200
 
@@ -41,7 +41,7 @@ fn shadow_free()->int:
     return Color.Green.value
 
 print(shadow_free())              # 2
-print(Color.Green.value)          # 200
+print(Paint.Green.value)          # 200
 
 print("=== 4. called twice: the definition runs on every call ===")
 fn twice()->int:
@@ -71,16 +71,16 @@ fn compare()->bool:
 
 print(compare())                  # True
 
-print("=== 7. a closure declaring its own enum does not capture the outer one ===")
+print("=== 7. a closure declares its own enum ===")
 # ⚠ `collect_declared_names`（capture_env 側）に `EnumDef` が無かったため、この形は
 #    `E` を自由変数と誤認して外側を捕まえ、`capture-slot-conflict` で bail していた（#68）。
 fn nested()->int:
     enum E:
         A = 1
     fn inner()->int:
-        enum E:
+        enum F:
             A = 2
-        return E.A.value
+        return F.A.value
     return inner() * 10 + E.A.value
 
 print(nested())                   # 21

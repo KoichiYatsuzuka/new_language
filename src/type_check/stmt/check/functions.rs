@@ -150,9 +150,13 @@ impl TypeChecker {
     ) {
         // `return` の抜け（#35）は本体を検査した後で報告するので、関数の定義の位置を控える
         let return_span = self.fallback_span();
-        for dec in decorators {
-            // 装飾子のエラーは装飾子の式を指す（diagnostic_position_plan.md の 3-4）。
-            self.with_anchor_at(dec, |c| c.check_decorator(dec, true, name));
+        if !decorators.is_empty() {
+            let ret = return_type.and_then(InferredType::from_ann).map(|t| self.registry.resolve_protocol_ann(t));
+            let sig = self.resolve_self_in_sig(self.registry.sig_of(params, ret));
+            // テンプレートの関数は、型変数を積んでおく（型変数を含む型は突き合わせない・具体化した関数で検査する）
+            let saved = self.state.push_type_params(template_params.iter().map(|p| p.name.clone()));
+            self.check_decorators(decorators, DecoratorTarget::function(name, &sig));
+            self.state.pop_type_params(saved);
         }
         self.check_params_annotated(name, params);
         match return_type {

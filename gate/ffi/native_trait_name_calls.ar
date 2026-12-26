@@ -1,0 +1,13 @@
+# native_trait_name_calls.ar — コンパイル済みのモジュールの trait を、名前から呼ぶ（open_bugs.md の #94）
+#
+# 使うモジュール: test_modules/native_trait_name_calls_module.ar。VM: gate/lang/classes/trait_name_calls.ar
+import test_modules.native_trait_name_calls_module as m
+from ..lib.check import check_eq
+
+check_eq(m.from_trait(), ["107", "Namedi1", "Namedsa", "[3, 4, 7]", "n!", "n?", "C"], "inside the module")
+check_eq(m.items(), ["m", "z"], "a generator")
+check_eq(m.both(), ["107Ci3C", "107Namedi3q!", "208"], "type[Named] and a value")
+
+# 取り込んだ側から
+let c = m.C("x")
+check_eq([str(m.Named.mk(1)), m.Named.over("b"), m.Named.label(c), m.use(m.Named)], ["107", "Namedsb", "x!", "107Namedi3q!"], "from another module")

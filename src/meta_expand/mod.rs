@@ -36,6 +36,7 @@ mod walk;
 #[allow(unused_imports)]
 pub use monomorph::monomorphize;
 mod ordinary;
+mod signature;
 // 単独で動くプログラム（`--standalone` のビルドと実行）だけが使う。
 #[cfg_attr(feature = "editor", allow(dead_code))]
 pub mod shared_instances;

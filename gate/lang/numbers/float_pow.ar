@@ -2,7 +2,7 @@
 #
 # ⚠ 以前は `0.0 ** -1.0` と `2.0 ** 5000.0` が `inf` になり、整数の指数は掛け算の繰り返しで計算したので最後の桁が CPython と違った
 #   （`1.1 ** 10`）。`int` の指数は 32 ビットに黙って切り詰めていた（`1.0000000001 ** 5000000000`）。
-# ⚠ 負の数の小数乗（`(-8.0) ** 0.5`）は `nan`（CPython は複素数・#68 の残り）。
+# 負の数の小数乗（`(-8.0) ** 0.5`）は `ValueError`（CPython は複素数・利用者の決定 2026-12-26・以前は `nan`）。
 # コンパイルしたコードは gate/ffi/native_float_pow.ar
 from ...lib.check import check_eq
 
@@ -50,6 +50,22 @@ try:
 except ZeroDivisionError as e:
     kinds.append(f"{z}")
 check_eq(kinds, ["Z " + zero, "O " + large, "0.0"], "pow() and `**=`")
+
+# ── 負の数の小数乗 ──
+fn fraction(let a: float, let b: float) -> str:
+    try:
+        return str(a ** b)
+    except ValueError as e:
+        return str(e)
+
+let frac = "negative number cannot be raised to a fractional power"
+check_eq([fraction(-8.0, 0.5), fraction(-8.0, -0.5), fraction(-1e300, 1.5), fraction(-8.0, 2.0)], [frac, frac, frac, "64.0"], "a fractional power")
+mut by_pow = ""
+try:
+    print(pow(-8, 0.5))
+except ValueError as e:
+    by_pow = str(e)
+check_eq(by_pow, frac, "pow() of an int")
 
 # ── エラーにならない端 ──
 check_eq([power(0.0, 0.0), power(0.0, 2.0), power(2.0, -5000.0), power(0.0, -inf), power(0.0, inf)], ["1.0", "0.0", "0.0", "inf", "0.0"], "zero")

@@ -1,0 +1,2 @@
+# parse_ar_syntax_error.ar — 捕まえない構文エラーは SyntaxError で止まる（open_bugs.md の #69）
+let tree = parse_ar("let x = ")  # expect: runtime SyntaxError "unexpected token: `EOF`"

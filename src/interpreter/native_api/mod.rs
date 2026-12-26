@@ -1713,7 +1713,7 @@ pub struct ArRuntime {
     /// 割る数が 0 だったときの `ZeroDivisionError` を積む。種類は 0 = `int / int`・1 = `int // int`・2 = `int % int`・
     /// 3 = `float // float`・4 = `float % float`（文言はインタープリタの `apply_binop` と同じ）。生成コードは呼んだらすぐ戻る。
     pub zero_div: extern "C-unwind" fn(i32),
-    /// (種類) → `OverflowError` を積む。種類は `ops::INT_OVERFLOW_MESSAGES` の番号（`+` / `-` / `*` / `<<` / `//` / 単項 `-` /
+    /// (種類) → `OverflowError` / `ValueError` を積む。種類は `ops::ARITH_ERRORS` の番号（`+` / `-` / `*` / `<<` / `//` / 単項 `-` /
     /// `abs()`）。生成コードは呼んだらすぐ戻る（`zero_div` と同じ）。
     pub int_overflow: extern "C-unwind" fn(i32),
     /// typed 変種が `ErrSlot` に書いた例外を、スレッドの状態に積む（呼んだ生成コードはすぐ戻る）。

@@ -1,0 +1,64 @@
+# init_reads_fields.ar — `__init__` の中で、代入を済ませたフィールドを読む形（open_bugs.md の #67）
+#
+# 対になる禁止の形: init_reads_fields_error.ar
+from ...lib.check import check_eq
+
+trait Sized2:
+    let size: int
+
+class A(Sized2):
+    const K: int = 3
+    let x: int
+    mut y: int
+    mut xs: list[int]
+    let f: function[let int]->int
+    mut late: Option[int]
+
+    fn __init__(mut self, let n: int) -> None:
+        self.x = n
+        self.y = self.x + self.K              # 代入を済ませたフィールド・`const`
+        self.xs = []
+        self.xs.append(self.y)
+        self.xs[0] += 1
+        self.y += 10
+        # どの枝でも代入する
+        if n > 0:
+            self.size = 1
+        else:
+            self.size = 2
+        self.late = None
+        if self.size == 1:
+            self.late = self.y
+        # ループの前に代入してある
+        for i in range(2):
+            self.y += self.size
+        # 入れ子の関数の中の読み出しは、呼ぶときまで走らない
+        fn later(let k: int) -> int:
+            return k * 2
+        self.f = later
+        self.y += self.f(self.y)
+
+let a = A(1)
+check_eq([a.x, a.y, a.xs[0], a.size], [1, 48, 5, 1], "reads after the assignment")
+if a.late is int:
+    check_eq(a.late, 14, "an optional field")
+else:
+    check_eq(1, 0, "an optional field must be set")
+check_eq(A(-1).late is None, True, "the other branch")
+
+# `raise` で終わる経路は数えない
+class B:
+    let v: int
+
+    fn __init__(mut self, let n: int) -> None:
+        match n:
+            case 0:
+                raise ValueError("zero")
+            case 1:
+                self.v = 10
+            case _:
+                self.v = 20
+        if self.v > 15:
+            print("", end="")
+
+check_eq([B(1).v, B(5).v], [10, 20], "after a match")

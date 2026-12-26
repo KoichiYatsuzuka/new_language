@@ -1,0 +1,13 @@
+# metafn_decorator_signature_error.ar — `!装飾子` で、関数を戻り値の型の違う関数に置き換えるのは、展開時のエラー（open_bugs.md の #72・利用者の決定 2026-12-26）
+#
+# 対になる正常系: metafn_decorator_signature.ar
+# expect-file: expand MetaError "MetaError: decorator '!as_text' changes the signature: it replaces `fn count(let x: int) -> int` with `fn count(let x: int) -> str`"
+
+exprconst !fn as_text(m) -> None:
+    quote code:
+        fn <! m.name !>(let x: int) -> str:
+            return "text"
+
+!as_text
+fn count(let x: int) -> int:
+    return x

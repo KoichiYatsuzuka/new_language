@@ -1,0 +1,17 @@
+# decorator_types_error.ar — 元の関数と違う型の関数を返すデコレータは静的なエラー
+#
+# 正しい書き方は decorator_types.ar
+#
+# 期待されるエラー: StaticTypeError（InvalidDecorator）
+
+fn to_text(let f: function[let int]->int) -> function[let int]->str:
+    fn wrapper(let x: int) -> str:
+        return str(f(x))
+    return wrapper
+
+@to_text                             # ⛔ 戻り値が int から str に変わる
+fn double(let x: int) -> int:
+    return x * 2
+
+let n: int = double(4)
+print(n)

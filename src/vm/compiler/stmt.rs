@@ -151,7 +151,7 @@ impl Compiler {
             // 囲むループが無い＝実行時に必ず失敗する。**bail せず**ツリーウォークと
             // 同じメッセージで落とす（bail すると `--vm=on` が `VmForceError` になり、
             // 正しいエラー報告が off/on で食い違う・#34）。
-            self.out.emit_fail("SyntaxError: 'break' outside for/while loop");
+            self.out.emit_fail("internal error: 'break' outside for/while loop");
             return Some(());
         }
         self.emit_unwind_to_loop()?;
@@ -162,7 +162,7 @@ impl Compiler {
 
     fn compile_continue(&mut self) -> Option<()> {
         let Some(target) = self.flow.loops.last().map(|l| l.continue_target) else {
-            self.out.emit_fail("SyntaxError: 'continue' outside for/while loop");
+            self.out.emit_fail("internal error: 'continue' outside for/while loop");
             return Some(());
         };
         self.emit_unwind_to_loop()?;
@@ -211,7 +211,7 @@ impl Compiler {
             // for/while 式の外の `loop_yield`（#35）。**bail せず**ツリーウォークと
             // 同じ文言で落とす（bail すると `--vm=on` だけ `VmForceError` になる）。
             self.out.emit_fail(
-                "SyntaxError: 'loop_yield' can only be used inside a for/while expression (with ->list[T] annotation)",
+                "internal error: 'loop_yield' can only be used inside a for/while expression (with ->list[T] annotation)",
             );
             return Some(());
         };

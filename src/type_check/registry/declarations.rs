@@ -27,8 +27,6 @@ pub(super) struct ClassMembers {
 pub(super) struct TraitMembers {
     pub(super) methods: HashMap<String, Vec<FnSig>>,
     pub(super) fields: HashMap<String, (FieldKind, InferredType)>,
-    /// `public` でないフィールドのアクセス指定。
-    pub(super) access: HashMap<String, Accessibility>,
 }
 
 /// クラスのメソッドのシグネチャ。最上位の関数（`TypeRegistryBuilder::sig_of`）と違い、注釈を protocol の型へ読み替えず、既定値の値も
@@ -183,12 +181,9 @@ pub(super) fn trait_members(body: &[Stmt], arrow_source: bool) -> TraitMembers {
                 let sig = method_sig(params, Some(generator_type(yield_type.as_deref())), arrow_source);
                 out.methods.entry(mname.clone()).or_default().push(sig);
             }
-            Stmt::Field { name: fname, kind, type_ann, access, .. } => {
+            Stmt::Field { name: fname, kind, type_ann, .. } => {
                 let ty = InferredType::from_ann(type_ann).unwrap_or(InferredType::Unresolved);
                 out.fields.insert(fname.clone(), (kind.clone(), ty));
-                if *access != Accessibility::Public {
-                    out.access.insert(fname.clone(), access.clone());
-                }
             }
             _ => {}
         }

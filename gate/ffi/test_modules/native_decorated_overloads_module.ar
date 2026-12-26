@@ -1,0 +1,77 @@
+# native_decorated_overloads_module.ar — gate/ffi/native_decorated_overloads.ar のコンパイル済みモジュール（open_bugs.md の #168）
+
+fn inc(let f: function[let int]->int) -> function[let int]->int:
+    fn g(let x: int) -> int:
+        return f(x) + 100
+    return g
+
+fn same(let f: function) -> function:
+    return f
+
+@inc
+fn a(let x: int) -> int:
+    return x
+
+@same
+fn a(let x: str) -> int:
+    return len(x)
+
+fn a(let xs: list[int]) -> int:
+    return len(xs) * 1000
+
+@same
+fn put(mut xs: list[int], let v: int, let times: int = 1) -> None:
+    for i in range(times):
+        xs.append(v)
+
+@same
+fn put(mut xs: list[int]) -> int:
+    xs.append(0)
+    return len(xs)
+
+class Tally:
+    let f: function[let int]->int
+    mut n: int
+
+    fn __init__(mut self, let f: function[let int]->int) -> None:
+        self.f = f
+        self.n = 0
+
+    fn __call__(mut self, let x: int) -> int:
+        self.n += 1
+        return self.f(x) + self.n
+
+@Tally
+fn t(let x: int) -> int:
+    return x * 10
+
+@same
+fn t(let s: str) -> str:
+    return s + "!"
+
+fn use_a(let n: int) -> int:
+    return a(n) + a("abc") + a([1, 2])
+
+fn use_put() -> list[int]:
+    mut xs: list[int] = []
+    put(xs, 7)
+    put(xs, 8, times=2)
+    let n = put(xs)
+    xs.append(n)
+    return xs
+
+fn use_t(let n: int) -> str:
+    return str(t(n)) + t("x")
+
+# 関数の中の組・インスタンスになるデコレータ
+fn inside(let k: int) -> int:
+    @inc
+    fn b(let x: int) -> int:
+        return x + k
+    @same
+    fn b(let x: str) -> int:
+        return len(x) + k
+    @Tally
+    fn c(let x: int) -> int:
+        return x + k
+    return b(1) * 1000 + b("abc") + c(0) + c(0)

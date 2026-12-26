@@ -154,6 +154,14 @@ impl TypeChecker {
         })
     }
 
+    /// クラス・trait `name` の名前から呼べるメソッドのシグネチャ（trait は宣言したもの・open_bugs.md #94）。
+    pub(in crate::type_check) fn methods_by_name(&self, name: &str) -> std::collections::HashMap<String, Vec<crate::type_check::types::FnSig>> {
+        match self.registry.trait_methods(name) {
+            Some(methods) => methods.clone(),
+            None => self.collect_class_method_sigs(name),
+        }
+    }
+
     /// クラスの値から読んだ関数 `C.m` の型: `class_method` は `cls` を除いた仮引数（クラスを束縛した値になる）、`static` はそのまま、
     /// ふつうのメソッドは第 1 引数が `C` の関数（束縛しない）。多重定義・可変長はシグネチャ未確定の関数型。Python のクラスは対象外。
     ///
@@ -163,7 +171,7 @@ impl TypeChecker {
         if self.registry.is_cpython_class(class) {
             return None;
         }
-        let sigs = self.collect_class_method_sigs(class).remove(attr)?;
+        let sigs = self.methods_by_name(class).remove(attr)?;
         let unknown = InferredType::Function { params: None, return_type: Box::new(InferredType::Unresolved), mutates_immutable: None };
         let [sig] = sigs.as_slice() else { return Some(unknown) };
         let class_method = self.registry.is_class_method(class, attr);

@@ -196,8 +196,21 @@ class Reader:
 - `raise` で終わる経路はオブジェクトを作らないので見ません。
 - 複合代入（`self.n += 1`）は、先に読むので代入と数えません。
 
-⚠ `__init__` の途中で、まだ代入していないフィールドを読む（`self.a = self.b` の後で `self.b = 1`）、途中の `self` を関数へ渡す・
-コンテナに入れる形は静的に止まりません。無いフィールドを読むと実行時の `AttributeError` です（open_bugs.md の #67）。
+**代入する前のフィールドは読めません。** `__init__` に書いた `self.f` は、そこまでの全部の経路で代入が済んでいなければ静的なエラー
+`FieldReadBeforeAssigned` です（open_bugs.md の #67・利用者の決定 2026-12-26）。済んでいるかの数え方は上と同じです。
+
+```ar
+class Rect:
+    let width: int
+    let area: int
+
+    fn __init__(mut self, let w: int) -> None:
+        self.area = self.width * 2     # FieldReadBeforeAssigned: 'width'
+        self.width = w
+```
+
+⚠ 見るのは `__init__` に直接書いた読み出しだけです。途中の `self` を関数へ渡す・コンテナに入れる形や、代入の前に呼んだメソッドの中の
+読み出しは静的に止まりません。無いフィールドを読むと実行時の `AttributeError` です。
 
 ---
 
@@ -262,8 +275,13 @@ trait Named:
   クラスで上書きしなければなりません（`ParseError`）。
 - trait の型の値（`let s: Shape`）から使えるのは、trait が宣言したメンバーだけです。ほかの名前の読み書き・呼び出しは静的なエラー
   `NoSuchMember` です（`examples/classes/trait_protocol_members.ar`・`_error`）。実装するクラスのメンバーは `if s is Square:` で絞り込んで使います。
-- 既定の実装の本体は、実装するクラスが無くても検査します（`self` は trait の型）。trait が宣言していないメンバーを使う本体は、
-  実装するクラスごとに検査し、メンバーを持たないクラスでエラーになります。
+- 既定の実装の本体も同じです（`self` は trait の型）。実装するクラスが無くても検査し、trait が宣言していないメンバーを使うと、
+  実装するクラスがそのメンバーを持っていても `NoSuchMember` です。使うメンバーは trait に宣言します（`examples/classes/trait_default_members.ar`・`_error`）。
+- **trait の名前から**呼べるのは、`class_method fn`（`cls` は trait 自身）と、本体を持つふつうのメソッド（`Shape.label(s)`。クラスが
+  上書きしていても trait の実装を呼ぶ・`s::Shape.label()` と同じ）です。値としても読めます。`static fn`、本体が `...` のメソッド、型引数を持つ
+  trait のメソッドは静的なエラー `TraitMethodThroughName` なので、実装するクラスから呼びます
+  （`examples/classes/trait_name_calls.ar`・`_error`）。`type[Shape]` の変数は実装するクラスを持てるので、どのメソッドも呼べます
+  （中身が trait 自身で、呼んだメソッドに本体が無ければ、実行時の `AttributeError`）。
 - 型引数を持つ trait（`trait Holder[T]:`）は `class IntBox(Holder[int]):` のように型引数を書いて継ぎます。フィールドも既定の実装も
   `T` を `int` に置き換えて入ります。型引数の個数が違えば `ParseError` です。
 - 本体が `...` のメソッドは trait にだけ書けます（クラスに書くと `VirtualMethodInClass`）。
@@ -636,7 +654,8 @@ new_type AdminId: UserId
 let temp = Celsius(36.5)
 print(temp.value)          # 36.5（基本型から作った型は、値を `.value` に持つ）
 let uid: UserId = UserId(42)
-# temp + 1.0               # 実行時の TypeError: unsupported operand type(s) for +: 'Celsius' and 'float'
+# temp + 1.0               # 静的なエラー NewTypeOperand
+print((temp => float) + 1.0)   # 37.5（元の型へアップキャストしてから計算する）
 ```
 
 - 基本型（`int` / `float` / `str` など）から作ると、`value` フィールドを 1 つ持つクラスになります。クラスから作ると、
@@ -645,7 +664,9 @@ let uid: UserId = UserId(42)
   テンプレートの具体化（`new_type B: m.Box[int]`）も書けます。
 - 実行時の型テストは `new_type` 自身と trait・protocol に当たり、元のクラスには当たりません（`Pos(..) is Vec2` は偽・open_bugs.md の #91）。
 - 元の型とは別の型（元の型の**サブクラス**）です。子の値は親の型の所へ入れられますが（次の「親の型の所へ入れる」）、逆はできません。
-  ⚠ 元の型との演算は、今は静的なエラーにならず実行時の `TypeError` になります。
+- `new_type` の値のままでは計算できません。元の型の演算子（`+`・`<`・`in`・単項の `-` など）を使うと静的なエラー `NewTypeOperand` で、
+  先に元の型へアップキャストします（`(temp => float) + 1.0`・`let f: float = temp`。open_bugs.md の #181・利用者の決定 2026-12-26）。
+  `==` / `!=` と、元のクラスが自分で定義した演算子（`__add__` など）はそのまま使えます。
 - `new_type` の名前は再束縛できません（`ParseError`）。
 
 **親の型の所へ入れる**: `new_type` は、メンバーとデータの並びが
@@ -717,6 +738,8 @@ enum Status:
 - 値（`value`）は `0` から順に振ります。`= 整数` で明示できます（`int` でなければ `EnumVariantNotInt`）。
 - `enum` は関数の中でも宣言できます（`class` と違う）。値の式は、その関数の変数を読めます。
 - 関数・ブロックの中の `enum` は、そのブロックの中だけの名前です。別々のブロックで同じ名前の `enum` を宣言でき、それぞれのメンバーを持ちます。
+  外側にある型（クラス・trait・`enum` など。組み込みの型も）と同じ名前は付けられません（静的なエラー `EnumHidesType`・open_bugs.md の
+  #166・利用者の決定 2026-12-26）。
 
 **型**: メンバー（`Color.Red`）の型は **enum 型 `Color` そのもの**。`let c: Color = Color.Red`・
 `c == Color.Red`・`c is Color`・`c mustbe Color`・`Color` 型の引数やフィールドがそのまま書ける。

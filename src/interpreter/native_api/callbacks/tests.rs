@@ -1813,7 +1813,7 @@ fn runtime_errors_are_builtin_descriptors_with_the_old_text() {
     ar_int_overflow(1);
     assert_eq!(crate::interpreter::native_api::pending_builtin_class(), Some(ClassPtr::builtin("OverflowError")));
     ar_zero_div(0);
-    let want = format!("OverflowError: {}", crate::interpreter::ops::INT_OVERFLOW_MESSAGES[1]);
+    let want = format!("OverflowError: {}", crate::interpreter::ops::ARITH_ERRORS[1].1);
     assert_eq!(take_error(), Some(want), "the first error stays");
 
     let slot = |kind: &'static str, msg: &'static str| ErrSlot {

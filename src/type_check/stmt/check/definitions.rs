@@ -15,10 +15,7 @@ impl TypeChecker {
 
     /// クラスの定義を検査する。
     pub(super) fn check_class_def(&mut self, name: &str, body: &[Stmt], decorators: &[Expr], template_params: &[TemplateParam]) {
-        for dec in decorators {
-            // 装飾子のエラーは装飾子の式を指す（diagnostic_position_plan.md の 3-4）。
-            self.with_anchor_at(dec, |c| c.check_decorator(dec, false, name));
-        }
+        self.check_decorators(decorators, DecoratorTarget::class(name));
         // ⚠ クラスの型変数はメソッド本体からも見える（`mut v: T` を `self.v` で書く）。
         let saved_tp =
             self.state.push_type_params(template_params.iter().map(|p| p.name.to_string()));
@@ -122,6 +119,14 @@ impl TypeChecker {
 
     /// `enum` の定義を検査する。
     pub(super) fn check_enum_def(&mut self, name: &str, variants: &[(String, Option<Expr>)]) {
+        // 関数・ブロックの中の `enum` は、外側の型と同じ名前にできない（open_bugs.md #166・利用者の決定 2026-12-26）。型の名前だけでは
+        // 2 つを区別できず、以前は `let b: Shade = a`（`a` は外側の `Shade`）が通った。組み込みの型は、最上位と同じく隠せる
+        if self.state.in_local_scope() && self.hides_type(name) {
+            self.report_error(StaticTypeError {
+                kind: TypeErrorKind::Definition(DefinitionError::EnumHidesType { name: name.to_string() }),
+                span: None,
+            });
+        }
         self.declare_type_name(name);
         self.state.declare_local_enum(name, crate::type_check::registry::enum_member_types(name, variants));
         // ── 妥当性検査: バリアント値は `int`（タスク 3.4・検体 N2）─────────
@@ -152,6 +157,12 @@ impl TypeChecker {
                 span: None,
             });
         }
+    }
+
+    /// `name` という型が、もう見えているか（関数・ブロックの中の `enum` か、大域の利用者の型・取り込んだ型）。
+    fn hides_type(&self, name: &str) -> bool {
+        self.state.local_enum(name).is_some()
+            || self.module_toplevel.last().is_some_and(|t| t.contains(name)) && self.registry.is_global_type(name)
     }
 
     /// クラスの本体のフィールドの宣言を検査する。

@@ -127,6 +127,7 @@ check_eq([asserted(Typed(1)).v, in_block(2), nested(Typed(3))], [1, 2, 3], "Self
 
 # trait の既定の本体では、実装したクラス
 trait T:
+    let v: int
     fn twin(self) -> Self:
         return Self(self.v)
     class_method fn zero(let cls: type[Self]) -> Self:
@@ -134,7 +135,7 @@ trait T:
     static fn one() -> Self:
         return Self(1)
 class E(T):
-    let v: int
+    pass
 let z = E.zero
 check_eq([E(3).twin().v, E.zero().v, E.one().v, z().v], [3, 0, 1, 0], "trait defaults")
 

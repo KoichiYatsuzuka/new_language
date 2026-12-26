@@ -14,7 +14,7 @@
 | `len(x)` / `repr(x)` / `id(x)` / `next(it[, default])` | 長さ（長さを持たない型と、それを含む `Union` は静的なエラー）・`repr`・同一性・イテレータの次（尽きたら `default`、無ければ `EndOfIteration`＝`StopIteration` の子・タスク 3-5）。文字列の `repr` は CPython と同じ（下の「文字列の `repr`」） |
 | `enumerate(it, start=0)` / `zip(*its)` | 番号付き・組の列。**遅延のジェネレーター**（取り出すたびに元を 1 つ進める。元と位置を共有し、無限の列にも使える。`zip` はどれかが尽きたら終わり、後ろの列は進めない・CPython と同じ・タスク 3-5） |
 | `open(path, FileOpenMode.read)` | ファイルを開く（Arrow の形。下の「`open`」） |
-| `close(f)` / `getenv(name)` / `parse_ar(src[, path])` | ファイルを閉じる・環境変数・Arrow のソースを構文木の値にする |
+| `close(f)` / `getenv(name)` / `parse_ar(src[, path])` | ファイルを閉じる・環境変数・Arrow のソースを構文木の値にする（構文エラーは `SyntaxError`） |
 
 ### 文字列の `repr`
 

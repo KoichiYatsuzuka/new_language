@@ -1,0 +1,106 @@
+# decorated_overloads.ar — デコレータの付いた関数の多重定義は、それぞれに掛けてから組になる（open_bugs.md の #168・利用者の決定 2026-12-26）
+#
+# ⚠ 以前は最後の定義だけが残り、`a(5)` が `str` の定義へ渡った。
+# 対になる禁止の形: decorated_overloads_error.ar
+from ...lib.check import check_eq
+
+mut log: list[str] = []
+
+fn inc(let f: function[let int]->int) -> function[let int]->int:
+    fn g(let x: int) -> int:
+        return f(x) + 100
+    return g
+
+fn noted(let f: function) -> function:
+    log.append(f.__name__)
+    return f
+
+@inc
+fn a(let x: int) -> int:
+    return x
+
+@noted
+fn a(let x: str) -> int:
+    return len(x)
+
+# デコレータの無い定義も同じ組に入る
+fn a(let x: list[int]) -> int:
+    return len(x) * 1000
+
+check_eq([a(5), a("abc"), a([1, 2])], [105, 3, 2000], "each overload has its own decorators")
+check_eq(log, ["a"], "the name seen by the decorator")
+
+# 個数の違う組・`mut` の仮引数・既定値・名前つき引数・`None` を返す定義
+@noted
+fn put(mut xs: list[int], let v: int, let times: int = 1) -> None:
+    for i in range(times):
+        xs.append(v)
+
+@noted
+@noted
+fn put(mut xs: list[int]) -> int:
+    xs.append(0)
+    return len(xs)
+
+mut data: list[int] = []
+put(data, 7)
+put(data, 8, times=2)
+check_eq([put(data), len(data)], [4, 4], "mut parameters, defaults and keyword arguments")
+check_eq(data, [7, 8, 8, 0], "the caller's list")
+
+# 自分の名前を呼ぶと、組から選ぶ
+@inc
+fn down(let n: int) -> int:
+    if n == 0:
+        return 0
+    return down(n - 1)
+
+@noted
+fn down(let s: str) -> int:
+    return down(len(s))
+
+check_eq([down(0), down(2), down("ab")], [100, 300, 300], "recursion through the group")
+
+# 関数・ブロックの中の組
+fn outer(let k: int) -> int:
+    @inc
+    fn b(let x: int) -> int:
+        return x + k
+    @noted
+    fn b(let x: str) -> int:
+        return len(x) + k
+    return b(1) * 1000 + b("abc")
+
+check_eq(outer(5), 106008, "inside a function")
+
+if True:
+    @inc
+    fn c(let x: int) -> int:
+        return x
+    @noted
+    fn c(let x: str) -> int:
+        return len(x)
+    check_eq([c(1), c("ab")], [101, 2], "inside a block")
+
+# クラスのデコレータ
+class Tally:
+    let f: function[let float]->int
+    mut n: int
+
+    fn __init__(mut self, let f: function[let float]->int) -> None:
+        self.f = f
+        self.n = 0
+
+    fn __call__(mut self, let x: float) -> int:
+        self.n += 1
+        return self.f(x) + self.n
+
+@Tally
+fn e(let x: float) -> int:
+    return 10
+
+@inc
+fn e(let x: int) -> int:
+    return x
+
+check_eq([e(1.5), e(1.5), e(1)], [11, 12, 101], "a class as a decorator")

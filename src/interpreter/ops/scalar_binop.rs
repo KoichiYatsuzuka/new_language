@@ -109,7 +109,7 @@ fn float_binop(op: &BinOp, a: f64, b: f64) -> Computed {
         BinOp::Mod => super::py_float_div_mod(a, b).1,
         BinOp::Pow => match super::float_pow(a, b) {
             Some(r) => r,
-            None => return Some(Err(super::float_pow_error(a))),
+            None => return Some(Err(super::float_pow_error(a, b))),
         },
         _ => return ordered(op, &a, &b),
     })))

@@ -4,6 +4,7 @@ use {
     crate::ast::{BinOp, Expr, FieldKind, MatchArm, MatchPattern, Param, Stmt, TupleTarget},
     crate::token::Span,
     crate::type_check::errors::{AnnotationError, DefinitionError, MutabilityError, OperationError, StaticTypeError, StaticTypeWarning, TypeErrorKind, TypeWarningKind},
+    crate::type_check::decorator::DecoratorTarget,
     crate::type_check::types::{ClosedModule, InferredType},
     crate::type_check::state::JumpFrame,
     crate::type_check::BinOperandKind,
@@ -33,7 +34,7 @@ impl TypeChecker {
     /// 既定のメソッドの本体は、trait の本体（`self` は trait の型）と、実装するクラスごとの 2 つの写し（`T::m` と `m`・
     /// `inject_trait_default_methods`）で検査する。写しは元と同じ位置を持つので、同じ種類・位置の診断は最初の 1 件だけ残す
     /// （以前は写しの数だけ並んだ）。クラスが自分で書いたメソッドは位置が違うので、まとめる対象にならない。
-    /// ⚠ 写しの検査は省けない: クラスごとの型の注釈（コードを作る元）を焼き、trait に無いメンバーを使う本体は写しでだけ照らせる。
+    /// ⚠ 写しの検査は省けない: クラスごとの型の注釈（コードを作る元）を焼く。
     fn with_trait_body_dedup(&mut self, name: &str, f: impl FnOnce(&mut Self)) {
         if !self.state.in_class_body() {
             return f(self);
@@ -46,8 +47,6 @@ impl TypeChecker {
 
     /// 文のスライスを順に型検査する。
     pub(crate) fn check_stmts(&mut self, stmts: &[Stmt]) {
-        // 同じブロックの同名の `fn` が実引数で見分けられるか（known_bugs.md #67）
-        self.check_overload_groups(stmts);
         let mut group_end = 0;
         for (i, stmt) in stmts.iter().enumerate() {
             // 間に文を挟まずに続く `fn` / `gen` の定義は 1 つの組（name_scope_plan.md のフェーズ 3・3-2）。
@@ -61,6 +60,8 @@ impl TypeChecker {
             }
             self.check_stmt(stmt);
         }
+        // 同じブロックの同名の `fn` が実引数で見分けられるか（known_bugs.md #67）。⚠ デコレータを掛けた後の型で比べるので、文を検査した後で見る
+        self.check_overload_groups(stmts);
     }
 
     /// 組（`decl_names::fn_group_len`）の関数の名前とシグネチャを先に宣言する。各定義の検査（`check_fn_def` / `check_gen_def`）は

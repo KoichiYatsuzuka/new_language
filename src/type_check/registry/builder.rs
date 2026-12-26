@@ -284,6 +284,7 @@ impl TypeRegistryBuilder {
             if !self.reg.known_class_names.contains(&name) {
                 self.shadow_builtin_protocol(&name);
                 register_enum(&mut self.reg, &name, &variants);
+                self.reg.nested_enum_names.insert(name);
             }
         }
         self.reg.link_py_class_homes();
@@ -646,7 +647,15 @@ impl TypeRegistryBuilder {
         }
         self.reg.trait_method_sigs.insert(name.to_string(), members.methods);
         self.reg.trait_field_details.insert(name.to_string(), members.fields);
-        self.reg.trait_field_access.insert(name.to_string(), members.access);
+        let written = class_members(body);
+        self.reg.trait_field_access.insert(name.to_string(), written.access);
+        self.reg.class_class_methods.insert(name.to_string(), written.class_method_names);
+        self.reg.class_static_methods.insert(name.to_string(), written.static_methods);
+        let without_body = body.iter().filter_map(|s| match s {
+            Stmt::FnDef { name, is_abstract: true, .. } => Some(name.clone()),
+            _ => None,
+        });
+        self.reg.trait_abstract_methods.insert(name.to_string(), without_body.collect());
     }
 
     /// protocol の本体の要求を `known_protocols` に登録する。

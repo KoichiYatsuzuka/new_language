@@ -46,6 +46,17 @@
 - **In `match`, `case` compares values and `is` tests types** (open_bugs.md #155, decided 2026-12-26). `case int:` is a static
   `CaseTypePattern` unless the subject is itself a type value (`match type(x):`); write `is int:`. `is` arms may end with one
   `case _:`; otherwise the two kinds of arms cannot be mixed.
+- **Arithmetic and comparisons on a `new_type` value need an upcast** (open_bugs.md #181, decided 2026-12-26): with `new_type Meter: float`,
+  `m + 1.0`, `m < n`, `-m` are a static `NewTypeOperand`; write `(m => float) + 1.0`. `==` / `!=` and operator methods the base class
+  defines itself still work.
+- **A trait's default implementation uses only members the trait declares** (open_bugs.md #97, decided 2026-12-26): `self.width` where the
+  trait declares no `width` is a static `NoSuchMember`, whatever the implementing classes have. Declare it in the trait, or narrow (`if self is Square:`).
+- **Through a trait's name you can call `class_method`s and methods with a body** (open_bugs.md #94, decided 2026-12-26): `Shape.describe()`
+  (`cls` is the trait itself) and `Shape.label(s)` (the trait's implementation, like `s::Shape.label()`). A `static fn`, a method without a
+  body and any method of a trait with type parameters are a static `TraitMethodThroughName`.
+- **A decorator may not change the type of what it decorates** (open_bugs.md #72, decided 2026-12-26): the type after all `@` decorators must
+  fit the original function / class (`InvalidDecorator`; a plain `function` / `type` return counts as unchanged), and a `!` decorator must
+  leave a function of the same name with the same signature (`MetaError`; other names are free).
 - **An `enum` cannot be called** (open_bugs.md #43, decided 2026-12-26): `Mode(1)` is a static `EnumCalled` (a run-time `TypeError`
   when the callee's type is unknown), unlike CPython's lookup by value. Write the member (`Mode.Fast`).
 - **`int ** int` is `int` only when the exponent is a non-negative int literal** (`b ** 2`, `x **= 3`); otherwise its
@@ -86,7 +97,8 @@
 - **`__init__` must assign every `let` / `mut` field on every path** (open_bugs.md #21, decided 2026-12-23), trait fields and
   the `message` of an `Error` class included; otherwise it is a static `FieldsNotInitialized`. Only assignments written in `__init__`
   itself count (not those of a method it calls); a path that ends in `raise` is not checked. A value that is set later is
-  declared `Option[T]` and starts as `None`.
+  declared `Option[T]` and starts as `None`. Reading `self.f` in `__init__` where some path has not assigned it yet is a static
+  `FieldReadBeforeAssigned` (open_bugs.md #67, decided 2026-12-26; reads inside a called method are not checked).
 - Functions use `fn` instead of `def`
 - Static type checking occurs after parsing and before execution
 - Supports templates
@@ -104,8 +116,9 @@
   - A trait / protocol method declared with a `let` parameter or `self` cannot be implemented with `mut` / `mut self`
     (`TraitConformanceFailed` / `ProtocolConformanceFailed`); the other way is allowed. Declare `mut self` in the trait when an
     implementation may change the instance.
-  - Overloads that differ only in `let` / `mut` or the return type are `OverloadNotDistinguishable`, `gen` / templates / decorated
-    definitions included.
+  - Overloads that differ only in `let` / `mut` or the return type are `OverloadNotDistinguishable`, `gen` / templates included.
+    Decorated overloads (`@`) are decorated one by one and then form the group; their parameters **after** decoration must be
+    distinguishable (open_bugs.md #168, decided 2026-12-26; in CPython the last definition wins).
 - Empty collections require explicit typing
   - ⚠ **Not enforced yet** (`let xs = []` currently passes). The redesign decides this:
     `[]` infers as `list[⊥]` (upcasts to any `list[T]`), and an unannotated `let xs = []`
@@ -171,7 +184,7 @@
     relative `import[rs]` is an error.
 - **`class` / `trait` / `protocol` / `new_type` and `import` only at the top level of a module**
   (task 10-16). Inside a function or a block (`if` / `for` / …) they are a `ParseError`.
-  `enum` may still be declared inside a function.
+  `enum` may still be declared inside a function, but not under the name of an outer type (`EnumHidesType`; open_bugs.md #166).
   - ⚠ This is about Arrow source. A Python module (`import[py]`) runs on CPython, so its functions may define classes
     and import modules (class factories, decorators, lazy imports) as in Python.
 - **Exceptions**: a user exception implements the `Error` trait (`class MyErr(Error)` — classes can

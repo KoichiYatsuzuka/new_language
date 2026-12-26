@@ -1,0 +1,50 @@
+# trait_name_calls_error.ar — trait の名前から使えないメソッド（open_bugs.md の #94・利用者の決定 2026-12-26）
+#
+# 対になる正常系: trait_name_calls.ar
+
+trait Named:
+    static fn s(let n: int) -> int:
+        return n
+
+    class_method fn mk(let cls: type[Self], let n: int) -> int:
+        return cls.s(n)
+
+    class_method fn ab(let cls: type[Self]) -> int:
+        ...
+
+    fn lab(let self) -> str:
+        ...
+
+    fn grow(mut self, let n: int) -> int:
+        return n
+
+    private:
+    class_method fn hid(let cls: type[Self]) -> int:
+        return 1
+
+trait Pool[T]:
+    class_method fn mk(let cls: type[Self], let n: int) -> int:
+        return n
+
+class C(Named):
+    class_method fn ab(let cls: type[Self]) -> int:
+        return 1
+
+    fn lab(let self) -> str:
+        return ""
+
+# static fn・本体の無いメソッド・型引数を持つ trait
+print(Named.s(1))              # expect: static TraitMethodThroughName "it is a static method"
+let f = Named.s                # expect: static TraitMethodThroughName
+print(Named.ab())              # expect: static TraitMethodThroughName "it has no body"
+print(Named.lab(C()))          # expect: static TraitMethodThroughName
+print(Pool.mk(1))              # expect: static TraitMethodThroughName "the trait has type parameters"
+
+# 引数・戻り値・アクセスは、クラスから呼ぶ形と同じに検査する
+print(Named.mk("a"))           # expect: static CallArgTypeMismatch
+print(Named.hid())             # expect: static PrivateAccessError
+let c = C()
+print(Named.grow(c, 1))        # expect: static CallMutParamWithImmutableArg
+print(Named.grow(1, 1))        # expect: static CallArgTypeMismatch
+let q: str = Named.mk(1)       # expect: static VarTypeMismatch
+print(Named.zz(1))             # expect: static NoSuchMember

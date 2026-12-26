@@ -250,9 +250,28 @@ area(P2(2.0))     # "V2"（`P2` を取る候補があれば、書いた順に関
 - `Union` の片方が重なる（`Union[int, str]` と `str`）
 
 `int` と `float`・別々のクラス・別の種類の容器（`list[int]` と `dict[str, int]`）は見分けられます。クラスのメソッドも同じ規則
-（`self` は比べない）で、trait / protocol の宣言も同じです。`gen`・テンプレート・デコレータつきの定義は、仮引数の型が全部同じ組を
-エラーにします。フィールドから合成する `__init__` と利用者の `__init__` が重なるときもエラーです（利用者の `__init__` が既定値で
+（`self` は比べない）で、trait / protocol の宣言も同じです。`gen` とテンプレートは、仮引数の型が全部同じ組をエラーにします。フィールドから合成する `__init__` と利用者の `__init__` が重なるときもエラーです（利用者の `__init__` が既定値で
 フィールドの `__init__` と同じ呼び出しを受けるなら、合成しません）。Python のスタブの `@overload` は Python の決まり（書いた順）です。
+
+**デコレータつきのオーバーロード**（open_bugs.md の #168・利用者の決定 2026-12-26）: それぞれの定義にデコレータを掛けてから、組にします
+（CPython では最後の定義だけが残ります）。どれを呼ぶかは、書いた定義の仮引数で決まります。
+
+```ar
+@logged
+fn size(let x: int) -> int:
+    return x
+
+@logged
+fn size(let x: str) -> int:
+    return len(x)
+
+size(5)          # 1 つ目に logged を掛けたもの
+size("abc")      # 2 つ目に logged を掛けたもの
+```
+
+- 見分けられるかは、**掛けた後の**関数の仮引数で比べます。`function[let Any]->int` を返すデコレータを付けると何でも受ける定義になるので、
+  ほかの定義と見分けられず `OverloadNotDistinguishable` です。ただの `function` を返すデコレータなら、書いた仮引数のまま比べます。
+- 可変長の仮引数（`let ...: T`）を持つ定義は、オーバーロードの組の中ではデコレータを付けられません（`InvalidDecorator`）。
 
 **静的型検査**: オーバーロードが存在する関数呼び出しでは、引数の数が合わなければ `NoMatchingOverload`、引数の型に合う候補が
 無ければ `NoOverloadForArgTypes` が報告されます。
@@ -461,8 +480,27 @@ square(3)       # call 3 / 9
 - 関数やブロックの中の `fn` にも付けられます（`gate/lang/functions/nested_decorators.ar`）。差し替えた関数を束縛するのは定義の後なので、
   その `fn` の本体から自分の名前は見えません（再帰は静的なエラー `name '..' is not defined`）。
 - 呼び出しは、差し替えた後の関数の仮引数に従います（既定値・名前つき引数の名前・`let` / `mut`）。
-- デコレータは「関数を受けて関数を返す」か「型を受けて型を返す」ものでなければなりません。合わなければ静的なエラー `InvalidDecorator` です。
-- 宣言そのもの（シグネチャ・フィールド）を書き換えたいときは、展開時の `!装飾子`（[14_metafunctions.md](14_metafunctions.md) の「装飾子」）を使います。
+- **全部を掛けた後の型は、元の関数・クラスの型と合わなければなりません**（open_bugs.md の #72・利用者の決定 2026-12-26）。
+  合わなければ静的なエラー `InvalidDecorator` です。呼び出しは元のシグネチャで検査するからです。
+
+  ```ar
+  fn to_str(let f: function[let int]->int) -> function[let int]->str:
+      fn g(let a: int) -> str:
+          return str(f(a))
+      return g
+
+  @to_str                          # InvalidDecorator: 戻り値が int から str に変わる
+  fn shown(let x: int) -> int:
+      return x
+  ```
+
+  - 途中のデコレータが型を変えるのはかまいません（外側のデコレータが元の型に戻せばよい）。
+  - 元より広い引数を受ける関数や、`mut` の代わりに `let` の仮引数を持つ関数は、元の関数の代わりになります。
+  - 戻り値の型がただの `function`（クラスなら `type`）のデコレータは、型を変えないものとして扱います。`Any` を返すデコレータは使えません。
+  - クラスもデコレータになります（`@Memo`）。名前は `Memo(関数)` のインスタンスになり、呼ぶと `__call__` が走るので、`__call__` の型が
+    元の関数と合わなければなりません。
+- シグネチャの違う関数が欲しいときは、デコレータではなく別の名前で定義します。展開時の `!装飾子`
+  （[14_metafunctions.md](14_metafunctions.md) の「装飾子」）も、付けた関数のシグネチャは変えられません。
 
 ---
 
@@ -515,6 +553,8 @@ let h = MathHelper.create()
   `StaticMethodOnInstance` です（型が分からないときは実行時の `AttributeError`）。
 - `class_method fn` は第 1 引数にクラス自体（`cls: type[Self]`）を受けます。`static fn` と同じく、クラスの名前で呼びます
   （インスタンスから呼ぶ・読むと `StaticMethodOnInstance`）。
+- trait の名前からは、`class_method fn` と本体を持つふつうのメソッドを呼べます（`static fn` は呼べません・
+  [07_classes_traits.md](07_classes_traits.md)）。
 - どちらも値として読めます。`class_method` の値はクラスを束縛した関数で、`cls` を渡さずに呼びます
   （`let make = MathHelper.create` のあと `make()`）。引数と戻り値は静的に検査します。
 - 戻り値の `Self`（`-> Self`・`-> Option[Self]` など）は、呼ぶ側ではレシーバのクラスの型です

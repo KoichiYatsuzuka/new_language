@@ -1,0 +1,11 @@
+# enum_hides_type_error.ar — 関数の中の enum は、外側の型と同じ名前にできない（静的なエラー）
+enum Shade:
+    Dark = 1
+
+fn lightest(let a: Shade) -> int:
+    enum Shade:          # 外側の Shade と区別できないのでエラー。別の名前（Tint など）にする
+        Mid = 7
+        Light = 9
+    return Shade.Light.value
+
+print(lightest(Shade.Dark))

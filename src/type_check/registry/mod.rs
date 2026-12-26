@@ -94,11 +94,15 @@ pub(super) struct TypeRegistry {
     class_static_methods: HashMap<String, HashSet<String>>,
     /// `class_method fn` で定義されたメソッド名（クラスから呼ぶ・`static` と同じくインスタンスからは使えない）。
     class_class_methods: HashMap<String, HashSet<String>>,
+    /// trait → 本体の無い（`...`）メソッドの名前
+    trait_abstract_methods: HashMap<String, HashSet<String>>,
     /// インスタンスが **CPython のオブジェクト**（実行時の `Value::PyObject`）になるクラス。`import[py]` のモジュール
     /// （CPython で実行する）で宣言したもの。Python のオブジェクトは `mut` で受ける（pandas_import_plan.md の D-3・1-2）。
     cpython_class_names: HashSet<String>,
     /// プロトコル定義。プロトコル名 → `ProtocolInfo`。
     known_protocols: HashMap<String, ProtocolInfo>,
+    /// 関数・ブロックの中だけで宣言した `enum` の名前（同じ名前の最上位の型が無いもの）。
+    nested_enum_names: HashSet<String>,
     /// Python のクラスの家（宣言したモジュールで修飾した名前・登録した名前 → 家・pandas_import_plan.md の 6-12）。
     /// よそのモジュールから写したクラスはフラグ（`PY_HOME_MARK`）の家、そのモジュールが宣言したクラスは自分の名前。
     py_class_home: HashMap<String, String>,
@@ -352,6 +356,11 @@ impl TypeRegistry {
         self.known_class_names.contains(&*self.resolve(name))
     }
 
+    /// 最上位で宣言した（か取り込んだ）型の名前か。関数・ブロックの中だけの `enum` は含まない。組み込みの型は含む。
+    pub(super) fn is_global_type(&self, name: &str) -> bool {
+        self.is_known_class(name) && !self.nested_enum_names.contains(name) || self.is_known_trait(name) || self.is_protocol(name)
+    }
+
     /// クラスのメソッド表（メソッド名 → オーバーロード候補）。
     pub(super) fn class_methods(&self, class: &str) -> Option<&HashMap<String, Vec<FnSig>>> {
         self.class_method_sigs.get(&*self.resolve(class))
@@ -468,6 +477,11 @@ impl TypeRegistry {
     /// `class.method` が `class_method fn` として定義されているか。
     pub(super) fn is_class_method(&self, class: &str, method: &str) -> bool {
         self.class_class_methods.get(&*self.resolve(class)).is_some_and(|s| s.contains(method))
+    }
+
+    /// trait `name` の `method` が、本体の無い（`...`）宣言か。
+    pub(super) fn is_abstract_trait_method(&self, name: &str, method: &str) -> bool {
+        self.trait_abstract_methods.get(&*self.resolve(name)).is_some_and(|s| s.contains(method))
     }
 
     /// インスタンスが CPython のオブジェクトになるクラスか（[`Self::cpython_class_names`]）。

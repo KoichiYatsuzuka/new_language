@@ -435,7 +435,7 @@ pub(super) fn float_binop_specialized(x: f64, y: f64, op: &BinOp) -> Option<Scal
             }
             ScalarImg::float(x / y)
         }
-        // 0 の負の数乗とあふれも、汎用の `apply_binop` がエラーにする（open_bugs.md の #68）
+        // 0 の負の数乗・負の数の小数乗とあふれも、汎用の `apply_binop` がエラーにする（open_bugs.md の #68）
         BinOp::Pow => ScalarImg::float(ops::float_pow(x, y)?),
         BinOp::Lt => ScalarImg::bool(x < y),
         BinOp::Gt => ScalarImg::bool(x > y),
@@ -649,7 +649,7 @@ pub(super) fn apply_bin_fast(
 /// float のべき乗の値（0 の負の数乗とあふれはエラー・open_bugs.md の #68）。
 #[inline]
 fn float_pow_value(a: f64, b: f64) -> Result<Value, String> {
-    ops::float_pow(a, b).map(Value::Float).ok_or_else(|| ops::float_pow_error(a))
+    ops::float_pow(a, b).map(Value::Float).ok_or_else(|| ops::float_pow_error(a, b))
 }
 
 /// `Value::Bool` のみ直接判定し（比較演算子の結果＝ホットな条件）、それ以外は

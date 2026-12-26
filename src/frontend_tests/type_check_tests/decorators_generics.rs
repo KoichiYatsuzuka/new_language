@@ -61,10 +61,10 @@ use super::*;
             .any(|error| matches!(&error.kind, TypeErrorKind::Definition(DefinitionError::InvalidDecorator { .. }))));
     }
 
-    /// decorator_class_correct_signature_ok のテスト。
+    /// クラスのデコレータをクラスに付けると、名前はインスタンスになる（型の値ではない）ので使えない（open_bugs.md #72）。
     #[test]
-    fn decorator_class_correct_signature_ok() {
-        assert!(ok(concat!(
+    fn decorator_class_on_class_err() {
+        assert!(err(concat!(
             "class Singleton:\n",
             "    mut cls: type\n",
             "    fn __init__(mut self, let cls: type) -> None:\n",
@@ -113,10 +113,18 @@ use super::*;
             .any(|error| matches!(&error.kind, TypeErrorKind::Definition(DefinitionError::InvalidDecorator { .. }))));
     }
 
-    /// decorator_fn_on_fn_class_decorator_ok のテスト。
+    /// クラスのデコレータの `__call__` は、元の関数と同じ形でなければならない（関数を返す `__call__` ではない・open_bugs.md #72）。
     #[test]
-    fn decorator_fn_on_fn_class_decorator_ok() {
-        assert!(ok(concat!(
+    fn decorator_class_on_fn_is_called_through_call() {
+        let source = |call: &str| {
+            format!(
+                "class Retry:\n    mut f: function[let int]->int\n    fn __init__(mut self, let f: function[let int]->int) -> None:\n        \
+                 self.f = f\n    {call}\n@Retry\nfn my_func(let a: int) -> int:\n    return a\n"
+            )
+        };
+        assert!(ok(&source("fn __call__(self, let a: int) -> int:\n        return self.f(a)")));
+        assert!(err(&source("fn __call__(self) -> function:\n        return self.f")));
+        assert!(err(concat!(
             "class Retry:\n",
             "    mut f: function\n",
             "    fn __init__(mut self, let f: function) -> None:\n",
@@ -324,13 +332,15 @@ fn trait_default_body_error_is_reported_once() {
     }
 }
 
-/// trait に無いメンバーを使う既定のメソッドは、そのメンバーを持たないクラスごとに 1 回ずつ知らせる（trait の本体では知らせない）。
+/// 既定のメソッドが使えるのは、trait が宣言したメンバーだけ（#97・利用者の決定 2026-12-26）。実装するクラスが無くても、クラスが
+/// メンバーを持っていてもエラーで、クラスの数によらず 1 回だけ知らせる。
 #[test]
-fn trait_default_body_missing_member_is_reported_per_class() {
+fn trait_default_body_uses_only_declared_members() {
     let base = "trait T:\n    fn w2(let self) -> int:\n        return self.w * 2\n";
-    assert!(ok(base));
-    assert!(ok(&format!("{base}class C(T):\n    mut w: int\n")));
-    let errs = check(&format!("{base}class C(T):\n    mut a: int\nclass D(T):\n    mut b: int\n"));
-    let missing = errs.iter().filter(|e| matches!(e.kind, TypeErrorKind::NoSuchMember { .. })).count();
-    assert_eq!((errs.len(), missing), (2, 2), "{errs:?}");
+    for classes in ["", "class C(T):\n    mut w: int\n", "class C(T):\n    mut a: int\nclass D(T):\n    mut b: int\n"] {
+        let errs = check(&format!("{base}{classes}"));
+        let missing = errs.iter().filter(|e| matches!(e.kind, TypeErrorKind::NoSuchMember { .. })).count();
+        assert_eq!((errs.len(), missing), (1, 1), "{errs:?}");
+    }
+    assert!(ok("trait T:\n    let w: int\n    fn w2(let self) -> int:\n        return self.w * 2\n"));
 }

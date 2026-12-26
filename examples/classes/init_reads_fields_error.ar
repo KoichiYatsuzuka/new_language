@@ -1,0 +1,15 @@
+# init_reads_fields_error.ar — `__init__` の中で、代入する前のフィールドは読めない
+#
+# 正しい書き方は init_assigns_fields.ar（先に代入してから読む）
+#
+# 期待されるエラー: StaticTypeError（FieldReadBeforeAssigned）
+
+class Rect:
+    let width: int
+    let area: int
+
+    fn __init__(mut self, let w: int) -> None:
+        self.area = self.width * 2           # ⛔ width はまだ代入していない
+        self.width = w
+
+print(Rect(3).area)

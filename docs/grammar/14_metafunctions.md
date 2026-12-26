@@ -406,6 +406,11 @@ print(xs, maybe)      # [1, 2] None
 - 組み込みの装飾子は `!checked` だけです（関数・クラスと trait のメソッドに付けられます。[15_dependent_types.md 5.1](15_dependent_types.md#51-checked)）。同じファイルに `checked` という
   メタ関数を書くと、そちらを使います。
 
+- **関数・メソッドに付けた装飾子は、同じ名前の宣言のシグネチャを変えられません**（open_bugs.md の #72・利用者の決定 2026-12-26）。
+  仮引数の個数と型・戻り値の型が同じ `fn`（`gen`）でなければ `MetaError` です。`mut` の仮引数を `let` にするのと、既定値を足すのは
+  かまいません。シグネチャの違う関数は、別の名前（`<! m.name + "_text" !>` など）で足します。同じ名前の宣言を 1 つも置かない
+  （宣言を消す・改名する）のもかまいません。クラスへの装飾子は、フィールドとメソッドを変えられます。
+
 ⚠ **`@装飾子` は別物です。** `@` は実行時のクロージャ装飾子（[05_functions.md](05_functions.md) の「デコレータ」）で、
 今もそのまま使えます。
 
@@ -693,6 +698,7 @@ default_of(^Pair[str, int])
 | 宣言されていない装飾子 | expand | `metafn_decorator_member_error.ar` |
 | 呼べないものを装飾子に使う | expand | `metafn_decorator_callable_error.ar` |
 | 重ねた装飾子の内側が 2 文を置いた | expand | `metafn_decorator_stack_error.ar` |
+| 装飾子が関数のシグネチャを変えた | expand | `metafn_decorator_signature_error.ar` |
 | `compile_error` | expand | `metafn_compile_error.ar` |
 | 展開が終わらない（文の数） | expand | `metafn_budget_error.ar` |
 | メタ関数が終わらない（命令数） | expand | `metafn_endless_error.ar` |

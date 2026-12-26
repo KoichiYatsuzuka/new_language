@@ -32,8 +32,8 @@ fn codes()->list[int]:
 
 emit([str(codes())])                    # [0, 5, 6]
 
-emit([str("=== 3. the enum name is a function-local (a global of the same name is not touched) ===")])
-enum Color:
+emit([str("=== 3. the enum name is a function-local ===")])
+enum Paint:
     Red = 100
     Green = 200
 
@@ -44,7 +44,7 @@ fn shadow_free()->int:
     return Color.Green.value
 
 emit([str(shadow_free())])              # 2
-emit([str(Color.Green.value)])          # 200
+emit([str(Paint.Green.value)])          # 200
 
 emit([str("=== 4. called twice: the definition runs on every call ===")])
 fn twice()->int:
@@ -74,16 +74,16 @@ fn compare()->bool:
 
 emit([str(compare())])                  # True
 
-emit([str("=== 7. a closure declaring its own enum does not capture the outer one ===")])
+emit([str("=== 7. a closure declares its own enum ===")])
 # ⚠ `collect_declared_names`（capture_env 側）に `EnumDef` が無かったため、この形は
 #    `E` を自由変数と誤認して外側を捕まえ、`capture-slot-conflict` で bail していた（#68）。
 fn nested()->int:
     enum E:
         A = 1
     fn inner()->int:
-        enum E:
+        enum F:
             A = 2
-        return E.A.value
+        return F.A.value
     return inner() * 10 + E.A.value
 
 emit([str(nested())])                   # 21
@@ -139,7 +139,7 @@ check_output([
     "1",
     "=== 2. explicit values keep auto-numbering ===",
     "[0, 5, 6]",
-    "=== 3. the enum name is a function-local (a global of the same name is not touched) ===",
+    "=== 3. the enum name is a function-local ===",
     "2",
     "200",
     "=== 4. called twice: the definition runs on every call ===",
@@ -148,7 +148,7 @@ check_output([
     "3",
     "=== 6. equality and `is` on a function-local enum ===",
     "True",
-    "=== 7. a closure declaring its own enum does not capture the outer one ===",
+    "=== 7. a closure declares its own enum ===",
     "21",
     "=== 8. a closure can still read an enum declared by its parent ===",
     "9",

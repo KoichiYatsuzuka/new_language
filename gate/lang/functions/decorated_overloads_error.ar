@@ -1,0 +1,56 @@
+# decorated_overloads_error.ar — デコレータを掛けた後に、引数で見分けられない多重定義は静的なエラー（open_bugs.md の #168）
+#
+# 対になる正常系: decorated_overloads.ar
+
+fn wide(let f: function[let int]->int) -> function[let Any]->int:
+    fn g(let a: Any) -> int:
+        return 1
+    return g
+
+fn same(let f: function) -> function:
+    return f
+
+# 元の仮引数は `int` と `str` だが、掛けた後の 1 つ目は何でも受ける
+@wide
+fn a(let x: int) -> int:
+    return x
+
+fn a(let x: str) -> int:                             # expect: static OverloadNotDistinguishable "line 14"
+    return len(x)
+
+# 元から見分けられない組（型の分からないデコレータは、元の仮引数のまま比べる）
+@same
+fn b(let x: int) -> int:
+    return x
+
+@same                                                # expect: static OverloadNotDistinguishable "line 22"
+fn b(let x: Union[int, str]) -> int:
+    return 2
+
+# 関数の中の組
+fn outer() -> int:
+    fn c(let x: str) -> int:
+        return 1
+    @wide                                            # expect: static OverloadNotDistinguishable "line 32"
+    fn c(let x: int) -> int:
+        return x
+    return c(1)
+
+# 可変長の仮引数を持つ定義
+@same                                                # expect: static InvalidDecorator
+fn d(let ...: int) -> int:
+    return 0
+
+fn d(let s: str) -> int:
+    return len(s)
+
+# 掛けた後も、呼び出しの引数は元の仮引数で調べる
+@same
+fn e(let x: int) -> int:
+    return x
+
+@same
+fn e(let x: str) -> int:
+    return len(x)
+
+print(e(1.5))                                        # expect: static NoOverloadForArgTypes

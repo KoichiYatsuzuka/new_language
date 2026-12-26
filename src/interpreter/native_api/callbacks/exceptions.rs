@@ -316,15 +316,15 @@ pub(super) extern "C-unwind" fn ar_zero_div(kind: i32) {
     crate::interpreter::native_api::set_builtin_error("ZeroDivisionError", msg.into());
 }
 
-/// `int_overflow`（open_bugs.md の #22）: int の演算の結果が 64 bit に入らなかった（`OverflowError`・VM の `apply_binop` と同じ文言）。
+/// `int_overflow`（open_bugs.md の #22・#68）: 数の演算が計算できない（[`crate::interpreter::ops::ARITH_ERRORS`]・VM の `apply_binop` と同じ文言）。
 /// `ar_zero_div` と同じく記述と静的な文面で積む（3-20 の ⅰ）。先に積まれたエラーがあれば上書きしない。
 pub(super) extern "C-unwind" fn ar_int_overflow(kind: i32) {
-    let msg = usize::try_from(kind)
+    let (class, msg) = usize::try_from(kind)
         .ok()
-        .and_then(|k| crate::interpreter::ops::INT_OVERFLOW_MESSAGES.get(k))
+        .and_then(|k| crate::interpreter::ops::ARITH_ERRORS.get(k))
         .copied()
-        .unwrap_or("an int result does not fit in 64 bits (unknown kind of operation in native code)");
-    crate::interpreter::native_api::set_builtin_error("OverflowError", msg.into());
+        .unwrap_or(("OverflowError", "an int result does not fit in 64 bits (unknown kind of operation in native code)"));
+    crate::interpreter::native_api::set_builtin_error(class, msg.into());
 }
 
 /// `exc_pending`（known_bugs.md #28）: このスレッドにエラーか `raise` した例外が積まれていれば 1。生成コードが、例外を出しうる

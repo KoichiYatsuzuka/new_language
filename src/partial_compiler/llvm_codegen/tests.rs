@@ -6839,7 +6839,7 @@ fn shade() -> int:
         Dark = 3
     return Shade.Dark.value
 
-enum Shade:
+enum Tint:
     Dark = 30
 
 mut total = 0

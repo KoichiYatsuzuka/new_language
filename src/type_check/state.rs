@@ -186,9 +186,14 @@ impl CheckState {
         self.local_enums = saved.local_enums;
     }
 
+    /// 関数かブロックの中か（最上位でない）。
+    pub(super) fn in_local_scope(&self) -> bool {
+        self.local_enums.len() > 1
+    }
+
     /// 関数・ブロックの中の `enum` のメンバーを今のスコープに積む。最上位の `enum` はレジストリが持つので何もしない。
     pub(super) fn declare_local_enum(&mut self, name: &str, members: HashMap<String, InferredType>) {
-        if self.local_enums.len() > 1 {
+        if self.in_local_scope() {
             if let Some(top) = self.local_enums.last_mut() {
                 top.insert(name.to_string(), members);
             }

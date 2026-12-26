@@ -1,0 +1,15 @@
+# native_decorated_overloads.ar — コンパイル済みモジュールの、デコレータの付いた多重定義（open_bugs.md の #168）
+#
+# ⚠ 以前は最後の定義だけが残った。
+import test_modules.native_decorated_overloads_module as m
+from ..lib.check import check_eq, check_compiled
+
+check_compiled(str(m.use_a), "<native function 'use_a'>", "the caller is compiled")
+check_eq([m.a(5), m.a("abc"), m.a([1])], [105, 3, 1000], "from the importer")
+check_eq(m.use_a(1), 2104, "in a compiled function")
+check_eq(m.use_put(), [7, 8, 8, 0, 4], "mut parameters, defaults and keyword arguments")
+mut data: list[int] = []
+m.put(data, 1)
+check_eq([m.put(data), len(data)], [2, 2], "the importer's list")
+check_eq([m.use_t(1), m.use_t(1), str(m.t(2))], ["11x!", "12x!", "23"], "an instance with __call__")
+check_eq(m.inside(5), 106021, "inside a compiled function")

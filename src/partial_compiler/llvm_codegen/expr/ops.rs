@@ -420,14 +420,15 @@ impl<'a> GenCtx<'a> {
     }
 
     /// int の結果があふれたら（`bad` が真なら）`OverflowError` を出して戻る（open_bugs.md の #22）。`kind` は
-    /// `ops::INT_OVERFLOW_MESSAGES` の番号。typed 変種は ErrSlot へ書いて `ret i32 1`、ほかは `CB_INT_OVERFLOW` でエラーを積んで戻る
+    /// `ops::ARITH_ERRORS` の番号（例外の種類もその表が決める）。typed 変種は ErrSlot へ書いて `ret i32 1`、ほかは `CB_INT_OVERFLOW` でエラーを積んで戻る
     /// （[`Self::emit_zero_guard`] と同じ形。ポインタで呼ぶ変種も同じ経路で、フラグを返して戻る・object_memory_plan.md 3-1 の ⅵ の ④ の ②）。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_overflow_guard(&mut self, bad: &str, kind: usize) {
         let (bad_blk, ok) = (self.fresh_blk(), self.fresh_blk());
         self.br_cond(bad, &bad_blk, &ok);
         self.start_block(&bad_blk);
         if self.typed_mode {
-            self.emit_typed_error_return("OverflowError", crate::interpreter::ops::INT_OVERFLOW_MESSAGES[kind], false);
+            let (class, msg) = crate::interpreter::ops::ARITH_ERRORS[kind];
+            self.emit_typed_error_return(class, msg, false);
         } else {
             self.call_cb(CB_INT_OVERFLOW, &[format!("i32 {kind}")]);
             // エラーのフラグを返してすぐ戻るので、呼ぶ側は戻り値で見分ける（speed_plan.md 3-15・`overflow_fns`）
@@ -437,22 +438,22 @@ impl<'a> GenCtx<'a> {
         self.start_block(&ok);
     }
 
-    /// `double` のべき乗 `l ** r`。有限の数どうしの結果が無限大なら、底が 0 のとき `ZeroDivisionError`、ほかは `OverflowError` を出して戻る
+    /// `double` のべき乗 `l ** r`。有限の数どうしの結果が無限大なら、底が 0 のとき `ZeroDivisionError`、ほかは `OverflowError`、`nan` なら `ValueError` を出して戻る
     /// （インタープリターの `ops::float_pow` と同じ決まり・open_bugs.md の #68。以前は `inf` を返した）。
     fn emit_float_pow(&mut self, l: &str, r: &str) -> String {
         const INF: &str = "0x7FF0000000000000";
         let res = self.fresh_reg();
         self.ec(&format!("{res} = call double @llvm.pow.f64(double {l}, double {r})"));
-        // `|v|` と無限大の比較（`cond`: `oeq` = 無限大・`one` = 有限）
+        // `|v|` と無限大の比較（`cond`: `ueq` = 無限大か `nan`・`one` = 有限）
         let abs_cmp = |g: &mut Self, v: &str, cond: &str| {
             let (abs, c) = (g.fresh_reg(), g.fresh_reg());
             g.ec(&format!("{abs} = call double @llvm.fabs.f64(double {v})"));
             g.ec(&format!("{c} = fcmp {cond} double {abs}, {INF}"));
             c
         };
-        let inf = abs_cmp(self, &res, "oeq");
+        let odd = abs_cmp(self, &res, "ueq");
         let (check, done) = (self.fresh_blk(), self.fresh_blk());
-        self.br_cond(&inf, &check, &done);
+        self.br_cond(&odd, &check, &done);
         self.start_block(&check);
         let (lf, rf) = (abs_cmp(self, l, "one"), abs_cmp(self, r, "one"));
         let (finite, zero, zero_neg) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
@@ -460,6 +461,10 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{zero} = fcmp oeq double {l}, 0.0"));
         self.ec(&format!("{zero_neg} = and i1 {finite}, {zero}"));
         self.emit_zero_div_error(&zero_neg, 6);
+        let (nan, fraction) = (self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{nan} = fcmp uno double {res}, 0.0"));
+        self.ec(&format!("{fraction} = and i1 {finite}, {nan}"));
+        self.emit_overflow_guard(&fraction, 9);
         self.emit_overflow_guard(&finite, 8);
         self.br(&done);
         self.start_block(&done);

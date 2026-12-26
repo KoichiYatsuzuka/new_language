@@ -36,12 +36,19 @@ fn int_shift(let a: int, let s: int) -> None:
     emit([str(a << s)])
     emit([str(a >> s)])
 
+fn frac_pow(let a: float, let b: float) -> str:
+    """負の数の小数乗は ValueError（open_bugs.md の #68・CPython は複素数）"""
+    try:
+        return str(a ** b)
+    except ValueError:
+        return "ValueError"
+
 fn float_ops(let a: float, let b: float) -> None:
     emit([str(a + b)])
     emit([str(a - b)])
     emit([str(a * b)])
     emit([str(a / b)])
-    emit([str(a ** b)])
+    emit([frac_pow(a, b)])
     emit([str(a < b), str(a > b), str(a <= b), str(a >= b), str(a == b), str(a != b)])
 
 fn mixed_ops(let i: int, let f: float) -> None:
@@ -49,7 +56,7 @@ fn mixed_ops(let i: int, let f: float) -> None:
     emit([str(i - f), str(f - i)])
     emit([str(i * f), str(f * i)])
     emit([str(i / f), str(f / i)])
-    emit([str(i ** f), str(f ** i)])
+    emit([frac_pow(float(i), f), str(f ** i)])
     emit([str(i < f), str(f < i), str(i > f), str(f > i)])
     # NOTE: i <= f / i >= f は現状の言語仕様では TypeError（apply_binop に混在アームが無い）
 
@@ -184,7 +191,7 @@ check_output([
     "-10.0",
     "-18.75",
     "-3.0",
-    "nan",
+    "ValueError",
     "True False True False False True",
     "2.5",
     "1.5",
@@ -203,7 +210,7 @@ check_output([
     "-4.5 4.5",
     "-4.5 -4.5",
     "-2.0 -0.5",
-    "nan 0.2962962962962963",
+    "ValueError 0.2962962962962963",
     "True False False True",
     "1.5 1.5",
     "2.5 -2.5",

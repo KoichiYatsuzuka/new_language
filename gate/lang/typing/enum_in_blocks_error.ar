@@ -13,17 +13,17 @@ fn f(let c: bool) -> int:
     return E.A.value              # expect: static NoSuchMember
 
 fn g() -> int:
-    enum Shade:
+    enum Tint:
         Mid = 7
-    let a = Shade.Mid
-    if a == Shade.Dark:           # expect: static NoSuchMember
+    let a = Tint.Mid
+    if a == Tint.Dark:            # expect: static NoSuchMember
         return 1
     match a:
-        case Shade.Mid:
+        case Tint.Mid:
             return 2
 
 fn h() -> int:
     if True:
-        enum Shade:
+        enum Tint:
             Mid = 7
-    return Shade.Mid.value        # expect: static NoSuchMember
+    return Tint.Mid.value         # expect: static UndefinedName

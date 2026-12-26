@@ -22,9 +22,13 @@ trait Shape:
     fn same(let self, let other: Self) -> bool:
         return self.tag == other.tag
 
-    # trait が宣言していないメンバーは、実装するクラスが持っていれば使える（クラスごとに検査する）
+    # trait が宣言していないメンバーは、実装するクラスに絞り込むと使える（#97・利用者の決定 2026-12-26）
     fn label(let self) -> str:
-        return self.tag + str(self.extra)
+        if self is Sq:
+            return self.tag + str(self.extra)
+        if self is Re:
+            return self.tag + self.extra
+        return self.tag
 
 class Sq(Shape):
     mut extra: int

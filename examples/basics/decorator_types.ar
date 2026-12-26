@@ -1,0 +1,38 @@
+# decorator_types.ar — デコレータを掛けた後の型は、元の関数の型と合う
+#
+# 禁止の形は decorator_types_error.ar
+
+# 同じ型の関数を返すデコレータ
+fn logged(let f: function[let int]->int) -> function[let int]->int:
+    fn wrapper(let x: int) -> int:
+        print("called with", x)
+        return f(x)
+    return wrapper
+
+@logged
+fn double(let x: int) -> int:
+    return x * 2
+
+print(double(4))                     # called with 4 / 8
+
+# クラスのデコレータ: 呼ぶと `__call__` が走る
+class Memo:
+    let f: function[let int]->int
+    mut seen: dict[int, int]
+
+    fn __init__(mut self, let f: function[let int]->int) -> None:
+        self.f = f
+        self.seen = {}
+
+    fn __call__(mut self, let x: int) -> int:
+        if x not in self.seen:
+            self.seen[x] = self.f(x)
+        return self.seen[x]
+
+@Memo
+fn square(let x: int) -> int:
+    print("computing", x)
+    return x * x
+
+print(square(5))                     # computing 5 / 25
+print(square(5))                     # 25

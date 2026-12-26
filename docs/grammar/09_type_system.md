@@ -477,8 +477,9 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `NoMatchingOverload` / `NoOverloadForArgTypes` | オーバーロードのどれにも引数の個数・型が合わない |
 | `OverloadNotDistinguishable` | 同じブロックの同名の `fn` / `gen` が実引数で見分けられない（`let` / `mut`・戻り値の型だけが違う組も） |
 | `TemplateMissingTypeArgs` | テンプレートを型引数なしで呼んだ |
-| `InvalidDecorator` | `@` デコレータの型が合わない |
+| `InvalidDecorator` | `@` デコレータを掛けた後の型が、元の関数・クラスの型と合わない（[05_functions.md](05_functions.md) の「デコレータ」） |
 | `StaticMethodOnInstance` | `static fn` / `class_method fn` をインスタンスから呼んだ・読んだ |
+| `TraitMethodThroughName` | `static fn`・本体の無いメソッド・型引数を持つ trait のメソッドを、trait の名前から呼んだ・読んだ |
 | `SelfTypeMismatch` | `Self` 型の仮引数に、別のクラス（・`new_type`）の値か、クラスのインスタンスでない値を渡した |
 | `NotCallable` | 呼べない値を呼んだ |
 | `YieldOutsideGenerator` | `gen` の本体の外で `yield` |
@@ -491,6 +492,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `IncompatibleUnaryOp` | 単項演算子の型が合わない（`-` は数、`~` は `int` だけ） |
 | `IncompatibleComparison` | 大小を比べられない型の比較（`str < int`） |
 | `CrossTypeEquality` | 決して等しくならない型どうしの `==` / `!=` / `in` |
+| `NewTypeOperand` | `new_type` の値に、元の型の演算子をそのまま使った（`(m => float) + 1.0` と書く） |
 | `OperationOnAny` / `OperationOnUnion` | `Any` / `Union` の値をそのまま演算・属性の読み出しに使った |
 | `SubscriptTypeMismatch` | 添字・スライスの境界・添字への代入の値の型が合わない |
 | `NotSubscriptable` | 添字を使えない型への `obj[i]` |
@@ -520,6 +522,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 |---|---|
 | `FieldDefaultNotAllowed` | `mut` / `let` フィールドに初期値を書いた（初期値を持てるのは `const` / `static mut`） |
 | `FieldsNotInitialized` | `__init__` に、フィールドへ代入しないまま終わる経路がある（[07_classes_traits.md](07_classes_traits.md) の「自分で書く `__init__`」） |
+| `FieldReadBeforeAssigned` | `__init__` の中で、代入が済んでいないフィールドを `self.f` で読んだ |
 | `SelfReferentialField` | フィールドが値として自分のクラスを持つ（`Option[C]` / `list[C]` は書ける） |
 | `VirtualMethodInClass` | クラスに本体が `...` のメソッドを書いた（trait だけの機能） |
 | `TraitConformanceFailed` | 実装する trait のフィールドの型・メソッドのシグネチャと合わない |
@@ -533,6 +536,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `IntersectionMemberConflict` | 交差型の構成型どうしでメンバーの型・シグネチャがぶつかる |
 | `EnumVariantNotInt` | `enum` のメンバーの値が `int` でない |
 | `WriteToSharedLet` | `let` の値と同じものでありうる結果を、変数に受けずに書き換えた（`ident(ns).append(9)`。`mut x = ident(ns)` と受けてから書き換える） |
+| `EnumHidesType` | 関数・ブロックの中の `enum` が、外側の型と同じ名前 |
 | `EnumCalled` | `enum` を呼んだ（`Color(1)`。メンバーは `Color.Red` と書く） |
 | `CaseTypePattern` | 値の対象に `case 型:` と書いた（型のテストは `is 型:`・[04_control_flow.md](04_control_flow.md)） |
 | `ObjectCallInArrow` | Arrow のソースで `object()` を呼んだ |

@@ -32,6 +32,7 @@ mod nested_defs;
 mod ast_rewrite;
 mod default_fns;
 mod nested_decorators;
+mod trait_class_fns;
 // 定義文が定義するときに評価する式の一覧（生成コードと実行時が共有する・full_compile_plan.md 5-3）。
 mod toplevel_code;
 // `import` が束縛するテンプレートの名前（パーサと単相化が使う・open_bugs.md の #81）。

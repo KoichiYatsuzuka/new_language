@@ -7,6 +7,8 @@
 // ⚠ 以前は、どちらもインスタンスのスロットとして積み、既定値をどこにも入れなかったので、読むと `AttributeError` になり、`static mut` は
 //   インスタンスごとの別の値になった。
 //
+// 本体を持つメソッドも、trait の名前から呼べるように同じ表に入れる（open_bugs.md #94・[`TraitMethod`]）。
+//
 // ⚠ 型引数を持つ trait（`trait Pool[T]: static mut items: list[T] = []`）は、型引数ごとに別の値を持つ（`Pool[int]` を継ぐクラスと
 //   `Pool[str]` を継ぐクラスが同じリストを共有すると、要素の型が壊れる）。評価した値を、型引数ごとに写して使う。
 
@@ -23,9 +25,22 @@ use crate::interpreter::{Interpreter, NameIndexMap, NameMap, Value};
 pub(crate) enum TraitVar {
     Const(Value),
     Static(Rc<RefCell<Value>>),
+    /// trait の名前から呼ぶメソッド（`T.m(..)`・open_bugs.md #94）
+    Method(TraitMethod),
 }
 
-/// trait の `const` / `static mut` の 1 つ（`name`: 宣言の名前・`access`: `private:` などの区分）。
+/// 本体を持つ trait のメソッド。
+#[derive(Clone)]
+pub(crate) enum TraitMethod {
+    /// `class_method`（最上位に出した関数・`trait_class_fns.rs`）。第 1 引数に trait 自身が入る
+    Class(Value),
+    /// `static fn`（同じ）。trait の名前からは呼べない（型検査）が、`class_method` の本体の `cls.s(..)` が呼ぶ
+    Static(Value),
+    /// ふつうの既定の実装。第 1 引数のインスタンスのクラスが持つ写し（`T::m`）を呼ぶ
+    Instance,
+}
+
+/// trait の `const` / `static mut`・メソッドの 1 つ（`name`: 宣言の名前・`access`: `private:` などの区分）。
 pub(crate) struct TraitVarDecl {
     name: String,
     access: Accessibility,
@@ -74,10 +89,63 @@ impl Interpreter {
             let var = Self::new_trait_var(kind, value);
             vars.push(TraitVarDecl { name: name.clone(), access: access.clone(), var, declared: self.declared_type(type_ann) });
         }
+        self.define_trait_methods(desc, body, &mut vars)?;
         if !vars.is_empty() {
             self.trait_vars.insert((desc.addr(), String::new()), Rc::new(vars));
         }
         Ok(())
+    }
+
+    /// 本体を持つメソッドを、trait の名前から呼べるように `vars` に足す。
+    fn define_trait_methods(&mut self, desc: ClassPtr, body: &[Stmt], vars: &mut Vec<TraitVarDecl>) -> Result<(), String> {
+        for stmt in body {
+            let (name, access, method) = match stmt {
+                Stmt::FnDef { is_abstract: true, .. } => continue,
+                Stmt::FnDef { name, access, is_static, is_class_method, .. } if *is_static || *is_class_method => {
+                    // 型引数を持つ trait の関数は出していない（名前からは呼べない・型検査）
+                    let Some(f) = self.get_val(&crate::trait_class_fns::hoisted_name(desc.name(), name)) else { continue };
+                    if !matches!(f, Value::Function(_) | Value::OverloadedFn(_)) {
+                        return Err(format!("TypeError: method decorator on '{name}' must return a function, got '{}'", self.type_name(&f)));
+                    }
+                    (name, access, if *is_static { TraitMethod::Static(f) } else { TraitMethod::Class(f) })
+                }
+                Stmt::FnDef { name, access, .. } | Stmt::GenDef { name, access, .. } => (name, access, TraitMethod::Instance),
+                _ => continue,
+            };
+            if vars.iter().any(|d| d.name == *name) {
+                continue; // 多重定義の 2 つ目から
+            }
+            vars.push(TraitVarDecl { name: name.clone(), access: access.clone(), var: TraitVar::Method(method), declared: self.declared_type("function") });
+        }
+        Ok(())
+    }
+
+    /// trait の値のメソッドを呼ぶ `T.m(..)`（open_bugs.md #94）。`const` / `static mut` に入った関数も呼べる。
+    pub(crate) fn call_trait_method(&mut self, desc: ClassPtr, name: &str, mut evaled: Vec<(Option<String>, Value, bool)>) -> Result<Value, String> {
+        let owner = desc.name();
+        match self.trait_var(desc, name).cloned() {
+            Some(TraitVar::Const(f)) => self.call_value_evaled(f, evaled, name, None, 0),
+            Some(TraitVar::Static(cell)) => {
+                let f = cell.borrow().clone();
+                self.call_value_evaled(f, evaled, name, None, 0)
+            }
+            Some(TraitVar::Method(TraitMethod::Static(f))) => self.call_value_evaled(f, evaled, name, None, 0),
+            Some(TraitVar::Method(TraitMethod::Class(f))) => {
+                evaled.insert(0, (None, Value::Trait(desc), true));
+                self.call_value_evaled(f, evaled, name, None, 0)
+            }
+            Some(TraitVar::Method(TraitMethod::Instance)) => {
+                let class = match evaled.first() {
+                    Some((None, Value::Instance(inst), _)) if inst.borrow().class_desc().is_or_descends(desc) => inst.borrow().class().clone(),
+                    Some((_, v, _)) => {
+                        return Err(format!("TypeError: '{owner}.{name}' needs an instance of a class that implements '{owner}', got '{}'", self.type_name(v)))
+                    }
+                    None => return Err(format!("TypeError: '{owner}.{name}' needs an instance of a class that implements '{owner}'")),
+                };
+                self.eval_class_method(class, &format!("{owner}::{name}"), evaled)
+            }
+            None => Err(format!("AttributeError: trait '{owner}' has no method '{name}' with a body")),
+        }
     }
 
     fn new_trait_var(kind: &FieldKind, value: Value) -> TraitVar {
@@ -115,6 +183,8 @@ impl Interpreter {
                 let plain = (!elsewhere).then(|| decl.name.clone());
                 for name in std::iter::once(format!("{base}::{}", decl.name)).chain(plain) {
                     match &decl.var {
+                        // メソッドは、写しがクラスの本体に入っている
+                        TraitVar::Method(_) => {}
                         TraitVar::Const(v) => {
                             class_vars.insert(name, v.clone());
                         }
@@ -139,7 +209,7 @@ impl Interpreter {
     /// trait `base` がフィールド・`const` / `static mut` の `name` を宣言しているか。
     fn trait_declares(&self, base: &str, name: &str) -> bool {
         self.trait_members_of(base).is_some_and(|m| m.fields.iter().any(|(n, _, _)| n == name))
-            || matches!(self.get_val(base), Some(Value::Trait(desc)) if self.trait_var(desc, name).is_some())
+            || matches!(self.get_val(base), Some(Value::Trait(desc)) if matches!(self.trait_var(desc, name), Some(TraitVar::Const(_) | TraitVar::Static(_))))
     }
 
     /// trait `desc` の、型引数 `args` の `const` / `static mut`。型引数があって初めて使う組なら、定義の値を写して作る。
@@ -151,14 +221,15 @@ impl Interpreter {
         let defined = self.trait_vars.get(&(desc.addr(), String::new()))?.clone();
         let made: Vec<TraitVarDecl> = defined
             .iter()
-            .map(|d| {
+            .filter_map(|d| {
                 let (kind, value) = match &d.var {
                     TraitVar::Const(v) => (FieldKind::Const, v.clone()),
                     TraitVar::Static(cell) => (FieldKind::StaticMut, cell.borrow().clone()),
+                    TraitVar::Method(_) => return None,
                 };
                 let value = self.copy_for_store(value);
                 let var = Self::new_trait_var(&kind, value);
-                TraitVarDecl { name: d.name.clone(), access: d.access.clone(), var, declared: d.declared.clone() }
+                Some(TraitVarDecl { name: d.name.clone(), access: d.access.clone(), var, declared: d.declared.clone() })
             })
             .collect();
         let made = Rc::new(made);
@@ -191,6 +262,9 @@ impl Interpreter {
         let copy_var = |v: &TraitVar| match v {
             TraitVar::Const(v) => TraitVar::Const(v.deep_clone()),
             TraitVar::Static(cell) => TraitVar::Static(crate::interpreter::value::copy_static_cell(cell)),
+            TraitVar::Method(TraitMethod::Class(f)) => TraitVar::Method(TraitMethod::Class(f.deep_clone())),
+            TraitVar::Method(TraitMethod::Static(f)) => TraitVar::Method(TraitMethod::Static(f.deep_clone())),
+            TraitVar::Method(TraitMethod::Instance) => TraitVar::Method(TraitMethod::Instance),
         };
         self.trait_vars
             .iter()

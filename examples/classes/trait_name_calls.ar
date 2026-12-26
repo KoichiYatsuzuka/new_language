@@ -1,0 +1,23 @@
+# trait_name_calls.ar — trait の名前から、class_method と既定の実装を呼ぶ
+#
+# 対になるエラーの例: trait_name_calls_error.ar
+
+trait Shape:
+    const SIDES: int = 0
+
+    class_method fn describe(let cls: type[Self]) -> str:
+        return f"{cls.__name__} has {cls.SIDES} sides"
+
+    fn label(self, let mark: str = "!") -> str:
+        return "a shape" + mark
+
+class Square(Shape):
+    fn label(self, let mark: str = "!") -> str:
+        return "a square" + mark
+
+print(Square.describe())       # Square has 0 sides
+print(Shape.describe())        # Shape has 0 sides（cls は trait 自身）
+
+let s = Square()
+print(s.label())               # a square!
+print(Shape.label(s, "?"))     # a shape?（trait の既定の実装。s::Shape.label("?") と同じ）

@@ -17,6 +17,7 @@ impl TypeChecker {
         let sigs = self
             .registry
             .class_methods(cls_name)
+            .or_else(|| self.registry.trait_methods(cls_name))
             .and_then(|m| m.get(method_name))
             .cloned()?;
         self.check_found_method_sigs(cls_name, method_name, sigs, None, arg_data, args)
@@ -104,7 +105,7 @@ impl TypeChecker {
         {
             return None;
         }
-        self.collect_class_method_sigs(cls_name)
+        self.methods_by_name(cls_name)
             .remove(method_name)
             .filter(|sigs| sigs.iter().all(|s| s.params.first().is_some_and(|(n, _)| n == "self")))
     }

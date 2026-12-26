@@ -312,6 +312,8 @@ impl Interpreter {
                 self.call_instance_method_evaled(obj, method_name, evaled, cache.map(|c| &c.2), None, true)
             }
             Value::Class(cls) => self.eval_class_method((cls.clone()).rc().clone(), method_name, evaled),
+            // trait の名前から呼ぶ `T.m(..)`（open_bugs.md #94）
+            Value::Trait(desc) => self.call_trait_method(*desc, method_name, evaled),
             Value::Dict(d) => self.eval_dict_method(d.clone(), method_name, evaled),
             Value::Set(s) => self.eval_set_method(s.clone(), method_name, evaled),
             Value::FrozenSet(s) => self.eval_frozenset_method(s.clone(), method_name, evaled),

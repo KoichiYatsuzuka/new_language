@@ -32,3 +32,9 @@ fn count_stmts(let source: str) -> int:
     return len(parsed)
 
 print(count_stmts("let a = 1\nlet b = 2\nlet c = 3"))
+
+# 構文エラーは SyntaxError（捕まえられる）
+try:
+    parse_ar("let x = ")
+except SyntaxError as e:
+    print("SyntaxError:", e)

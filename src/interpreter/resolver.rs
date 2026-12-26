@@ -91,9 +91,11 @@ pub(crate) fn resolve_and_annotate(
 /// メインプログラムのトップレベル文列を走査し、解決可能な関数本体を書き換える。
 ///
 /// 先に、制御構文を含む仮引数の既定値を関数に出す（`crate::default_fns`・full_compile_plan.md 6-4）、
-/// 関数の中のデコレータの付いた `fn` を定義と呼び出しに分ける（`crate::nested_decorators`・open_bugs.md #151）。足した文も解決の対象になる。
+/// 関数の中のデコレータの付いた `fn` を定義と呼び出しに分ける（`crate::nested_decorators`・open_bugs.md #151）。trait の `class_method` の
+/// 既定の実装を関数にも出す（`crate::trait_class_fns`・open_bugs.md #94）。足した文も解決の対象になる。
 /// ⚠ 型検査だけを自分で呼ぶ入口（`partial_compiler::standalone` の `check_with_instances`）も通るように、ここで行う。
 pub(crate) fn resolve_program(stmts: &mut Vec<Stmt>) {
+    crate::trait_class_fns::hoist(stmts);
     crate::default_fns::hoist(stmts);
     crate::nested_decorators::split(stmts);
 

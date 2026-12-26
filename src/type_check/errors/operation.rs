@@ -95,6 +95,10 @@ pub enum OperationError {
     /// ⚠ 実測: `-` は `int` / `float` / `complex` のみ（**`bool` も不可**）、
     /// `~` は `int` のみ。`not` は何にでも使える（`eval_truthy` を通る）。
     IncompatibleUnaryOp { op: String, operand: InferredType },
+    /// `new_type` の値の演算（open_bugs.md #181・利用者の決定 2026-12-26「静的なエラーにし、アップキャストを必要とさせる」）。
+    ///
+    /// `new_type Meter: float` の `m + 0.5`・`m < k`・`-m`。元の型 `base` の演算子は継がない（以前は実行時の `TypeError`）。
+    NewTypeOperand { new_type: InferredType, op: String, base: String },
     /// 反復できない型の `for`（タスク 7.1・検体 `K3`）。
     ///
     /// ⚠ 静的に出すのは、確実に反復できない型（`int` / `float` / `complex` / `bool` / `None` と、`__iter__` も
@@ -152,6 +156,7 @@ impl OperationError {
             Self::CasePatternNeverMatches { .. } => "CasePatternNeverMatches",
             Self::CaseTypePattern { .. } => "CaseTypePattern",
             Self::IncompatibleUnaryOp { .. } => "IncompatibleUnaryOp",
+            Self::NewTypeOperand { .. } => "NewTypeOperand",
             Self::NotIterable { .. } => "NotIterable",
             Self::CastCanNeverSucceed { .. } => "CastCanNeverSucceed",
             Self::MustBeCanNeverSucceed { .. } => "MustBeCanNeverSucceed",
@@ -214,6 +219,10 @@ impl OperationError {
             Self::IncompatibleUnaryOp { op, operand } => format!(
                 "bad operand type for unary {}: {}",
                 hl_q(op), hl_q(&operand.to_string())
+            ),
+            Self::NewTypeOperand { new_type, op, base } => format!(
+                "{} is a new_type of {}, which does not have the operator {}; upcast the value first ({} or {})",
+                hl_q(&new_type.to_string()), hl_q(base), hl_q(op), hl_bt(&format!("x => {base}")), hl_bt(&format!("let v: {base} = x"))
             ),
             Self::NotIterable { ty } => {
                 format!("{} is not iterable", hl_q(&ty.to_string()))

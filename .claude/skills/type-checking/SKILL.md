@@ -495,6 +495,13 @@ A `static` or `class_method` function called on (or read from) an instance → `
 by `class_function_type` (open_bugs.md #82, 2026-12-23): `class_method` without `cls`, `static` as written, an ordinary method with the
 instance as the first parameter.
 
+Through a **trait's name** (`Named.mk(..)`, `m.Named.mk`) `check_trait_name_member` (`call_check/receiver.rs`) allows `class_method` and methods
+with a body; a `static fn`, an abstract method and any method of a trait with type parameters are `TraitMethodThroughName` (open_bugs.md #94).
+Only the written name is checked: a `type[Named]` variable (`cls`) may hold a class. `methods_by_name` gives the signatures. At run time the
+bodies come from `src/trait_class_fns.rs` (module-level `Named$class$mk`, same node ids as the trait body) and `Interpreter::call_trait_method`.
+
+A trait's own body is checked with `self` as the trait; only members the trait declares exist there (`NoSuchMember`, open_bugs.md #97).
+
 ### `Self` type
 
 **In types** (open_bugs.md #96, 2026-12-23) the registry keeps `Self` as written (`SelfType`), and every consumer reads it as the class it
@@ -685,16 +692,11 @@ Multiple `fn` definitions with the same name at the same scope form an overload 
 
 ## Decorator Checking
 
-Function decorators must:
-- Have at least one parameter.
-- First parameter must be `function` type.
-- Return type (if annotated) must be `function` type.
-
-Class decorators must:
-- `__init__`'s second parameter must be `type` (or `type[T]`).
-- `__call__`'s return type must be `type`.
-
-Both flavours are checked only when the decorator is a simple identifier (`Expr::Ident`). Anything else is not checked.
+`decorator.rs` (open_bugs.md #72): each decorator is inferred as the call `dec(value)` (so overloads, classes and `__call__` instances follow the
+ordinary call rules), bottom-up, and the type after the last one must fit the declaration's own type (`types_compatible`); otherwise
+`InvalidDecorator` at the decorator that last changed the type. A bare `function` / `type` result is "unchanged"; an instance result counts as its
+`__call__`. Calls keep being checked against the declared signature. `!` decorators have the same rule at expansion
+(`meta_expand/signature.rs`, compared by annotation because there is no type table yet).
 
 ---
 
@@ -810,8 +812,10 @@ position change shows up there as an intended diff.
 | `PrivateAccessError { member_name, class_name }` | Accessing a `private` member from outside the class |
 | `ProtectedAccessError { member_name, class_name }` | Accessing a `protected` member from a non-subclass |
 | `StaticMethodOnInstance { method_name, class_name, class_method }` | Calling or reading a `static` / `class_method` function on an instance |
+| `TraitMethodThroughName { trait_name, method_name, why }` | Calling or reading a `static fn`, an abstract method, or a method of a trait with type parameters through the trait's name |
 | `BlockReturnInLoopExpr` | `block_return` used directly in a `for`/`while` expression body |
 | `InvalidRaiseType { got }` | `raise expr` where `expr` does not implement trait `Error` |
+| `FieldReadBeforeAssigned { class_name, field }` | `self.f` written in `__init__` is read where some path has not assigned it (same walk, open_bugs.md #67) |
 | `FieldsNotInitialized { class_name, fields, return_line }` | A user-written `__init__` can finish (end of the body or a `return`) without assigning a `let` / `mut` field — own, trait's, or `Error.message` (`stmt/check/field_init.rs`, open_bugs.md #21). Only `self.f = ..` / `self::T.f = ..` written in `__init__` count; paths ending in `raise` are ignored |
 | `FieldDefaultNotAllowed { field_name, kind }` | `let`/`mut` field has a default value (only `const` fields may) |
 

@@ -1,0 +1,63 @@
+# native_trait_name_calls_module.ar — trait の名前から呼ぶ（../native_trait_name_calls.ar）
+
+trait Named:
+    const K: int = 3
+    static mut made: int = 0
+    let name: str
+
+    class_method fn mk(let cls: type[Self], let n: int) -> int:
+        Self.made += 1
+        return n + cls.K + Self.K + cls.helper(n)
+
+    static fn helper(let n: int) -> int:
+        return n * 100
+
+    class_method fn over(let cls: type[Self], let n: int) -> str:
+        return cls.__name__ + "i" + str(n)
+
+    class_method fn over(let cls: type[Self], let n: str) -> str:
+        return cls.__name__ + "s" + n
+
+    class_method fn squares(let cls: type[Self], let xs: list[int] = [i for i in range(3)]) -> list[int]:
+        fn sq(let x: int) -> int:
+            return x * x + cls.K
+        return [sq(x) for x in xs]
+
+    class_method fn ab(let cls: type[Self]) -> int:
+        ...
+
+    class_method fn calls_ab(let cls: type[Self]) -> int:
+        return cls.ab()
+
+    fn label(let self, let a: str = "!") -> str:
+        return self.name + a
+
+    fn count(let self) -> int:
+        static mut n: int = 0
+        n += 1
+        return n
+
+    gen items(let self) -> str:
+        yield self.name
+        yield "z"
+
+class C(Named):
+    fn label(let self, let a: str = "!") -> str:
+        return "C"
+
+    class_method fn ab(let cls: type[Self]) -> int:
+        return 5
+
+fn from_trait() -> list[str]:
+    let c = C("n")
+    return [str(Named.mk(1)), Named.over(1), Named.over("a"), str(Named.squares()), Named.label(c), Named.label(c, "?"), C.label(c)]
+
+fn items() -> list[str]:
+    return [x for x in Named.items(C("m"))]
+
+fn use(let k: type[Named]) -> str:
+    return str(k.mk(1)) + k.over(3) + k.label(C("q"))
+
+fn both() -> list[str]:
+    let mk = Named.mk
+    return [use(C), use(Named), str(mk(2))]

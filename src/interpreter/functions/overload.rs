@@ -301,7 +301,11 @@ impl Interpreter {
         if let Some(inner) = ann.strip_prefix("type[").and_then(|s| s.strip_suffix(']')) {
             return match val {
                 Value::Type(name) => name == inner,
-                Value::Class(c) => inner == "Self" || c.name == inner,
+                Value::Class(c) => {
+                    inner == "Self" || c.name == inner || matches!(self.get_val(inner), Some(Value::Trait(t)) if c.desc.is_or_descends(t))
+                }
+                // trait の名前から呼んだ `class_method` の `cls`（`type[Named]`・open_bugs.md #94）
+                Value::Trait(t) => t.name() == inner,
                 _ => false,
             };
         }

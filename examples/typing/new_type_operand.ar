@@ -1,0 +1,24 @@
+# new_type_operand.ar — `new_type` の値は、元の型へアップキャストしてから計算する
+#
+# 禁止の形は new_type_operand_error.ar
+
+new_type Meter: float
+new_type Seconds: float
+
+fn speed(let d: Meter, let t: Seconds) -> float:
+    return (d => float) / (t => float)
+
+let d = Meter(100.0)
+let t = Seconds(8.0)
+print(speed(d, t))                   # 12.5
+
+# 元の型の変数に入れると、自動でアップキャストされる
+let raw: float = d
+print(raw + 0.5)                     # 100.5
+
+# 計算の結果を、もう一度 new_type にする
+let longer = Meter(raw * 2.0)
+print(longer.value)                  # 200.0
+
+# 等しいかどうかは、そのまま比べられる
+print(longer == Meter(200.0))        # True

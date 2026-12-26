@@ -468,7 +468,8 @@ impl Interpreter {
         let source_dir = std::path::Path::new(path).parent().map(|p| p.to_path_buf());
         let stmts = match crate::parser::Parser::new(tokens, source_dir).parse_program() {
             Ok(s) => s,
-            Err(e) => return Err(format!("ParseError in parse_ar: {e}")),
+            // CPython の `ast.parse` と同じ例外（利用者の決定 2026-12-26・open_bugs.md #69）
+            Err(e) => return Err(format!("SyntaxError: {e}")),
         };
         Ok(crate::interpreter::ast_value::stmts_to_value(&stmts))
     }

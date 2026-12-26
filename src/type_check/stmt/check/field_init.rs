@@ -10,6 +10,10 @@
 // - ループの本体は 1 回も回らないことがあるので数えない（`while True:` は、抜ける `break` までの代入を数える）。`try` の本体の代入は、
 //   `except` へ移った経路では数えない。網羅していない `match` は、どのアームにも入らない経路も見る
 //
+// 途中の読み出し（open_bugs.md の #67・利用者の決定 2026-12-26）: 全部の経路で代入が済んでいない所で `self.f` を読むのも静的なエラーにする
+// （`FieldReadBeforeAssigned`）。見るのは `__init__` に書いた `self.f` / `self::Trait.f` だけで、途中の `self` を渡した先の関数・呼んだメソッド・
+// 入れ子の関数の中の読み出しは見ない（実行時の `AttributeError` のまま）。
+//
 // 経路に沿って代入したフィールドの集合は増えるだけなので、合流する所では共通部分を取る。
 
 use std::collections::BTreeSet;
@@ -23,6 +27,16 @@ struct InitField {
     /// 宣言した trait（クラス自身のフィールドなら `None`）。
     of_trait: Option<String>,
     name: String,
+}
+
+impl InitField {
+    /// エラーに出す名前（trait のものは `Trait.f`）。
+    fn shown(&self) -> String {
+        match &self.of_trait {
+            Some(t) => format!("{t}.{}", self.name),
+            None => self.name.clone(),
+        }
+    }
 }
 
 /// 代入したフィールドの集合（[`InitWalk::fields`] の番号）。
@@ -57,6 +71,8 @@ struct InitWalk<'a> {
     finally: Vec<Assigned>,
     /// `return` の行と、そのときの状態。
     returns: Vec<(usize, Assigned)>,
+    /// 代入が済んでいない所で読んだフィールド（番号）と、その位置。
+    early_reads: Vec<(usize, Option<Span>)>,
 }
 
 impl TypeChecker {
@@ -76,8 +92,9 @@ impl TypeChecker {
             if name != "__init__" {
                 continue;
             }
-            let mut walk = InitWalk { checker: self, fields: &fields, frames: Vec::new(), finally: Vec::new(), returns: Vec::new() };
+            let mut walk = InitWalk { checker: self, fields: &fields, frames: Vec::new(), finally: Vec::new(), returns: Vec::new(), early_reads: Vec::new() };
             let end = walk.stmts(init, Assigned::new());
+            let early_reads = std::mem::take(&mut walk.early_reads);
             // 本体の終わりを先に見る（抜けが `return` のときだけ、その行を言う）
             let exits = end.into_iter().map(|a| (None, a)).chain(walk.returns.into_iter().map(|(line, a)| (Some(line), a)));
             let mut missing = Assigned::new();
@@ -89,13 +106,19 @@ impl TypeChecker {
                 }
                 missing.extend(left);
             }
+            for (i, span) in early_reads {
+                self.report_error(StaticTypeError {
+                    kind: TypeErrorKind::Definition(DefinitionError::FieldReadBeforeAssigned {
+                        class_name: class.to_string(),
+                        field: fields[i].shown(),
+                    }),
+                    span,
+                });
+            }
             if missing.is_empty() {
                 continue;
             }
-            let names = missing.iter().map(|&i| match &fields[i].of_trait {
-                Some(t) => format!("{t}.{}", fields[i].name),
-                None => fields[i].name.clone(),
-            });
+            let names = missing.iter().map(|&i| fields[i].shown());
             self.report_error(StaticTypeError {
                 kind: TypeErrorKind::Definition(DefinitionError::FieldsNotInitialized {
                     class_name: class.to_string(),
@@ -145,6 +168,12 @@ impl InitWalk<'_> {
         match s {
             Stmt::AttrAssign { target, value, .. } => {
                 let mut after = self.expr(value, at)?;
+                // 代入先の中の読み出し（`self.a.b = ..`・`self.xs[self.i] = ..`）。代入先そのもの（`self.f = ..`）は読まない
+                each_subpart(target, &mut |part| {
+                    if let SubPart::Plain(sub) = part {
+                        self.expr(sub, after.clone());
+                    }
+                });
                 after.extend(self.assigned_by(target));
                 Some(after)
             }
@@ -156,11 +185,14 @@ impl InitWalk<'_> {
             | Stmt::Static(_, _, e, ..)
             | Stmt::Assign { value: e, .. }
             | Stmt::CompoundAssign { value: e, .. }
-            | Stmt::AttrCompoundAssign { value: e, .. }
             | Stmt::LoopYield(e, _)
             | Stmt::Yield(e, _)
             | Stmt::Quote(e)
             | Stmt::DebugLet(_, e) => self.expr(e, at),
+            Stmt::AttrCompoundAssign { target, value, .. } => {
+                let at = self.expr(target, at)?;
+                self.expr(value, at)
+            }
             Stmt::EventSubscribe { source, handler, .. } | Stmt::EventUnsubscribe { source, handler, .. } => {
                 let at = self.expr(source, at)?;
                 self.expr(handler, at)
@@ -223,6 +255,11 @@ impl InitWalk<'_> {
             Expr::WhileExpr { cond, body, .. } => self.while_loop(cond, body, at),
             Expr::ForExpr { iter, body, .. } => self.for_loop(iter, body, at),
             _ => {
+                if matches!(e, Expr::Attr { .. } | Expr::TraitAccess { .. }) {
+                    if let Some(i) = self.assigned_by(e).into_iter().find(|i| !at.contains(i)) {
+                        self.early_reads.push((i, e.anchor_span().cloned()));
+                    }
+                }
                 each_subpart(e, &mut |part| match part {
                     // 中の `break` の経路だけを控える
                     SubPart::Plain(sub) => {
@@ -236,7 +273,7 @@ impl InitWalk<'_> {
         }
     }
 
-    /// 代入先 `target` が `self` のフィールドなら、その番号。
+    /// `target` が `self` のフィールドなら、その番号。
     fn assigned_by(&self, target: &Expr) -> Vec<usize> {
         let is_self = |e: &Expr| matches!(e, Expr::Ident { name, .. } if name == "self");
         let resolve = |t: &str| self.checker.registry.resolve(t).into_owned();
@@ -290,6 +327,9 @@ impl InitWalk<'_> {
         let at = self.expr(subject, at)?;
         let mut out = None;
         for arm in arms {
+            if let MatchPattern::Case(value) = &arm.pattern {
+                self.expr(value, at.clone());
+            }
             let end = self.stmts(&arm.body, at.clone());
             out = join(out, end);
         }

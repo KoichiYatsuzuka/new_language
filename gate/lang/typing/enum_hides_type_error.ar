@@ -1,0 +1,58 @@
+# enum_hides_type_error.ar — 関数・ブロックの中の `enum` は、外側の型と同じ名前にできない（open_bugs.md の #166・利用者の決定 2026-12-26）
+#
+# 型は名前で区別するので、以前は外側の `Shade` の値が内側の `Shade` の変数に入り、`a == Shade.Dark` が真になった。
+# 正常系は enum_in_function.ar・enum_in_blocks.ar（別々の関数・並んだブロックの同じ名前はよい）
+enum Shade:
+    Dark = 1
+
+class Point:
+    let x: int
+
+trait Named:
+    fn name(self) -> str:
+        ...
+
+new_type Meter: float
+
+fn f(let a: Shade) -> int:
+    enum Shade:  # expect: static EnumHidesType
+        Dark = 1
+        Mid = 7
+    return 0
+
+fn in_block(let c: bool) -> int:
+    if c:
+        enum Point:  # expect: static EnumHidesType
+            A = 1
+        return 0
+    enum Named:  # expect: static EnumHidesType
+        B = 2
+    return 0
+
+fn nested() -> int:
+    enum E:
+        A = 1
+    fn inner() -> int:
+        enum E:  # expect: static EnumHidesType
+            A = 2
+        return E.A.value
+    return inner() + E.A.value
+
+class K:
+    fn m(self) -> int:
+        enum Meter:  # expect: static EnumHidesType
+            A = 1
+        return 0
+
+# 後で宣言する型も同じ
+fn before() -> int:
+    enum Late:  # expect: static EnumHidesType
+        A = 1
+    return 0
+
+enum Late:
+    A = 1
+
+if True:
+    enum Shade:  # expect: static EnumHidesType
+        Light = 9

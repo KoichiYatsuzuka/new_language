@@ -3,6 +3,17 @@
 use super::{hl_bt, hl_q};
 use crate::type_check::types::InferredType;
 
+/// trait の名前から使えない理由（[`CallError::TraitMethodThroughName`]）。
+#[derive(Debug, Clone, Copy)]
+pub enum NotThroughTrait {
+    /// `static fn`
+    Static,
+    /// 本体が `...`
+    Abstract,
+    /// 型引数を持つ trait
+    TypeParams,
+}
+
 /// 呼び出し: 引数の数と型・オーバーロード・呼べない値。[`super::TypeErrorKind::Call`] の中身。
 #[derive(Debug, Clone)]
 pub enum CallError {
@@ -73,6 +84,13 @@ pub enum CallError {
         class_name: String,
         /// `class_method fn` か（`static fn` でなく）
         class_method: bool,
+    },
+    /// trait の名前からは使えないメソッドを、trait の名前から呼んだ・読んだ（open_bugs.md #94・利用者の決定 2026-12-26）。使えるのは
+    /// `class_method` と、本体を持つふつうのメソッド（`T.m(obj, ..)`）。
+    TraitMethodThroughName {
+        trait_name: String,
+        method_name: String,
+        why: NotThroughTrait,
     },
     /// `__freeze__` メソッドを直接呼び出した（`freeze` キーワード経由でのみ使用可能）。
     DirectFreezeCall,
@@ -155,6 +173,7 @@ impl CallError {
             Self::DictSpreadNotADict { .. } => "DictSpreadNotADict",
             Self::CallMutParamWithImmutableArg { .. } => "CallMutParamWithImmutableArg",
             Self::StaticMethodOnInstance { .. } => "StaticMethodOnInstance",
+            Self::TraitMethodThroughName { .. } => "TraitMethodThroughName",
             Self::DirectFreezeCall => "DirectFreezeCall",
             Self::ProtocolInstantiation { .. } => "ProtocolInstantiation",
             Self::EnumCalled { .. } => "EnumCalled",
@@ -246,6 +265,17 @@ impl CallError {
                 "{} method {} must be called on {}, not an instance",
                 if *class_method { "class" } else { "static" },
                 hl_q(method_name), hl_bt(class_name)
+            ),
+            Self::TraitMethodThroughName { trait_name, method_name, why } => format!(
+                "method {} cannot be used through the name of trait {}: {}; use a class that implements {}",
+                hl_q(method_name),
+                hl_q(trait_name),
+                match why {
+                    NotThroughTrait::Static => "it is a static method",
+                    NotThroughTrait::Abstract => "it has no body",
+                    NotThroughTrait::TypeParams => "the trait has type parameters",
+                },
+                hl_q(trait_name)
             ),
             Self::DirectFreezeCall => format!(
                 "{} cannot be called directly; use the {} keyword instead",

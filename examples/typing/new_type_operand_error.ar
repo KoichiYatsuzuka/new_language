@@ -1,0 +1,12 @@
+# new_type_operand_error.ar — `new_type` の値のまま計算すると静的なエラー
+#
+# 正しい書き方は new_type_operand.ar
+#
+# 期待されるエラー: StaticTypeError（NewTypeOperand）
+
+new_type Meter: float
+new_type Seconds: float
+
+let d = Meter(100.0)
+let t = Seconds(8.0)
+print(d + t)                         # ⛔ 長さと時間は足せない。(d => float) と書けば計算できる

@@ -162,14 +162,12 @@ pub(super) fn make_error_class(class_name: &str, bases: Vec<String>) -> Rc<Class
 /// 表は組み込みの例外クラスの表 1 つ（`type_check::names::BUILTIN_EXCEPTIONS`・python_builtins_plan.md のタスク 4-1）。
 /// ⚠ 以前は手で揃えた別の一覧（`CATCHABLE`・のちに `BUILTIN_EXCEPTION_NAMES`）で、`RecursionError` が抜けて
 ///   `except RecursionError:` で捕まえられなかった（実測）・`FfiTypeError` も一度抜けていた。
-/// ⚠ `SyntaxError` の系統は変換しない。内部で `SyntaxError: 'break' outside for/while loop` などを
-///   返すが、CPython ではコンパイル時のエラーで `try` では捕まらない（`except Exception` に黙って
-///   飲まれないようにする）。
+/// `SyntaxError` は `parse_ar` の構文エラー（open_bugs.md の #69）。型検査を通ったプログラムには起きない形（ループの外の `break` など）は、
+/// `except` に黙って飲まれないように `internal error: ..` で返す。
 pub(crate) fn builtin_exception_of(msg: &str) -> Option<&'static str> {
     crate::type_check::names::BUILTIN_EXCEPTIONS
         .iter()
         .map(|(n, _)| *n)
-        .filter(|n| !matches!(*n, "SyntaxError" | "IndentationError" | "TabError"))
         .find(|name| {
             msg.starts_with(name) && matches!(msg.as_bytes().get(name.len()), None | Some(b':') | Some(b' '))
         })

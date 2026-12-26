@@ -1,0 +1,13 @@
+# trait_default_members_error.ar — trait の既定の実装で、trait が宣言していないメンバーを使うと静的なエラー
+#
+# 実装するクラス（Square）が width を持っていても、エラーです。trait に `let width: float` と宣言してください。
+# 正しい例: trait_default_members.ar
+
+trait Shape:
+    fn area(self) -> float:
+        return self.width * 2.0       # NoSuchMember: 'Shape' has no member 'width'
+
+class Square(Shape):
+    let width: float
+
+print(Square(3.0).area())

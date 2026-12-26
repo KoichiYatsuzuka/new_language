@@ -31,12 +31,19 @@ fn int_shift(let a: int, let s: int) -> None:
     print(a << s)
     print(a >> s)
 
+fn frac_pow(let a: float, let b: float) -> str:
+    """負の数の小数乗は ValueError（CPython は複素数）"""
+    try:
+        return str(a ** b)
+    except ValueError:
+        return "ValueError"
+
 fn float_ops(let a: float, let b: float) -> None:
     print(a + b)
     print(a - b)
     print(a * b)
     print(a / b)
-    print(a ** b)
+    print(frac_pow(a, b))
     print(a < b, a > b, a <= b, a >= b, a == b, a != b)
 
 fn mixed_ops(let i: int, let f: float) -> None:
@@ -44,7 +51,7 @@ fn mixed_ops(let i: int, let f: float) -> None:
     print(i - f, f - i)
     print(i * f, f * i)
     print(i / f, f / i)
-    print(i ** f, f ** i)
+    print(frac_pow(float(i), f), f ** i)
     print(i < f, f < i, i > f, f > i)
     # NOTE: i <= f / i >= f は現状の言語仕様では TypeError（apply_binop に混在アームが無い）
 

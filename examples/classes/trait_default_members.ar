@@ -1,0 +1,33 @@
+# trait_default_members.ar — trait の既定の実装は、trait が宣言したメンバーだけを使う
+#
+# 対になるエラーの例: trait_default_members_error.ar
+
+trait Shape:
+    let width: float              # 実装するクラスのフィールドになる
+
+    fn height(self) -> float:     # 実装するクラスが必ず定義する
+        ...
+
+    fn area(self) -> float:       # 既定の実装
+        return self.width * self.height()
+
+    fn describe(self) -> str:
+        if self is Square:        # 絞り込めば、そのクラスのメンバーも使える
+            return "square " + self.color
+        return "shape"
+
+class Square(Shape):
+    let color: str
+
+    fn height(self) -> float:
+        return self.width
+
+class Rect(Shape):
+    let h: float
+
+    fn height(self) -> float:
+        return self.h
+
+print(Square(3.0, "red").area())      # 9.0
+print(Rect(2.0, 5.0).area())          # 10.0
+print(Square(3.0, "red").describe())  # square red

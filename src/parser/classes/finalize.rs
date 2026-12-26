@@ -328,7 +328,8 @@ pub(crate) fn inject_trait_default_methods(
             if own_methods.contains(mname) {
                 continue; // クラス側の定義が勝つ
             }
-            if let Some(prev) = seen.get(mname) {
+            // 同じ trait の中の同じ名前は多重定義（以前は「`Named` と `Named` の両方から継ぐ」エラーだった・open_bugs.md #183）
+            if let Some(prev) = seen.get(mname).filter(|prev| *prev != base) {
                 return Err(format!(
                     "StaticTypeError: class `{class_name}` inherits a default \
                      implementation of `{mname}` from both `{prev}` and `{base}`; \

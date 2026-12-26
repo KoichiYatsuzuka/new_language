@@ -11,10 +11,11 @@ class Reading:
     mut w: float
     mut n: int
 
-    # `self.w` を代入する前に読む: 非コンパイルでは AttributeError（初期化されていない）
+    # `self.w` を代入する前に、メソッドの中で読む: 非コンパイルでは AttributeError（初期化されていない）。
+    # `__init__` に直接 `self.w` と書くと静的なエラーになる（open_bugs.md の #67）
     fn __init__(mut self, let w: float, let n: int) -> None:
         self.n = n
-        let before = self.w + w
+        let before = self.total() + w
         self.w = before
 
     fn total(let self) -> float:

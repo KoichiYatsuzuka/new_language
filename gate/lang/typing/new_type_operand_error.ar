@@ -1,0 +1,43 @@
+# new_type_operand_error.ar — `new_type` の値は元の型の演算子を持たない（open_bugs.md の #181・利用者の決定 2026-12-26）
+#
+# アップキャスト（`m => float`・`let v: float = m`）してから計算する。正常系は new_type_operand.ar。以前は実行時の TypeError だった。
+new_type Meter: float
+new_type Km: Meter
+new_type Name: str
+new_type Ids: list[int]
+
+class Vec:
+    let x: int
+
+    fn __mul__(self, let k: int) -> Vec:
+        return Vec(self.x * k)
+
+new_type Pos: Vec
+
+let m = Meter(2.5)
+let k = Km(m)
+let n = Name("abc")
+let ids = Ids([1, 2])
+let p = Pos(1)
+
+print(m + 0.5)  # expect: static NewTypeOperand
+print(0.5 + m)  # expect: static NewTypeOperand
+print(m + m)  # expect: static NewTypeOperand
+print(k * 2)  # expect: static NewTypeOperand
+print(m < Meter(3.0))  # expect: static NewTypeOperand
+print(m >= 1.0)  # expect: static NewTypeOperand
+print(-m)  # expect: static NewTypeOperand
+print(n + "x")  # expect: static NewTypeOperand
+print("x" + n)  # expect: static NewTypeOperand
+print(ids + [3])  # expect: static NewTypeOperand
+print(1 in ids)  # expect: static NewTypeOperand
+print("a" in n)  # expect: static NewTypeOperand
+print(p + p)  # expect: static NewTypeOperand
+
+mut total = Meter(0.0)
+total += 1.0  # expect: static NewTypeOperand
+mut sum = 0.0
+sum += m  # expect: static NewTypeOperand
+
+fn longer(let a: Meter, let b: Meter) -> bool:
+    return a > b  # expect: static NewTypeOperand

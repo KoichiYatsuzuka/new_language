@@ -5,30 +5,19 @@
 // この性質を保つため、ここに検査ロジック（「条件を調べてエラーを積む」処理）を
 // 置いてはならない。積むかどうかの判断は呼び出し側（TypeChecker）の責務。
 
-use super::errors::{StaticTypeError, StaticTypeWarning, TypeErrorKind};
+use super::errors::{StaticTypeError, StaticTypeWarning};
 use super::temp_writes::TempWrite;
 use crate::token::Span;
 
-/// trait の既定のメソッドの本体で報告した診断の印（種類の名前・クラスごとの部分・位置）の集まり（open_bugs.md #33）。
-///
-/// クラスごとの部分は `NoSuchMember` のクラスの名前だけ: trait に無いメンバーを使う既定のメソッドは、メンバーを持つクラスでは正しく、
-/// 持たないクラスでだけエラーなので、クラスごとに知らせる。ほかの種類は最初の 1 件だけ。
+/// trait の既定のメソッドの本体で報告した診断の印（種類の名前・位置）の集まり（open_bugs.md #33）。
 #[derive(Default)]
-pub(super) struct TraitBodyReported(std::collections::HashSet<(&'static str, String, String, usize, usize)>);
+pub(super) struct TraitBodyReported(std::collections::HashSet<(&'static str, String, usize, usize)>);
 
 impl TraitBodyReported {
     /// 位置の無い診断は印を作れない（`None`・まとめない）。
-    fn key(name: &'static str, class: &str, span: Option<&Span>) -> Option<(&'static str, String, String, usize, usize)> {
+    fn key(name: &'static str, span: Option<&Span>) -> Option<(&'static str, String, usize, usize)> {
         let s = span.filter(|s| s.line > 0)?;
-        Some((name, class.to_string(), s.file.to_string(), s.line as usize, s.col as usize))
-    }
-
-    fn error_key(e: &StaticTypeError) -> Option<(&'static str, String, String, usize, usize)> {
-        let class = match &e.kind {
-            TypeErrorKind::NoSuchMember { class_name, .. } => class_name.as_str(),
-            _ => "",
-        };
-        Self::key(e.kind.name(), class, e.span.as_ref())
+        Some((name, s.file.to_string(), s.line as usize, s.col as usize))
     }
 }
 
@@ -85,6 +74,11 @@ impl Diagnostics {
         (self.errors.len(), self.warnings.len(), self.temp_writes.len())
     }
 
+    /// [`Diagnostics::mark`] の後に積んだエラー。
+    pub(super) fn errors_since(&self, mark: Mark) -> impl Iterator<Item = &StaticTypeError> {
+        self.errors.iter().skip(mark.0)
+    }
+
     /// [`Diagnostics::mark`] の後に積んだ診断を捨てる（型だけが欲しい推論のため）。
     pub(super) fn rollback(&mut self, mark: Mark) {
         self.errors.truncate(mark.0);
@@ -100,7 +94,8 @@ impl Diagnostics {
         let mut added = Vec::new();
         let mut i = mark.0;
         while i < self.errors.len() {
-            let key = TraitBodyReported::error_key(&self.errors[i]);
+            let e = &self.errors[i];
+            let key = TraitBodyReported::key(e.kind.name(), e.span.as_ref());
             if key.as_ref().is_some_and(|k| seen.0.contains(k)) {
                 self.errors.remove(i);
                 self.from_instance.remove(i);
@@ -113,7 +108,7 @@ impl Diagnostics {
         let mut i = mark.1;
         while i < self.warnings.len() {
             let w = &self.warnings[i];
-            let key = TraitBodyReported::key(w.kind.name(), "", w.span.as_ref());
+            let key = TraitBodyReported::key(w.kind.name(), w.span.as_ref());
             if key.as_ref().is_some_and(|k| seen.0.contains(k)) {
                 self.warnings.remove(i);
                 continue;

@@ -106,6 +106,8 @@ pub struct TypeChecker {
     /// 収集された静的型エラー・警告。`check()` が返す前にここへ蓄積される。
     /// 追加は `report_error` / `report_warning`（scope.rs）経由で行う。
     diags: Diagnostics,
+    /// 検査したデコレータつきの `fn` の位置と、全部を掛けた後の型（分かるものだけ・[`Self::check_overload_groups`] が読む）。
+    decorated_types: Vec<(crate::token::Span, InferredType)>,
     /// trait の既定のメソッドの本体で報告済みの診断（[`Self::with_trait_body_dedup`]・open_bugs.md #33）。
     trait_body_reported: diagnostics::TraitBodyReported,
     /// AST 型解決層の注釈（タスク #16・段階(a)）。検査走査中に `infer`/`check` が node-id 索引で
@@ -411,6 +413,7 @@ impl TypeChecker {
             state: CheckState::new(global),
             registry: builder.build(),
             diags: Diagnostics::default(),
+            decorated_types: Vec::new(),
             trait_body_reported: Default::default(),
             annotations: annotations::AstAnnotations::default(),
             registry_incomplete: Self::has_unloaded_import(stmts),

@@ -166,8 +166,8 @@ a ** b   # べき乗 (右結合)
   （`0.1 % 0.01` は `3.469446951953614e-18`、`6.0 % -3.0` は `-0.0`）。0 で割ると `ZeroDivisionError`
   （`float floor division by zero` / `float modulo`）
 - `**` は、float になるとき CPython と同じ値です。0 の負の数乗（`0.0 ** -1.0`・`0 ** -1`）は `ZeroDivisionError`、有限の数どうしの結果が
-  大きすぎれば（`10.0 ** 400`）`OverflowError` です（コンパイルしたコードと `pow()` も同じ・open_bugs.md の #68）。⚠ 負の数の小数乗
-  （`(-8.0) ** 0.5`）は `nan` です（CPython は複素数）。`int ** int` の型は [09_type_system.md](09_type_system.md)
+  大きすぎれば（`10.0 ** 400`）`OverflowError` です（コンパイルしたコードと `pow()` も同じ・open_bugs.md の #68）。負の数の小数乗
+  （`(-8.0) ** 0.5`）は `ValueError` です（CPython は複素数。結果の型は `float` のままなので返せない）。`int ** int` の型は [09_type_system.md](09_type_system.md)
 
 ---
 

@@ -31,13 +31,24 @@ trait Shared:
         return x + self.n
 
     fn width(let self) -> int:
-        return self.w + self.n  # expect: static NoSuchMember "'D' has no member 'w'"
+        return self.w + self.n  # expect: static NoSuchMember "'Shared' has no member 'w'"
+
+    # 持っているクラスだけが実装していても、trait が宣言していないメンバーは使えない（#97・利用者の決定 2026-12-26）
+    fn call_it(mut self) -> int:
+        self.w = 1  # expect: static NoSuchMember
+        return self.both(2)  # expect: static NoSuchMember
 
 class C(Shared):
     mut w: int
 
+    fn both(let self, let n: int) -> int:
+        return n
+
 class D(Shared):
     mut k: int
+
+    fn both(let self, let n: int) -> int:
+        return n + 1
 
 # trait の型の値を通した読み書き
 fn through_trait(mut t: Shared) -> str:

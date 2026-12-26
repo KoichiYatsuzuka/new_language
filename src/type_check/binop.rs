@@ -54,6 +54,13 @@ impl TypeChecker {
             });
             return;
         }
+        if let Some((new_type, base)) = self.new_type_operand(op, lt, rt) {
+            self.report_error(StaticTypeError {
+                kind: TypeErrorKind::Operation(OperationError::NewTypeOperand { new_type, op: op.as_str().to_string(), base }),
+                span: Some(span),
+            });
+            return;
+        }
         match op {
             BinOp::Lt => self.check_ordered_cmp(lt, rt, "<", span),
             BinOp::Gt => self.check_ordered_cmp(lt, rt, ">", span),
@@ -101,6 +108,35 @@ impl TypeChecker {
             }
             _ => {}
         }
+    }
+
+    /// `lt op rt` のどちらかが利用者の `new_type` の値で、演算子のメソッドがどちらにも無ければ、その型と元の型（open_bugs.md #181）。
+    /// `==` / `!=` は同じ `new_type` どうしなら値の部分を比べる（違う型は `check_equality`）ので見ない。
+    fn new_type_operand(&self, op: &BinOp, lt: &InferredType, rt: &InferredType) -> Option<(InferredType, String)> {
+        let base_of = |t: &InferredType| self.user_new_type_base(t).map(|b| (t.clone(), b));
+        let lacks = |t: &InferredType, m: &str| self.operators_known(t) && !self.is_python_value(t) && self.operator_method_result(t, m, None).is_none();
+        match op {
+            BinOp::Eq | BinOp::NotEq => None,
+            BinOp::In | BinOp::NotIn => {
+                base_of(rt).filter(|_| ["__contains__", "__iter__", "__getitem__"].iter().all(|m| lacks(rt, m)))
+            }
+            // `"%s" % 値` は書式化（演算子のメソッドを引かない）
+            BinOp::Mod if *lt == InferredType::Str => None,
+            _ => {
+                let (forward, reflected) = op.dunder_pair()?;
+                base_of(lt).or_else(|| base_of(rt)).filter(|_| lacks(lt, forward) && lacks(rt, reflected))
+            }
+        }
+    }
+
+    /// 利用者の `new_type`（`Meter`）の値の型なら、元の型の書き方（`float`）。演算子を持たない `new_type` を元にしたものは、いちばん元の型。
+    pub(super) fn user_new_type_base(&self, ty: &InferredType) -> Option<String> {
+        let InferredType::NamedInstance(name) = ty else { return None };
+        let mut base = self.registry.new_type_original(name).filter(|_| !crate::builtin_names::is_builtin_new_type(name))?;
+        while let Some(next) = self.registry.new_type_original(base) {
+            base = next;
+        }
+        Some(base.to_string())
     }
 
     /// 異型の等値比較を弾く（決定 D-15・タスク 7.6・検体 `O4` / `O5` / `O8`）。

@@ -1,0 +1,40 @@
+# new_type_operand.ar — `new_type` の値をアップキャストしてから計算する（open_bugs.md の #181）。禁止の形は new_type_operand_error.ar
+from ...lib.check import check_eq
+
+new_type Meter: float
+new_type Name: str
+new_type Ids: list[int]
+
+class Vec:
+    let x: int
+
+    fn __add__(self, let o: Vec) -> Vec:
+        return Vec(self.x + o.x)
+
+    fn __radd__(self, let o: int) -> int:
+        return self.x + o
+
+    fn __lt__(self, let o: Vec) -> bool:
+        return self.x < o.x
+
+    fn __neg__(self) -> int:
+        return -self.x
+
+    fn __contains__(self, let v: int) -> bool:
+        return v == self.x
+
+new_type Pos: Vec
+
+let m = Meter(2.5)
+let v: float = m
+check_eq([(m => float) + 0.5, v * 2.0, -(m => float)], [3.0, 5.0, -2.5], "after an upcast")
+check_eq(Meter((m => float) + v) == Meter(5.0), True, "back to the new_type")
+check_eq([m == Meter(2.5), m != Meter(2.5), m == Meter(1.0)], [True, False, False], "equality needs no upcast")
+check_eq((Name("ab") => str) + "c", "abc", "str")
+check_eq(1 in (Ids([1, 2]) => list[int]), True, "list")
+check_eq("%s" % (Name("ab") => str), "ab", "formatting")
+
+# 元のクラスが定義した演算子は使える
+let p = Pos(1)
+check_eq([(p + Pos(2)).x, 5 + p, -p], [3, 6, -1], "methods of the base class")
+check_eq([p < Pos(2), p > Pos(2), 1 in p, 2 in p], [True, False, True, False], "comparison methods")

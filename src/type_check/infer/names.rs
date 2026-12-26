@@ -53,9 +53,8 @@ impl TypeChecker {
             // `case _:` の `_`（どれにも当たるアーム）。束縛ではないので宣言の集合には入らない。
             || name == "_"
             || self.state.is_type_param(name)
-            || self.registry.is_known_class(name)
-            || self.registry.is_known_trait(name)
-            || self.registry.is_protocol(name)
+            // 関数・ブロックの中だけの `enum` は、見えるならスコープにある（ここへ来たら、もう見えない）
+            || self.registry.is_global_type(name)
             || self.registry.template_params(name).is_some()
         {
             return true;

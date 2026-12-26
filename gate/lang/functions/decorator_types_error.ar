@@ -1,0 +1,134 @@
+# decorator_types_error.ar — 元の関数・クラスの代わりにならないデコレータは静的なエラー（open_bugs.md の #72・利用者の決定 2026-12-26）
+#
+# ⚠ 以前は型検査が元のシグネチャのまま扱い、`let r: int = shown(1)` に `str` が入った。
+# 対になる正常系: decorator_types.ar
+
+fn to_str(let f: function[let int]->int) -> function[let int]->str:
+    fn g(let a: int) -> str:
+        return str(f(a))
+    return g
+
+fn length(let f: function[let int]->str) -> function[let int]->int:
+    fn g(let a: int) -> int:
+        return len(f(a))
+    return g
+
+fn same(let f: function) -> function:
+    return f
+
+# 戻り値の型が違う
+@to_str                                              # expect: static InvalidDecorator
+fn shown(let x: int) -> int:
+    return x
+
+# 型の分からないデコレータを外側に重ねても、内側が変えた型のまま
+@same
+@to_str                                              # expect: static InvalidDecorator
+fn stacked(let x: int) -> int:
+    return x
+
+# デコレータが受ける関数の型と違う
+@length                                              # expect: static InvalidDecorator
+fn number(let x: int) -> int:
+    return x
+
+# 仮引数の型・個数が違う
+fn to_text(let f: function) -> function[let str]->int:
+    fn g(let a: str) -> int:
+        return 1
+    return g
+
+@to_text                                             # expect: static InvalidDecorator
+fn param(let x: int) -> int:
+    return x
+
+fn no_args(let f: function) -> function[]->int:
+    fn g() -> int:
+        return 1
+    return g
+
+@no_args                                             # expect: static InvalidDecorator
+fn arity(let x: int) -> int:
+    return x
+
+# `let` の仮引数を `mut` に変える
+fn writer(let f: function) -> function[mut list[int]]->int:
+    fn g(mut xs: list[int]) -> int:
+        xs.append(1)
+        return len(xs)
+    return g
+
+@writer                                              # expect: static InvalidDecorator
+fn reads(let xs: list[int]) -> int:
+    return len(xs)
+
+# 可変長の関数の代わりに、個数の決まった関数
+fn one_arg(let f: function) -> function[let int]->int:
+    fn g(let a: int) -> int:
+        return a
+    return g
+
+@one_arg                                             # expect: static InvalidDecorator
+fn total(let ...: int) -> int:
+    return 0
+
+# 戻り値の型が `Any`
+fn anything(let f: function) -> Any:
+    return f
+
+@anything                                            # expect: static InvalidDecorator
+fn unknown(let x: int) -> int:
+    return x
+
+# クラスのデコレータの `__call__` が合わない
+class Named:
+    let f: function[let int]->int
+
+    fn __call__(let self, let x: int) -> str:
+        return str(self.f(x))
+
+@Named                                               # expect: static InvalidDecorator
+fn named(let x: int) -> int:
+    return x
+
+# 呼べない値
+let k = 3
+@k                                                   # expect: static InvalidDecorator
+fn not_callable(let x: int) -> int:
+    return x
+
+# クラスを別のクラスに置き換える
+class Other:
+    let s: str
+
+fn swap(let c: type) -> type[Other]:
+    return Other
+
+@swap                                                # expect: static InvalidDecorator
+class Point:
+    let x: int
+
+# クラスがインスタンスに置き換わる
+class Single:
+    let c: type
+
+    fn __call__(let self) -> int:
+        return 1
+
+@Single                                              # expect: static InvalidDecorator
+class Config:
+    let x: int
+
+# 関数の中のデコレータ
+fn outer() -> int:
+    @to_str                                          # expect: static InvalidDecorator
+    fn inner(let x: int) -> int:
+        return x
+    return inner(1)
+
+# テンプレートの関数は、具体化ごとに見る
+@to_str                                              # expect: static InvalidDecorator
+fn picked[T](let x: T) -> T:
+    return x
+
+let r = picked[int](1)

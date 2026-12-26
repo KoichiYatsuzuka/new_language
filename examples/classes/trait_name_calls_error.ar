@@ -1,0 +1,19 @@
+# trait_name_calls_error.ar — static fn と、本体の無いメソッドは、trait の名前からは呼べない
+#
+# 実装するクラスから呼んでください（Square.twice(3)）。正しい例: trait_name_calls.ar
+
+trait Shape:
+    static fn twice(let n: int) -> int:
+        return n * 2
+
+    fn area(self) -> float:
+        ...
+
+class Square(Shape):
+    let size: float
+
+    fn area(self) -> float:
+        return self.size * self.size
+
+print(Shape.twice(3))                # TraitMethodThroughName: it is a static method
+print(Shape.area(Square(2.0)))       # TraitMethodThroughName: it has no body

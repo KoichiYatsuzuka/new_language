@@ -1,0 +1,138 @@
+# decorator_types.ar — デコレータ（`@`）を掛けた後の型が、元の関数の型と合う形（open_bugs.md の #72）
+#
+# 対になる禁止の形: decorator_types_error.ar
+from ...lib.check import check_eq
+
+fn to_str(let f: function[let int]->int) -> function[let int]->str:
+    fn g(let a: int) -> str:
+        return str(f(a))
+    return g
+
+fn length(let f: function[let int]->str) -> function[let int]->int:
+    fn g(let a: int) -> int:
+        return len(f(a))
+    return g
+
+# 途中のデコレータが型を変えても、全部を掛けた後の型が合えばよい
+@length
+@to_str
+fn digits(let x: int) -> int:
+    return x * 10
+
+check_eq(digits(100), 4, "the type is restored by the outer decorator")
+
+# 元より広い引数を受ける関数・`mut` の代わりに `let` を受ける関数は、元の関数の代わりになる
+fn wider(let f: function[let int]->int) -> function[let Union[int, str]]->int:
+    fn g(let a: Union[int, str]) -> int:
+        return 7
+    return g
+
+@wider
+fn seven(let x: int) -> int:
+    return x
+
+check_eq(seven(1), 7, "a wider parameter")
+
+fn reader(let f: function[mut list[int]]->int) -> function[let list[int]]->int:
+    fn g(let xs: list[int]) -> int:
+        return len(xs)
+    return g
+
+@reader
+fn count(mut xs: list[int]) -> int:
+    xs.append(1)
+    return len(xs)
+
+mut data: list[int] = [1, 2]
+check_eq([count(data), len(data)], [2, 2], "a let parameter instead of mut")
+
+# クラスのデコレータ: 名前はインスタンスになり、呼ぶと `__call__` が走る
+class Memo:
+    let f: function[let int]->int
+    mut seen: dict[int, int]
+
+    fn __init__(mut self, let f: function[let int]->int) -> None:
+        self.f = f
+        self.seen = {}
+
+    fn __call__(mut self, let x: int) -> int:
+        if x not in self.seen:
+            self.seen[x] = self.f(x)
+        return self.seen[x] + len(self.seen)
+
+@Memo
+fn square(let x: int) -> int:
+    return x * x
+
+check_eq([square(3), square(3), square(4)], [10, 10, 18], "a class as a decorator")
+let as_value: function[let int]->int = square
+check_eq(as_value(5), 28, "the instance used as a function value")
+
+# `__call__` がデコレータになるインスタンス
+class Add:
+    let n: int
+
+    fn __call__(let self, let f: function[let int]->int) -> function[let int]->int:
+        let n = self.n
+        fn g(let x: int) -> int:
+            return f(x) + n
+        return g
+
+@Add(3)
+fn plus3(let x: int) -> int:
+    return x
+
+check_eq(plus3(1), 4, "an instance as a decorator")
+
+# 戻り値がただの `function` のデコレータ・ファクトリは、型を変えないものとして扱う
+fn same(let f: function) -> function:
+    return f
+
+fn times(let n: int) -> function:
+    fn deco(let f: function) -> function:
+        return f
+    return deco
+
+@same
+@times(2)
+fn half(let x: int) -> int:
+    return x // 2
+
+check_eq(half(9), 4, "a plain function type")
+
+# クラスを受けて同じクラスを返す
+mut names: list[str] = []
+fn register(let c: type) -> type:
+    names.append(c.__name__)
+    return c
+
+@register
+class Box:
+    let v: int
+
+check_eq([names[0], str(Box(1).v)], ["Box", "1"], "a class decorator")
+
+# 関数の中のデコレータ
+fn outer(let n: int) -> int:
+    @length
+    @to_str
+    fn inner(let x: int) -> int:
+        return x + n
+    return inner(99)
+
+check_eq(outer(1), 3, "inside a function")
+
+fn counted() -> list[int]:
+    @Memo
+    fn inner(let x: int) -> int:
+        return x * 10
+    return [inner(1), inner(2), inner(1)]
+
+check_eq(counted(), [11, 22, 12], "a class as a decorator inside a function")
+
+# テンプレートの関数は、具体化ごとに見る
+@same
+fn first[T](let xs: list[T]) -> T:
+    return xs[0]
+
+check_eq([first[int]([4]), len(first[str](["ab"]))], [4, 2], "a template")

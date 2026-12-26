@@ -91,6 +91,42 @@ fn register(let c: type) -> type:
     seen.append("registered")
     return c
 
+# クラスのデコレータ・`__call__` を持つインスタンスのデコレータ（open_bugs.md の #72）
+class Tally:
+    let f: function[let int]->int
+    mut calls: int
+
+    fn __init__(mut self, let f: function[let int]->int) -> None:
+        self.f = f
+        self.calls = 0
+
+    fn __call__(mut self, let a: int) -> int:
+        self.calls += 1
+        return self.f(a) * 10 + self.calls
+
+class Shift:
+    let n: int
+
+    fn __call__(let self, let f: function[let int]->int) -> function[let int]->int:
+        let n = self.n
+        fn inner(let a: int) -> int:
+            return f(a) + n
+        return inner
+
+@Tally
+fn tallied(let a: int) -> int:
+    return a
+
+@Shift(5)
+fn shifted(let a: int) -> int:
+    return a
+
+fn call_tallied(let a: int) -> int:
+    return tallied(a) + shifted(a)
+
+fn tallied_as_value(let a: int) -> int:
+    return apply(tallied, a)
+
 @swap
 class Swapped:
     mut v: int

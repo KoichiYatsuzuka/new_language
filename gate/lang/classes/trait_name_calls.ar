@@ -1,0 +1,94 @@
+# trait_name_calls.ar — trait の名前から、class_method と、本体を持つメソッドを呼ぶ（open_bugs.md の #94・利用者の決定 2026-12-26）
+#
+# 対になる禁止の形: trait_name_calls_error.ar。コンパイル済みと別のモジュール: gate/ffi/native_trait_name_calls.ar
+#
+# ⚠ 以前は型検査を通り、実行時に `'trait' object has no method ..` になった。多重定義した既定の実装を持つ trait は、継ぐと
+#   「`Named` と `Named` の両方から継ぐ」という ParseError だった（#183）。
+from ...lib.check import check_eq
+
+trait Named:
+    const K: int = 3
+    static mut made: int = 0
+    let name: str
+
+    class_method fn mk(let cls: type[Self], let n: int) -> int:
+        Self.made += 1
+        return n + cls.K + Self.K + cls.helper(n)
+
+    static fn helper(let n: int) -> int:
+        return n * 100
+
+    class_method fn over(let cls: type[Self], let n: int) -> str:
+        return cls.__name__ + "i" + str(n)
+
+    class_method fn over(let cls: type[Self], let n: str) -> str:
+        return cls.__name__ + "s" + n
+
+    class_method fn squares(let cls: type[Self], let xs: list[int] = [i for i in range(3)]) -> list[int]:
+        fn sq(let x: int) -> int:
+            return x * x + cls.K
+        return [sq(x) for x in xs]
+
+    class_method fn ab(let cls: type[Self]) -> int:
+        ...
+
+    class_method fn calls_ab(let cls: type[Self]) -> int:
+        return cls.ab()
+
+    fn label(let self, let a: str = "!") -> str:
+        return self.name + a
+
+    fn count(let self) -> int:
+        static mut n: int = 0
+        n += 1
+        return n
+
+    gen items(let self) -> str:
+        yield self.name
+        yield "z"
+
+class C(Named):
+    fn label(let self, let a: str = "!") -> str:
+        return "C"
+
+    class_method fn ab(let cls: type[Self]) -> int:
+        return 5
+
+let c = C("n")
+
+# class_method: `cls` は trait 自身
+check_eq([C.mk(1), Named.mk(1), Named.made, C.made], [107, 107, 2, 2], "a class method of a trait")
+check_eq([Named.over(1), Named.over("a"), C.over(2), C.over("b")], ["Namedi1", "Namedsa", "Ci2", "Csb"], "overloads")
+check_eq([Named.squares(), C.squares([3])], [[3, 4, 7], [12]], "a default value and nested functions")
+
+# 既定の実装: 上書きしたクラスの値でも、trait の実装を呼ぶ
+check_eq([Named.label(c), Named.label(c, "?"), C.label(c), c::Named.label()], ["n!", "n?", "C", "n!"], "a default implementation")
+check_eq([Named.count(c), c.count(), Named.count(c)], [1, 2, 3], "one static variable")
+check_eq([x for x in Named.items(c)], ["n", "z"], "a generator")
+
+# 値として読む
+let mk: function[int]->int = Named.mk
+let label = Named.label
+check_eq([str(mk(2)), label(c), label.__name__, mk.__name__], ["208", "n!", "label", "mk"], "as values")
+check_eq(Named.mk == Named.mk, True, "equality")
+
+# `type[Named]` の変数は、実装するクラスでも trait 自身でもよい
+fn use(let k: type[Named]) -> str:
+    return str(k.mk(1)) + k.over(3) + k.label(C("q")) + str(k.helper(2))
+check_eq([use(C), use(Named)], ["107Ci3C200", "107Namedi3q!200"], "a type[Named] variable")
+
+# 本体の無いメソッドを呼ぶ class_method は、実装するクラスから呼ぶ
+check_eq(C.calls_ab(), 5, "an overridden method")
+mut stopped = ""
+try:
+    Named.calls_ab()
+except AttributeError as e:
+    stopped = str(e)
+check_eq(stopped, "trait 'Named' has no method 'ab' with a body", "an abstract method")
+
+# タスクの中
+let mng = AsyncManager(num_thread=1)
+mng <- async->int:
+    block_return Named.mk(4)
+mng.wait_for_finish()
+check_eq(mng.results[0], 410, "in a task")

@@ -620,6 +620,8 @@ fn receiver_ptr(v: &Value) -> Option<*const ()> {
         // C# のスタブのクラス・C# のオブジェクトのメソッドを値として読んだ束縛（open_bugs.md #50 の ①）。`off` で照らす
         Value::Class(c) => Some(Rc::as_ptr(c.rc()) as *const ()),
         Value::CsObject(o) => Some(o.addr() as *const ()),
+        // trait の名前から読んだメソッド（open_bugs.md #94）
+        Value::Trait(t) => Some(t.addr() as *const ()),
         _ => None,
     }
 }

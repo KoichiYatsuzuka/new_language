@@ -8,7 +8,7 @@
 # どのゲートにも映らなかった（#55 で検出）。負の対照は parse_ar_error.ar。
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/parse_ar.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
-from ...lib.check import emit, check_output
+from ...lib.check import check_eq, emit, check_output
 
 emit([str("=== 単一の let 文 ===")])
 let stmts = parse_ar("let x: int = 1 + 2")
@@ -35,6 +35,16 @@ fn count_stmts(let source: str) -> int:
     return len(parsed)
 
 emit([str(count_stmts("let a = 1\nlet b = 2\nlet c = 3"))])
+
+# ── 構文エラーは SyntaxError（CPython の ast.parse と同じ・open_bugs.md の #69。以前は except で捕まらずに止まった） ──
+fn broken(let source: str) -> str:
+    try:
+        parse_ar(source)
+    except SyntaxError as e:
+        return str(e)
+    return "ok"
+
+check_eq([broken("let x = "), broken("let x = 1")], ["unexpected token: `EOF`", "ok"], "a syntax error")
 
 # ── 出力を照らす ──
 check_output([

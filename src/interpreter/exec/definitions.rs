@@ -178,7 +178,8 @@ impl Interpreter {
             owner_class: self.class_context(),
             // ⚠ 単相化した関数（`ident[str]`）の値の名前はテンプレートの名前（タスク 2-8）。
             //   実行時の具体化と同じ（traceback の `in ident`）。束縛名は `ident[str]` のまま。
-            name: crate::template_subst::display_name(name).to_string(),
+            // 多重定義の組の、デコレータの付いた定義（`f$0$0$1`・`nested_decorators`）は、書いた名前。
+            name: crate::nested_decorators::shown_name(crate::template_subst::display_name(name)).to_string(),
             params: params.to_vec(),
             body: std::rc::Rc::from(body),
             captured_env,
@@ -276,7 +277,6 @@ impl Interpreter {
     pub(crate) fn exec_trait_def(&mut self, name: &str, body: &[Stmt]) -> Result<ExecResult, String> {
         reject_unexpanded_member_decorators("trait", name, body)?;
         let mut members = super::TraitMembers::default();
-        let mut has_vars = false;
         for stmt in body {
             if let Stmt::Field {
                 name: fname,
@@ -288,9 +288,7 @@ impl Interpreter {
             {
                 // `const` / `static mut` はインスタンスのフィールドではない（`define_trait_vars`・open_bugs.md #32）。コンパイル済みコードの
                 // 静的なレイアウト（`value::static_trait_fields`）も同じ規則
-                if matches!(kind, FieldKind::Const | FieldKind::StaticMut) {
-                    has_vars = true;
-                } else {
+                if !matches!(kind, FieldKind::Const | FieldKind::StaticMut) {
                     // ⚠ 型注釈も運ぶ。`build_field_index` が slot 順の `field_tags`
                     //   （実行時型判定）を組むのに要る。
                     members.fields.push((fname.clone(), *kind == FieldKind::Mut, type_ann.clone()));
@@ -314,9 +312,7 @@ impl Interpreter {
         let desc = crate::interpreter::value::module_trait_desc_for(self.cur_globals, name, false)
             .unwrap_or_else(|| crate::interpreter::ClassPtr::new_trait(name, false));
         self.trait_members.insert(desc, members);
-        if has_vars {
-            self.define_trait_vars(desc, body)?;
-        }
+        self.define_trait_vars(desc, body)?;
         self.declare_var(name.to_string(), Var::new(Value::Trait(desc), false));
         Ok(ExecResult::Normal)
     }

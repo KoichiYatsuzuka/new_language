@@ -1,0 +1,20 @@
+# decorated_overloads_error.ar — デコレータを掛けた後に引数で見分けられないオーバーロードは静的なエラー
+#
+# 正しい書き方は decorated_overloads.ar
+#
+# 期待されるエラー: StaticTypeError（OverloadNotDistinguishable）
+
+# 何でも受ける関数に変えるデコレータ
+fn wide(let f: function[let int]->int) -> function[let Any]->int:
+    fn wrapper(let x: Any) -> int:
+        return 0
+    return wrapper
+
+@wide
+fn size(let x: int) -> int:
+    return x
+
+fn size(let x: str) -> int:          # ⛔ "abc" は 1 つ目（掛けた後は何でも受ける）にも合う
+    return len(x)
+
+print(size("abc"))

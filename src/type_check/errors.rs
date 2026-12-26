@@ -10,7 +10,7 @@ mod operation;
 mod warning;
 
 pub use annotation::AnnotationError;
-pub use call::CallError;
+pub use call::{CallError, NotThroughTrait};
 pub use definition::DefinitionError;
 pub use dependent::DependentError;
 pub use mutability::MutabilityError;

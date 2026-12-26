@@ -1,6 +1,6 @@
 // meta_expand/walk.rs — 文の列を前から順に歩き、メタ関数の定義・配置呼び出し・`!装飾子` を展開する。
 
-use super::{modules, monomorph, ordinary, render_trail, Context, Expander, Frame, Stage, Value, MAX_TRAIL, STEP_BUDGET};
+use super::{modules, monomorph, ordinary, render_trail, signature, Context, Expander, Frame, Stage, Value, MAX_TRAIL, STEP_BUDGET};
 use crate::ast::{Expr, Stmt};
 use crate::token::Span;
 
@@ -566,7 +566,11 @@ fn apply_decorators(
         let code = ex
             .call_for_code(callee, &name, vec![arg])
             .map_err(|e| e + &render_trail(&frames))?;
-        current = ex.place(&code, ctx).map_err(|e| e + &render_trail(&frames))?;
+        let placed = ex.place(&code, ctx).map_err(|e| e + &render_trail(&frames))?;
+        if let Some(why) = signature::cannot_stand_for(&current[0], &placed) {
+            return Err(format!("MetaError: decorator '!{name}' changes the signature: {why}") + &render_trail(&frames));
+        }
+        current = placed;
     }
     Ok(current)
 }

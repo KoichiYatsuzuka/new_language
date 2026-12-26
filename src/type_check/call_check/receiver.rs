@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::token::Span;
+use crate::type_check::errors::NotThroughTrait;
 
 /// `x.f(..)` の形の呼び出しのレシーバを調べた結果（[`TypeChecker::infer_receiver`]）。ほかの形の呼び出しでは既定値のまま。
 #[derive(Default)]
@@ -34,6 +35,45 @@ impl TypeChecker {
                 method_name: attr.to_string(),
                 class_name: class.to_string(),
                 class_method,
+            }),
+            span: Some(span.clone()),
+        });
+    }
+
+    /// trait の名前（`object`）から `method` を呼ぶ・読む形が、使えるものかを確かめる（open_bugs.md #94）。
+    ///
+    /// ⚠ 見るのは trait の名前を書いた形だけ。`type[T]` の変数（`class_method` の `cls`）は、実装するクラスを持つのでそのまま使える。
+    pub(in crate::type_check) fn check_trait_name_member(&mut self, object: &Expr, obj_ty: &InferredType, method: &str, span: &Span) {
+        let InferredType::TypeValOf(inner) = obj_ty else { return };
+        let InferredType::NamedInstance(name) = &**inner else { return };
+        let written = match object {
+            Expr::Ident { name, .. } => name.clone(),
+            Expr::Attr { object, attr, .. } => match self.module_path_of_expr(object) {
+                Some(path) => format!("{path}.{attr}"),
+                None => return,
+            },
+            _ => return,
+        };
+        if !self.registry.is_known_trait(name)
+            || self.registry.resolve(&written) != self.registry.resolve(name)
+            || !self.registry.trait_methods(name).is_some_and(|m| m.contains_key(method))
+        {
+            return;
+        }
+        let why = if self.registry.is_static_method(name, method) {
+            NotThroughTrait::Static
+        } else if self.registry.is_abstract_trait_method(name, method) {
+            NotThroughTrait::Abstract
+        } else if self.registry.template_params(name).is_some_and(|p| !p.is_empty()) {
+            NotThroughTrait::TypeParams
+        } else {
+            return;
+        };
+        self.report_error(StaticTypeError {
+            kind: TypeErrorKind::Call(CallError::TraitMethodThroughName {
+                trait_name: name.clone(),
+                method_name: method.to_string(),
+                why,
             }),
             span: Some(span.clone()),
         });
@@ -121,6 +161,7 @@ impl TypeChecker {
                 self.check_mut_self_method_receiver(object, &cls_name, attr, span);
             }
             recv.is_instance = is_instance;
+            self.check_trait_name_member(object, &obj_ty, attr, span);
             // ⚠⚠ **メソッド呼び出しは `infer_attr` を通らない**（オブジェクトを
             //    二度推論しないよう `self.infer(object)` を直接呼んでいる）。
             //    ⇒ 存在検査（タスク 7.5）を**ここにも**書く必要がある。
@@ -128,7 +169,7 @@ impl TypeChecker {
             //    `M2`（メソッドの呼び出し）はこの経路なので別に閉じる。
             // ⚠ `__getattr__` を上書きした Python のクラスのインスタンスは、無い名前も上書きが答える（読んで呼ぶ・#11）。
             let answered_by_hook = is_instance && self.getattr_hook_type(&cls_name).is_some();
-            if !self.member_exists(&cls_name, attr) && !answered_by_hook && !self.is_trait_self(object) {
+            if !self.member_exists(&cls_name, attr) && !answered_by_hook {
                 self.report_error(StaticTypeError {
                     kind: TypeErrorKind::NoSuchMember {
                         class_name: cls_name.clone(),

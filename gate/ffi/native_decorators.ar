@@ -20,5 +20,6 @@ check_eq(m.passed(1), 104, "passed as an argument")
 check_eq(m.Holder(4).use(), 105, "called in a method")
 check_eq((m.Swapped(1).get(), m.make_swapped(1), m.Other(1).get()), (1001, 1001, 1001), "a class replaced by its decorator")
 check_eq((m.Kept(1).get(), m.make_kept(1), m.seen), (2, 2, ["registered"]), "a class decorator that returns the class")
+check_eq([m.tallied(1), m.call_tallied(2), m.tallied_as_value(3)], [11, 29, 33], "an instance with __call__")
 let f = m.one
 check_eq([f(i) for i in range(3)], [101, 102, 103], "as a value of the importer")

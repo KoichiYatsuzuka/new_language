@@ -1,0 +1,23 @@
+# decorated_overloads.ar — デコレータの付いたオーバーロードは、それぞれに掛けてから組になる
+#
+# 禁止の形は decorated_overloads_error.ar
+
+fn logged(let f: function) -> function:
+    print("decorating", f.__name__)
+    return f
+
+fn doubled(let f: function[let int]->int) -> function[let int]->int:
+    fn wrapper(let x: int) -> int:
+        return f(x) * 2
+    return wrapper
+
+@doubled
+fn size(let x: int) -> int:
+    return x
+
+@logged
+fn size(let x: str) -> int:          # decorating size
+    return len(x)
+
+print(size(5))                       # 10
+print(size("abc"))                   # 3
