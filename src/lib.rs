@@ -70,13 +70,14 @@ mod mem_dll;
 #[cfg(all(feature = "native", unix))]
 mod mem_so;
 // `.arc` の機械語がどの OS・CPU のものか（7-4）。
-#[cfg(feature = "native")]
 mod native_target;
 // 生成コードと実行時は、64 ビットのポインタとリトルエンディアンの並びを前提にする（文字列のボックス・構造体のブロック・`.arc` の形式）。
 #[cfg(all(feature = "native", not(all(target_pointer_width = "64", target_endian = "little"))))]
 compile_error!("arrow runs only on 64-bit little-endian CPUs (full_compile_plan.md, goal 4)");
 // 機械語を作る相手の OS と CPU（8-2）。
 mod build_target;
+mod build_id;
+mod target_parts;
 mod partial_compiler;
 mod py_stubs;
 // 「読むだけの関数」の解析（copy_alloc_speed_plan.md 4-1）。
@@ -525,7 +526,7 @@ fn run_loaded(args: &[String], load: impl FnOnce() -> Result<Entry, String> + Se
 ///
 /// - 引数は全部利用者の引数（起動用 exe と同じ）。UTF-8 でない引数はエラー。
 /// - 束の `runtime` がこの exe の版（[`runtime_version`]）と違えば走らせない。
-/// - 束が付いていない exe は、引数が `--arrow-runtime-version` だけなら版を出して 0（`arrow --bundle` が確かめる）。ほかはエラー。
+/// - 束が付いていない exe は、引数が `--arrow-runtime-version` だけなら版を出して 0（人が確かめるため）。ほかはエラー。
 pub fn run_bundled_exe() -> i32 {
     exit_code_of(|| {
         let args = user_args()?;
@@ -619,14 +620,13 @@ fn run_loaded_on_thread(load: impl FnOnce() -> Result<Entry, String>, args: &[St
 }
 
 /// 付属 DLL の版（`arrow_runtime_version`）: クレートの版・`.arc` の生成コードが前提にするオブジェクトのレイアウトの版
-/// （[`arc_format::OBJECT_LAYOUT`]）・ビルドの識別子（`build.rs` が作る `ARROW_BUILD_ID`。同じソースと設定から作れば同じ）。
+/// （[`arc_format::OBJECT_LAYOUT`]）・ビルドの識別子（`build.rs` が作る `ARROW_BUILD_ID`。同じソースと設定から作れば同じ・`build_id.rs`）。
 /// `--standalone` は隣の付属 DLL がこの `arrow.exe` と同じかを照らしてから写し、この版を `standalone.json` に書く。起動用 exe は
 /// 読み込んだ DLL の版と照らす（3-4）。
 pub fn runtime_version() -> &'static std::ffi::CStr {
     static VERSION: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
     VERSION.get_or_init(|| {
-        let v = format!("{} layout {} build {}", env!("ARROW_VERSION"), arc_format::OBJECT_LAYOUT, env!("ARROW_BUILD_ID"));
-        std::ffi::CString::new(v).expect("the version has no NUL")
+        std::ffi::CString::new(build_id::runtime_version_here()).expect("the version has no NUL")
     })
 }
 

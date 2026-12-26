@@ -350,7 +350,7 @@
   "import_fs -> module_path": "フェーズ 7: import_fs の取り付け（埋め込みのフォルダ）が絶対パスの規則を使い、module_path が作業ディレクトリを import_fs に尋ねる"
  },
  "refs": {
-  "dirs": 1017,
+  "dirs": 1018,
   "interpreter": 868
  }
 }

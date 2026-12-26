@@ -3,6 +3,7 @@
 //! feature `vm` のときだけ入る。単独で動くプログラムの中身（`crates/arrow-core`・full_compile_plan.md 6-3）は、ビルドのときに作った写しを
 //! 走らせる（`run_program`）ので、ここを使わない。
 use crate::build_target::Target;
+use crate::target_parts::TargetParts;
 use crate::interpreter;
 use crate::lexer::Lexer;
 use crate::parser::{self, Parser};
@@ -522,7 +523,7 @@ fn interpreter_main() {
 
         Mode::Standalone(entry, out) => {
             // 起動用 exe と付属 DLL は、コンパイルする前に確かめる（無い・古いならすぐ止める）
-            let built = partial_compiler::standalone::RuntimeFiles::beside_this_exe().and_then(|runtime| {
+            let built = TargetParts::find(Target::HOST).and_then(|p| p.runtime_files()).and_then(|runtime| {
                 partial_compiler::standalone::build(std::path::Path::new(&entry), std::path::Path::new(&out), Some(&runtime), Target::HOST)
             });
             if let Err(e) = built {
@@ -533,7 +534,7 @@ fn interpreter_main() {
 
         Mode::StandaloneExe(entry, out) => {
             // 静的ライブラリは、コンパイルする前に確かめる（無ければすぐ止める）
-            let built = partial_compiler::standalone::runtime_lib_beside_this_exe().and_then(|lib| {
+            let built = TargetParts::find(Target::HOST).and_then(|p| p.static_lib()).and_then(|lib| {
                 partial_compiler::standalone::build_exe(std::path::Path::new(&entry), std::path::Path::new(&out), &lib, Target::HOST)
             });
             if let Err(e) = built {
@@ -543,8 +544,8 @@ fn interpreter_main() {
         }
 
         Mode::Bundle(folder, out) => {
-            // 出来合いの exe はこの `arrow.exe` の隣のもの（起動用 exe・付属 DLL と同じ・`RuntimeFiles::beside_this_exe`）
-            let built = partial_compiler::standalone::standalone_exe_beside_this_exe().and_then(|base| {
+            // 出来合いの exe はこの `arrow.exe` の隣のもの（起動用 exe・付属 DLL と同じ・`target_parts`）
+            let built = TargetParts::find(Target::HOST).and_then(|p| p.base_exe()).and_then(|base| {
                 partial_compiler::standalone::bundle_folder(std::path::Path::new(&folder), &base, std::path::Path::new(&out))
             });
             if let Err(e) = built {

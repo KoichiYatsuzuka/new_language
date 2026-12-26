@@ -1587,3 +1587,60 @@ RISC-V 64 は CI に無く、7-8 と 7-10 のソースでは走らせ直して�
 - `standalone_gate`: Windows x86-64 は目標 1・2 とも 697 / 698・Python 146 / 146（落ちるのは `recursion_limit` だけ）。Linux x86-64 の `platform_gate` は `.arc` 252 / 252・`gate/` 1,346 / 1,346・目標 1 が 842 / 844・目標 2 が 843 / 844（7-2〜7-10 と同じ）。ほかの OS・CPU では走らせていない（macOS のリンクの指定は、値を変えずに書き直しただけで、CI では確かめていない）。
 - `cargo test`: 1,827 件が通り、`test_real_dxlib_header_structs` だけが落ちる（DxLib のヘッダがこの PC に無い）。`arrow-runtime`・`arrow-launcher`・`arrow-standalone` は 14 / 14。
 - `structure_check`: 上限を 6 つ上げて OK（引数とフィールドが増えた分・理由は `exceptions.json`）。`stale_doc_refs`: OK。
+
+## 8-3 相手の部品の置き場（2026-12-26）
+
+`--target` は 8-4 から。このタスクでは、相手の部品を置く・探す・照らす所と、部品を作って配る形を作った。
+
+| もの | 場所 |
+|---|---|
+| この機械の部品 | `arrow` の隣（前と同じ） |
+| 相手の部品 | `<arrow のフォルダ>/targets/<相手>/`: 付属 DLL・起動用 exe・静的ライブラリ・出来合いの exe・`lib/`・`third_party/` |
+| 探して照らす所 | `src/target_parts.rs`（`TargetParts::find`）。無ければ、足りないファイルと取り方を示すエラー |
+| 作る所 | `cross_build.py <相手> --parts <arrow のフォルダ> --package <出力>`。`arrow-<版>-target-<相手>.tar.gz`（約 20 MB・`arrow` のフォルダで展開する）もできる |
+
+### 版の照らし方
+- 部品に `arrow-build-id:<識別子>:<版>;` という文字列（印）を入れ、読み込みも実行もせずにファイルから読む（`src/build_id.rs`）。この機械の部品も同じ
+  方法にした（前は DLL を読み込むか exe を走らせて尋ねていた）。
+- ビルドの識別子は、ターゲットを最後に混ぜる形にした。混ぜる前の値を `arrow` が持つので、相手の部品の識別子を計算できる（`build_id::of_target`）。
+- ファイル名の区切りと改行（CR）を揃えてから混ぜる。作る側の OS や git の改行の設定が違っても、同じソースなら同じ識別子になる。
+- 起動用 exe はソースの版に頼らないので印が無い。どの OS・CPU のものかだけを見る。
+
+### リンクに要る C のライブラリ（`lib/`）
+- 名前とその版だけを書いた `libc.so`・`libm.so`・`libgcc_s.so`・`libld.so`（動的ローダー）を、Ubuntu のライブラリの記号の表から作る
+  （`scripts/platforms/target_parts.py`）。プログラムの始まり（`_start`・`__dso_handle`）は自前の `linux_start.c`。実行時は OS の本物を使う（D-26）。
+- 本物のファイルを配らないので、glibc（LGPL）と libgcc（GPL と例外条項）のコードは配布物に入らない。
+- 名前は `GLIBC_2.34` までに限った。前は `arrow` も部品も glibc 2.39 を要求していた: Rust の標準ライブラリが「あれば使う」形で参照する
+  2 つの関数に、Ubuntu 24.04 のライブラリとリンクすると 2.39 の版が付くため。`cross_build.py` は `arrow` と部品のリンクにもこの `lib/` を使う。
+  2.34 より新しい版が要る部品ができたら、`cross_build.py` が落ちる。
+- 前もっての確かめ: 3 つの CPU 向けのプログラムと `.so` のモジュールが、Windows の clang と lld だけで約 1 秒でリンクでき、要求は `GLIBC_2.34` まで。
+  x86-64 と RISC-V 64 の仮想マシンで動いた。AArch64 はリンクだけ。
+
+### ライセンス
+- リンクしている Rust のクレートは、MIT・Apache-2.0・BSD-3-Clause・ISC・Unlicense・Zlib・Unicode のどれか。どれも、表示を添えれば配ってよい。
+  （ライセンスの文面を読んだ判断で、専門家には確かめていない。）
+- これまでのリリースは typeshed の表示しか添えていなかった。`third_party/THIRD_PARTY.txt`（クレートごとの文面）と
+  `COPYRIGHT-rust-library.html`（Rust の標準ライブラリ）を、部品・`cross_build.py` の配布物・`release.ps1` の配布先に入れるようにした。すでに配ったものは直していない。
+- **Arrow 自身の LICENSE が無い**（計画書の U-16）。
+
+### 確かめたこと
+- 識別子: Windows の `arrow` が計算する相手の識別子と、部品の印が同じ（Linux x86-64 `a88fedee…`・RISC-V 64 `1827dcfa…`・AArch64 `80dd4153…`）。
+- glibc 2.34（Ubuntu 21.10 のライブラリだけを置いた chroot・x86-64）: `arrow` でのソースの実行と、`--standalone` のプログラムが動いた。
+  Ubuntu 24.04 の上で `--standalone-exe` で作ったプログラムは起動できない: その機械の glibc とリンクするので、`GLIBC_2.39`（`libc`）と `GLIBC_2.35`
+  （`libm`）を要求する。8-5 で、Linux の上でも部品の `lib/` を使うようにする。
+
+### ゲート
+| 走らせた所 | `.arc` | `gate/` | 目標 1 | 目標 2 |
+|---|---|---|---|---|
+| Windows x86-64（`gates_every_time`・`standalone_gate`） | — | 1,347 / 1,347 | 697 / 698・Python 146 / 146 | 697 / 698・Python 146 / 146 |
+| Linux x86-64（全部） | 252 / 252 | 1,346 / 1,346 | 842 / 844 | 843 / 844 |
+| Linux AArch64（関数・クラス・Python のテストだけ） | 252 / 252 | 364 / 364 | 243 / 244 | 243 / 244 |
+| Linux RISC-V 64（同上） | 251 / 251 | 358 / 364 | 239 / 244 | 239 / 244 |
+
+- Windows・Linux x86-64・AArch64 で落ちるのは、前からの `recursion_limit` と、Windows 以外の目標 1 の `modules.ar` だけ。RISC-V 64 のほかの分（`gate/` の 6 件・目標 1 と 2 の
+  4 件ずつ）は、仮想マシンに numpy が無いため。
+- AArch64 と RISC-V 64 は命令の翻訳で遅いので、`arrow` のリンクの変更が効く所に絞った（`--only '^(lang/functions/|lang/classes/|ffi/py)'`・clang は
+  `host_clang.py`）。Windows AArch64 と macOS では走らせていない（CI は push が要る）。
+- 変更の前と後の `arrow.exe` が作る IR: 324 / 324 が同じ（`compare_native_ir`）。
+- `cargo test`: 1,831 件が通り、`test_real_dxlib_header_structs` だけが落ちる（DxLib のヘッダがこの PC に無い）。`arrow-runtime`・`arrow-launcher`・`arrow-standalone` は 14 / 14。
+- `structure_check`: ディレクトリへの参照の上限を 1 つ上げて OK。`stale_doc_refs`: OK。lexer・parser・型検査・import は触っていないので、VSIX は作り直していない。

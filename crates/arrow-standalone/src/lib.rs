@@ -5,7 +5,7 @@
 
 use arrow_core::{run_linked, LinkedSymbol};
 
-/// 生成した `main` が呼ぶ入口（`src/linked.rs` の `MAIN_SYMBOL` と同じ名前）。プログラムを走らせ、プロセスを終える。
+/// 生成した `main` が呼ぶ入口（`src/linked.rs` の `main_symbol` と同じ名前）。プログラムを走らせ、プロセスを終える。
 ///
 /// # Safety
 /// `table` は `count` 個の [`LinkedSymbol`]（exe の中の定数・名前の順）。

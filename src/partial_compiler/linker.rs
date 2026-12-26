@@ -12,11 +12,8 @@
 use super::module_compiler::{private_temp_dir, run_clang, ModuleObject};
 use crate::build_target::Target;
 use crate::cpp_header::TargetOs;
-use crate::linked::MAIN_SYMBOL;
+use crate::linked::main_symbol;
 use std::path::Path;
-
-/// 実行時の静的ライブラリの名前（ファイル名は `Target::static_lib_file`）。
-pub const RUNTIME_LIB: &str = "arrow_standalone_rt";
 
 /// 静的ライブラリが使う OS のライブラリ（Windows は import ライブラリ）。依存を足してリンクが `undefined symbol` で落ちるようになったら、ここに足す。一覧は
 /// `cargo rustc --release -p arrow-standalone --lib -- --print native-static-libs` が出す（`python312.lib` / `-lpython3.12` は要らない・`build.rs`）。
@@ -99,7 +96,7 @@ fn link_in(dir: &Path, objects: &[&ModuleObject], lib: &Path, target: Target) ->
         write(&name, &o.bytes)?;
         inputs.push(name);
     }
-    write("main.ll", main_ir(objects.iter().flat_map(|o| o.symbols.iter().map(String::as_str))).as_bytes())?;
+    write("main.ll", main_ir(objects.iter().flat_map(|o| o.symbols.iter().map(String::as_str)), &main_symbol(target)).as_bytes())?;
     if let Some(stub) = python_data {
         write("python_data.tbd", stub.as_bytes())?;
     }
@@ -109,7 +106,7 @@ fn link_in(dir: &Path, objects: &[&ModuleObject], lib: &Path, target: Target) ->
         clang.args(python.split_whitespace());
         clang.args(python_data.map(|_| "-Wl,-weak_library,python_data.tbd"));
     })
-    .map_err(|e| link_error(&e, lib))?;
+    .map_err(|e| link_error(&e, lib, &main_symbol(target)))?;
     std::fs::read(dir.join(PROGRAM)).map_err(|e| format!("Error: cannot read the linked program: {e}"))
 }
 
@@ -121,11 +118,12 @@ pub fn write_program(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// リンクの失敗 `e` の説明。`main` が呼ぶ関数が無いのは、静的ライブラリがこの arrow と違うソースから作ったものだから（[`MAIN_SYMBOL`]）。
-fn link_error(e: &str, lib: &Path) -> String {
+/// リンクの失敗 `e` の説明。`main` が呼ぶ関数が無いのは、静的ライブラリがこの arrow と違うソースから作ったものだから
+/// （`main_symbol`。ふつうは [`crate::target_parts`] が先に見つける）。
+fn link_error(e: &str, lib: &Path, main_symbol: &str) -> String {
     // lld・MSVC の link・GNU ld の言い方
     let says = ["undefined symbol", "unresolved external", "undefined reference"];
-    let missing = |l: &str| l.contains(MAIN_SYMBOL) && says.iter().any(|s| l.contains(s));
+    let missing = |l: &str| l.contains(main_symbol) && says.iter().any(|s| l.contains(s));
     if e.lines().any(missing) {
         return format!(
             "Error: '{}' was built from different sources or settings than this arrow; \
@@ -137,7 +135,7 @@ fn link_error(e: &str, lib: &Path) -> String {
 }
 
 /// 記号の表と `main` の IR。表は名前のバイトの順（`crate::linked::symbol` が二分探索で引く）。
-fn main_ir<'a>(symbols: impl Iterator<Item = &'a str>) -> String {
+fn main_ir<'a>(symbols: impl Iterator<Item = &'a str>, main_symbol: &str) -> String {
     let mut symbols: Vec<&str> = symbols.collect();
     symbols.sort_unstable();
     let mut ir = String::from("; symbols of the modules linked into this program (src/linked.rs)\n%Sym = type { ptr, i64, ptr }\n");
@@ -149,8 +147,8 @@ fn main_ir<'a>(symbols: impl Iterator<Item = &'a str>) -> String {
         symbols.iter().enumerate().map(|(i, s)| format!("  %Sym {{ ptr @n{i}, i64 {}, ptr @{s} }}", s.len())).collect();
     ir.push_str(&format!("@table = private constant [{n} x %Sym] [\n{}\n]\n", rows.join(",\n"), n = symbols.len()));
     ir.push_str(&format!(
-        "declare i32 @{MAIN_SYMBOL}(ptr, i64)\n\
-         define i32 @main() {{\n  %r = call i32 @{MAIN_SYMBOL}(ptr @table, i64 {})\n  ret i32 %r\n}}\n",
+        "declare i32 @{main_symbol}(ptr, i64)\n\
+         define i32 @main() {{\n  %r = call i32 @{main_symbol}(ptr @table, i64 {})\n  ret i32 %r\n}}\n",
         symbols.len()
     ));
     ir
@@ -160,23 +158,25 @@ fn main_ir<'a>(symbols: impl Iterator<Item = &'a str>) -> String {
 mod tests {
     use super::*;
 
+    const MAIN: &str = "arrow_linked_main_0123";
+
     #[test]
     fn the_table_is_sorted_by_name() {
-        let ir = main_ir(["ar$b$f_tl", "ar$a$ar_init", "ar$a.b$f_tl"].into_iter());
+        let ir = main_ir(["ar$b$f_tl", "ar$a$ar_init", "ar$a.b$f_tl"].into_iter(), MAIN);
         let table = ir.split("@table").nth(1).unwrap();
         let at = |s: &str| table.find(s).unwrap_or_else(|| panic!("{s} in {ir}"));
         assert!(at("ptr @ar$a$ar_init") < at("ptr @ar$a.b$f_tl") && at("ptr @ar$a.b$f_tl") < at("ptr @ar$b$f_tl"), "{ir}");
-        assert!(ir.contains("[3 x %Sym]") && ir.contains(&format!("@{MAIN_SYMBOL}(ptr @table, i64 3)")), "{ir}");
+        assert!(ir.contains("[3 x %Sym]") && ir.contains(&format!("@{MAIN}(ptr @table, i64 3)")), "{ir}");
     }
 
     #[test]
     fn an_old_library_is_named_in_the_error() {
-        let old = format!("clang failed:\nlld-link: error: undefined symbol: {MAIN_SYMBOL}\n>>> referenced by main.obj");
-        assert!(link_error(&old, Path::new("rt.lib")).contains("'rt.lib' was built from different sources"));
-        let gnu = format!("clang failed:\n/usr/bin/ld: /tmp/main-1.o: in function `main':\nmain.ll:(.text+0x10): undefined reference to `{MAIN_SYMBOL}'");
-        assert!(link_error(&gnu, Path::new("rt.a")).contains("'rt.a' was built from different sources"));
+        let old = format!("clang failed:\nlld-link: error: undefined symbol: {MAIN}\n>>> referenced by main.obj");
+        assert!(link_error(&old, Path::new("rt.lib"), MAIN).contains("'rt.lib' was built from different sources"));
+        let gnu = format!("clang failed:\n/usr/bin/ld: /tmp/main-1.o: in function `main':\nmain.ll:(.text+0x10): undefined reference to `{MAIN}'");
+        assert!(link_error(&gnu, Path::new("rt.a"), MAIN).contains("'rt.a' was built from different sources"));
         // 静的ライブラリの中の、ほかの記号が足りない
-        let other = format!("clang failed:\nlld-link: error: undefined symbol: CreateThing\n>>> referenced by rt.lib(x.o):({MAIN_SYMBOL})");
-        assert!(link_error(&other, Path::new("rt.lib")).starts_with("Error: cannot link the program: clang failed"));
+        let other = format!("clang failed:\nlld-link: error: undefined symbol: CreateThing\n>>> referenced by rt.lib(x.o):({MAIN})");
+        assert!(link_error(&other, Path::new("rt.lib"), MAIN).starts_with("Error: cannot link the program: clang failed"));
     }
 }

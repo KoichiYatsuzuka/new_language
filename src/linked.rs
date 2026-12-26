@@ -1,19 +1,22 @@
 // linked.rs — 機械語を exe に直接リンクしたプログラム（`arrow --standalone-exe`・full_compile_plan.md 6-7・D-23）の、実行時の側。
 //
 // exe は 3 つをリンクしたもの: モジュールごとのオブジェクト・実行時の静的ライブラリ（`crates/arrow-standalone`・VM は無い）・記号の表と `main`
-// （`partial_compiler::linker` が作る）。`main` は [`arrow_linked_main_<ビルドの識別子>`](MAIN_SYMBOL) に表を渡すだけ。
+// （`partial_compiler::linker` が作る）。`main` は [`arrow_linked_main_<ビルドの識別子>`](main_symbol) に表を渡すだけ。
 //
 // 表は、全モジュールの公開の記号（`ar$pkg.util$f_tl`・`llvm_codegen::public_names`）の名前と番地を、名前のバイトの順に並べたもの。DLL の
 // `GetProcAddress` の代わりに [`symbol`] が引く（`NativeLibWrapper::symbol`）。
 //
 // 機械語でないもの（写し `program.image`・`standalone.json`・Python のモジュール）は、今までどおり exe の後ろに付けた束から読む（`crate::bundle`）。
 
+use crate::build_target::Target;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
-/// 生成した `main` が呼ぶ関数の名前（定義は静的ライブラリの `crates/arrow-standalone/src/lib.rs`・中身は [`run`]）。ビルドの識別子
+/// `target` 向けの、生成した `main` が呼ぶ関数の名前（定義は静的ライブラリの `crates/arrow-standalone/src/lib.rs`・中身は [`run`]）。ビルドの識別子
 /// （`build.rs`）が入るので、違うソースから作った静的ライブラリとはリンクできない（リンカーが「記号が無い」と言う・`partial_compiler::linker`）。
-pub const MAIN_SYMBOL: &str = concat!("arrow_linked_main_", env!("ARROW_BUILD_ID"));
+pub fn main_symbol(target: Target) -> String {
+    format!("arrow_linked_main_{}", crate::build_id::of_target(target))
+}
 
 /// 記号 1 つ。`partial_compiler::linker` が作る表の要素 `{ ptr, i64, ptr }` と同じ並び。
 #[repr(C)]
@@ -58,7 +61,7 @@ fn starts_with(table: &[LinkedSymbol], head: &str) -> bool {
     table.get(at).is_some_and(|s| s.name().starts_with(head.as_bytes()))
 }
 
-/// 生成した `main` から（[`MAIN_SYMBOL`] を通って）呼ばれる: 表を覚えて、プログラムを走らせ、プロセスを終える。
+/// 生成した `main` から（[`main_symbol`] を通って）呼ばれる: 表を覚えて、プログラムを走らせ、プロセスを終える。
 ///
 /// # Safety
 /// `table` は `count` 個の [`LinkedSymbol`]（exe の中の定数・名前の順）。

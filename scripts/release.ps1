@@ -16,7 +16,8 @@
 #               then copy the new exe / DLL / launcher / VSIX and a deploy config (scripts/release_files.py config: the repo's
 #               ar_config.json, keeping the deployed machine-specific values, without the "test" section).
 #               bridge\js_bridge.cjs is replaced too when it changed (the old one goes to old\v<prev>\bridge\).
-#               third_party\LICENSE-typeshed.txt is (re)written: arrow.exe embeds stubs made from typeshed (Apache-2.0).
+#               third_party\ is (re)written: the notices of the Rust crates, the Rust standard library and typeshed inside arrow.exe
+#               and the programs it builds (scripts/platforms/target_parts.py).
 #   6. smoke    scripts/release_smoke.ps1 -ArrowDir <DeployDir>: the deployed exe runs a one-line script, and
 #               --standalone builds it into a program that runs without arrow.exe
 #   7. push tag git push <Remote> <Tag> -- the tag only, never a branch (-NoPushTag skips it).
@@ -259,12 +260,12 @@ if ((Test-Path $bridgeDst) -and ((Get-FileHash $bridgeSrc).Hash -ne (Get-FileHas
     Write-Host '  bridge\js_bridge.cjs unchanged'
 }
 
-# arrow.exe embeds Python type stubs generated from typeshed (stubs/generated/, pandas_import_plan.md 1-6), so its
-# license (Apache-2.0) ships next to the exe.
+# arrow.exe contains Rust crates, the Rust standard library and type stubs generated from typeshed (stubs/generated/,
+# pandas_import_plan.md 1-6); their licenses ask for the notices to ship with it (full_compile_plan.md 8-3).
 $thirdParty = Join-Path $DeployDir 'third_party'
 New-Item -ItemType Directory -Force $thirdParty | Out-Null
-Copy-Item (Join-Path $repo 'stubs\generated\LICENSE-typeshed.txt') (Join-Path $thirdParty 'LICENSE-typeshed.txt') -Force
-Write-Host '  third_party\LICENSE-typeshed.txt written'
+Invoke-Limited 'python' ('-X utf8 "{0}" third-party x86_64-pc-windows-msvc "{1}"' -f (Join-Path $PSScriptRoot 'platforms\target_parts.py'), $thirdParty)
+Write-Host '  third_party\THIRD_PARTY.txt and COPYRIGHT-rust-library.html written'
 
 # ---------------------------------------------------------------- 6. smoke
 Step 'smoke run of the deployed exe and of a --standalone program (scripts/release_smoke.ps1)'

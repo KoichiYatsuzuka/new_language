@@ -32,6 +32,7 @@
 
 use crate::ast::Stmt;
 use crate::build_target::Target;
+use crate::target_parts::{RuntimeFiles, RUNTIME_DLL};
 use crate::lexer::Lexer;
 use crate::parser::imports::{ScannedModule, StandaloneScan};
 use crate::parser::Parser;
@@ -53,62 +54,6 @@ pub const IMAGE: &str = "program.image";
 /// `standalone.json` の形の版。2: 付属 DLL の版 `runtime` を足した（3-4・起動用 exe が照らす。`crates/arrow-launcher` も同じ値）。
 /// 3: 写し（[`IMAGE`]）を置いた（6-2）。
 const MANIFEST_FORMAT: u32 = 3;
-
-/// 出力のフォルダに写す起動用 exe と付属 DLL（full_compile_plan.md 3-4）。
-#[derive(Clone)]
-pub struct RuntimeFiles {
-    pub launcher: PathBuf,
-    pub dll: PathBuf,
-}
-
-/// 付属 DLL の名前（ファイル名は `Target::lib_file`: `arrow_runtime.dll`）。起動用 exe が自分のフォルダで探す。
-const RUNTIME_DLL: &str = "arrow_runtime";
-
-impl RuntimeFiles {
-    /// この `arrow.exe` の隣にある起動用 exe と付属 DLL。無い・付属 DLL がこの `arrow.exe` と別のソースから作ったもの（版が違う）ならエラー。
-    /// ⚠ 開発中も配布の形も、3 つは同じフォルダに置く（`target/release`・`release.ps1` の配布先）。
-    pub fn beside_this_exe() -> Result<Self, String> {
-        let exe = std::env::current_exe().map_err(|e| format!("Error: cannot find arrow's own file: {e}"))?;
-        let dir = exe.parent().unwrap_or(Path::new(""));
-        let files = RuntimeFiles {
-            launcher: dir.join(Target::HOST.exe_file("arrow_launcher")),
-            dll: dir.join(Target::HOST.lib_file(RUNTIME_DLL)),
-        };
-        const HOW: &str = "build them with `cargo build --release -p arrow-runtime -p arrow-launcher`";
-        for f in [&files.launcher, &files.dll] {
-            if !f.is_file() {
-                return Err(format!("Error: '{}' is not next to arrow; {HOW}", f.display()));
-            }
-        }
-        let have = dll_version(&files.dll)?;
-        let want = crate::runtime_version().to_string_lossy();
-        if have != want {
-            return Err(format!(
-                "Error: '{}' is version '{have}', but this arrow is '{want}' (they were built from different sources or settings); {HOW}",
-                files.dll.display()
-            ));
-        }
-        Ok(files)
-    }
-}
-
-/// 付属 DLL の `arrow_runtime_version`。
-/// ⚠ 読んだ DLL は手放さない（Rust の DLL を手放すと、DLL の中の後始末が走る時期を決められない。`--standalone` の 1 回だけ）。
-#[cfg(feature = "native")]
-fn dll_version(dll: &Path) -> Result<String, String> {
-    type Version = unsafe extern "C" fn() -> *const std::ffi::c_char;
-    let lib = unsafe { libloading::Library::new(dll) }.map_err(|e| format!("Error: cannot load '{}': {e}", dll.display()))?;
-    let f = unsafe { lib.get::<Version>(b"arrow_runtime_version\0") }
-        .map_err(|e| format!("Error: '{}' is not arrow's auxiliary DLL: {e}", dll.display()))?;
-    let v = unsafe { std::ffi::CStr::from_ptr(f()) }.to_string_lossy().into_owned();
-    std::mem::forget(lib);
-    Ok(v)
-}
-
-#[cfg(not(feature = "native"))]
-fn dll_version(dll: &Path) -> Result<String, String> {
-    Err(format!("Error: this arrow cannot load DLLs (no feature `native`), so it cannot check '{}'", dll.display()))
-}
 
 /// ソースを構文解析・展開・静的に検査して、コンパイルに渡す形にする（`--compile` と `--standalone` が使う）。
 ///
@@ -275,6 +220,7 @@ struct Program {
     entry_rel: PathBuf,
     /// 最初の `import[py]` の位置
     python_import: Option<crate::token::Span>,
+    target: Target,
 }
 
 /// 入口 `entry`（`.ar` か `.arc`）を検査しながら届くモジュールを記録し、全部を `target` 向けの `form` の形にコンパイルする（何も書かない）。
@@ -315,7 +261,7 @@ fn compile_program(entry: &Path, form: Form, target: Target) -> Result<Program, 
         copies_in.push((rel_under(dir, &base).join(CONFIG_FILE), text.clone().into_bytes()));
     }
     let namespace_dirs = scan.namespace_dirs.iter().map(|d| rel_under(d, &base)).collect();
-    Ok(Program { built, copies_in, image, namespace_dirs, entry_rel: output_path(&entry_abs, &base), python_import: scan.python_import })
+    Ok(Program { built, copies_in, image, namespace_dirs, entry_rel: output_path(&entry_abs, &base), python_import: scan.python_import, target })
 }
 
 /// モジュールの名前: `modules/` からの相対のパス `rel` の拡張子を除き、`.` でつないだもの。例: `lib/util.arc` → `lib.util`
@@ -766,7 +712,7 @@ fn write_modules(dir: &Path, program: &Program) -> std::io::Result<()> {
         std::fs::write(&path, bytes)?;
     }
     std::fs::write(dir.join(IMAGE), &program.image)?;
-    std::fs::write(dir.join(MANIFEST), manifest_text(&program.entry_rel))
+    std::fs::write(dir.join(MANIFEST), manifest_text(&program.entry_rel, program.target))
 }
 
 /// プログラムのファイル（`.arc` と写すファイル）の、`modules/` からの相対のパスと中身。
@@ -781,10 +727,10 @@ fn program_files(program: &Program) -> impl Iterator<Item = (&PathBuf, &Vec<u8>)
 
 /// `standalone.json` の中身。入口は `/` で区切った `modules/` からの相対（機械語をリンクした exe には、その名前のファイルは無い。入口の
 /// 名前と場所だけを示す）。
-/// `runtime` はこの arrow の版（写す付属 DLL・リンクする静的ライブラリと同じ。`RuntimeFiles::beside_this_exe` と `linker` が照らした）。
-fn manifest_text(entry_rel: &Path) -> String {
+/// `runtime` は、この arrow と同じソースから `target` 向けに作った付属 DLL の版（写す付属 DLL・リンクする静的ライブラリと同じ。`target_parts` が照らした）。
+fn manifest_text(entry_rel: &Path, target: Target) -> String {
     let entry: Vec<_> = entry_rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-    let runtime = crate::runtime_version().to_string_lossy();
+    let runtime = crate::build_id::runtime_version_of(target);
     let manifest = serde_json::json!({ "format": MANIFEST_FORMAT, "entry": entry.join("/"), "runtime": runtime });
     format!("{manifest}\n")
 }
@@ -825,32 +771,6 @@ pub fn read_manifest(modules: &Path) -> Result<(PathBuf, String), String> {
     Ok((entry, field("runtime")?.to_string()))
 }
 
-/// `--bundle` が束を付ける元の exe（VM の無い出来合いの exe `arrow_standalone.exe`・`crates/arrow-standalone`・full_compile_plan.md 4-1）
-/// のファイル名。
-pub fn standalone_exe_name() -> String {
-    Target::HOST.exe_file("arrow_standalone")
-}
-
-/// この `arrow.exe` の隣の出来合いの exe（`--bundle`。起動用 exe・付属 DLL と同じ置き場・[`RuntimeFiles::beside_this_exe`]）。無ければエラー。
-pub fn standalone_exe_beside_this_exe() -> Result<PathBuf, String> {
-    file_beside_this_exe(&standalone_exe_name())
-}
-
-/// この `arrow.exe` の隣の、実行時の静的ライブラリ（`--standalone-exe`・`crates/arrow-standalone`）。無ければエラー。
-pub fn runtime_lib_beside_this_exe() -> Result<PathBuf, String> {
-    file_beside_this_exe(&Target::HOST.static_lib_file(linker::RUNTIME_LIB))
-}
-
-fn file_beside_this_exe(name: &str) -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("Error: cannot find arrow's own file: {e}"))?;
-    let file = exe.with_file_name(name);
-    if file.is_file() {
-        Ok(file)
-    } else {
-        Err(format!("Error: '{}' is not next to arrow; build it with `cargo build --release -p arrow-standalone`", file.display()))
-    }
-}
-
 /// `arrow --standalone-exe <入口> -o <フォルダ>`（full_compile_plan.md 4-2・6-7）: 入口から届く全モジュールをコンパイルし、実行時の静的
 /// ライブラリ `lib`（`target` 向けのもの）と直接リンクして `out/<入口の名前>.exe` に書く。機械語でないもの（写し・`standalone.json`・Python のモジュール）は exe の後ろに
 /// 付ける。フォルダに置くのはこの exe 1 つだけ（目標 2）。
@@ -879,7 +799,7 @@ pub fn build_exe(entry: &Path, out: &Path, lib: &Path, target: Target) -> Result
         files.push((format!("{}/", name(d)?), Vec::new()));
     }
     files.push((IMAGE.to_string(), program.image.clone()));
-    files.push((MANIFEST.to_string(), manifest_text(&program.entry_rel).into_bytes()));
+    files.push((MANIFEST.to_string(), manifest_text(&program.entry_rel, program.target).into_bytes()));
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let objects = program.built.iter().filter_map(|b| match &b.code {
         Code::Object(o) => o.as_ref(),
@@ -911,16 +831,18 @@ pub fn build_exe(entry: &Path, out: &Path, lib: &Path, target: Target) -> Result
     Ok(())
 }
 
-/// 出来合いの exe `base` を読み、束が付いていないことと、版が `want` であることを確かめて中身を返す（`whose` は `want` の持ち主・エラーに出す）。
+/// 出来合いの exe `base` を読み、束が付いていないことと、版が `want`（`standalone.json` の `runtime`）であることを、中の印（`build_id::read_mark`）で
+/// 確かめて中身を返す（`whose` は `want` の持ち主・エラーに出す）。走らせないので、別の OS・CPU のものでも確かめられる。
 fn check_base(base: &Path, want: &str, whose: &str) -> Result<Vec<u8>, String> {
     let bytes = std::fs::read(base).map_err(|e| format!("Error: cannot read '{}': {e}", base.display()))?;
     if crate::bundle::find(&bytes).is_some() {
-        return Err(format!("Error: '{}' already carries a program; use arrow's own '{}'", base.display(), standalone_exe_name()));
+        return Err(format!("Error: '{}' already carries a program; use the one that came with arrow", base.display()));
     }
-    let have = exe_runtime_version(base)?;
-    if have != want {
+    let (id, version) = crate::build_id::read_mark(&bytes)
+        .ok_or_else(|| format!("Error: '{}' is not arrow's program for `--bundle` (it has no build id)", base.display()))?;
+    if !want.ends_with(&format!(" build {id}")) {
         return Err(format!(
-            "Error: '{}' is version '{have}', but {whose} is '{want}' (they were built from different sources or settings); \
+            "Error: '{}' is version '{version} build {id}', but {whose} is '{want}' (they were built from different sources or settings); \
              build them with the same arrow",
             base.display()
         ));
@@ -931,7 +853,7 @@ fn check_base(base: &Path, want: &str, whose: &str) -> Result<Vec<u8>, String> {
 /// `arrow --bundle <フォルダ> -o <exe>`（full_compile_plan.md 4-1）: `--standalone` で作ったフォルダ（目標 1）の `modules/` を 1 つにまとめ、
 /// 出来合いの exe `base`（`arrow_standalone.exe`）の後ろに付けて `out` に書く。できた exe は 1 つだけで動く（目標 2）: `modules/` を
 /// 自分のフォルダの `modules` に置いたものとして読む（`import_fs::mount`）。
-/// ⚠ `base` は `standalone.json` の `runtime` と同じ版か（`base --arrow-runtime-version` が答える）を確かめる。`folder` は変えない。
+/// ⚠ `base` は `standalone.json` の `runtime` と同じ版か（[`check_base`]）を確かめる。`folder` は変えない。
 pub fn bundle_folder(folder: &Path, base: &Path, out: &Path) -> Result<(), String> {
     let modules = folder.join(MODULES_DIR);
     let (_entry, runtime) = read_manifest(&modules)?;
@@ -942,22 +864,6 @@ pub fn bundle_folder(folder: &Path, base: &Path, out: &Path) -> Result<(), Strin
         std::fs::create_dir_all(dir).map_err(|e| format!("Error: cannot create '{}': {e}", dir.display()))?;
     }
     linker::write_program(out, &bytes).map_err(|e| format!("Error: cannot write '{}': {e}", out.display()))
-}
-
-/// 出来合いの exe の版（何も付けていない exe を `--arrow-runtime-version` で走らせた出力・[`crate::run_bundled_exe`]）。
-fn exe_runtime_version(exe: &Path) -> Result<String, String> {
-    let out = std::process::Command::new(exe)
-        .arg("--arrow-runtime-version")
-        .output()
-        .map_err(|e| format!("Error: cannot run '{}': {e}", exe.display()))?;
-    if !out.status.success() {
-        return Err(format!(
-            "Error: '{}' did not tell its version: {}",
-            exe.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 #[cfg(test)]
