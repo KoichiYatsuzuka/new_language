@@ -1,0 +1,18 @@
+# template_methods_error.ar — メソッドのテンプレートの誤った使い方（どれも実行前の静的なエラー）
+trait Shown:
+    fn show[T](self, let x: T) -> str:
+        ...
+
+class Fixed(Shown):                   # method `show` takes 0 type parameter(s) but the trait declares 1
+    fn show(self, let x: int) -> str:
+        return str(x)
+
+class Store:
+    let name: str
+    fn tagged[T](self, let x: T) -> tuple[str, T]:
+        return (self.name, x)
+
+let s = Store("box")
+s.tagged[int]("a")                    # argument 0 of 'Store.tagged[int]' expects 'int' but got 'str'
+s.tagged(1)                           # template 'Store.tagged' must be called with explicit type arguments
+let f = s.tagged                      # 型引数を書かないと、値としても読めない

@@ -24,7 +24,7 @@ pub(super) use value_types::enum_member_types;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{Accessibility, FieldKind};
+use crate::ast::{Accessibility, FieldKind, TemplateParam};
 
 use super::types::{FnSig, InferredType, ProtocolInfo};
 use scopes::ModuleScopes;
@@ -129,6 +129,9 @@ pub(super) struct TypeRegistry {
     /// 以前は型変数名がレジストリに無く、`Expr::TemplateInstantiate` の呼び出しは
     /// `func_name` が `None` になって検査経路に入らないまま素通りしていた。
     template_params: HashMap<String, Vec<String>>,
+    /// クラス・trait・protocol → テンプレートのメソッド → 型引数の宣言（open_bugs.md #36）。外部言語のスタブのものは載せない: 総称の
+    /// メソッドは、型引数を書かずに呼ぶ（型引数はその言語が決める）。
+    template_methods: HashMap<String, HashMap<String, Vec<TemplateParam>>>,
     /// 名前の解決の文脈（メインとモジュールごと・フェーズ10 10-8）。
     pub(super) scopes: ModuleScopes,
     /// 同じ名前の型を宣言したモジュールのテンプレートへ渡した組み込みの例外 → 登録した名前（`KeyError` → `__builtins__.KeyError`・
@@ -330,6 +333,11 @@ impl TypeRegistry {
     /// テンプレート宣言の型変数名（宣言順）。非テンプレートは `None`。
     pub(super) fn template_params(&self, name: &str) -> Option<&[String]> {
         self.template_params.get(&*self.resolve(name)).map(|v| v.as_slice())
+    }
+
+    /// クラス・trait・protocol `class` が宣言したテンプレートのメソッド `name` の型引数。
+    pub(super) fn template_method(&self, class: &str, name: &str) -> Option<&[TemplateParam]> {
+        self.template_methods.get(&*self.resolve(class))?.get(name).map(Vec::as_slice)
     }
 
     /// テンプレートの具体化（`Box[int]` の表示形）に対応する**単相化したクラス名**（タスク 2-8 段階 2）。

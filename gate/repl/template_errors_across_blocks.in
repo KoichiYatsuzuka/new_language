@@ -1,0 +1,31 @@
+fn f[T](let x: T) -> T:
+    return x + 1
+class C:
+    let k: int
+    fn conv[T](self, let x: T) -> int:
+        return x + 1
+protocol P:
+    fn go[T](self, let x: T) -> str:
+        ...
+##REPL_EXEC##
+f[str]("a")
+##REPL_EXEC##
+C(1).conv[str]("a")
+##REPL_EXEC##
+C(1).conv[int](1)
+##REPL_EXEC##
+fn call(let p: P) -> str:
+    return p.go[int](3)
+##REPL_EXEC##
+class G:
+    let k: int
+    fn go[T](self, let x: T) -> str:
+        return str(x) + "g"
+##REPL_EXEC##
+call(G(1))
+##REPL_EXEC##
+[v for v in [1, 2]]
+##REPL_EXEC##
+let q = [v for v in [1, 2]]
+q
+##REPL_EXEC##

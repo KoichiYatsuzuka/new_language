@@ -61,6 +61,40 @@ pub const BUILTIN_SEGMENT: &str = "__builtins__";
 thread_local! {
     /// 入口のファイルを、型レジストリに 1 つのモジュール（[`ENTRY_SEGMENT`]）として登録しているか（[`with_entry_as_module`]）。
     static ENTRY_IS_MODULE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 単独で動くプログラムの一部としてコンパイルしているモジュールの、プログラムでの名前（[`with_program_module`]）。
+    static PROGRAM_MODULE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 単独で動くプログラムのモジュール `name`（入口は空）のコンパイル `f` を走らせる。
+///
+/// モジュールは 1 つずつ、それだけを入口として読むので、その型は `__mod__.__main__.Item` になる。プログラムの中では
+/// `__mod__.<name>.Item` なので、機械語に焼き付く名前（テンプレートのメソッドの具体化）は [`program_absolute`] でそろえる。
+/// ⚠ `--compile` の `.arc` は、どのプログラムのどの名前で読まれるか分からないので、これを使わない（[`in_program_module`] が偽）。
+pub fn with_program_module<R>(name: &str, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<String>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PROGRAM_MODULE.set(self.0.take());
+        }
+    }
+    let _restore = Restore(PROGRAM_MODULE.replace(Some(name.to_string())));
+    f()
+}
+
+/// [`with_program_module`] の中か。中なら、モジュールの本体の並びも、型の名前も、走らせるプログラムと同じ。
+pub fn in_program_module() -> bool {
+    PROGRAM_MODULE.with_borrow(|m| m.is_some())
+}
+
+/// 今コンパイルしているモジュールで求めた綴り `spelling`（[`ABSOLUTE_PREFIX`] から書く）を、プログラムの中での綴りにする。
+/// 例: モジュール `nat.mm` の `list[__mod__.__main__.Item]` → `list[__mod__.nat.mm.Item]`
+pub fn program_absolute(spelling: String) -> String {
+    PROGRAM_MODULE.with_borrow(|m| match m.as_deref() {
+        None | Some("") => spelling,
+        Some(name) => {
+            spelling.replace(&format!("{ABSOLUTE_PREFIX}{ENTRY_SEGMENT}."), &format!("{ABSOLUTE_PREFIX}{name}."))
+        }
+    })
 }
 
 /// 入口のファイルをモジュール `__main__` として登録した型レジストリで `f` を走らせる: `__mod__.__main__.Tag` と `__mod__.__entry__.Tag` は、

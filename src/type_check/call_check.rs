@@ -176,10 +176,13 @@ impl TypeChecker {
                 .template_params(fname)
                 .is_some_and(|p| !p.is_empty())
             {
-                self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::Call(CallError::TemplateMissingTypeArgs { name: fname.clone() }),
-                    span: None,
-                });
+                // 関数は、呼び先を推論したとき（`infer_ident`・`infer_attr`）に報告してある
+                if !self.is_template_fn(fname) {
+                    self.report_error(StaticTypeError {
+                        kind: TypeErrorKind::Call(CallError::TemplateMissingTypeArgs { name: fname.clone() }),
+                        span: None,
+                    });
+                }
                 return InferredType::Unresolved;
             }
             chosen_ret = self.check_call_args(fname, &arg_data, args);

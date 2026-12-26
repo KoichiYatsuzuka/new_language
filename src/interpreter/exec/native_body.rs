@@ -63,6 +63,8 @@ mod bound {
         step: StmtStep<'a>,
         /// 走らせ終えた文の数
         done: usize,
+        /// 生成コードが進めた文の数（[`Self::run_helpers`] の分だけ `done` より少ない）
+        steps: usize,
         /// 止まった理由（エラーか `raise`）。初期化関数は状態だけを返す
         stopped: Option<Result<ExecResult, String>>,
     }
@@ -74,7 +76,7 @@ mod bound {
             match self.step_result(index, label, entries) {
                 Ok(ExecResult::Raise(e)) => self.stopped = Some(Ok(ExecResult::Raise(e))),
                 Ok(_) => {
-                    self.done = index + 1;
+                    (self.done, self.steps) = (self.done + 1, index + 1);
                     return true;
                 }
                 Err(e) => self.stopped = Some(Err(e)),
@@ -82,8 +84,27 @@ mod bound {
             false
         }
 
+        /// `label` の文の手前にある、メソッドの具体化のために置いた関数を走らせる。1 つのモジュールだけをコンパイルした `.arc` は、これを
+        /// 最上位の文に数えていない（取り込む側も足すので・`nested_templates::is_instance_helper`）。
+        fn run_helpers(&mut self, label: &str) -> Result<ExecResult, String> {
+            while let Some(s) = self.body.get(self.done).filter(|s| crate::nested_templates::is_instance_helper(s) && stmt_label(s) != label) {
+                // SAFETY: `step_result` と同じ
+                let interp = unsafe { &mut *self.interp };
+                if let r @ ExecResult::Raise(_) = (self.step)(interp, s)? {
+                    return Ok(r);
+                }
+                self.done += 1;
+            }
+            Ok(ExecResult::Normal)
+        }
+
         fn step_result(&mut self, index: usize, label: &str, entries: &[usize]) -> Result<ExecResult, String> {
-            let found = self.body.get(index).filter(|_| index == self.done);
+            if index == self.steps {
+                if let r @ ExecResult::Raise(_) = self.run_helpers(label)? {
+                    return Ok(r);
+                }
+            }
+            let found = self.body.get(self.done).filter(|_| index == self.steps);
             let shown = found.map_or("nothing".to_string(), stmt_label);
             let same = found.map(|s| (s, toplevel_code(s))).filter(|(_, c)| shown == label && c.entries() == entries.len());
             let Some((stmt, code)) = same else {
@@ -128,7 +149,7 @@ mod bound {
         /// 今のモジュールの DLL が初期化関数を持てば、それで `body` を走らせる。持たなければ何もしない（`Done(0)`）。
         pub(super) fn run_native_body(&mut self, body: &[Stmt], step: StmtStep<'_>) -> Result<BodyRun, String> {
             let Some(init) = self.native_module_body() else { return Ok(BodyRun::Done(0)) };
-            let mut run = ModuleRun { interp: self, body, step, done: 0, stopped: None };
+            let mut run = ModuleRun { interp: self, body, step, done: 0, steps: 0, stopped: None };
             // SAFETY: `init` は今のモジュールの DLL の初期化関数で、`run` は呼び出しの間生きている
             let status = unsafe { init((&raw mut run).cast()) };
             match (status, run.stopped) {
@@ -182,7 +203,7 @@ mod bound {
                     ran += 1;
                     Ok(ExecResult::Normal)
                 };
-                let mut run = ModuleRun { interp: &raw mut interp, body: &body, step: &mut step, done: 1, stopped: None };
+                let mut run = ModuleRun { interp: &raw mut interp, body: &body, step: &mut step, done: 1, steps: 1, stopped: None };
                 let go_on = run.step(index, label, entries);
                 let why = match run.stopped {
                     Some(Err(e)) => e,

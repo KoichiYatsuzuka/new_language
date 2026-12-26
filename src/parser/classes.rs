@@ -444,15 +444,18 @@ impl Parser {
                 })
             }
             Token::Fn => {
-                self.reject_attr_hook()?;
+                self.reject_special_method()?;
                 self.parse_fn_def()
             }
-            Token::Gen => self.parse_gen_def(),
+            Token::Gen => {
+                self.reject_special_method()?;
+                self.parse_gen_def()
+            }
             Token::Static => {
                 self.advance(); // consume `static`
                 match self.current().clone() {
                     Token::Fn => {
-                        self.reject_attr_hook()?;
+                        self.reject_special_method()?;
                         self.parse_fn_def_with_flags(vec![], true, false)
                     }
                     Token::Mut => {
@@ -492,7 +495,7 @@ impl Parser {
                         self.current()
                     ));
                 }
-                self.reject_attr_hook()?;
+                self.reject_special_method()?;
                 self.parse_fn_def_with_flags(vec![], false, true)
             }
             Token::Pass => {
@@ -520,7 +523,9 @@ impl Parser {
     /// クラスの本体で決まり、代入はそのまま入り、無い名前の読みは静的なエラー。位置を `fn` に合わせるため、本体を読む前に
     /// 名前を見る（今の字句は `fn`）。
     /// ⚠ Python のクラスは CPython が走らせる（このパーサを通らない）。
-    fn reject_attr_hook(&self) -> Result<(), String> {
+    ///
+    /// 特殊メソッドの型パラメータも断る。
+    fn reject_special_method(&self) -> Result<(), String> {
         match self.peek1() {
             Token::Ident(name)
                 if matches!(name.as_str(), "__setattr__" | "__delattr__" | "__getattr__" | "__getattribute__") =>
@@ -529,6 +534,16 @@ impl Parser {
                     "`{name}` can only be defined in a class of a Python module (import[py]); the members of an \
                      Arrow class are fixed by its class body"
                 ))
+            }
+            // `C(1)`・`a + b`・`len(a)` は型引数を書けないので、特殊メソッドはテンプレートにできない（open_bugs.md #36）。
+            // `fn __cast__[int]` の `[..]` は変換先の型
+            Token::Ident(name)
+                if name.starts_with("__")
+                    && name.ends_with("__")
+                    && name != "__cast__"
+                    && *self.peek_at(2) == Token::LBracket =>
+            {
+                Err(format!("special method `{name}` cannot have type parameters: it is called without writing type arguments"))
             }
             _ => Ok(()),
         }

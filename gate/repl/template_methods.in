@@ -1,0 +1,102 @@
+class C:
+    let k: int
+    fn conv[T](self, let x: T, let xs: list[int] = [i for i in range(3)]) -> str:
+        return str(x) + str(self.k + len(xs))
+    static fn mk[T](let x: T) -> list[T]:
+        return [x]
+    gen each[T](self, let x: T) -> T:
+        yield x
+    fn count[T](self) -> int:
+        static mut n: int = 0
+        n += 1
+        return n
+let c = C(1)
+##REPL_EXEC##
+c.conv[int](5)
+##REPL_EXEC##
+c.conv[str]("a")
+##REPL_EXEC##
+c.conv[int](6) + c.conv[str]("b")
+##REPL_EXEC##
+C.mk[bool](True)
+##REPL_EXEC##
+[v for v in c.each[int](4)]
+##REPL_EXEC##
+c.count[int]()
+##REPL_EXEC##
+c.count[int]() * 10 + c.count[str]()
+##REPL_EXEC##
+class P:
+    let s: str
+    fn __str__(self) -> str:
+        return "P" + self.s
+c.conv[P](P("q"))
+##REPL_EXEC##
+c.conv[float]("bad")
+##REPL_EXEC##
+c.conv[float](1.5)
+##REPL_EXEC##
+new_type D: C
+let d = D(5)
+d.conv[int](1)
+##REPL_EXEC##
+d.conv[bool](True)
+##REPL_EXEC##
+trait Named:
+    fn nm(self) -> str:
+        ...
+    fn lab[T](self, let x: T) -> str:
+        return self.nm() + str(x)
+    class_method fn two[T](let cls: type[Self], let x: T) -> list[T]:
+        return [x, x]
+class E(Named):
+    let k: int
+    fn nm(self) -> str:
+        return "e"
+let e = E(1)
+##REPL_EXEC##
+e.lab[int](3) + Named.lab[str](e, "z")
+##REPL_EXEC##
+Named.two[int](8)
+##REPL_EXEC##
+E.two[str]("w")
+##REPL_EXEC##
+class F(Named):
+    let k: int
+    fn nm(self) -> str:
+        return "f"
+F(1).lab[int](1)
+##REPL_EXEC##
+fn outer(let n: int) -> str:
+    fn inner[T](let x: T) -> str:
+        return str(x) + str(n)
+    return inner[int](1) + inner[str]("k")
+outer(3)
+##REPL_EXEC##
+c.conv
+##REPL_EXEC##
+c.conv[int, str](1)
+##REPL_EXEC##
+c.conv[int](7)
+##REPL_EXEC##
+import gate.modules.template_method_mods.tools as m
+let t = m.Tool(5)
+##REPL_EXEC##
+t.wrap[str]("a")
+##REPL_EXEC##
+class Item:
+    let s: str
+t.wrap[Item](Item("own"))[1].s
+##REPL_EXEC##
+t.wrap[m.Item](m.Item(4))[1].n
+##REPL_EXEC##
+t.count[int]()
+##REPL_EXEC##
+t.count[int]() + t.count[str]()
+##REPL_EXEC##
+m.Box[int](3).pair[str]("p")
+##REPL_EXEC##
+m.Box[int](4).pair[int](5)
+##REPL_EXEC##
+[v for v in t.each[str]("g")]
+##REPL_EXEC##

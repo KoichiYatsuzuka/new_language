@@ -33,6 +33,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ast::{Expr, Stmt};
+use super::local_templates::instantiate_locals;
+use super::method_templates::{self, LateMethod, MethodClass, Request};
 use super::type_names::TypeNames;
 use crate::template_imports::{arrow_import, instance_decl_name, module_key, template_decl_name, ModuleExports};
 
@@ -75,16 +77,18 @@ pub(super) struct Templates {
     exports: ModuleExports,
     /// `import` したモジュールごとの枠（タスク 2-15）。鍵は `lang:モジュールパス`（[`module_key`]）で、同じモジュールを
     /// 1 つの枠にまとめる（2-16・[`note_import`]）。
-    modules: HashMap<String, ModuleFrame>,
+    pub(super) modules: HashMap<String, ModuleFrame>,
     /// `import` した trait（それを継ぐクラスの仕上げに使う・open_bugs.md #38）。
     pub(super) traits: crate::trait_home::ImportedTraits,
+    /// テンプレートのメソッドを持つクラス（[`super::method_templates`]）。
+    pub(super) method_classes: Vec<MethodClass>,
 }
 
 /// `import` したモジュールの枠（タスク 2-15）。具体化は**その `import` 文の本体の末尾**に置く（モジュールの名前は
 /// モジュールの中で引く必要がある）。
-struct ModuleFrame {
+pub(super) struct ModuleFrame {
     /// そのモジュールのテンプレートと、作った具体化。
-    templates: Templates,
+    pub(super) templates: Templates,
     /// `import` 文の場所。
     place: ImportPlace,
 }
@@ -114,6 +118,16 @@ pub(super) struct Mono {
     /// ⚠ 偽なら具体化の場所を探さない（全文の走査を省く）。テンプレートの宣言より前の具体化も
     /// 保留しておく必要がある（タスク 2-14）ので、「まだテンプレートに出会っていない」では判定できない。
     pub(super) enabled: bool,
+    /// 関数・ブロックの中のテンプレートが（あるか、展開で現れ）うる（[`super::local_templates`]）。真なら [`Self::enabled`] も真。
+    pub(super) has_locals: bool,
+    /// テンプレートのメソッドの名前（どのクラスのものでも）。空でなければ [`Self::enabled`] も真。
+    pub(super) method_names: HashSet<String>,
+    /// 求められた、テンプレートのメソッドの具体化（全体で 1 つ・[`super::method_templates`]）。
+    pub(super) requests: Vec<Request>,
+    /// [`Self::requests`] のうち、REPL の前のブロックで求められたものの数（先頭から）。
+    pub(super) old_requests: usize,
+    /// REPL の前のブロックのクラスに足す具体化。
+    pub(super) late_methods: Vec<LateMethod>,
 }
 
 /// 最上位にテンプレートの宣言があるか（[`Mono::enabled`] の判定・読むだけ）。
@@ -130,7 +144,7 @@ pub(super) fn declares_template(stmts: &[Stmt]) -> bool {
 /// ⚠ 具体化を作る対象の判定（[`template_decl_name`]）と違い、trait・protocol も数える。以前は注釈を集める側が
 ///   `class` / `fn` / `gen` だけを除いたので、`trait H[T]:` の `-> Box[T]` や、装飾子を付けた `class Box[T]:` の中の `Box[T]` から
 ///   型変数のままの `Box[T]` を作り、「annotated 'T', which is not a known type」の誤ったエラーになった（open_bugs.md #18）。
-fn has_type_params(s: &Stmt) -> bool {
+pub(super) fn has_type_params(s: &Stmt) -> bool {
     match s {
         Stmt::MetaDecorated { target, .. } => has_type_params(target),
         Stmt::ClassDef { template_params, .. }
@@ -150,7 +164,7 @@ fn has_type_params(s: &Stmt) -> bool {
 /// ⚠ メタ関数を持つモジュールは読み込むときに展開され、そこで単相化も済んでいる（2-12）。
 ///   既に置かれた具体化は「作った」ことにする（二重に置かない）。
 fn monomorphize_module_body(m: &mut Mono, module: &str, body: &mut Vec<Stmt>) -> Result<(), String> {
-    if !declares_template(body) {
+    if !m.has_locals && m.method_names.is_empty() && !declares_template(body) {
         return Ok(());
     }
     let mut frame = Templates::of_module(module);
@@ -160,8 +174,8 @@ fn monomorphize_module_body(m: &mut Mono, module: &str, body: &mut Vec<Stmt>) ->
     let stmts = std::mem::take(body);
     let mut out: Vec<Stmt> = Vec::with_capacity(stmts.len());
     let mut result = Ok(());
-    for st in stmts {
-        if let Err(e) = instantiate_sites(m, &st, &mut out) {
+    for mut st in stmts {
+        if let Err(e) = prepare(m, &mut st, &mut out) {
             result = Err(e);
             break;
         }
@@ -191,7 +205,7 @@ fn monomorphize_module_body(m: &mut Mono, module: &str, body: &mut Vec<Stmt>) ->
 fn note_import(t: &mut Templates, names: &TypeNames, st: &Stmt, at: usize) -> Vec<String> {
     let Some((lang, module, body)) = arrow_import(st) else { return Vec::new() };
     let key = module_key(lang, module);
-    if !t.modules.contains_key(&key) && declares_template(body) {
+    if !t.modules.contains_key(&key) && (declares_template(body) || method_templates::declared_in(body)) {
         t.modules.insert(key, ModuleFrame { templates: module_templates(names, &module.join("."), body), place: ImportPlace::At(at) });
     }
     let mut noted = Vec::new();
@@ -212,6 +226,7 @@ fn note_import(t: &mut Templates, names: &TypeNames, st: &Stmt, at: usize) -> Ve
 fn module_templates(names: &TypeNames, module: &str, body: &[Stmt]) -> Templates {
     let mut t = Templates::of_module(module);
     for (at, st) in body.iter().enumerate() {
+        method_templates::note_class(&mut t, st, at);
         if let Some(name) = instance_decl_name(st) {
             t.made.insert(made_key_of(names, name, module));
         } else if let Some(name) = template_decl_name(st) {
@@ -230,7 +245,7 @@ fn module_templates(names: &TypeNames, module: &str, body: &[Stmt]) -> Templates
 
 /// モジュール `module` で `base[args]` と書いた具体化の [`Templates::made`] の鍵。型引数は、書き方によらない綴りにする
 /// （`Box[l.Tag]` と `Box[Tag]` は 1 つの具体化・[`TypeNames::identity`]）。
-fn made_key(names: &TypeNames, base: &str, args: &[String], module: &str) -> String {
+pub(super) fn made_key(names: &TypeNames, base: &str, args: &[String], module: &str) -> String {
     let args: Vec<String> = args.iter().map(|a| names.identity(a, module)).collect();
     crate::template_subst::instance_name(base, &args)
 }
@@ -269,11 +284,12 @@ impl Templates {
     /// ⚠ 以前は枠をそのまま持ち越していて、2 つの不具合があった（open_bugs.md の #81）: `import m` の次のブロックの
     ///   `m.Box[int](3)` が、前のブロックの `out` の中の位置を引いてプロセスごと落ちた。型検査や実行で止まったブロックの具体化も
     ///   「作った」ままになり、直して書き直すと `TemplateError: .. is not instantiated` になった。
-    pub(super) fn continue_from(&mut self, names: &TypeNames, previous: &[Stmt]) {
+    pub(super) fn continue_from(&mut self, names: &TypeNames, previous: &[Stmt], old_requests: usize) {
         // まだ宣言に出会っていない具体化は持ち越す（宣言が後のブロックに来る）
         let pending = std::mem::take(&mut self.pending);
         *self = module_templates(names, "", previous);
         self.pending = pending;
+        method_templates::continue_from(self, previous, old_requests);
         for frame in self.modules.values_mut() {
             let ImportPlace::At(at) = frame.place else { continue };
             let (Stmt::Import { lang, module, body, origin, .. } | Stmt::FromImport { lang, module, body, origin, .. }) =
@@ -292,12 +308,100 @@ impl Templates {
             }));
         }
     }
+
+    /// この枠で見えるテンプレートの綴り（`Box`・`m.Box`）。
+    pub(super) fn spellings(&self) -> Vec<String> {
+        self.decls.keys().chain(self.imports.keys()).cloned().collect()
+    }
+
+    /// `path`（`m.Box`）が、`import` したモジュールのテンプレートか。
+    pub(super) fn imports_template(&self, path: &str) -> bool {
+        self.imports.contains_key(path)
+    }
+
+    /// `import` したモジュールの鍵（いつも同じ順）。
+    pub(super) fn module_keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.modules.keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+}
+
+impl ModuleFrame {
+    /// このモジュール（`import` 文は `out` の中）のクラスに、まだ置いていないメソッドの具体化がありうるか。
+    pub(super) fn wants_methods(&self, requests: &[Request], out: &[Stmt]) -> bool {
+        let import = match &self.place {
+            ImportPlace::At(at) => &out[*at],
+            ImportPlace::Previous(import) => import,
+        };
+        let (_, _, body) = arrow_import(import).expect("a module frame points at the import statement that loaded it");
+        method_templates::wanted_in(&self.templates, body, requests)
+    }
 }
 
 impl Mono {
     /// ⚠ `counter` は本体をパースしたパーサと**同じ**カウンタ（設計書 §0.3）。
     pub(super) fn new(counter: std::rc::Rc<std::cell::Cell<u32>>) -> Self {
-        Self { templates: Templates::default(), count: 0, names: TypeNames::default(), counter, enabled: false }
+        Self { templates: Templates::default(), count: 0, names: TypeNames::default(), counter, enabled: false, has_locals: false, method_names: HashSet::new(), requests: Vec::new(), old_requests: 0, late_methods: Vec::new() }
+    }
+
+    /// `stmts` にテンプレートがあれば、単相化を有効にする。`placed`: メタ関数が、展開でテンプレートを置きうる。
+    pub(super) fn look_for_templates(&mut self, stmts: &[Stmt], placed: bool) {
+        self.has_locals = self.has_locals || placed || super::local_templates::declared_in(stmts);
+        crate::nested_templates::note_method_names(stmts, &mut self.method_names);
+        self.enabled = self.enabled || self.has_locals || !self.method_names.is_empty() || declares_template(stmts);
+    }
+
+    /// テンプレートの宣言 `decl` を型引数 `args` で具体化できるか。
+    ///
+    /// ⚠⚠ 型引数の数違い・制約違反は**展開時のエラー**（D36・タスク 2-16）。文面は実行時（`check_template_constraints`）と同じ。
+    pub(super) fn fits(&self, decl: &Stmt, name: &str, args: &[String]) -> Result<(), String> {
+        let params = template_params(decl);
+        if params.len() != args.len() {
+            let (want, got) = (params.len(), args.len());
+            return Err(format!("TemplateError: expected {want} type argument(s), got {got} (in '{name}')"));
+        }
+        // ⚠⚠ 制約付き（`class Box[T: Printable]`）の判定は実行時の `type_satisfies_trait` と同じ
+        //   ——「型引数がクラスで、その基底にその trait がある」（タスク 2-14）。
+        let module = &self.templates.module;
+        for (p, a) in params.iter().zip(args) {
+            let Some(first) = p.constraints.first() else { continue };
+            // 組み込みの型（`int` / `list[int]` …）は trait を実装しない。
+            if self.names.implements(module, a, first).is_none() {
+                return Err(constraint_violation(a, first, &p.name));
+            }
+            if let Some(c) = p.constraints.iter().find(|c| self.names.implements(module, a, c) != Some(true)) {
+                // 同じ名前の別の trait を継ぐクラスもあるので、モジュールの名前から書く
+                return Err(constraint_violation(a, &crate::module_path::shown_type(&self.names.identity(c, module)), &p.name));
+            }
+        }
+        Ok(())
+    }
+
+    /// テンプレートの宣言 `decl` を型引数 `args` で具体化した、名前 `name` の普通の宣言を作る。
+    pub(super) fn make_instance(&mut self, decl: &Stmt, name: &str, args: &[String]) -> Result<Stmt, String> {
+        self.fits(decl, name, args)?;
+        if self.count >= INSTANCE_BUDGET {
+            return Err(format!(
+                "MetaError: too many template instantiations (more than {INSTANCE_BUDGET}) — the last one \
+                 was '{name}'; a template that keeps producing new type arguments cannot be \
+                 monomorphised"
+            ));
+        }
+        self.count += 1;
+        let type_map: HashMap<String, String> = template_params(decl).iter().map(|p| p.name.clone()).zip(args.iter().cloned()).collect();
+        let mut concrete = decl.clone();
+        match &mut concrete {
+            Stmt::ClassDef { name: n, template_params, .. }
+            | Stmt::FnDef { name: n, template_params, .. }
+            | Stmt::GenDef { name: n, template_params, .. } => {
+                *n = name.to_string();
+                template_params.clear();
+            }
+            _ => unreachable!("a template is a class, fn or gen"),
+        }
+        // ⚠⚠ コピーには**新しい node-id**を振る（型検査の注釈が具体化どうしで衝突しないように）。
+        Ok(crate::template_subst::subst_stmt_renumbered(&concrete, &type_map, &self.counter))
     }
 
     /// プログラム（REPL ではブロック）の型の名前を、展開の前に控える（宣言より前に書いた具体化の型引数も引けるように）。
@@ -329,23 +433,44 @@ pub fn monomorphize(
     counter: std::rc::Rc<std::cell::Cell<u32>>,
 ) -> (Vec<Stmt>, Option<String>) {
     let mut m = Mono::new(counter);
-    m.enabled = declares_template(&stmts);
+    m.look_for_templates(&stmts, false);
     if !m.enabled {
         return (stmts, None);
     }
     m.scan_type_names(&stmts);
     let mut out: Vec<Stmt> = Vec::with_capacity(stmts.len());
     for st in &stmts {
-        if let Err(e) = instantiate_sites(&mut m, st, &mut out) {
+        let mut st = st.clone();
+        if let Err(e) = prepare(&mut m, &mut st, &mut out) {
             return (stmts, Some(e));
         }
         let at = out.len();
-        out.push(st.clone());
+        out.push(st);
         if let Err(e) = note_decls(&mut m, &mut out, at) {
             return (stmts, Some(e));
         }
     }
+    if let Err(e) = finish(&mut m, &mut out) {
+        return (stmts, Some(e));
+    }
     (out, None)
+}
+
+/// 最上位の文 `st` を `out` に出す前に、`st` の中の具体化を全部作る（最上位のテンプレートの具体化は `out` に積む）。
+pub(super) fn prepare(m: &mut Mono, st: &mut Stmt, out: &mut Vec<Stmt>) -> Result<(), String> {
+    instantiate_locals(m, st)?;
+    method_templates::request_sites(m, st, &[])?;
+    instantiate_sites(m, st, out)?;
+    method_templates::place(m, out)
+}
+
+/// 最上位の文を全部出した後の仕上げ。
+pub(super) fn finish(m: &mut Mono, out: &mut [Stmt]) -> Result<(), String> {
+    method_templates::check_requests(m)?;
+    if !m.method_names.is_empty() {
+        method_templates::share(out);
+    }
+    Ok(())
 }
 
 /// `out[from..]` に置かれた宣言を覚える（最上位に置かれた文を出すときに呼ぶ）。
@@ -354,7 +479,25 @@ pub fn monomorphize(
 ///   ここで作って `out` の末尾（テンプレートの宣言の後ろ）に積む（タスク 2-14）。
 ///   関数の本体が実際に呼ばれるのはもっと後なので、実行時の意味は変わらない。
 /// - クラスの宣言は基底を覚える（制約付きテンプレートの判定に使う）。
+/// - テンプレートのメソッドを持つクラスに、求められている具体化を置く（[`super::method_templates`]）。
 pub(super) fn note_decls(m: &mut Mono, out: &mut Vec<Stmt>, from: usize) -> Result<(), String> {
+    crate::nested_templates::note_method_names(&out[from..], &mut m.method_names);
+    if m.has_locals || !m.method_names.is_empty() {
+        // 展開で置いたクラスの本体（trait の既定のメソッドの写しなど）の中の、入れ子のテンプレートとテンプレートのメソッド
+        for i in from..out.len() {
+            let mut st = std::mem::replace(&mut out[i], Stmt::Pass);
+            instantiate_locals(m, &mut st)?;
+            method_templates::request_sites(m, &mut st, &[])?;
+            instantiate_sites(m, &st, out)?;
+            method_templates::note_class(&mut m.templates, &st, i);
+            out[i] = st;
+        }
+    }
+    note_placed(m, out, from)?;
+    method_templates::place(m, out)
+}
+
+fn note_placed(m: &mut Mono, out: &mut Vec<Stmt>, from: usize) -> Result<(), String> {
     // ⚠ `import` したモジュールは、先に**モジュール自身の中の具体化**を単相化する（タスク 2-15）。
     for st in out[from..].iter_mut() {
         if let Stmt::Import { lang, module, body, .. } | Stmt::FromImport { lang, module, body, .. } = st {
@@ -436,7 +579,7 @@ pub(super) fn instantiate_sites(
 }
 
 /// `chain` は今作っている具体化の連鎖（外側から）。深さの上限と診断に使う（タスク 2-9）。
-fn instantiate_sites_in(
+pub(super) fn instantiate_sites_in(
     m: &mut Mono,
     stmt: &Stmt,
     out: &mut Vec<Stmt>,
@@ -484,84 +627,36 @@ fn instantiate(
         }
         return Ok(());
     };
-    let params = match &*decl {
-        Stmt::ClassDef { template_params, .. }
-        | Stmt::FnDef { template_params, .. }
-        | Stmt::GenDef { template_params, .. } => template_params,
-        _ => return Ok(()),
+    // ⚠ 制約の付いた型引数が、まだ宣言されていないクラス（関数の本体の中の具体化など）。そのクラスの宣言に出会ったら作る
+    //   （[`note_decls`]）。最後まで宣言されなければ作られず、実行時に `NameError: type ... is not defined` になる（実行時の判定と同じ）。
+    let waits = |(p, a): (&crate::ast::TemplateParam, &String)| {
+        let Some(first) = p.constraints.first() else { return false };
+        let later = m.names.declares(&m.templates.module, a) && !m.templates.classes.contains(a);
+        (later || m.names.implements(&m.templates.module, a, first).is_none()) && may_be_a_class(a)
     };
-    // ⚠⚠ 型引数の数違い・制約違反は**展開時のエラー**（D36・タスク 2-16）。実行時の具体化を
-    //   廃止したので、実行時に作り直して `TemplateError` を出す経路はもう無い。文面は実行時
-    //   （`check_template_constraints`）と同じ。
-    if params.len() != args.len() {
-        return Err(format!(
-            "TemplateError: expected {} type argument(s), got {} (in '{concrete}')",
-            params.len(),
-            args.len()
-        ));
-    }
-    // ⚠⚠ 制約付き（`class Box[T: Printable]`）の判定は実行時の `type_satisfies_trait` と同じ
-    //   ——「型引数がクラスで、その基底にその trait がある」（タスク 2-14）。
-    for (p, a) in params.iter().zip(args) {
-        let Some(first) = p.constraints.first() else { continue };
-        let waits = m.names.declares(&m.templates.module, a) && !m.templates.classes.contains(a);
-        match m.names.implements(&m.templates.module, a, first).filter(|_| !waits) {
-            Some(_) => {
-                let missing = |c: &&String| m.names.implements(&m.templates.module, a, c) != Some(true);
-                if let Some(c) = p.constraints.iter().find(missing) {
-                    // 同じ名前の別の trait を継ぐクラスもあるので、モジュールの名前から書く
-                    let c = m.names.identity(c, &m.templates.module);
-                    return Err(constraint_violation(a, &crate::module_path::shown_type(&c), &p.name));
-                }
-            }
-            // ⚠ まだ宣言されていないクラス（関数の本体の中の具体化など）。そのクラスの宣言に
-            //   出会ったら作る（[`note_decls`]）。最後まで宣言されなければ作られず、実行時に
-            //   `NameError: type ... is not defined` になる（実行時の判定と同じ）。
-            None if may_be_a_class(a) => {
-                if !m.templates.pending.iter().any(|(b, x)| b == base && x == args) {
-                    m.templates.pending.push((base.to_string(), args.to_vec()));
-                }
-                return Ok(());
-            }
-            // 組み込みの型（`int` / `list[int]` …）は trait を実装しない。
-            None => return Err(constraint_violation(a, first, &p.name)),
+    if template_params(&decl).iter().zip(args).any(waits) {
+        if !m.templates.pending.iter().any(|(b, x)| b == base && x == args) {
+            m.templates.pending.push((base.to_string(), args.to_vec()));
         }
+        return Ok(());
     }
     // ⚠⚠ 終わらない具体化は止めて、**どう連鎖したか**を見せる（タスク 2-9）。
     if chain.len() >= INSTANCE_DEPTH {
         return Err(endless_instantiation(chain, &concrete));
     }
-    if m.count >= INSTANCE_BUDGET {
-        return Err(format!(
-            "MetaError: too many template instantiations (more than {INSTANCE_BUDGET}) — the last one \
-             was '{concrete}'; a template that keeps producing new type arguments cannot be \
-             monomorphised"
-        ));
-    }
-    m.count += 1;
     // ⚠ 「実体化中」のフラグを**置換の前に**付ける。中に自分自身が現れても潜り直さない。
     m.templates.made.insert(key);
-
-    let type_map: HashMap<String, String> =
-        params.iter().map(|p| p.name.clone()).zip(args.iter().cloned()).collect();
-    // ⚠⚠ コピーには**新しい node-id**を振る（型検査の注釈が具体化どうしで衝突しないように）。
-    let mut inst = crate::template_subst::subst_stmt_renumbered(&decl, &type_map, &m.counter);
+    let mut inst = m.make_instance(&decl, &concrete, args)?;
     crate::template_subst::mark_statics(&mut inst, args);
-    match &mut inst {
-        Stmt::ClassDef { name, template_params, .. }
-        | Stmt::FnDef { name, template_params, .. }
-        | Stmt::GenDef { name, template_params, .. } => {
-            *name = concrete.clone();
-            template_params.clear();
-        }
-        _ => unreachable!("checked above"),
-    }
+    instantiate_locals(m, &mut inst)?;
+    chain.push(concrete);
+    method_templates::request_sites(m, &mut inst, chain)?;
     // 置いた宣言の中の具体化（`Box[Box[int]]` のフィールド型の `Box[int]` など）も作る。
     // ⚠ 使う側より**前**に置く（定義の順序が実行時の順序になる）。
-    chain.push(concrete);
     let nested = instantiate_sites_in(m, &inst, out, chain);
     chain.pop();
     nested?;
+    method_templates::note_class(&mut m.templates, &inst, out.len());
     out.push(inst);
     Ok(())
 }
@@ -581,7 +676,22 @@ fn instantiate_imported(
     out: &mut Vec<Stmt>,
     chain: &mut Vec<String>,
 ) -> Result<(), String> {
-    let mut module = m.templates.modules.remove(key).expect("an imported template name belongs to a noted module");
+    in_module(m, key, out, |m, body, from| {
+        // 型引数を、テンプレートのモジュールから見える綴りにする（open_bugs.md の #45）
+        let there = args.iter().map(|a| m.names.translate(a, from, &m.templates.module));
+        let args = there.collect::<Result<Vec<_>, _>>()?;
+        instantiate(m, name, &args, body, chain)
+    })
+}
+
+/// `import` したモジュール `key` の枠に入り、その `import` 文の本体で `f` を呼ぶ。`f` の最後の引数は、今の枠のモジュールの名前。
+pub(super) fn in_module<R>(
+    m: &mut Mono,
+    key: &str,
+    out: &mut Vec<Stmt>,
+    f: impl FnOnce(&mut Mono, &mut Vec<Stmt>, &str) -> Result<R, String>,
+) -> Result<R, String> {
+    let mut module = m.templates.modules.remove(key).expect("called with the key of a noted module");
     let at = match module.place {
         ImportPlace::At(at) => at,
         ImportPlace::Previous(import) => {
@@ -590,18 +700,22 @@ fn instantiate_imported(
         }
     };
     let mut frame = std::mem::take(&mut module.templates);
-    // 型引数を、テンプレートのモジュールから見える綴りにする（open_bugs.md の #45）
-    let there = args.iter().map(|a| m.names.translate(a, &m.templates.module, &frame.module)).collect::<Result<Vec<_>, _>>();
     std::mem::swap(&mut m.templates, &mut frame);
     let r = match &mut out[at] {
-        Stmt::Import { body, .. } | Stmt::FromImport { body, .. } => {
-            there.and_then(|args| instantiate(m, name, &args, body, chain))
-        }
+        Stmt::Import { body, .. } | Stmt::FromImport { body, .. } => f(m, body, &frame.module),
         _ => unreachable!("a module frame points at the import statement that loaded it"),
     };
     std::mem::swap(&mut m.templates, &mut frame);
     m.templates.modules.insert(key.to_string(), ModuleFrame { templates: frame, place: ImportPlace::At(at) });
     r
+}
+
+/// テンプレートの宣言 `decl` の型パラメータ。
+fn template_params(decl: &Stmt) -> &[crate::ast::TemplateParam] {
+    match decl {
+        Stmt::ClassDef { template_params, .. } | Stmt::FnDef { template_params, .. } | Stmt::GenDef { template_params, .. } => template_params,
+        _ => unreachable!("a template is a class, fn or gen"),
+    }
 }
 
 /// 制約違反の文面（実行時の `check_template_constraints` と同じ・タスク 2-16）。
@@ -629,7 +743,7 @@ fn mentions_name(type_arg: &str, name: &str) -> bool {
 }
 
 /// 終わらない具体化の文面（タスク 2-9）。連鎖の頭と、伸びていく様子が分かるところまでを見せる。
-fn endless_instantiation(chain: &[String], next: &str) -> String {
+pub(super) fn endless_instantiation(chain: &[String], next: &str) -> String {
     let shown: Vec<&str> = chain.iter().take(3).map(String::as_str).collect();
     // ⚠ 伸び続けた名前は数百文字になる（`f[Box[Box[…]]]`）。頭と尻尾だけ見せる。
     let next: String = if next.chars().count() > 60 {
@@ -663,7 +777,8 @@ fn collect_sites_stmt(stmt: &Stmt, sites: &mut Vec<(String, Vec<String>)>) {
         //   （実測）。モジュールの中の具体化はモジュールの枠で作る（`monomorphize_module_body`）。
         && !matches!(stmt, Stmt::Import { .. } | Stmt::FromImport { .. })
     {
-        for ann in crate::template_subst::annotations_of(stmt) {
+        // 入れ子のテンプレートの宣言の中も、型変数のまま
+        for ann in crate::template_subst::annotations_of(&crate::nested_templates::without_declarations(stmt)) {
             collect_ann_sites(&ann, sites);
         }
     }

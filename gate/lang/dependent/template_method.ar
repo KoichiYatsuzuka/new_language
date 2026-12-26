@@ -1,0 +1,19 @@
+# template_method.ar — テンプレートのメソッドの前提条件と、値を持つ型（正例・open_bugs.md #36）
+from ...lib.check import check_eq
+
+class C:
+    let k: int
+    fn at[T](self, let xs: list[T], let i: int) {0 <= i and i < len(xs)} -> T:
+        return xs[i]
+    fn fill[T](self, let x: T) -> list[T]<|3|>:
+        return [x, x, x]
+let c = C(1)
+let xs = [1, 2, 3]
+check_eq(c.at[int](xs, 1), 2, "known indexes")
+let i = int("2")
+mut got = 0
+if 0 <= i and i < len(xs):
+    got = c.at[int](xs, i)
+check_eq(got, 3, "an index checked with if")
+let filled: list[str]<|3|> = c.fill[str]("a")
+check_eq(filled[2], "a", "a length in the result type")

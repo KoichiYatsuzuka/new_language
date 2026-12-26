@@ -129,6 +129,15 @@ impl TypeChecker {
     /// 記憶域の解決（`res`）はリゾルバが型検査の後に書くので、ここでは常に未解決。
     /// 型検査は名前でスコープを引くだけで `res` を見ない。
     pub(super) fn infer_ident(&mut self, name: &str, node_id: u32, konst: &ConstCell) -> InferredType {
+        // テンプレートの関数は、型引数を書いて初めて関数の値になる（open_bugs.md #36・#192）
+        let template_base = self.take_template_base();
+        if self.state.is_local_template(name) || !template_base && self.is_template_fn(name) && !self.local_value_hides(name) {
+            self.report_error(StaticTypeError {
+                kind: TypeErrorKind::Call(CallError::TemplateMissingTypeArgs { name: name.to_string() }),
+                span: None,
+            });
+            return InferredType::Unresolved;
+        }
         // 最上位の `const` の値を読みのノードへ写す（speed_plan.md 2-14）
         if let Some(lit) = self.lookup(name).and_then(|v| v.konst) {
             konst.set(lit);

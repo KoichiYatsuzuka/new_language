@@ -1,0 +1,63 @@
+# template_methods.ar — メソッドのテンプレート（open_bugs.md #36）
+class Store:
+    let name: str
+    mut size: int
+
+    # 型引数はメソッドを呼ぶときに書く
+    fn tagged[T](self, let x: T) -> tuple[str, T]:
+        return (self.name, x)
+
+    fn add[T](mut self, let x: T, mut to: list[T]) -> None:
+        self.size += 1
+        to.append(x)
+
+    static fn wrap[T](let x: T) -> list[T]:
+        return [x]
+
+    gen twice[T](self, let x: T) -> T:
+        yield x
+        yield x
+
+mut s = Store("box", 0)
+print(s.tagged[int](1), s.tagged[str]("a"))     # ('box', 1) ('box', 'a')
+print(Store.wrap[float](1.5))                   # [1.5]
+print(list(s.twice[int](3)))                    # [3, 3]
+mut words: list[str] = []
+s.add[str]("x", words)
+print(words, s.size)                            # ['x'] 1
+
+# 具体化したメソッドは、値として読める（レシーバを束縛した関数）
+let tag = s.tagged[int]
+print(tag(9))                                   # ('box', 9)
+
+# テンプレートのクラスのメソッドも、自分の型パラメータを持てる
+class Tree[T]:
+    let value: T
+    let kids: list[Tree[T]]
+
+    fn fold[A](self, let start: A, f: function[A, T]->A) -> A:
+        mut acc: A = f(start, self.value)
+        for k in self.kids:
+            acc = k.fold[A](acc, f)
+        return acc
+
+fn add(let a: int, let b: int) -> int:
+    return a + b
+fn join(let a: str, let b: int) -> str:
+    return a + str(b)
+
+let t = Tree[int](1, [Tree[int](2, []), Tree[int](3, [])])
+print(t.fold[int](0, add), t.fold[str]("", join))   # 6 123
+
+# trait に宣言すれば、trait の値からも呼べる
+trait Shown:
+    fn show[T](self, let x: T) -> str:
+        return "<" + str(x) + ">"
+class Loud(Shown):
+    fn show[T](self, let x: T) -> str:
+        return str(x) + "!"
+class Plain(Shown):
+    let id: int
+
+let all: list[Shown] = [Loud(), Plain(1)]
+print([x.show[int](5) for x in all])            # ['5!', '<5>']

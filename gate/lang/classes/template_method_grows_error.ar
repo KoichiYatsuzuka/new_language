@@ -1,0 +1,8 @@
+# template_method_grows_error.ar — 型引数が大きくなり続ける、テンプレートのメソッドの再帰（open_bugs.md #36）
+# expect-file: expand MetaError "template instantiation does not end"
+class P:
+    fn grow[T](self, let x: T, let n: int) -> int:
+        if n == 0:
+            return 0
+        return self.grow[list[T]]([x], n - 1)
+P().grow[int](1, 3)

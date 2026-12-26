@@ -73,6 +73,33 @@ pub(crate) fn subst_type(type_name: &str, type_map: &HashMap<String, String>) ->
     out
 }
 
+/// `st` がテンプレートの `fn` / `gen` の宣言なら、その名前（クラスの本体の文なら、テンプレートのメソッド）。
+pub(crate) fn template_fn_name(st: &Stmt) -> Option<&str> {
+    match st {
+        Stmt::FnDef { name, template_params, .. } | Stmt::GenDef { name, template_params, .. }
+            if !template_params.is_empty() && name != "__cast__" =>
+        {
+            Some(name)
+        }
+        _ => None,
+    }
+}
+
+/// 具体化の名前 `name`（`Box[Mine]`・`conv[__mod__.__main__.Mine]`）の型引数が、入口のファイルの型 `types` のどれかを指すか。
+/// `in_entry`: 名前を書いたのが入口のファイルか（素の名前も入口の型を指す）。
+pub(crate) fn instance_of_entry_type(name: &str, types: &std::collections::HashSet<String>, in_entry: bool) -> bool {
+    let Some((_, args)) = split_instance_name(name) else { return false };
+    let mut found = false;
+    for a in &args {
+        map_type_names(a, |word| {
+            let entry = word.strip_prefix(crate::module_path::ABSOLUTE_PREFIX).and_then(crate::module_path::entry_name);
+            found |= entry.or(in_entry.then_some(word)).is_some_and(|n| types.contains(n));
+            word.to_string()
+        });
+    }
+    found
+}
+
 /// 型の綴り `spelling` の中の名前（`.` でつないだものは 1 つ）を `f` の答えに置き換える。
 pub(crate) fn map_type_names(spelling: &str, mut f: impl FnMut(&str) -> String) -> String {
     let mut out = String::with_capacity(spelling.len());
@@ -233,6 +260,20 @@ pub(crate) fn mark_statics(st: &mut Stmt, args: &[String]) {
         fn stmt(&mut self, st: &mut Stmt) {
             if let Stmt::Static(.., slot) = st {
                 slot.get_or_insert_with(|| self.0.to_vec());
+            }
+        }
+    }
+    crate::ast_rewrite::in_stmt(&mut Mark(args), st);
+}
+
+/// [`mark_statics`] と同じ印を、入れ子のテンプレートの具体化 `st` に付ける。外側の具体化の型引数がもう付いていれば、その後ろに足す
+/// （`outer[int]` の中の `inner[str]` なら `["int", "str"]`・open_bugs.md #36）。
+pub(crate) fn mark_nested_statics(st: &mut Stmt, args: &[String]) {
+    struct Mark<'a>(&'a [String]);
+    impl crate::ast_rewrite::Rewriter for Mark<'_> {
+        fn stmt(&mut self, st: &mut Stmt) {
+            if let Stmt::Static(.., slot) = st {
+                slot.get_or_insert_with(Vec::new).extend_from_slice(self.0);
             }
         }
     }
@@ -730,7 +771,24 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
 }
 
 /// 宣言（関数・クラス・フィールド・`import` …）の置換。[`subst_stmt`] が宣言だけを渡す。
+///
+/// 入れ子のテンプレートの `fn` / `gen` とテンプレートのメソッドの型パラメータは、外側の同じ名前の型パラメータを隠す（`outer[T]` の中の
+/// `inner[T]` の `T` は `inner` のもの・open_bugs.md #36）。
 fn subst_decl(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stmt {
+    let hidden = match stmt {
+        Stmt::FnDef { template_params, .. } | Stmt::GenDef { template_params, .. } if template_fn_name(stmt).is_some() => {
+            template_params.iter().any(|p| type_map.contains_key(&p.name)).then_some(template_params)
+        }
+        _ => None,
+    };
+    let inner: HashMap<String, String>;
+    let type_map = match hidden {
+        Some(own) => {
+            inner = type_map.iter().filter(|(k, _)| !own.iter().any(|p| p.name == **k)).map(|(k, v)| (k.clone(), v.clone())).collect();
+            &inner
+        }
+        None => type_map,
+    };
     match stmt {
         Stmt::GenDef { src,
             name,

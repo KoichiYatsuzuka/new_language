@@ -114,6 +114,16 @@ pub enum CallError {
     TemplateMissingTypeArgs {
         name: String,
     },
+    /// メソッドに、その宣言に合わない型引数を書いた（`c.conv[int, str](1)`・open_bugs.md #36）。
+    MethodTypeArgs {
+        /// `C.conv`
+        method: String,
+        args: Vec<String>,
+        /// 宣言した型引数の数（テンプレートでないメソッドは 0）
+        params: usize,
+        /// 数が合うときの、型引数の制約
+        constraints: Vec<String>,
+    },
     /// 今の Arrow から正しく呼べない C/C++ の関数を使った（ffi_value_exchange_plan.md 1-2）。
     ///
     /// C の文字列・ポインタを返す、`void*` / 関数ポインタ / 出力バッファ（`char*`）/ `wchar_t*` を受け取る、
@@ -178,6 +188,7 @@ impl CallError {
             Self::ProtocolInstantiation { .. } => "ProtocolInstantiation",
             Self::EnumCalled { .. } => "EnumCalled",
             Self::TemplateMissingTypeArgs { .. } => "TemplateMissingTypeArgs",
+            Self::MethodTypeArgs { .. } => "MethodTypeArgs",
             Self::FfiUnsupported { .. } => "FfiUnsupported",
             Self::ObjectCallInArrow => "ObjectCallInArrow",
             Self::NoOverloadForArgTypes { .. } => "NoOverloadForArgTypes",
@@ -294,6 +305,21 @@ impl CallError {
                 "template {} must be called with explicit type arguments (e.g. {})",
                 hl_q(name),
                 hl_q(&format!("{name}[T](...)"))
+            ),
+            Self::MethodTypeArgs { method, params: 0, .. } => format!("{} takes no type arguments", hl_q(method)),
+            Self::MethodTypeArgs { method, args, params, .. } if args.len() != *params => {
+                format!("{} takes {params} type argument(s), got {} ({})", hl_q(method), args.len(), args.join(", "))
+            }
+            Self::MethodTypeArgs { method, args, constraints, .. } if constraints.is_empty() => format!(
+                "the type argument(s) {} cannot be passed to {}, because its module has another type of the same name; rename one of them",
+                hl_q(&args.join(", ")),
+                hl_q(method)
+            ),
+            Self::MethodTypeArgs { method, args, constraints, .. } => format!(
+                "the type argument(s) {} do not satisfy the constraints of {} ({})",
+                hl_q(&args.join(", ")),
+                hl_q(method),
+                constraints.join(", ")
             ),
             Self::FfiUnsupported { what, function, reason } => format!(
                 "{what} {} cannot be used from Arrow yet: {reason}",

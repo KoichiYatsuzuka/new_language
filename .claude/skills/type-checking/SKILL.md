@@ -723,6 +723,18 @@ declares the same name), `__mod__.__builtins__.KeyError` (a built-in exception t
 `__builtins__.KeyError`, #160); the template module's own class stays bare. `module_path::strip_absolute` turns such a name back into the
 registry's key, also for messages.
 
+**Template methods and templates inside functions** (open_bugs.md #36, decided 2026-12-26). The expander places the instances before the check:
+a nested `fn f[T]` gets `f[int]` right after its declaration (`meta_expand/local_templates.rs`); a method `conv[T]` gets `conv[int]` in **every**
+class, trait and protocol that declares a template method `conv` (`meta_expand/method_templates.rs`), because the receiver's class is not known yet.
+- `method_instances.rs` holds back the diagnostics of a method instance and reports them only when some expression uses that instance of that class;
+  an unused instance that has errors is dropped before running (`drop_unused`).
+- Names in the instance's own name are spelled by identity (`conv[__mod__.__main__.Item]`), so every file means the same method.
+- The declarations stay for the checker (reading one without type arguments is `TemplateMissingTypeArgs`; so is a top-level template function read as
+  a value, #192) and are removed by `nested_templates::drop_declarations` after it. A method leaves an uncallable `conv[_]` behind for `x is P`.
+- Conformance compares the number of type parameters, the constraints and the signature with the type parameters renamed.
+- REPL: a later block may need a new instance for a class of an earlier block. It is added to the live class (`interpreter/exec/methods.rs`); when a
+  block redeclares a type, the instances whose type arguments name it are defined again right after (`redefine_instances_of`, #191).
+
 The resulting `HashMap<String, InferredType>` is stored as `InferredType::Namespace(map)` under the module's binding name. Member access on a `Namespace` returns the recorded type directly.
 
 ---

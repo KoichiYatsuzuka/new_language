@@ -88,6 +88,13 @@ impl TypeChecker {
                         .map(|t| InferredType::IteratorOf(Box::new(self.registry.resolve_protocol_ann(t)))),
                     false,
                 ),
+                Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } => {
+                    if self.state.scope_depth() > 0 {
+                        self.state.declare_local_template(name);
+                    }
+                    self.group_predeclared.push(name.clone());
+                    continue;
+                }
                 _ => continue,
             };
             if self.state.in_deferred_body() {
@@ -195,8 +202,10 @@ impl TypeChecker {
 
             // --- 関数定義 ---
             Stmt::FnDef { name, params, return_type, body, decorators, template_params, dep, src, .. } => {
-                self.with_trait_body_dedup(name, src, |c| {
-                    c.check_fn_def(name, params, return_type.as_deref(), body, decorators, template_params, dep.as_deref())
+                self.hold_method_instance(name, |c| {
+                    c.with_trait_body_dedup(name, src, |c| {
+                        c.check_fn_def(name, params, return_type.as_deref(), body, decorators, template_params, dep.as_deref())
+                    })
                 });
             }
 
@@ -240,7 +249,9 @@ impl TypeChecker {
                 body,
                 src,
                 ..
-            } => self.with_trait_body_dedup(name, src, |c| c.check_gen_def(name, template_params, params, yield_type.as_deref(), body)),
+            } => self.hold_method_instance(name, |c| {
+                c.with_trait_body_dedup(name, src, |c| c.check_gen_def(name, template_params, params, yield_type.as_deref(), body))
+            }),
 
             Stmt::MetaFnDef { name, return_type, is_placing, .. } => {
                 self.declare_meta_fn(name, return_type.as_deref(), *is_placing);

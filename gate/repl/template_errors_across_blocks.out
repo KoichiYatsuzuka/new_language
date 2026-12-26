@@ -1,0 +1,6 @@
+[33m<repl:1>:2:14[0m: [31mStaticTypeError[0m: unsupported operand types for '[1;35m+[0m': '[1;35mstr[0m' and '[1;35mint[0m'
+[33m<repl:1>:6:18[0m: [31mStaticTypeError[0m: unsupported operand types for '[1;35m+[0m': '[1;35mstr[0m' and '[1;35mint[0m'
+2
+3g
+[1, 2]
+[1, 2]

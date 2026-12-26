@@ -9,12 +9,18 @@
 //   If the final statement in a block is a bare expression whose value is
 //   not None, its repr is printed — mirroring Python / Jupyter behaviour.
 
+use std::collections::HashSet;
 use std::io::{self, BufRead};
 
-use crate::ast::Stmt;
+use crate::ast::{SrcRange, Stmt};
 use crate::interpreter::Interpreter;
 use crate::lexer::Lexer;
+use crate::meta_expand::LateMethod;
+use crate::nested_templates::{class_like, method_instance_name};
 use crate::parser::Parser;
+use crate::template_imports::instance_decl_name;
+use crate::template_subst::instance_of_entry_type;
+use crate::token::Span;
 
 const EXEC_SENTINEL: &str = "##REPL_EXEC##";
 
@@ -58,9 +64,7 @@ pub fn run_repl() {
                     if !pending.is_empty() {
                         let code = pending.join("\n");
                         pending.clear();
-                        if let Some(stmts) = run_block(&mut interp, &mut session, &code, &node_ids, &mut history) {
-                            kept_asts.push(stmts);
-                        }
+                        kept_asts.extend(run_block(&mut interp, &mut session, &code, &node_ids, &mut history));
                     }
                 } else {
                     pending.push(trimmed);
@@ -101,7 +105,7 @@ fn history_variables(stmts: &[Stmt]) -> Vec<String> {
 ///
 /// `from m import a, b` は、定義し直した名前だけを外す。以前は文ごと外したので、`a` を取り込み直すと `b` まで「定義されていない」に
 /// なっていた（open_bugs.md の #100）。
-fn drop_redeclared(stmts: &mut Vec<Stmt>, names: &std::collections::HashSet<String>) {
+fn drop_redeclared(stmts: &mut Vec<Stmt>, names: &HashSet<String>) {
     stmts.retain_mut(|stmt| {
         if let Stmt::FromImport { names: imported, .. } = stmt {
             let before = imported.len();
@@ -114,12 +118,49 @@ fn drop_redeclared(stmts: &mut Vec<Stmt>, names: &std::collections::HashSet<Stri
     });
 }
 
+/// 型検査した前のブロックの文 `checked` のうち、入口のファイルの型 `types`（このブロックが宣言し直すもの）を型引数に持つテンプレートの
+/// 具体化の宣言。クラス・trait の本体は、そのメソッドだけ。具体化を持つ `import` 文は、文ごと。
+fn stale_instances(checked: &[Stmt], types: &HashSet<String>) -> Vec<Stmt> {
+    let mut out = Vec::new();
+    for st in checked {
+        if instance_decl_name(st).is_some_and(|n| instance_of_entry_type(n, types, true)) {
+            out.push(st.clone());
+        } else if class_like(st).is_some() {
+            out.extend(with_methods(st, &|n| instance_of_entry_type(n, types, true)));
+        } else if holds_stale(st, types) {
+            out.push(st.clone());
+        }
+    }
+    out
+}
+
+/// 取り込んだモジュールの本体に、入口のファイルの型 `types` を型引数に持つ具体化があるか。
+fn holds_stale(import: &Stmt, types: &HashSet<String>) -> bool {
+    let (Stmt::Import { body, .. } | Stmt::FromImport { body, .. }) = import else { return false };
+    let stale = |n: &str| instance_of_entry_type(n, types, false);
+    body.iter().any(|st| {
+        instance_decl_name(st).is_some_and(stale)
+            || class_like(st).is_some_and(|(_, body)| body.iter().filter_map(method_instance_name).any(stale))
+            || holds_stale(st, types)
+    })
+}
+
+/// クラス・trait の宣言 `st` の本体を、`keep` が残すテンプレートのメソッドの具体化だけにしたもの。1 つも無ければ `None`。
+fn with_methods(st: &Stmt, keep: &dyn Fn(&str) -> bool) -> Option<Stmt> {
+    let mut st = st.clone();
+    let (Stmt::ClassDef { body, .. } | Stmt::TraitDef { body, .. } | Stmt::ProtocolDef { body, .. }) = &mut st else {
+        unreachable!("the caller checks class_like")
+    };
+    body.retain(|m| method_instance_name(m).is_some_and(keep));
+    (!body.is_empty()).then_some(st)
+}
+
 /// 最上位の文が定義する名前のうち、REPL で定義し直してよいもの（関数・クラス・trait・enum・import など）。実行時は上書きする。
 /// 変数（`let` / `mut` / `const`）は入れない: 実行時も宣言し直しは `NameError: variable 'x' is already declared`
 /// （`redeclaration_error`）なので、古い宣言を前置きに残して型検査でも同じエラーにする。
-fn redefined_names(stmts: &[Stmt]) -> std::collections::HashSet<String> {
+fn redefined_names(stmts: &[Stmt]) -> HashSet<String> {
     use crate::decl_names::DeclOrigin as D;
-    let mut out = std::collections::HashSet::new();
+    let mut out = HashSet::new();
     for s in stmts {
         crate::decl_names::each_declared_name(s, &mut |n, origin, _| {
             if !matches!(origin, D::Let | D::Mut | D::TupleLet | D::TupleMut | D::Static) {
@@ -130,19 +171,60 @@ fn redefined_names(stmts: &[Stmt]) -> std::collections::HashSet<String> {
     out
 }
 
+/// `stmts` の最上位の、テンプレートの具体化（`f[int]`）の、元のソースの範囲。
+fn instance_sources(stmts: &[Stmt]) -> impl Iterator<Item = &SrcRange> {
+    stmts.iter().filter(|st| instance_decl_name(st).is_some()).filter_map(source_of)
+}
+
+/// 定義 `st` の、元のソースの範囲。
+fn source_of(st: &Stmt) -> Option<&SrcRange> {
+    match st {
+        Stmt::FnDef { src, .. } | Stmt::GenDef { src, .. } | Stmt::ClassDef { src, .. } => src.as_ref(),
+        _ => None,
+    }
+}
+
+/// 位置 `span` が、ソースの範囲 `src` の中か（行で見る）。
+fn covers(src: &SrcRange, span: &Span) -> bool {
+    let tokens = &src.tokens[src.start..src.end];
+    match (tokens.first(), tokens.last()) {
+        (Some(a), Some(b)) => a.span.file == span.file && (a.span.line..=b.span.line).contains(&span.line),
+        _ => false,
+    }
+}
+
+/// 型検査した前のブロックの文 `checked` のクラス・trait のうち、`late` のメソッドを残しているもの。本体は、そのメソッドだけ。
+fn late_classes(checked: &[Stmt], late: &[LateMethod]) -> Vec<Stmt> {
+    let mut out = Vec::new();
+    for st in checked {
+        let Some((class, _)) = class_like(st) else { continue };
+        let wanted: Vec<_> = late.iter().filter(|l| l.class == class).filter_map(|l| method_instance_name(&l.method)).collect();
+        if !wanted.is_empty() {
+            out.extend(with_methods(st, &|n| wanted.contains(&n)));
+        }
+    }
+    out
+}
+
+/// `added`（[`late_classes`]）に `late` のメソッドがあるか。
+fn holds(added: &[Stmt], late: &LateMethod) -> bool {
+    let name = method_instance_name(&late.method);
+    added.iter().filter_map(class_like).any(|(class, body)| class == late.class && body.iter().any(|m| method_instance_name(m) == name))
+}
+
 /// 単一のコードブロックを字句解析・構文解析・型検査・実行する。
 ///
 /// 最後の文が式文であり、その評価結果が `None` 以外の場合は標準出力に repr を出力する。
 /// パースエラー・静的なエラー（型検査）があれば実行せずに標準エラー出力に表示する。警告は表示して実行する。実行時エラーは
 /// 標準エラー出力に（トレースバックつきで）表示してブロックの処理を中断する。
-/// 戻り値は実行したブロックの AST。**呼び出し側が保持し続けること**（上記の不変条件）。
+/// 戻り値は実行したブロックの AST（前のブロックのクラスに足したメソッドも）。**呼び出し側が保持し続けること**（上記の不変条件）。
 fn run_block(
     interp: &mut Interpreter,
     session: &mut crate::meta_expand::Session,
     code: &str,
     node_ids: &std::rc::Rc<std::cell::Cell<u32>>,
     history: &mut History,
-) -> Option<Vec<Stmt>> {
+) -> Vec<Vec<Stmt>> {
     // ブロックごとのファイル名（エラーがどのブロックのものかを位置で見分ける・トレースバックが前のブロックの関数の行を正しく出す）
     history.blocks += 1;
     let file = format!("<repl:{}>", history.blocks);
@@ -161,22 +243,22 @@ fn run_block(
         Ok(s) => s,
         Err(e) => {
             eprintln!("ParseError: {e}");
-            return None;
+            return Vec::new();
         }
     };
     if stmts.is_empty() {
-        return None;
+        return Vec::new();
     }
     // メタ関数の展開と、テンプレートの具体化（D36・タスク 2-16）。実行する前に済ませる。
-    let stmts = match session.expand_block(stmts, parser.node_counter(), parser.known_traits(), &history.stmts) {
+    let crate::meta_expand::Block { stmts, late } = match session.expand_block(stmts, parser.node_counter(), parser.known_traits(), &history.stmts) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("{e}");
-            return None;
+            return Vec::new();
         }
     };
     if stmts.is_empty() {
-        return None;
+        return Vec::new();
     }
     // Register source text so tracebacks show context lines.
     interp.add_source_text(&file, code);
@@ -189,18 +271,25 @@ fn run_block(
     let redeclared = redefined_names(&stmts);
     let mut combined: Vec<Stmt> = history.stmts.clone();
     drop_redeclared(&mut combined, &redeclared);
+    // 前のブロックのクラスに足す、テンプレートのメソッドの具体化（open_bugs.md #36）
+    crate::meta_expand::add_late(&mut combined, &late);
     let prefix_len = combined.len();
-    // 依存型の構文は、検査で消える（実行するのは消した形）。履歴には消す前の形を残す（後のブロックの検査が `<| |>` を見る）
-    let surface = crate::dep_syntax::seen().then(|| stmts.clone());
+    // 依存型の構文は検査で、テンプレートのメソッドと入れ子のテンプレートの宣言は名前の解決で消える（実行するのは消した形）。履歴には
+    // 消す前の形を残す（後のブロックの検査が `<| |>` を見る・後のブロックがそのテンプレートを具体化する）
+    let keep_surface = crate::dep_syntax::seen() || stmts.iter().any(crate::nested_templates::any_in);
+    let mut surface = keep_surface.then(|| stmts.clone());
     combined.extend(stmts);
+    // 前のブロックで取り込んだモジュールのクラスの具体化は、置き直した `import` 文の本体にある
+    crate::meta_expand::share_methods(&mut combined);
     let (errors, warnings, annotations) = crate::type_check::TypeChecker::check_and_lower(&mut combined);
     let mut stmts = combined.split_off(prefix_len);
-    drop(combined);
     // このブロックの診断か: このブロックのファイル、位置の無いもの、ブロック以外のファイル（このブロックが import した
     // モジュール。前のブロックが import したモジュールはエラーが無かった〔あれば実行していない〕ので出ない）
+    // このブロックが作った、前のブロックのテンプレートの具体化のエラーも出す（位置はテンプレートを書いたブロック・open_bugs.md #190）
+    let made: Vec<_> = instance_sources(&stmts).chain(late.iter().filter_map(|l| source_of(&l.method))).cloned().collect();
     let in_block = |span: Option<&crate::token::Span>| match span {
         None => true,
-        Some(s) => s.line == 0 || *s.file == *file || !s.file.starts_with("<repl:"),
+        Some(s) => s.line == 0 || *s.file == *file || !s.file.starts_with("<repl:") || made.iter().any(|src| covers(src, s)),
     };
     for w in warnings.iter().filter(|w| in_block(w.span.as_ref())) {
         eprintln!("{w}");
@@ -210,7 +299,7 @@ fn run_block(
         for e in &errors {
             eprintln!("{e}");
         }
-        return None;
+        return Vec::new();
     }
 
     // #36: ブロックごとに本番と同じ解決情報を用意する（`run_program` の 3 点）。
@@ -220,18 +309,33 @@ fn run_block(
     // ⚠ **注釈はブロックごとに差し替える**。前のブロックの文のコピーも検査したので、前のブロックの関数を後で初めて呼んでも
     //   注釈が載っている（同じ node-id・同じコード）。宣言し直して外した古い関数の注釈は載らないだけで、別のノードは見ない。
     // ⚠ 型検査 → 解決の順（`resolve_and_annotate` と同じ）。
+    session.keep_block();
+    // 前のブロックのクラスに足すメソッドのうち、型検査が残した（使う）もの。クラスの宣言の形にして、ブロックの文より先に足す
+    let mut added = late_classes(&combined, &late);
+    // このブロックが宣言し直す型の、前のブロックの具体化。宣言し直した直後に定義し直す
+    let mut stale = stale_instances(&combined, &redeclared);
+    drop(combined);
+    if let Some(s) = &mut surface {
+        crate::meta_expand::drop_unused(s, &stmts);
+    }
+    crate::interpreter::resolver::resolve_program(&mut added);
+    crate::interpreter::resolver::resolve_program(&mut stale);
     crate::interpreter::resolver::resolve_program(&mut stmts);
-    interp.wire_resolution(
-        annotations,
-        crate::interpreter::resolver::toplevel_declared_globals(&stmts),
-        crate::interpreter::GlobalsMode::Extend,
-    );
+    let mut globals = crate::interpreter::resolver::toplevel_declared_globals(&stmts);
+    globals.extend(crate::interpreter::resolver::toplevel_declared_globals(&added));
+    interp.wire_resolution(annotations, globals, crate::interpreter::GlobalsMode::Extend);
+    if let Err(e) = interp.define_late_methods(&added) {
+        eprintln!("{}", interp.uncaught_error_report(e));
+        return vec![added, stale];
+    }
+    let late: Vec<_> = late.into_iter().filter(|l| holds(&added, l)).collect();
+    crate::meta_expand::add_late(&mut history.stmts, &late);
 
     let last = stmts.len() - 1;
     let mut executed = stmts.len();
     // このブロックで定義した関数。同じブロックの中の同じ名前の `fn` は多重定義、前のブロックのものは定義し直し（型検査と同じ・
     // `redefined_names`）
-    let mut defined = std::collections::HashSet::new();
+    let mut defined = HashSet::new();
     for (i, stmt) in stmts.iter().enumerate() {
         interp.forget_error_site();
         if let Stmt::FnDef { name, .. } = stmt {
@@ -240,8 +344,17 @@ fn run_block(
             }
         }
         match interp.exec_repl_stmt(stmt, i == last) {
-            Ok(Some(out)) => println!("{out}"),
-            Ok(None) => {}
+            Ok(out) => {
+                if let Some(out) = out {
+                    println!("{out}");
+                }
+                let retyped = redefined_names(std::slice::from_ref(stmt));
+                if let Err(e) = interp.redefine_instances_of(&retyped, &stale, &stmts[..i]) {
+                    eprintln!("{}", interp.uncaught_error_report(e));
+                    executed = i + 1;
+                    break;
+                }
+            }
             Err(e) => {
                 eprintln!("{}", interp.uncaught_error_report(e));
                 executed = i;
@@ -253,6 +366,14 @@ fn run_block(
     let done = &stmts[..executed];
     let redeclared = redefined_names(done);
     drop_redeclared(&mut history.stmts, &redeclared);
-    history.stmts.extend(surface.as_deref().unwrap_or(&stmts)[..executed].iter().cloned());
-    Some(stmts)
+    match &surface {
+        // 名前の解決が足した関数（既定値・trait の関数）は、消す前の形には無い
+        Some(s) => {
+            let n = done.iter().filter(|st| !matches!(st, Stmt::FnDef { name, .. } if name.contains('$'))).count();
+            history.stmts.extend(s[..n].iter().cloned());
+        }
+        None => history.stmts.extend(done.iter().cloned()),
+    }
+    crate::meta_expand::share_methods(&mut history.stmts);
+    vec![added, stale, stmts]
 }

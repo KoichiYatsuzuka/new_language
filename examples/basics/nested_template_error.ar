@@ -1,0 +1,9 @@
+# nested_template_error.ar — 関数の中のテンプレートの誤った使い方（どれも実行前の静的なエラー）
+fn outer() -> None:
+    fn same[T](let x: T) -> T:
+        return x
+    same[int]("a")                    # argument 0 of 'same[int]' expects 'int' but got 'str'
+    same(1)                           # template 'same' must be called with explicit type arguments
+    let f = same                      # 型引数を書かないと、値としても読めない
+
+outer()

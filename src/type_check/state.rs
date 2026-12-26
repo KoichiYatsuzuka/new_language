@@ -218,6 +218,18 @@ impl CheckState {
         }
     }
 
+    /// 入れ子のテンプレートの `fn` / `gen` を今のスコープに積む（シグネチャは型引数が決まるまで無い・open_bugs.md #36）。
+    pub(super) fn declare_local_template(&mut self, name: &str) {
+        if let Some(top) = self.local_fn_sigs.last_mut() {
+            top.insert(name.to_string(), Vec::new());
+        }
+    }
+
+    /// 名前 `name` が、今見えている入れ子のテンプレートの `fn` / `gen` か。
+    pub(super) fn is_local_template(&self, name: &str) -> bool {
+        self.lookup_local_fn(name).is_some_and(Vec::is_empty)
+    }
+
     /// 今見えている入れ子の関数のシグネチャ（内側のスコープから引く）。
     ///
     /// ⚠ 同じ名前の変数が**より内側**で宣言されていれば、その変数が関数を隠すので `None`。

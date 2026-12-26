@@ -17,7 +17,8 @@ use super::builder::{ambiguous_stub_names, is_arrow_source_lang, names_types_by_
 use super::TypeRegistry;
 use crate::ast::Stmt;
 use crate::module_path::{builtin_name, clashing_entry_type, strip_absolute, type_module_name, ABSOLUTE_PREFIX, CLASHING_ENTRY_SEGMENT};
-use crate::template_imports::{arrow_import, imports_holding_instances, instance_decl_name};
+use crate::nested_templates::{class_like, method_instance_name};
+use crate::template_imports::{arrow_import, instance_decl_name};
 use crate::template_subst::{subst_stmts, subst_type};
 
 /// 入口のファイルの文を集める。別の名前で登録する型は [`clashing_entry_types`] と [`passed_stubs`]。
@@ -164,16 +165,25 @@ fn clashing_stubs(stmts: &[Stmt]) -> HashSet<String> {
     found.stubs.iter().filter(|(m, classes)| clashes(m, classes)).map(|(m, _)| m.clone()).collect()
 }
 
-/// 具体化の名前の型引数のうち、どのモジュールからも同じ型を指す綴り（[`ABSOLUTE_PREFIX`]）の続き（`cs_probe.Person`）を順に渡す。
+/// 具体化の型引数のうち、どのモジュールからも同じ型を指す綴り（[`ABSOLUTE_PREFIX`]）の続き（`cs_probe.Person`）を順に渡す。
+///
+/// 最上位の具体化は名前に、クラスの本体の具体化（`conv[Tag]`・open_bugs.md の #36）は型注釈にある（名前は、書き方によらない別の綴り）。
 fn each_absolute_arg(body: &[Stmt], f: &mut impl FnMut(&str)) {
-    for name in body.iter().filter_map(instance_decl_name) {
-        for (at, prefix) in name.match_indices(ABSOLUTE_PREFIX) {
-            let rest = &name[at + prefix.len()..];
+    let mut each_in = |text: &str| {
+        for (at, prefix) in text.match_indices(ABSOLUTE_PREFIX) {
+            let rest = &text[at + prefix.len()..];
             f(&rest[..rest.find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.'))).unwrap_or(rest.len())]);
         }
+    };
+    for st in body {
+        instance_decl_name(st).into_iter().for_each(&mut each_in);
+        let methods = class_like(st).map_or(&[][..], |(_, members)| members);
+        for m in methods.iter().filter(|m| method_instance_name(m).is_some()) {
+            crate::template_subst::annotations_of(m).iter().for_each(|a| each_in(a));
+        }
     }
-    for st in imports_holding_instances(body) {
-        each_absolute_arg(arrow_import(st).expect("an Arrow import").2, f);
+    for (_, _, inner) in body.iter().filter_map(arrow_import) {
+        each_absolute_arg(inner, f);
     }
 }
 

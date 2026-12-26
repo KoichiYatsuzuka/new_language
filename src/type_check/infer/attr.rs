@@ -103,7 +103,9 @@ impl TypeChecker {
         // ⚠ 入口で取り去る（レシーバの `a.b` は読みとして検査する・`attr_is_callee` の doc）。
         let is_callee = std::mem::take(&mut self.attr_is_callee);
         let is_assign_target = std::mem::take(&mut self.attr_is_assign_target);
+        let template_base = self.take_template_base();
         let obj_ty = self.infer(object);
+        self.note_method_use(Some(&obj_ty), attr);
         // `import[cpp-dll] h as fp` の `fp.f`（今の Arrow から呼べない C の関数・1-2）。
         if let Expr::Ident { name, .. } = object {
             self.check_ffi_unsupported_use(&format!("{name}.{attr}"), name, Some(span.clone()));
@@ -170,6 +172,9 @@ impl TypeChecker {
         if let Some(class_name) = &class_name_opt {
             self.check_member_access_static(class_name, attr, Some(span.clone()));
             self.check_trait_name_member(object, &obj_ty, attr, span);
+            if !template_base && !is_assign_target && self.check_template_method_named(class_name, attr, span) {
+                return InferredType::Unresolved;
+            }
             // ⚠ メンバーの存在検査（タスク 7.5・検体 `M1` / `M2`）。
             // `__getattr__` を上書きした Python のクラスのインスタンスから読む無い名前は、上書きが答える（#11）。
             // ⚠ 代入の左辺は読みではない（`__setattr__` が無ければ宣言していない名前は書けない）。クラスから読む
@@ -187,13 +192,8 @@ impl TypeChecker {
                     self.annotations.set_resolved(node_id, InferredType::Str);
                     return InferredType::Str;
                 }
-                self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::NoSuchMember {
-                        class_name: class_name.clone(),
-                        member: attr.to_string(),
-                    },
-                    span: Some(span.clone()),
-                });
+                let kind = self.no_such_member(class_name, attr);
+                self.report_error(StaticTypeError { kind, span: Some(span.clone()) });
             } else if let Some(traits) = self.ambiguous_trait_field(class_name, attr) {
                 self.report_error(StaticTypeError {
                     kind: TypeErrorKind::AmbiguousTraitField {
@@ -217,6 +217,16 @@ impl TypeChecker {
                     },
                     span: Some(span.clone()),
                 });
+            }
+        }
+        // モジュールのテンプレートの関数を、型引数を書かずに呼ぶ・値として読む（open_bugs.md #192）
+        if matches!(obj_ty, InferredType::Namespace(..)) && !template_base {
+            let name = self.module_path_of_expr(object).map(|p| self.registry.declared_name(&format!("{p}.{attr}")));
+            if let Some(name) = name.filter(|n| self.is_template_fn(n)) {
+                let name = crate::module_path::shown_type(&name).into_owned();
+                let kind = TypeErrorKind::Call(CallError::TemplateMissingTypeArgs { name });
+                self.report_error(StaticTypeError { kind, span: Some(span.clone()) });
+                return InferredType::Unresolved;
             }
         }
         // Namespace/PyNamespace はメンバ型、それ以外は解決不能。
@@ -473,7 +483,10 @@ impl TypeChecker {
     ///    `inject_trait_default_methods`）。呼び出しは関数の値の呼び出しとして引数を照らす。以前は `Unresolved` で、
     ///    実行時の `AttributeError: trait field ..` まで通っていた。
     pub(super) fn infer_trait_access(&mut self, object: &Expr, trait_name: &str, attr: &str) -> InferredType {
+        let template_base = self.take_template_base();
         let obj_ty = self.infer(object);
+        // どのクラスの写しかは、ここではまだ分からない
+        self.note_method_use(None, attr);
         let class_subst = self.class_and_subst(&obj_ty);
         // クラスが継いだ trait のうち、この名前が指すもの。このファイルから見えない名前は、素の名前で探す（別のモジュールのクラスの基底は、
         // 取り込まなくても `item::HasTag.tag` と書ける。基底の素の名前は 1 つのクラスの中で重ならない）
@@ -498,6 +511,11 @@ impl TypeChecker {
             self.registry.trait_field_details(trait_name).and_then(|f| f.get(attr))
         {
             return class_subst.map_or(ty.clone(), |(_, map)| crate::type_check::type_subst::subst_type_params(ty, &map));
+        }
+        if !template_base && self.registry.template_method(trait_name, attr).is_some() {
+            let name = format!("{}.{attr}", crate::module_path::shown_type(trait_name));
+            self.report_error(StaticTypeError { kind: TypeErrorKind::Call(CallError::TemplateMissingTypeArgs { name }), span: None });
+            return InferredType::Unresolved;
         }
         let qualified = crate::trait_home::member_key(trait_name, attr);
         if let Some(ty) = self.bound_method_type(object, &obj_ty, &qualified, class_subst.as_ref()) {

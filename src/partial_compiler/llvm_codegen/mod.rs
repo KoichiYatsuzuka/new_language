@@ -1608,6 +1608,16 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> Elig {
     }
 }
 
+/// メソッドの名前 `name` を生成コードに焼き付けてよいか。
+///
+/// テンプレートのメソッドの具体化のうち、型引数がモジュールの型のもの（`conv[__mod__.nat.mm.Item]`）の名前は、モジュールがプログラムの中で
+/// どの名前で読まれるかで変わる。`--compile` の `.arc` はそれを知らないので VM で動かす（単独で動くプログラムは知っている・
+/// [`crate::module_path::with_program_module`]）。
+fn method_name_eligible(name: &str) -> Elig {
+    let depends = name.ends_with(']') && name.contains(crate::module_path::ABSOLUTE_PREFIX) && !crate::module_path::in_program_module();
+    elig_if(!depends, || "a template method whose type argument is declared in a module (its name depends on the program)".to_string())
+}
+
 fn expr_eligible<'s>(expr: &'s Expr, sc: &mut EligScope<'s>) -> Elig {
     match expr {
         Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::None => Ok(()),
@@ -1650,7 +1660,10 @@ fn expr_eligible<'s>(expr: &'s Expr, sc: &mut EligScope<'s>) -> Elig {
             expr_eligible(func, sc)?;
             args.iter().try_for_each(|a| expr_eligible(a.expr(), sc))
         }
-        Expr::Attr { object, .. } | Expr::TraitAccess { object, .. } => expr_eligible(object, sc),
+        Expr::Attr { object, attr, .. } | Expr::TraitAccess { object, attr, .. } => {
+            method_name_eligible(attr)?;
+            expr_eligible(object, sc)
+        }
         // `obj[b:e:s]`（2-21）。添字の直下のスライスだけ（`a[1:, 0]` の組の中は VM が動かす）
         Expr::Subscript { object, index, .. } => {
             expr_eligible(object, sc)?;
@@ -2056,6 +2069,18 @@ fn eligible_fn<'a>(
 ) -> Result<EligibleFn<'a>, Option<FnOutcome>> {
     let class_name = unit.class_name;
     let why = |w: String| Some(FnOutcome::Interpreted(w));
+    if class_name.is_some() {
+        if crate::nested_templates::is_marker(unit.def) {
+            return Err(Some(FnOutcome::Template));
+        }
+        if let Some(name) = crate::nested_templates::method_instance_name(unit.def) {
+            method_name_eligible(name).map_err(why)?;
+            // 取り込む側も具体化を足すので、中の定義の番号（`nested_defs`）が決まらない
+            if !crate::module_path::in_program_module() && crate::nested_defs::nested_defs(std::slice::from_ref(unit.def)).len() > 1 {
+                return Err(why("a nested function in an instance of a template method".to_string()));
+            }
+        }
+    }
     match unit.def {
         Stmt::FnDef { name, template_params, params, body, is_abstract, return_type, .. } => {
             // 抽象メソッドは本体が無い（数えない）。テンプレートは具体化した宣言（展開が足す）が別にコンパイルされる

@@ -188,7 +188,7 @@ pub(super) fn expand_stmts(
         stmts.into_iter().map(|s| (s, std::rc::Rc::clone(&trail))).collect();
     let mut out: Vec<Stmt> = Vec::new();
 
-    while let Some((stmt, here)) = pending.pop_front() {
+    while let Some((mut stmt, here)) = pending.pop_front() {
         ex.steps += 1;
         // ⚠ メタ関数が実行してよい命令数は**文ごと**に張り直す（D5・`META_OPS_BUDGET`）。
         ex.interp.meta_reset_budget();
@@ -218,7 +218,7 @@ pub(super) fn expand_stmts(
         if ctx == Context::TopLevel {
             // ⚠ 具体化が終わらないとき（再帰的な具体化）は展開時エラー（タスク 2-9）。
             let before_inst = out.len();
-            monomorph::instantiate_sites(&mut ex.mono, &stmt, &mut out)
+            monomorph::prepare(&mut ex.mono, &mut stmt, &mut out)
                 .map_err(|e| e + &render_trail(&here))?;
             // 置いた具体化も `^Box[int]` で引けるようにする。
             if ex.has_metafns {

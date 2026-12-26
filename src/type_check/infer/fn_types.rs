@@ -10,7 +10,8 @@ impl TypeChecker {
         if self.local_value_hides(name) {
             return None;
         }
-        self.state.lookup_local_fn(name).or_else(|| self.registry.fn_sigs(name))
+        // 入れ子のテンプレートは、型引数を書くまでシグネチャが無い
+        self.state.lookup_local_fn(name).or_else(|| self.registry.fn_sigs(name)).filter(|sigs| !sigs.is_empty())
     }
 
     /// 名前 `name` が、今の位置ではローカルの値（仮引数・ローカル変数）を指すか。指すなら、同じ名前の最上位の関数・テンプレート・クラス・
@@ -44,6 +45,11 @@ impl TypeChecker {
             return None; // オーバーロード
         }
         Self::fn_type_of_sig(&sigs[0], 0)
+    }
+
+    /// 名前 `name`（`m.f` の形も）が、テンプレートの `fn` / `gen` か（クラスは含まない）。
+    pub(in crate::type_check) fn is_template_fn(&self, name: &str) -> bool {
+        self.registry.template_params(name).is_some_and(|p| !p.is_empty()) && self.visible_fn_sigs(name).is_some()
     }
 
     /// シグネチャの**関数値としての型**（先頭の `skip` 個の仮引数を除く・束縛メソッドは `self` の 1 個）。
@@ -192,7 +198,11 @@ impl TypeChecker {
     ///    こちらは**型値**なので、素のクラス名 `C` が `TypeValOf(NamedInstance("C"))`
     ///    になるのと揃えて `TypeValOf(GenericInstance{..})` を返す。
     pub(super) fn infer_template_value(&mut self, base: &Expr, type_args: &[String]) -> InferredType {
-        self.walk(base);
+        // 入れ子のテンプレートの本体の中の `inner[T](x)`（型変数のまま）。型は、具体化した関数の中で決まる
+        if matches!(base, Expr::Ident { name, .. } if self.state.is_local_template(name)) {
+            return InferredType::Unresolved;
+        }
+        self.walk_template_base(base);
         // `m.Box[int]` も `Box` と読む（タスク 2-15・`template_base_name` の doc）。
         let Some(name) = self.template_base_name(base) else {
             return InferredType::Unresolved;

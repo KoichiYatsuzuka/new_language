@@ -128,7 +128,7 @@ pub fn analyze(
     scan: Option<&Rc<RefCell<StandaloneScan>>>,
 ) -> Result<(Vec<Stmt>, AstAnnotations, Option<Vec<Stmt>>), String> {
     let (mut stmts, ..) = parse_and_expand(source, filename, source_dir, root_dir, scan)?;
-    let written = crate::dep_syntax::seen().then(|| stmts.clone());
+    let written = (crate::dep_syntax::seen() || stmts.iter().any(crate::nested_templates::any_in)).then(|| stmts.clone());
     let (annotations, _) = check(&mut stmts)?;
     Ok((stmts, annotations, written))
 }
@@ -196,11 +196,22 @@ fn used_instances(entry: &mut [Stmt]) -> HashMap<String, UsedInstances> {
     let with_users = |(module, shared): (String, SharedInstances)| {
         // モジュールから見えない型は、宣言したモジュールの名前から書いてある（`Box[__mod__.__main__.Dog]`・`meta_expand/type_names.rs`）
         let absolute = |n: &str| n.contains(module_path::ABSOLUTE_PREFIX);
-        let foreign = shared.decls.iter().filter_map(shared_instances::instance_name).any(absolute);
+        let methods = || shared.methods.iter().flat_map(|(_, ms)| ms).flat_map(crate::template_subst::annotations_of);
+        let foreign = shared.decls.iter().filter_map(shared_instances::instance_name).any(absolute) || methods().any(|a| absolute(&a));
         let users = foreign.then(|| types_of_program(entry));
         (module, UsedInstances { shared, users })
     };
     shared.into_iter().map(with_users).collect()
+}
+
+/// `instances` から、検査で消えたテンプレートのメソッドの具体化を除く（走らせる本体と同じ並びにする）。
+fn keep_used_methods(checked: &[Stmt], instances: &mut HashMap<String, UsedInstances>) {
+    for (_, module, body) in checked.iter().filter_map(crate::template_imports::arrow_import) {
+        if let Some(used) = instances.get_mut(&module.join(".")) {
+            used.shared.keep_methods_in(body);
+        }
+        keep_used_methods(body, instances);
+    }
 }
 
 /// 入口 `entry` をモジュール `__main__` として読み込む `import` 文（名前は束縛しない）。本体は、型の宣言と import だけ: 入口の型は
@@ -287,8 +298,9 @@ fn compile_program(entry: &Path, form: Form) -> Result<Program, String> {
     let scan = Rc::new(RefCell::new(StandaloneScan::default()));
     let (mut stmts, _, metafns) =
         parse_and_expand(&entry_module.source, &entry_module.filename, Some(root_dir.clone()), None, Some(&scan))?;
-    let instances = used_instances(&mut stmts);
+    let mut instances = used_instances(&mut stmts);
     let (annotations, warnings) = check(&mut stmts)?;
+    keep_used_methods(&stmts, &mut instances);
     let scan = scan.take();
 
     let entry_abs = entry_module.path.clone();
@@ -714,6 +726,10 @@ fn compile_all(
 
 /// モジュールを、ほかのモジュールが使う具体化 `used` を足して、`form` の形にコンパイルする。
 fn compile_one(job: &Job, used: Option<UsedInstances>, root_dir: &Path, form: Form) -> Result<Built, String> {
+    module_path::with_program_module(&job.module.name, || compile_module(job, used, root_dir, form))
+}
+
+fn compile_module(job: &Job, used: Option<UsedInstances>, root_dir: &Path, form: Form) -> Result<Built, String> {
     let m = &job.module;
     let file = Path::new(&m.filename);
     let dir = file.parent().map(Path::to_path_buf);
@@ -737,7 +753,8 @@ fn compile_one(job: &Job, used: Option<UsedInstances>, root_dir: &Path, form: Fo
 /// モジュールの文 `stmts` の末尾に、ほかのモジュールが使う具体化 `used` を足して検査する。走らせるときの本体
 /// （[`shared_instances::share_instances`] がそろえたもの）と同じ並びになる。
 fn check_with_instances(stmts: &mut Vec<Stmt>, used: UsedInstances, counter: &Rc<Cell<u32>>) -> Result<AstAnnotations, String> {
-    let UsedInstances { shared: SharedInstances { decls }, users } = used;
+    let UsedInstances { shared, users } = used;
+    let decls = &shared.decls;
     let own: HashSet<String> = stmts.iter().filter_map(shared_instances::instance_name).map(str::to_string).collect();
     // 式の番号は入口のものなので、このモジュールの番号に振り直す
     stmts.extend(
@@ -746,6 +763,7 @@ fn check_with_instances(stmts: &mut Vec<Stmt>, used: UsedInstances, counter: &Rc
             .filter(|d| shared_instances::instance_name(d).is_some_and(|n| !own.contains(n)))
             .map(|d| crate::template_subst::subst_stmt_renumbered(d, &HashMap::new(), counter)),
     );
+    shared.set_methods(stmts, |m| crate::template_subst::subst_stmt_renumbered(m, &HashMap::new(), counter));
     let (errors, annotations) = TypeChecker::check_module_with_instances(stmts, users.as_ref());
     no_errors(&errors)?;
     interpreter::resolver::resolve_program(stmts);

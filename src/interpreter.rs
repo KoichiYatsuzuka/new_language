@@ -1578,7 +1578,12 @@ impl Interpreter {
     ) -> Result<Option<String>, String> {
         if is_last {
             if let crate::ast::Stmt::Expr(expr, ..) = stmt {
-                return match self.eval(expr) {
+                // 木の評価器は制御構文の式（内包表記など）を走らせないので、VM で評価する（open_bugs.md #189）
+                let value = match crate::default_fns::has_control_flow(expr) {
+                    true => self.eval_definition_expr(expr),
+                    false => self.eval(expr),
+                };
+                return match value {
                     Ok(val) => Ok(if matches!(val, Value::None) {
                         None
                     } else {

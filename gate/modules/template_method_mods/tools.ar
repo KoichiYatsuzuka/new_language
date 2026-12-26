@@ -1,0 +1,42 @@
+# tools.ar — テンプレートのメソッドを持つモジュール（template_method.ar と gate/repl/template_methods.in が使う）
+class Item:
+    let n: int
+trait Shown:
+    fn show[T](self, let x: T) -> str:
+        return "shown " + str(x)
+class Tool(Shown):
+    let k: int
+    fn wrap[T](self, let x: T) -> list[T]:
+        return [x, x]
+    fn both[T](self, let x: T) -> tuple[list[T], int]:
+        return (self.wrap[T](x), self.k)
+    static fn make[T](let x: T) -> list[T]:
+        return [x]
+    fn count[T](self) -> int:
+        static mut n: int = 0
+        n += 1
+        return n
+    gen each[T](self, let x: T) -> T:
+        yield x
+        yield x
+class Mode:
+    let q: int
+class Box[T]:
+    let v: T
+    fn pair[U](self, let u: U) -> tuple[T, U]:
+        return (self.v, u)
+fn local() -> int:
+    return Tool(1).wrap[Item](Item(3))[0].n + Tool(2).count[int]()
+fn call(let t: Tool, let x: int) -> list[int]:
+    return t.wrap[int](x)
+trait Counted:
+    fn hit[T](self) -> int:
+        static mut c: int = 0
+        c += 1
+        return c
+class B(Counted):
+    let r: int
+# 使わないかぎり、具体化したときのエラーは出ない
+class Wrong:
+    fn wrap[T](self, let x: T) -> int:
+        return x

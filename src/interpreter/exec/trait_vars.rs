@@ -41,6 +41,7 @@ pub(crate) enum TraitMethod {
 }
 
 /// trait の `const` / `static mut`・メソッドの 1 つ（`name`: 宣言の名前・`access`: `private:` などの区分）。
+#[derive(Clone)]
 pub(crate) struct TraitVarDecl {
     name: String,
     access: Accessibility,
@@ -94,6 +95,17 @@ impl Interpreter {
         self.define_trait_methods(desc, body, &mut vars)?;
         if !vars.is_empty() {
             self.trait_vars.insert((desc.addr(), String::new()), Rc::new(vars));
+        }
+        Ok(())
+    }
+
+    /// 定義し終えた trait に、メソッド `members` を足す（REPL・`exec/methods.rs`）。
+    pub(super) fn add_trait_methods(&mut self, desc: ClassPtr, members: &[Stmt]) -> Result<(), String> {
+        let mut added = Vec::new();
+        self.define_trait_methods(desc, members, &mut added)?;
+        if !added.is_empty() {
+            let vars = self.trait_vars.entry((desc.addr(), String::new())).or_default();
+            Rc::make_mut(vars).append(&mut added);
         }
         Ok(())
     }

@@ -421,6 +421,11 @@ A failing native call adds the caller's frame at the call position (`native_call
   with `NativeError: the compiled code does not match the module`. An entry that the definition did not use is an error too: when a definition
   evaluates a new kind of expression, add it to `toplevel_code`. Statements after the last compiled one (template instances the importer
   adds) are run by the loop in `run_module_stmts`.
+- ⚠ Importers may also add instances of template **methods** to the module's classes (open_bugs.md #36), so in a plain `.arc` nothing may depend on
+  their number or position: `nested_defs` numbers the functions inside them last, `default_fns` counts their defaults separately, the top-level
+  functions made for them (`nested_templates::is_instance_helper`) are not counted as statements (`run_helpers` runs them), and two kinds stay in
+  the VM: functions that name an instance with a class of some module as type argument, and instances that contain nested functions.
+  `--standalone` / `--standalone-exe` know the whole program (`module_path::in_program_module`) and compile them all.
 - ⚠ A label must not depend on the entry file: module names do (they are relative to the entry's directory), so import labels leave them out.
 - The reason of a stop is kept in `ModuleRun::stopped`, not in the thread's error state, and the init function does not count as a native
   call (`enter_native_call`), so each top-level call still cleans the arena when it ends.
@@ -462,7 +467,7 @@ Only fields that `__init__` always assigns are read ahead or passed flat (`initi
 | Statement | Notes |
 |-----------|-------|
 | `import` | Allowed only at the top level of a module. Functions of imported Arrow modules are called directly ("Calls between modules" below), never inlined |
-| A nested `fn` / `gen` in one of these forms | Template, `static` or decorated; written inside a `finally`. (Names used for more than one variable are told apart first, "Rewriting before generation" below.) Every other nested definition is compiled ("Nested functions" below) |
+| A nested `fn` / `gen` in one of these forms | `static` or decorated; written inside a `finally`. (A template's instances are ordinary nested functions, open_bugs.md #36.) (Names used for more than one variable are told apart first, "Rewriting before generation" below.) Every other nested definition is compiled ("Nested functions" below) |
 | Nested `class` / `trait` definition | Type-system structure, not native-compilable |
 | `try` / `finally` nested more than 4 deep inside `finally` bodies | Same limit as the VM (`MAX_FINALLY_NEST`): every escape copies the `finally` bodies it crosses |
 | `async` assignment (`target <- async->T: body`) | Compiled when its body is ("Async tasks" below). A body that is not eligible keeps the whole outer function (or top-level statement) in the VM |

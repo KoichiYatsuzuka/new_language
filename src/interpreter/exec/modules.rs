@@ -1,6 +1,7 @@
 // exec/modules.rs — モジュール読み込みの実行: import 文、ネイティブ/C++/C# ブリッジ DLL のロードと型シグネチャ構築。
 
-use crate::template_imports::{arrow_import, imports_holding_instances, instance_decl_name};
+use crate::nested_templates::holds_method_instances;
+use crate::template_imports::{arrow_import, instance_decl_name};
 use {
     std::collections::HashMap, std::path::{Path, PathBuf},
     std::rc::Rc, std::sync::Arc,
@@ -394,9 +395,9 @@ impl Interpreter {
     /// キャッシュを使用し、循環 import はエラーにする。
     /// 読み込み済みのモジュール（大域の添字 `g`）に、`body` にあってまだ定義されていない
     /// 具体化（`Box[int]` のような名前の宣言）を定義する（タスク 2-16・`exec_module` の読み込み済みの経路）。
-    fn define_missing_instances(&mut self, g: u32, body: &[Stmt]) -> Result<(), String> {
+    pub(super) fn define_missing_instances(&mut self, g: u32, body: &[Stmt]) -> Result<(), String> {
         // このモジュールが取り込んだモジュールの本体にあるもの（再エクスポートしたテンプレート・open_bugs.md の #81）が先
-        for nested in imports_holding_instances(body) {
+        for nested in crate::nested_templates::imports_holding_instances(body) {
             let (lang, module, body) = arrow_import(nested).expect("an Arrow import");
             let key = (crate::module_path::module_lang(lang).to_string(), PathBuf::from(module.join("/")));
             let Some(&g) = self.module_globals_ids.get(&key) else {
@@ -405,7 +406,7 @@ impl Interpreter {
             self.define_missing_instances(g, body)?;
         }
         let pending: Vec<(&str, &Stmt)> = body.iter().filter_map(|st| instance_decl_name(st).map(|n| (n, st))).collect();
-        if pending.is_empty() {
+        if pending.is_empty() && !holds_method_instances(body) {
             return Ok(());
         }
         let locals = self.scopes.split_off(1);
@@ -413,7 +414,8 @@ impl Interpreter {
         let prev = self.switch_globals(g);
         let mut result = Ok(());
         for (name, st) in pending {
-            if self.scopes[0].contains_key(name) {
+            // 値の無い名前は、REPL が忘れた具体化（`forget_instances_of`）
+            if self.scopes[0].get(name).is_some_and(|v| !matches!(v.get_value(), Value::None)) {
                 continue;
             }
             if let Err(e) = self.exec(st) {
@@ -421,6 +423,8 @@ impl Interpreter {
                 break;
             }
         }
+        // クラスの本体に置いたテンプレートのメソッドの具体化（上で定義した、具体化の既定値などの関数を呼ぶ）
+        let result = result.and_then(|()| self.define_missing_methods(body));
         self.scopes.truncate(1);
         self.switch_globals(prev);
         self.scopes.extend(locals);

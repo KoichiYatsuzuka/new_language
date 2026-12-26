@@ -346,6 +346,7 @@ mod control_flow;
 #[cfg(feature = "native")]
 mod cpp_struct_class;
 mod definitions;
+mod methods;
 mod trait_vars;
 pub(crate) use trait_vars::{TraitMembers, TraitVar, TraitVars};
 mod exceptions_async;

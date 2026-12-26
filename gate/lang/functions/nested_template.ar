@@ -1,0 +1,218 @@
+# nested_template.ar — 関数・ブロックの中のテンプレートの `fn` / `gen`（正例・open_bugs.md の #36）
+from ...lib.check import check_eq
+
+class Tag:
+    let n: int
+
+trait Named:
+    fn name(self) -> str:
+        ...
+
+class Dog(Named):
+    fn name(self) -> str:
+        return "dog"
+
+class Pair[A, B]:
+    let a: A
+    let b: B
+
+# ── 具体化と、外の変数の捕捉 ──
+fn outer(let k: int) -> list[Any]:
+    fn ident[T](let x: T) -> T:
+        return x
+    fn tagged[T](let x: T) -> tuple[T, int]:
+        return (x, k)
+    return [ident[int](1), ident[str]("a"), tagged[float](1.5), tagged[Tag](Tag(3))[0].n]
+
+check_eq(outer(7), [1, "a", (1.5, 7), 3], "two templates, one capture")
+check_eq(outer(8)[2], (1.5, 8), "the closure is made at each call")
+
+# ── `mut` の変数は、外と共有する ──
+fn count() -> list[int]:
+    mut total = 0
+    fn add[T](let x: T, let n: int) -> T:
+        total += n
+        return x
+    let a = add[str]("x", 2)
+    let b = add[int](5, 3)
+    return [total, b, len(a)]
+check_eq(count(), [5, 5, 1], "a shared mut capture")
+
+# ── 関数の値 ──
+fn make(let k: int) -> function[int]->int:
+    fn add[T](let x: T) -> int:
+        return k + len(str(x))
+    return add[int]
+let f3 = make(3)
+let f5 = make(5)
+check_eq([f3(10), f5(100)], [5, 8], "returned closures keep their own capture")
+
+fn mapped(let xs: list[int]) -> list[str]:
+    fn show[T](let x: T) -> str:
+        return "<" + str(x) + ">"
+    return list(map(show[int], xs))
+check_eq(mapped([1, 2]), ["<1>", "<2>"], "passed to map")
+
+# ── 再帰・相互再帰・普通の関数との組 ──
+fn recurse(let n: int) -> list[int]:
+    fn down[T](let x: T, let n: int) -> list[T]:
+        if n == 0:
+            return []
+        return [x] + down[T](x, n - 1)
+    fn even[T](let n: int) -> bool:
+        if n == 0:
+            return True
+        return odd[T](n - 1)
+    fn odd[T](let n: int) -> bool:
+        if n == 0:
+            return False
+        return plain(n - 1)
+    fn plain(let n: int) -> bool:
+        return even[int](n)
+    return [len(down[str]("a", n)), int(even[int](n)), int(odd[float](n))]
+check_eq(recurse(4), [4, 1, 0], "recursion")
+check_eq(recurse(5), [5, 0, 1], "mutual recursion")
+
+# ── 入れ子のテンプレートの中の入れ子 ──
+fn deep() -> list[Any]:
+    fn a[T](let x: T) -> list[Any]:
+        fn b[U](let y: U) -> tuple[T, U]:
+            return (x, y)
+        return [b[int](1), b[T](x)]
+    return a[str]("s") + a[float](0.5)
+check_eq(deep(), [("s", 1), ("s", "s"), (0.5, 1), (0.5, 0.5)], "templates in templates")
+
+# ── 最上位のテンプレートの中 ──
+fn wrap[T](let x: T) -> Pair[T, str]:
+    fn build[U](let y: U) -> Pair[T, U]:
+        return Pair[T, U](x, y)
+    return build[str]("w")
+let w = wrap[int](4)
+check_eq([w.a, w.b], [4, "w"], "inside a template function")
+check_eq(wrap[Tag](Tag(2)).a.n, 2, "inside another instantiation")
+
+# ── クラスのメソッドの中 ──
+class Box:
+    let k: int
+    fn all(self) -> list[int]:
+        fn plus[T](let x: T) -> int:
+            return self.k + int(str(x))
+        return [plus[int](1), plus[str]("20")]
+check_eq(Box(100).all(), [101, 120], "a method, with self captured")
+
+# ── ブロック・ループ ──
+fn blocks(let flag: bool) -> list[int]:
+    mut out: list[int] = []
+    for i in range(3):
+        fn at[T](let x: T) -> int:
+            return i * 10 + len(str(x))
+        out.append(at[int](5))
+    if flag:
+        fn at[T](let x: T) -> int:
+            return -1
+        out.append(at[str](""))
+    else:
+        fn at[T](let x: T) -> int:
+            return -2
+        out.append(at[str](""))
+    return out
+check_eq(blocks(True), [1, 11, 21, -1], "a template per block")
+check_eq(blocks(False), [1, 11, 21, -2], "the other branch")
+
+if True:
+    fn top[T](let x: T) -> str:
+        return "top" + str(x)
+    check_eq(top[int](1), "top1", "a block at the top level")
+
+let from_block = block->list[int]:
+    fn twice[T](let x: T) -> list[T]:
+        return [x, x]
+    block_return twice[int](4)
+check_eq(from_block, [4, 4], "a block expression")
+
+# ── gen・制約・既定値・名前つき引数・可変長 ──
+fn gens() -> list[Any]:
+    gen each[T](let xs: list[T], let times: int = 2) -> T:
+        for i in range(times):
+            for x in xs:
+                yield x
+    fn call[T: Named](let x: T) -> str:
+        return x.name()
+    fn join[T](let ...: T) -> int:
+        if local::args is None:
+            return 0
+        return len(local::args)
+    return [list(each[int]([1, 2])), list(each[str](["a"], times=3)), call[Dog](Dog()), join[int](... = 1, 2, 3)]
+check_eq(gens(), [[1, 2, 1, 2], ["a", "a", "a"], "dog", 3], "gen, constraint, default and keyword")
+
+# ── デコレータ ──
+mut log: list[str] = []
+fn traced(let f: function) -> function:
+    log.append("traced")
+    return f
+fn deco() -> int:
+    @traced
+    fn g[T](let x: T) -> T:
+        return x
+    return g[int](1) + g[int](2) + int(g[str]("3"))
+check_eq([deco(), len(log)], [6, 2], "a decorator per instantiation")
+
+# ── `static mut` は具体化ごと ──
+fn ticks() -> list[int]:
+    fn tick[T]() -> int:
+        static mut n: int = 0
+        n += 1
+        return n
+    return [tick[int](), tick[int](), tick[str]()]
+check_eq(ticks(), [1, 2, 1], "a static per instantiation")
+check_eq(ticks(), [3, 4, 2], "kept between calls")
+
+fn outer_ticks[A]() -> int:
+    fn tick[T]() -> int:
+        static mut n: int = 0
+        n += 1
+        return n
+    return tick[int]()
+check_eq([outer_ticks[int](), outer_ticks[int](), outer_ticks[str]()], [1, 2, 1], "a static per outer instantiation")
+
+# ── 同じ名前の最上位のテンプレートを隠す ──
+fn shade[T](let x: T) -> str:
+    return "outer"
+fn hide() -> list[str]:
+    fn shade2[T](let x: T) -> str:
+        return "inner" + shade[T](x)
+    return [shade2[int](1), shade[int](1)]
+check_eq(hide(), ["innerouter", "outer"], "calls the top-level template")
+
+# ── async ──
+fn tasks() -> int:
+    fn dbl[T](let x: T, let n: int) -> int:
+        return n * 2
+    mut mng = AsyncManager(num_thread=2)
+    mng <- async->int:
+        block_return dbl[str]("", 21)
+    mng.wait_for_finish()
+    return mng.results[0] mustbe int
+check_eq(tasks(), 42, "inside a task")
+
+# ── 名前 ──
+fn names() -> list[str]:
+    fn shown[T](let x: T) -> T:
+        return x
+    return [shown[int].__name__]
+check_eq(names(), ["shown"], "__name__")
+
+# ── 別の関数の変数が、テンプレートと同じ名前（添字の呼び出しと読み分ける）──
+fn one() -> int:
+    return 1
+fn as_template() -> int:
+    fn at[T](let x: T) -> int:
+        return 3
+    return at[int](1)
+fn as_list() -> int:
+    let at = [10, 20]
+    let i = 1
+    return at[0] + at[i]
+fn as_table(let at: list[function[]->int], let i: int) -> int:
+    return at[i]() + at[0]()
+check_eq([as_template(), as_list(), as_table([one, one], 1)], [3, 30, 2], "a variable of the same name elsewhere")

@@ -150,7 +150,10 @@ impl TypeChecker {
                     tparams.iter().cloned().zip(args.iter().cloned()).collect()
                 } else {
                     debug_assert!(
-                        self.mentions_type_param(ty) || self.registry_incomplete,
+                        self.mentions_type_param(ty)
+                            || self.registry_incomplete
+                            // テンプレートのクラスの本体の中で読んだフィールド（`self.kids` の要素の `Tree[T]`）
+                            || ty.to_string().contains(&InferredType::Unresolved.to_string()),
                         "a concrete instantiation '{ty}' has no monomorphized class \
                          (the expander makes one for every instantiation, task 10-4)"
                     );

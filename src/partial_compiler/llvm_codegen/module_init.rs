@@ -63,8 +63,10 @@ impl<'s> ModuleInit<'s> {
             body: Cow::Owned(vec![Stmt::Return(Some(e.clone()), span.unwrap_or_else(crate::token::Span::unknown))]),
             original: Some(e),
         };
+        let whole = crate::module_path::in_program_module();
         let stmts = stmts
             .iter()
+            .filter(|s| whole || !crate::nested_templates::is_instance_helper(s))
             .map(|s| {
                 let code = toplevel_code(s);
                 InitStmt {

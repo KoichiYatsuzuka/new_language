@@ -1,0 +1,77 @@
+# native_nested_template_module.ar — 関数の中のテンプレートの `fn` / `gen` を持つモジュール（gate/ffi/native_nested_template.ar が使う）
+class Tag:
+    let n: int
+
+fn outer(let k: int) -> int:
+    fn plus[T](let x: T, let n: int) -> int:
+        return k + n
+    return plus[int](1, 10) + plus[str]("a", 20)
+
+fn shared() -> list[int]:
+    mut total = 0
+    fn add[T](let x: T, let n: int) -> T:
+        total += n
+        return x
+    let a = add[str]("x", 2)
+    let b = add[int](5, 3)
+    return [total, b, len(a)]
+
+fn make(let k: int) -> function[int]->int:
+    fn add[T](let x: T) -> int:
+        return k + len(str(x))
+    return add[int]
+
+fn down(let n: int) -> list[str]:
+    fn go[T](let x: T, let n: int) -> list[T]:
+        if n == 0:
+            return []
+        return [x] + go[T](x, n - 1)
+    return go[str]("a", n)
+
+fn wrap[T](let x: T) -> tuple[T, str]:
+    fn build[U](let y: U) -> tuple[T, U]:
+        return (x, y)
+    return build[str]("w")
+
+fn wraps() -> list[Any]:
+    return [wrap[int](4), wrap[Tag](Tag(2))[0].n]
+
+class Box:
+    let k: int
+    fn all(self) -> list[int]:
+        fn plus[T](let x: T) -> int:
+            return self.k + int(str(x))
+        return [plus[int](1), plus[str]("20")]
+
+fn rounds() -> list[int]:
+    mut out: list[int] = []
+    for i in range(3):
+        fn at[T](let x: T) -> int:
+            return i * 10 + len(str(x))
+        out.append(at[int](5))
+    return out
+
+fn ticks() -> list[int]:
+    fn tick[T]() -> int:
+        static mut n: int = 0
+        n += 1
+        return n
+    return [tick[int](), tick[int](), tick[str]()]
+
+fn gens() -> list[Any]:
+    gen each[T](let xs: list[T], let times: int = 2) -> T:
+        for i in range(times):
+            for x in xs:
+                yield x
+    return [list(each[int]([1, 2])), list(each[str](["a"], times=3))]
+
+fn stops() -> None:
+    fn boom[T](let x: T) -> T:
+        raise ValueError("in " + str(x))
+    boom[int](3)
+
+fn ident[T](let x: T) -> T:
+    fn same[T](let y: T) -> T:
+        return y
+    same[str]("hidden")
+    return same[T](x)

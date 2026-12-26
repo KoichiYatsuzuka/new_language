@@ -179,6 +179,9 @@ items make an `Expr::Tuple` (`a[1:, 0]`; pandas_import_plan.md 2-3). ⚠ A postf
 
 `parse_template_params()` — parses `[T: Trait1 and Trait2, U]` on `fn`/`class`/`trait` definitions.
 
+Template methods and templates inside functions (open_bugs.md #36) parse like any other; the parser only decides whether `x[..](..)` is an
+instantiation or a subscript call (`subscript_call.rs`: the names of template methods and of nested templates are collected from the tokens).
+
 `parse_param()` — parses a single function parameter: optional `let`/`mut` qualifier, name, optional `: Type`, optional `= default`. Default value after non-default raises a parse error (`validate_param_defaults`).
 
 `parse_opt_return_type()` — parses optional `-> Type` before `:` in `if`/`for`/`while`/`match`/`block` expressions and at the statement level (where it is consumed and discarded).

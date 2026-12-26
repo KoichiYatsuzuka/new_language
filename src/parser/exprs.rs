@@ -623,7 +623,8 @@ impl Parser {
         //   なり、実行時に `'template' object is not subscriptable` で落ちていた。テンプレートの値は
         //   添字を取れないので、この読み替えで意味の変わる正しいプログラムは無い。
         // import したモジュールのテンプレート（`m.Stack[int].empty()`・`from m import Stack`）も同じ（open_bugs.md の #81）。
-        let base_is_template = self.base_is_template(&expr);
+        // テンプレートのメソッド（`c.conv[int](1)`・open_bugs.md #36）も同じ。
+        let base_is_template = self.base_is_template(&expr) || self.base_is_template_method(&expr);
         // ⚠ `]` の後が `(` でも、中が型として読めないか、左が変数なら添字の呼び出し（`fs[0]()`・`fs[i]()`・open_bugs.md #84・
         //   `subscript_call.rs`）。
         if base_is_template

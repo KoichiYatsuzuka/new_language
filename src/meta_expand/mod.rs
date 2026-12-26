@@ -29,10 +29,14 @@
 
 mod code;
 mod modules;
+mod local_templates;
+mod method_templates;
 mod monomorph;
 mod trait_statics;
 mod type_names;
 mod walk;
+// REPL が使う
+pub use method_templates::{add_late, drop_unused, share as share_methods, LateMethod};
 // ⚠ エディタ（wasm）用。CLI は展開器の中で単相化するので、ルート crate では使わない。
 #[allow(unused_imports)]
 pub use monomorph::monomorphize;
@@ -342,8 +346,14 @@ impl Expander {
 
     /// 置き先の文脈に合わせて `Code` を文へ戻す（採番は本体と共有）。
     fn place(&self, code: &[CodeLine], ctx: Context) -> Result<Vec<Stmt>, String> {
-        let traits = (&self.known_traits, &self.mono.templates.traits);
-        code::code_to_stmts(code, ctx, Some(std::rc::Rc::clone(&self.node_counter)), Some(traits))
+        let templates = &self.mono.templates;
+        let visible = code::Visible {
+            traits: &self.known_traits,
+            imported: &templates.traits,
+            templates: templates.spellings(),
+            methods: &self.mono.method_names,
+        };
+        code::code_to_stmts(code, ctx, Some(std::rc::Rc::clone(&self.node_counter)), Some(visible))
     }
 
     /// 前口上（`gensym` など）を展開用インタプリタへ読み込む（タスク 3-1）。
@@ -621,6 +631,15 @@ pub fn mentions_meta(stmts: &[Stmt]) -> bool {
 pub struct Session {
     ex: Expander,
     started: bool,
+    /// 実行したブロックまでに求められた、テンプレートのメソッドの具体化の数（[`Self::keep_block`]）
+    kept_requests: usize,
+}
+
+/// 展開したブロック（[`Session::expand_block`]）。
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    /// 前のブロックで宣言したクラスに足す、テンプレートのメソッドの具体化
+    pub late: Vec<LateMethod>,
 }
 
 impl Session {
@@ -632,6 +651,7 @@ impl Session {
                 std::collections::HashMap::new(),
             ),
             started: false,
+            kept_requests: 0,
         }
     }
 
@@ -646,9 +666,13 @@ impl Session {
         node_counter: std::rc::Rc<std::cell::Cell<u32>>,
         known_traits: std::collections::HashMap<String, crate::parser::TraitInfo>,
         previous: &[Stmt],
-    ) -> Result<Vec<Stmt>, String> {
+    ) -> Result<Block, String> {
         let ex = &mut self.ex;
-        ex.mono.templates.continue_from(&ex.mono.names, previous);
+        // 止まったブロックで求められた具体化は忘れる（そのブロックの型の名前を持つことがある）
+        ex.mono.requests.truncate(self.kept_requests);
+        ex.mono.old_requests = self.kept_requests;
+        ex.mono.late_methods.clear();
+        ex.mono.templates.continue_from(&ex.mono.names, previous, self.kept_requests);
         ex.node_counter = std::rc::Rc::clone(&node_counter);
         ex.mono.set_counter(node_counter);
         ex.known_traits.extend(known_traits);
@@ -659,12 +683,20 @@ impl Session {
         }
         // ⚠ 前のブロックでメタ関数・テンプレートに出会っていれば、この先も有効のまま。
         ex.has_metafns = ex.has_metafns || ordinary::mentions_meta(&stmts);
-        if !ex.mono.enabled && (ex.has_metafns || monomorph::declares_template(&stmts)) {
-            ex.mono.enabled = true;
+        let was_enabled = ex.mono.enabled;
+        ex.mono.look_for_templates(&stmts, ex.has_metafns);
+        if ex.mono.enabled && !was_enabled {
             // テンプレートがまだ無かったブロックの型の名前（先に `import` した型を、後で取り込んだテンプレートへ渡せるように）
             ex.mono.scan_type_names(previous);
         }
-        expand_body(ex, stmts)
+        let stmts = expand_body(ex, stmts)?;
+        Ok(Block { stmts, late: std::mem::take(&mut ex.mono.late_methods) })
+    }
+
+    /// 最後に展開したブロックを、型検査が通って実行することにした。
+    #[allow(dead_code)]
+    pub fn keep_block(&mut self) {
+        self.kept_requests = self.ex.mono.requests.len();
     }
 }
 
@@ -679,7 +711,7 @@ fn expand_with(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String>
     // ⚠ メタ関数の構文があれば、テンプレートの宣言は展開で初めて現れうる（`quote` で置いたもの・`!装飾子` を付けたもの）ので、
     //   展開の前の文の列だけでは決められない。以前は宣言だけを見て、置いたテンプレートの具体化がどこにも作られず、実行時に
     //   `TemplateError: 'id[int]' is not instantiated` になった（open_bugs.md #18）。
-    ex.mono.enabled = ex.has_metafns || monomorph::declares_template(&stmts);
+    ex.mono.look_for_templates(&stmts, ex.has_metafns);
     expand_body(ex, stmts)
 }
 
@@ -688,6 +720,7 @@ fn expand_body(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String>
     prescan_runtime_names(ex, &stmts);
     ex.mono.scan_type_names(&stmts);
     let mut out = expand_stmts(ex, stmts, Context::TopLevel, std::rc::Rc::new(Vec::new()))?;
+    monomorph::finish(&mut ex.mono, &mut out)?;
     trait_statics::canonical(&mut out);
     // ⚠⚠ 展開後の通常コードに残ったメタ関数への言及を弾く（§1.1・タスク 2-11）。
     //   関数の中の呼び出し・値としての使用・入れ子の定義・通常コードの `^`。

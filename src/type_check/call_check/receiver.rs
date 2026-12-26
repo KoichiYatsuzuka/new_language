@@ -96,6 +96,7 @@ impl TypeChecker {
         let prev_keep = std::mem::replace(&mut self.keep_result_read, keep);
         let obj_ty = self.infer(object);
         self.keep_result_read = prev_keep;
+        self.note_method_use(Some(&obj_ty), attr);
         if let InferredType::Protocol(p, pargs) = self.resolve_protocols(&obj_ty) {
             recv.protocol = Some((p, pargs));
         }
@@ -169,14 +170,12 @@ impl TypeChecker {
             //    `M2`（メソッドの呼び出し）はこの経路なので別に閉じる。
             // ⚠ `__getattr__` を上書きした Python のクラスのインスタンスは、無い名前も上書きが答える（読んで呼ぶ・#11）。
             let answered_by_hook = is_instance && self.getattr_hook_type(&cls_name).is_some();
+            if self.check_template_method_named(&cls_name, attr, span) {
+                return Err(InferredType::Unresolved);
+            }
             if !self.member_exists(&cls_name, attr) && !answered_by_hook {
-                self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::NoSuchMember {
-                        class_name: cls_name.clone(),
-                        member: attr.clone(),
-                    },
-                    span: Some(span.clone()),
-                });
+                let kind = self.no_such_member(&cls_name, attr);
+                self.report_error(StaticTypeError { kind, span: Some(span.clone()) });
             }
             recv.method = Some((cls_name, attr.clone()));
         }

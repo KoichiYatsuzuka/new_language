@@ -1,0 +1,6 @@
+# template_special_method_error.ar — 特殊メソッドはテンプレートにできない（`C(1)` に型引数を書く所が無い・open_bugs.md #36）
+class C:
+    let k: int
+    fn __init__[T](mut self, let x: T) -> None:  # expect: parse - "special method `__init__` cannot have type parameters"
+        self.k = 100
+print(C(1).k)

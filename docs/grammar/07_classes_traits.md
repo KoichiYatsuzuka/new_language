@@ -679,6 +679,37 @@ print(s is Stack[int])      # True
 - trait もテンプレートにできます（`trait Container[T]:`・`class IntBox(Container[int]):`）。
 - 具体化の仕組みは [14_metafunctions.md](14_metafunctions.md) の「テンプレートとの関係」。
 
+### メソッドのテンプレート
+
+メソッドも型パラメータを持てます（`fn` / `static fn` / `class_method fn` / `gen`・クラスもテンプレートでよい）。型引数は呼ぶときに書きます。
+
+```ar
+class Tree[T]:
+    let value: T
+    let kids: list[Tree[T]]
+
+    fn fold[A](self, let start: A, f: function[A, T]->A) -> A:
+        mut acc: A = f(start, self.value)
+        for k in self.kids:
+            acc = k.fold[A](acc, f)
+        return acc
+
+fn join(let a: str, let b: int) -> str:
+    return a + str(b)
+
+let t = Tree[int](1, [Tree[int](2, [])])
+print(t.fold[str]("", join))        # 12
+```
+
+- 具体化（`t.fold[str]`）は、レシーバを束縛した関数の値として読めます。型引数を書かずに呼ぶ・読むのは静的なエラー
+  `TemplateMissingTypeArgs`、型引数の個数が違えば `MethodTypeArgs` です。
+- メソッドの `static mut` の変数は、具体化ごとに 1 つです。
+- **trait / protocol にも宣言できます。** 実装は、型パラメータの個数が同じで（名前は違ってよい）、宣言より強い制約を付けず、
+  型引数を当てはめたシグネチャが合うこと。違えば `TraitConformanceFailed` / `ProtocolConformanceFailed` です。trait の値からも
+  `n.show[int](1)` と呼べます。実行時の `x is P` も、型パラメータの個数と制約を見ます。
+- 特殊メソッド（`__init__`・`__add__` など）は、呼ぶときに型引数を書く所が無いので、型パラメータを持てません（`ParseError`）。
+  変換の `fn __cast__[int](self) -> int` の `[..]` は変換先の型で、テンプレートではありません。
+
 ---
 
 ## `new_type` 宣言

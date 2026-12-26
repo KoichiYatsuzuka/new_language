@@ -79,6 +79,33 @@ impl Diagnostics {
         self.errors.iter().skip(mark.0)
     }
 
+    /// [`Diagnostics::mark`] の後に積んだ診断を取り出す（[`Self::append`] で戻せる）。
+    pub(super) fn split_off(&mut self, mark: Mark) -> Diagnostics {
+        Diagnostics {
+            errors: self.errors.split_off(mark.0),
+            from_instance: self.from_instance.split_off(mark.0),
+            stmt_at: self.stmt_at.split_off(mark.0),
+            warnings: self.warnings.split_off(mark.1),
+            temp_writes: self.temp_writes.split_off(mark.2),
+        }
+    }
+
+    pub(super) fn append(&mut self, mut other: Diagnostics) {
+        self.errors.append(&mut other.errors);
+        self.from_instance.append(&mut other.from_instance);
+        self.stmt_at.append(&mut other.stmt_at);
+        self.warnings.append(&mut other.warnings);
+        self.temp_writes.append(&mut other.temp_writes);
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.mark() == (0, 0, 0)
+    }
+
+    pub(super) fn has_errors(&self) -> bool {
+        !self.errors.is_empty()
+    }
+
     /// [`Diagnostics::mark`] の後に積んだ診断を捨てる（型だけが欲しい推論のため）。
     pub(super) fn rollback(&mut self, mark: Mark) {
         self.errors.truncate(mark.0);

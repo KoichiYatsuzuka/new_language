@@ -36,6 +36,8 @@ struct Hoist {
     types: Vec<(String, bool)>,
     /// 次の番号
     next: usize,
+    /// クラスの本体のテンプレートのメソッドの具体化（`conv[int]`）か、そのために置いた関数の中なら、その中での次の番号
+    instance: Option<usize>,
 }
 
 impl Rewriter for Hoist {
@@ -49,6 +51,17 @@ impl Rewriter for Hoist {
         if let Some(outer) = self.pending.last_mut() {
             outer.extend(left);
         }
+    }
+
+    fn before_stmt(&mut self, rest: &[Stmt]) {
+        // 最上位の文（深さ 1）と、クラスの本体の直下（深さ 2）。クラスは最上位にしか無い
+        use crate::nested_templates::{is_instance_helper, method_instance_name};
+        let instance = match (self.types.len(), self.pending.len()) {
+            (0, 1) => is_instance_helper(&rest[0]),
+            (1, 2) => method_instance_name(&rest[0]).is_some(),
+            _ => return,
+        };
+        self.instance = instance.then_some(0);
     }
 
     fn enter_type(&mut self, def: &Stmt) {
@@ -93,8 +106,18 @@ impl Hoist {
         // 具体化の名前（`Box[int]`）の `[` などは、機械語の記号に使えない
         let plain = |s: &str| s.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect::<String>();
         let class = self.types.last().map_or(String::new(), |(name, _)| format!("{}$", plain(name)));
-        let name = format!("{class}{}$default{}", plain(owner), self.next);
-        self.next += 1;
+        // 具体化は取り込む側も足すので、ほかの既定値の番号を変えないように別に数え、見分けられる名前にする
+        // （`nested_templates::is_instance_helper`）
+        let name = match &mut self.instance {
+            Some(n) => {
+                *n += 1;
+                format!("{class}$default{}${owner}", *n - 1)
+            }
+            None => {
+                self.next += 1;
+                format!("{class}{}$default{}", plain(owner), self.next - 1)
+            }
+        };
         let span = crate::toplevel_code::leading_span(default).unwrap_or_else(crate::token::Span::unknown);
         let call = Expr::Call {
             func: Box::new(Expr::Ident { name: name.clone(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: span.clone() }),
@@ -132,7 +155,7 @@ fn return_type(ann: Option<&str>) -> String {
 }
 
 /// 式 `e` のどこかに制御構文の式（内包表記・`if` 式など）があるか。
-fn has_control_flow(e: &Expr) -> bool {
+pub(crate) fn has_control_flow(e: &Expr) -> bool {
     if matches!(e, Expr::Block { .. } | Expr::IfExpr { .. } | Expr::ForExpr { .. } | Expr::WhileExpr { .. } | Expr::MatchExpr { .. }) {
         return true;
     }
@@ -186,6 +209,35 @@ gen g(let xs: list[int] = [1]) -> int:
         assert_eq!(names(body), ["inner$default0", "inner"]);
         assert!(matches!(params[0].default, Some(Expr::Int(1))));
         assert!(matches!(params[1].default, Some(Expr::Call { .. })));
+    }
+
+    /// テンプレートのメソッドの具体化は取り込む側も足すので、具体化の数でほかの関数の番号が変わってはならない（open_bugs.md #36）。
+    #[test]
+    #[cfg(feature = "native")]
+    fn method_instances_do_not_change_other_numbers() {
+        let class = "\
+class C:
+    let k: int
+    fn conv[T](self, let x: T, let xs: list[int] = [i for i in range(3)]) -> int:
+        return len(xs)
+    fn after(self, let xs: list[int] = [i for i in range(4)]) -> int:
+        fn inner(let ys: list[int] = [i for i in range(5)]) -> int:
+            return len(ys)
+        return inner()
+fn last(let xs: list[int] = [i for i in range(6)]) -> int:
+    return len(xs)
+";
+        let all = |uses: &str| {
+            let source = format!("{class}{uses}");
+            let (stmts, ..) = crate::partial_compiler::standalone::analyze(&source, "t.ar", None, None, None).expect("no error");
+            names(&stmts).into_iter().map(str::to_string).collect::<Vec<_>>()
+        };
+        let bare = all("");
+        let with = all("let c = C(1)\nc.conv[int](1)\nc.conv[str](\"a\")\n");
+        let (mut instances, others): (Vec<String>, Vec<String>) = with.into_iter().partition(|n| n.ends_with(']'));
+        instances.sort();
+        assert_eq!(others, bare);
+        assert_eq!(instances, ["C$$default0$conv[int]", "C$$default0$conv[str]"]);
     }
 
     #[test]

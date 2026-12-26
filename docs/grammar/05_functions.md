@@ -293,6 +293,7 @@ describe[MyInt](MyInt(1))
 
 - 型パラメータは `[T]`、制約付きは `[T: Trait]`、複数の制約は `[T: A and B]` と書きます。
 - **呼ぶときは型引数を明示します**（`identity(42)` は静的なエラー `template 'identity' must be called with explicit type arguments`）。
+  値として読むときも同じです（`let f = identity` はエラー、`let f = identity[int]` と書く）。
 - 具体化（`identity[int]`）は**実行の前（展開時）**に、普通の関数として作ります。同じ型引数の具体化は 1 つだけです
   （[14_metafunctions.md](14_metafunctions.md) の「テンプレートとの関係」）。
 - 型引数が制約を満たさなければ、展開時の `TemplateError` で止まります。組み込みの型（`int` など）は trait を実装しないので、
@@ -301,7 +302,31 @@ describe[MyInt](MyInt(1))
   （呼び出し側のクラス・ほかのモジュールや Python のクラス）を渡せます（`core.Box[Tag]`・`core.Box[o.Tag]`）。`core` が同じ名前の
   別の `Tag` を宣言していても取り違えません。
   ただし、組み込みの型と関数の中で宣言した `enum` は、`core` が同じ名前の型を宣言していると渡せません（`TemplateError`。どちらかの名前を変えます）。
-- `gen` もテンプレートにできます。テンプレートクラスは [07_classes_traits.md](07_classes_traits.md)。
+- `gen` もテンプレートにできます。テンプレートクラスとメソッドのテンプレートは [07_classes_traits.md](07_classes_traits.md)。
+
+### 関数の中のテンプレート
+
+関数・メソッド・ブロックの中にも `fn f[T]` / `gen g[T]` を書けます。
+
+```ar
+fn adder(let base: int) -> function[int]->str:
+    fn show[T](let x: T) -> str:
+        return str(x) + "+" + str(base)
+    return show[int]
+
+let f = adder(10)
+let g = adder(20)
+print(f(1), g(1))        # 1+10 1+20
+```
+
+- 外の関数を呼ぶたびに、使っている型引数ごとのクロージャを作ります。普通の入れ子の `fn` と同じく外の変数を読め、`mut` の変数は
+  外と共有します。
+- `static mut` の変数は、具体化ごとに 1 つです（`tick[int]` と `tick[str]` は別。外の関数もテンプレートなら、その具体化ごとにも別）。
+- 自分自身と、続けて書いた `fn` どうしは互いに呼べます。型引数が大きくなり続ける再帰（`f[T]` が `f[list[T]]` を呼ぶ）は、展開時の
+  `MetaError` です。
+- `@` デコレータは、具体化ごとに掛けます。
+- 型引数を書かずに名前を読むこと（`let f = show`）は、静的なエラー `TemplateMissingTypeArgs` です。具体化してから渡します（`let f = show[int]`）。
+- 使われないテンプレートは具体化されないので、本体の型は検査しません。書いてある名前が見えるかだけを見ます。
 
 ---
 

@@ -10,9 +10,11 @@ use {
     },
     crate::interpreter::{
         ExecResult, FnValue, GeneratorFnValue,
-        Interpreter, NameMap, NameSet, TemplateClassValue, TemplateFnValue, TemplateGenFnValue, TemplateId, Value, Var,
+        Interpreter, NameMap, TemplateClassValue, TemplateFnValue, TemplateGenFnValue, TemplateId, Value, Var,
     },
 };
+
+use super::methods::MethodTable;
 
 impl Interpreter {
     /// `fn` 定義を実行して関数値をスコープに登録する。テンプレート関数はテンプレート値として格納する。
@@ -75,7 +77,7 @@ impl Interpreter {
         Value::GeneratorFn(crate::interpreter::PtRef::new(Rc::new(GeneratorFnValue {
             globals: self.cur_globals,
             owner_class: self.class_context(),
-            name: name.to_string(),
+            name: crate::template_subst::display_name(name).to_string(),
             params: params.to_vec(),
             body: body.to_vec(),
             captured_env: env,
@@ -120,7 +122,7 @@ impl Interpreter {
             closure,
             globals: self.cur_globals,
             owner_class: self.class_context(),
-            name: name.to_string(),
+            name: crate::template_subst::display_name(name).to_string(),
             params: params.to_vec(),
             body,
             captured_env,
@@ -387,6 +389,8 @@ impl Interpreter {
                         crate::interpreter::value::ClassPtr::new_type_of(name, orig_cls.desc),
                     )
                 });
+                // 親に後からメソッドを足すとき（`late_methods.rs`）に引く
+                crate::interpreter::value::hold_thread_class(&new_cls);
                 self.declare_var(name.to_string(), Var::new(Value::Class(crate::interpreter::PtRef::new(new_cls)), false));
             }
             Value::Type(type_name) => {
@@ -492,8 +496,9 @@ impl Interpreter {
     /// クラスのメソッドの `__qualname__`（`C.m`・python_builtins_plan.md のタスク 1-14）。
     ///
     /// 具体化したクラス（`Box[int]`）はテンプレートの名前（`Box.get`）。
-    fn method_qualname(&self, class_name: &str, method: &str) -> Rc<str> {
-        Rc::from(format!("{}.{method}", crate::template_subst::display_name(class_name)))
+    pub(super) fn method_qualname(&self, class_name: &str, method: &str) -> Rc<str> {
+        use crate::template_subst::display_name;
+        Rc::from(format!("{}.{}", display_name(class_name), display_name(method)))
     }
 
     /// クラス `name` の基の名前 `bases` から、型記述子の先祖の配列（[`crate::interpreter::value::ancestor_entry`] の形・3-20 の ⅳ・D-22）を作る。
@@ -569,18 +574,13 @@ impl Interpreter {
             return Ok(ExecResult::Normal);
         }
 
-        let mut methods: NameMap<Vec<Rc<FnValue>>> = Default::default();
-        let mut gen_methods: NameMap<Rc<GeneratorFnValue>> = Default::default();
+        let mut table = MethodTable::default();
         let mut field_defaults = Vec::new();
         let mut class_vars: crate::interpreter::NameIndexMap<Value> = Default::default();
         let mut field_mutability: NameMap<bool> = Default::default();
         let mut own_field_order: Vec<(String, bool, String)> = Vec::new();
         let mut own_field_types: Vec<(String, String)> = Vec::new();
         let mut field_access: NameMap<Accessibility> = Default::default();
-        let mut method_access: NameMap<Accessibility> = Default::default();
-        let mut static_method_names: NameSet = Default::default();
-        let mut self_static_names: NameSet = Default::default();
-        let mut class_method_names: NameSet = Default::default();
         let mut static_vars: NameMap<Rc<RefCell<Value>>> = Default::default();
         let mut static_types: NameMap<crate::interpreter::value::DeclaredType> = Default::default();
 
@@ -593,110 +593,9 @@ impl Interpreter {
             }
         }
 
-        // 同じ名前のメソッドを今までに見た数（機械語の本体の記号を決める・full_compile_plan.md 5-6）
-        let mut seen: HashMap<&str, usize> = HashMap::new();
         for stmt in body {
             match stmt {
-                Stmt::FnDef {
-                    name: mname,
-                    template_params,
-                    params,
-                    body: mbody,
-                    decorators: mdecs,
-                    access: macc,
-                    is_static,
-                    is_class_method,
-                    return_type: mret,
-                    ..
-                } => {
-                    let nth = seen.entry(mname).or_default();
-                    let closure = self.native_method_body(name, mname, *nth, false);
-                    *nth += 1;
-                    let fn_val = Rc::new(FnValue {
-                        native: Default::default(),
-                        capture_plan: Default::default(),
-                        closure,
-                        globals: self.cur_globals,
-                        owner_class: None,
-                        name: mname.clone(),
-                        params: params.clone(),
-                        body: std::rc::Rc::from(&mbody[..]),
-                        captured_env: HashMap::new(),
-                        return_type: mret.clone(),
-                        // メソッドも値ごとの領域を持つ（上の `exec_fn_def` と同じ理由・6-3）
-                        vm_chunk: Some(Default::default()),
-                        bound: None,
-                        qualname: Some(self.method_qualname(name, mname)),
-                        group: None,
-                    });
-                    // `__cast__[TypeName]` メソッドはキャスト専用のキー名で格納する。
-                    // テンプレートパラメータの名前（具体型名）をキーとして使用する。
-                    let storage_name = if mname == "__cast__" && !template_params.is_empty() {
-                        crate::interpreter::functions::note_cast_method();
-                        format!("__cast__[{}]", template_params[0].name)
-                    } else {
-                        mname.clone()
-                    };
-                    if *is_static {
-                        static_method_names.insert(storage_name.clone());
-                        if crate::self_reads::reads_self(mbody, false) {
-                            self_static_names.insert(storage_name.clone());
-                        }
-                    }
-                    if *is_class_method {
-                        class_method_names.insert(storage_name.clone());
-                    }
-                    if *macc != Accessibility::Public {
-                        method_access.insert(storage_name.clone(), macc.clone());
-                    }
-                    if mdecs.is_empty() {
-                        methods.entry(storage_name).or_default().push(fn_val);
-                    } else {
-                        let mut value = Value::Function(crate::interpreter::PtRef::new(fn_val));
-                        for dec_expr in mdecs.iter().rev() {
-                            let dec = self.eval_definition_expr(dec_expr)?;
-                            value = self.apply_value_call(dec, value)?;
-                        }
-                        match value {
-                            Value::Function(f) => {
-                                methods.entry(storage_name).or_default().push(f.rc().clone())
-                            }
-                            other => return Err(format!(
-                                "TypeError: method decorator on '{}' must return a function, got '{}'",
-                                mname,
-                                self.type_name(&other)
-                            )),
-                        }
-                    }
-                }
-                Stmt::GenDef {
-                    name: mname,
-                    params,
-                    body: mbody,
-                    access: macc,
-                    ..
-                } => {
-                    if *macc != Accessibility::Public {
-                        method_access.insert(mname.clone(), macc.clone());
-                    }
-                    let nth = seen.entry(mname).or_default();
-                    let closure = self.native_method_body(name, mname, *nth, true);
-                    *nth += 1;
-                    gen_methods.insert(
-                        mname.clone(),
-                        Rc::new(GeneratorFnValue {
-                            globals: self.cur_globals,
-                            owner_class: None,
-                            name: mname.clone(),
-                            params: params.clone(),
-                            body: mbody.clone(),
-                            captured_env: HashMap::new(),
-                            qualname: Some(self.method_qualname(name, mname)),
-                            group: None,
-                            closure,
-                        }),
-                    );
-                }
+                Stmt::FnDef { .. } | Stmt::GenDef { .. } => table.define(self, name, stmt)?,
                 Stmt::Field {
                     name: fname,
                     kind: FieldKind::Const,
@@ -783,6 +682,7 @@ impl Interpreter {
             crate::interpreter::value::SlotDesc::for_fields(&field_tags, &field_checks)
         };
 
+        let MethodTable { methods, gen_methods, method_access, static_method_names, self_static_names, class_method_names, .. } = table;
         // `__copy__` を持つクラスなら、コンパイル済みコードが値を見ずに複製を省くのをやめる（7-7）
         crate::interpreter::value::note_class_copy_hook(methods.contains_key("__copy__"));
         let mut class_value = crate::interpreter::ClassValue {

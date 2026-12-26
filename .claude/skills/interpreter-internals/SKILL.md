@@ -319,6 +319,8 @@ A type with parts is judged by `value_matches_type_ann` (`mustbe`, `block_return
   `register_mono_instance`) and looked up by the classes the type arguments name, not by their spelling (`find_instance`, open_bugs.md #45). The id survives copying, so the copy of `Box` that `from m import Box` leaves in an
   async worker's globals finds the same instances (open_bugs.md #90). An imported template's instance lives in the globals of the module
   that declares the template; `imported_instance` finds it by name (`Box[int]`, open_bugs.md #81).
+- A template method's instance is an ordinary method named `conv[int]` (open_bugs.md #36). An importer or a later REPL block may add instances to a
+  class that is already defined: `MethodTable` (`exec/methods.rs`) builds the methods for `exec_class_def` and for `define_missing_methods`.
 
 Bound methods (python_builtins_plan.md 1-8 / 1-10): reading `obj.method` returns `FnValue::bind(receiver, target)` — a body-less `FnValue` whose `bound` field holds the receiver and a `BoundTarget` (`Methods` overloads / `Class` — a `class_method` read from a class, receiver = the class, called through `eval_class_method` / `Gen` generator method / `Builtin(name)` for methods of built-in values listed in `type_check::names::BUILTIN_VALUE_METHODS`). `exec_fn_evaled` redirects it to `call_bound_method` (same dispatch as `obj.method(..)`, including the immutable-receiver check; access control was checked at the read). Equality / hash use `FnValue::same_binding` / `identity_ptr`.
 

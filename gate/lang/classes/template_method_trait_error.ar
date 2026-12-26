@@ -1,0 +1,49 @@
+# template_method_trait_error.ar — trait と protocol のテンプレートのメソッドを、実装が満たさない（open_bugs.md #36）
+trait Named:
+    fn name(self) -> str:
+        ...
+trait Conv:
+    fn conv[T](self, let x: T) -> T:
+        ...
+    fn plain(self, let x: int) -> int:
+        ...
+
+class More(Conv):  # expect: static TraitConformanceFailed "takes 2 type parameter(s) but the trait declares 1"
+    fn conv[T, U](self, let x: T) -> T:
+        return x
+    fn plain(self, let x: int) -> int:
+        return x
+class Extra(Conv):  # expect: static TraitConformanceFailed "takes 1 type parameter(s) but the trait declares 0"
+    fn conv[T](self, let x: T) -> T:
+        return x
+    fn plain[T](self, let x: int) -> int:
+        return x
+class Narrow(Conv):  # expect: static TraitConformanceFailed "requires `Named`, which the trait does not"
+    fn conv[U: Named](self, let x: U) -> U:
+        return x
+    fn plain(self, let x: int) -> int:
+        return x
+class Fixed(Conv):  # expect: static TraitConformanceFailed "takes 0 type parameter(s) but the trait declares 1"
+    fn conv(self, let x: int) -> int:
+        return x
+    fn plain(self, let x: int) -> int:
+        return x
+class Returns(Conv):  # expect: static TraitConformanceFailed "signature does not match"
+    fn conv[T](self, let x: T) -> int:
+        return 1
+    fn plain(self, let x: int) -> int:
+        return x
+
+protocol P:
+    fn conv[T](self, let x: T) -> T:
+        ...
+class F:
+    fn conv(self, let x: int) -> int:
+        return x
+class G:
+    fn conv[Z: Named](self, let x: Z) -> Z:
+        return x
+fn use(let p: P) -> None:
+    pass
+use(F())  # expect: static ProtocolConformanceFailed "takes 0 type parameter(s) but the protocol declares 1"; static CallArgTypeMismatch
+use(G())  # expect: static ProtocolConformanceFailed "requires `Named`, which the protocol does not"; static CallArgTypeMismatch

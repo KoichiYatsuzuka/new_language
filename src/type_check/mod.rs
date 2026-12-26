@@ -17,6 +17,7 @@ pub(crate) mod builtin_method_types;
 mod decorator;
 // 同じブロックの同名の `fn` が実引数で見分けられるか（known_bugs.md #67）
 mod overload_groups;
+mod method_instances;
 pub(crate) mod names;
 pub(crate) mod builtin_members;
 // 組み込みの値のメソッドのシグネチャの表（型検査と VS Code 拡張が読む・open_bugs.md #66）
@@ -110,6 +111,10 @@ pub struct TypeChecker {
     decorated_types: Vec<(crate::token::Span, InferredType)>,
     /// trait の既定のメソッドの本体で報告済みの診断（[`Self::with_trait_body_dedup`]・open_bugs.md #33）。
     trait_body_reported: diagnostics::TraitBodyReported,
+    /// テンプレートのメソッドの具体化についての記録（open_bugs.md #36）。
+    method_instances: method_instances::MethodInstances,
+    /// [`method_instances::drop_unused`] が消すもの。
+    unused_methods: method_instances::Unused,
     /// AST 型解決層の注釈（タスク #16・段階(a)）。検査走査中に `infer`/`check` が node-id 索引で
     /// 型・検査指示を焼く。`check_program` が取り出す（`check` は注釈を捨てる）。
     annotations: annotations::AstAnnotations,
@@ -415,6 +420,8 @@ impl TypeChecker {
             diags: Diagnostics::default(),
             decorated_types: Vec::new(),
             trait_body_reported: Default::default(),
+            method_instances: Default::default(),
+            unused_methods: Default::default(),
             annotations: annotations::AstAnnotations::default(),
             registry_incomplete: Self::has_unloaded_import(stmts),
             protocol_assumptions: std::cell::RefCell::new(Vec::new()),
@@ -488,6 +495,7 @@ impl TypeChecker {
         }
         let mut tc = Self::new(stmts);
         tc.check_stmts(stmts);
+        tc.settle_method_instances();
         let shared = tc.shared_writes(stmts);
         let mut errors = tc.diags.into_parts().0;
         temp_writes::add_shared(&mut errors, shared);
@@ -545,7 +553,7 @@ impl TypeChecker {
         Vec<StaticTypeWarning>,
         annotations::AstAnnotations,
     ) {
-        let (errors, warnings, annotations, _) = match refine::lower::lowered(stmts) {
+        let ((errors, warnings, annotations, _), unused) = match refine::lower::lowered(stmts) {
             None => Self::check_program_inner(stmts, None, false),
             Some(mut l) => {
                 // `stmts` を消した形に、`l.core` を元の形に入れ替える
@@ -555,6 +563,7 @@ impl TypeChecker {
                 Self::check_program_inner(stmts, Some(surface), false)
             }
         };
+        method_instances::drop_unused(stmts, &unused);
         (errors, warnings, annotations)
     }
 
@@ -569,10 +578,10 @@ impl TypeChecker {
         EditorRecords,
     ) {
         match refine::lower::lowered(stmts) {
-            None => Self::check_program_inner(stmts, None, record_bindings),
+            None => Self::check_program_inner(stmts, None, record_bindings).0,
             Some(l) => {
                 let (core, surface) = l.split(stmts);
-                Self::check_program_inner(&core, Some(surface), record_bindings)
+                Self::check_program_inner(&core, Some(surface), record_bindings).0
             }
         }
     }
@@ -637,16 +646,15 @@ impl TypeChecker {
         Self::check_either(stmts, true)
     }
 
-    /// `surface`: 依存型の構文を消す前の構文木（依存型を使うときだけ。`stmts` は消した後）。
+    /// `surface`: 依存型の構文を消す前の構文木（依存型を使うときだけ。`stmts` は消した後）。戻り値の 2 つ目は、走らせる前に消す具体化。
+    #[allow(clippy::type_complexity)]
     fn check_program_inner(
         stmts: &[Stmt],
         surface: Option<refine::Surface>,
         record_bindings: bool,
     ) -> (
-        Vec<StaticTypeError>,
-        Vec<StaticTypeWarning>,
-        annotations::AstAnnotations,
-        EditorRecords,
+        (Vec<StaticTypeError>, Vec<StaticTypeWarning>, annotations::AstAnnotations, EditorRecords),
+        method_instances::Unused,
     ) {
         crate::run_report::note_front("check", "");
         let (tc, refined) = Self::check_refined(stmts, surface.as_ref(), |tc| {
@@ -657,13 +665,14 @@ impl TypeChecker {
             tc.check_stmts(stmts);
         });
         let mut tc = tc;
+        let unused = std::mem::take(&mut tc.unused_methods);
         let shared = tc.shared_writes(stmts);
         let instance_names = tc.registry.instance_names().clone();
         let (errors, warnings, annotations, records) = tc.into_results();
         let mut errors = Self::merge_instance_errors(errors, &instance_names);
         refine::add_problems(&mut errors, refined);
         temp_writes::add_shared(&mut errors, shared);
-        (errors, warnings, annotations, records)
+        ((errors, warnings, annotations, records), unused)
     }
 
     /// `stmts` の名前を集めた型検査で `check` を行い、続けて依存型の検査をする（`surface`: 依存型の構文を消す前の構文木。使うときだけ）。
@@ -681,6 +690,7 @@ impl TypeChecker {
             }
             tc.promises.get_mut().broken = std::mem::take(&mut broken);
             check(&mut tc);
+            tc.unused_methods = tc.settle_method_instances();
             let Some(s) = surface else { return (tc, Vec::new()) };
             match refine::check(s, &tc) {
                 Ok((problems, conforming)) => {

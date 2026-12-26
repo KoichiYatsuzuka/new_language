@@ -1,0 +1,17 @@
+# template_method_error.ar — 取り込んだクラスのテンプレートのメソッドの誤った使い方（open_bugs.md #36）
+import template_method_mods.tools as m
+class Item:
+    let s: str
+let t = m.Tool(5)
+t.wrap[Item](m.Item(1))  # expect: static CallArgTypeMismatch "expects 'Item' but got 'template_method_mods.tools.Item'"
+t.wrap[m.Item](Item("a"))  # expect: static CallArgTypeMismatch "but got 'Item'"
+t.wrap(1)  # expect: static TemplateMissingTypeArgs
+
+class Mine:
+    fn wrap[T](self, let x: T) -> str:
+        return "mine"
+fn local_enum() -> None:
+    enum Mode:
+        P
+    Mine().wrap[Mode](Mode.P)
+    t.wrap[Mode](Mode.P)  # expect: static MethodTypeArgs "has another type of the same name"

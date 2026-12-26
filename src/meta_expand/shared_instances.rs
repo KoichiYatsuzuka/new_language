@@ -12,6 +12,8 @@
 // 例: 入口の `import m` の本体が `[class Box[T], fn f, class Box[int]]`、`n.ar` の `import m` の本体が `[class Box[T], fn f, class Box[str]]`
 //     → どちらも `[class Box[T], fn f, class Box[int], class Box[str]]`
 //
+// クラスの本体に置いたテンプレートのメソッドの具体化（`conv[int]`）も、同じ並びにそろえる。
+//
 // ⚠ 具体化は、モジュールを最初に読み込んだときに全部定義する（そろえなければ、2 回目からの `import` で足りないものを定義する・
 //   `define_missing_instances`）。
 
@@ -19,12 +21,48 @@ use std::collections::HashMap;
 
 use crate::ast::Stmt;
 use crate::module_path::is_arrow_source_lang;
+use crate::nested_templates::{class_like, method_instance_name};
 
 /// モジュールの本体の末尾に置く具体化。
 #[derive(Clone, Debug, Default)]
 pub struct SharedInstances {
     /// 具体化の宣言（`import` 文をたどった順・名前は 1 回ずつ）。モジュール自身の具体化も、本体の末尾にあれば入る
     pub decls: Vec<Stmt>,
+    /// クラス・trait・protocol の名前と、その本体に置いたテンプレートのメソッドの具体化（open_bugs.md #36）。持つものだけ
+    pub methods: Vec<(String, Vec<Stmt>)>,
+}
+
+impl SharedInstances {
+    /// モジュールの本体 `body` のクラスの、テンプレートのメソッドの具体化を、[`Self::methods`] のとおり（名前と順）にする。`copy` は、足す
+    /// ものの写しを作る。
+    pub(crate) fn set_methods(&self, body: &mut [Stmt], mut copy: impl FnMut(&Stmt) -> Stmt) {
+        for st in body {
+            let Some((name, _)) = class_like(st) else { continue };
+            let wanted = self.methods.iter().find(|(c, _)| c == name).map_or(&[][..], |(_, ms)| ms);
+            let (Stmt::ClassDef { body, .. } | Stmt::TraitDef { body, .. } | Stmt::ProtocolDef { body, .. }) = st else {
+                unreachable!("checked above")
+            };
+            let (own, mut members): (Vec<Stmt>, _) = std::mem::take(body).into_iter().partition(|m| method_instance_name(m).is_some());
+            for w in wanted {
+                let own = own.iter().find(|m| method_instance_name(m) == method_instance_name(w));
+                members.push(own.cloned().unwrap_or_else(|| copy(w)));
+            }
+            *body = members;
+        }
+    }
+
+    /// 検査し終えたモジュールの本体 `body` に残っていない具体化（使わないクラスに置いたもの・`type_check::method_instances`）を除く。
+    pub(crate) fn keep_methods_in(&mut self, body: &[Stmt]) {
+        for (class, methods) in &mut self.methods {
+            let kept: Vec<&str> = body
+                .iter()
+                .filter_map(class_like)
+                .filter(|(c, _)| c == class)
+                .flat_map(|(_, members)| members.iter().filter_map(method_instance_name))
+                .collect();
+            methods.retain(|m| method_instance_name(m).is_some_and(|n| kept.contains(&n)));
+        }
+    }
 }
 
 /// 名前に型引数を持つ宣言（展開器が置いた具体化）なら、その名前。
@@ -72,10 +110,23 @@ fn collect(importer: &[Stmt], found: &mut HashMap<String, SharedInstances>) {
     for (module, body) in importer.iter().filter_map(arrow_import) {
         collect(body, found);
         let tail = &body[tail_start(body)..];
-        if tail.is_empty() {
+        let methods = body.iter().filter_map(class_like).any(|(_, members)| members.iter().any(|m| method_instance_name(m).is_some()));
+        if tail.is_empty() && !methods {
             continue;
         }
         let shared = found.entry(module).or_default();
+        for (class, members) in body.iter().filter_map(class_like) {
+            for m in members.iter().filter(|m| method_instance_name(m).is_some()) {
+                let at = shared.methods.iter().position(|(c, _)| c == class).unwrap_or_else(|| {
+                    shared.methods.push((class.to_string(), Vec::new()));
+                    shared.methods.len() - 1
+                });
+                let all = &mut shared.methods[at].1;
+                if !all.iter().any(|a| method_instance_name(a) == method_instance_name(m)) {
+                    all.push(m.clone());
+                }
+            }
+        }
         for decl in tail {
             let Some(name) = instance_name(decl) else { continue };
             if !shared.decls.iter().any(|d| instance_name(d) == Some(name)) {
@@ -95,6 +146,7 @@ fn rewrite(stmts: &mut [Stmt], found: &HashMap<String, SharedInstances>) {
         if let Some(shared) = found.get(&module.join(".")) {
             body.truncate(tail_start(body));
             body.extend(shared.decls.iter().cloned());
+            shared.set_methods(body, Stmt::clone);
         }
     }
 }

@@ -54,18 +54,6 @@ pub(crate) fn arrow_import(st: &Stmt) -> Option<(&str, &[String], &[Stmt])> {
     }
 }
 
-/// モジュールの本体 `body` が `import` した Arrow のモジュールのうち、本体（とその先の `import`）に具体化を持つものの文。
-///
-/// 具体化はテンプレートを宣言したモジュールの本体に置く。`from wrapper import Box`（wrapper が core から取り込んだ `Box`）の
-/// `Box[int]` は、wrapper の本体の中の `from core import Box` の本体にある。同じモジュールの 2 回目以降の `import` は本体を
-/// 走らせないので、実行時・型レジストリ・型検査はここから具体化だけを拾う。
-pub(crate) fn imports_holding_instances(body: &[Stmt]) -> Vec<&Stmt> {
-    fn holds(body: &[Stmt]) -> bool {
-        body.iter().any(|st| instance_decl_name(st).is_some() || arrow_import(st).is_some_and(|(_, _, b)| holds(b)))
-    }
-    body.iter().filter(|st| arrow_import(st).is_some_and(|(_, _, b)| holds(b))).collect()
-}
-
 /// `import` 文が束縛した、テンプレートか trait を指す名前。
 pub(crate) struct Bound {
     /// `import` した側での綴り（`Box`・`c.Box`・`pkg.sub.Box`）。

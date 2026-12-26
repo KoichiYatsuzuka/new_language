@@ -263,6 +263,8 @@ fn class_or_trait_body_stubs(body: &[Stmt], indent_level: usize) -> String {
 /// Returns `(access, stub_text)` for a class body statement, or `None` to skip it.
 fn class_body_item_stub(stmt: &Stmt, indent_level: usize) -> Option<(Accessibility, String)> {
     match stmt {
+        // テンプレートのメソッドの具体化（`conv[int]`）は書かない。宣言（`fn conv[T]`）が別にある（open_bugs.md #36）
+        st if crate::nested_templates::method_instance_name(st).is_some() => None,
         Stmt::Field { src: _,
             name,
             kind,
@@ -391,6 +393,22 @@ class C:
         for line in ["    static fn one(x: int) -> int:", "    class_method fn make(cls: type[Self], x: int) -> Self:", "    fn get(self) -> int:"] {
             assert!(stub.lines().any(|l| l == line), "{line}\n{stub}");
         }
+        crate::parser::Parser::new(crate::lexer::Lexer::new(&stub, "").tokenize(), None).parse_program().expect("the stub parses");
+    }
+
+    /// テンプレートのメソッドは、書いた宣言だけを載せる。具体化（`conv[int]`）は載せない（open_bugs.md #36）。
+    #[test]
+    fn stubs_show_template_methods_as_written() {
+        let src = "\
+class C:
+    fn conv[T](self, let x: T) -> T:
+        return x
+C().conv[int](1)
+";
+        let (_, _, written) = crate::partial_compiler::standalone::analyze(src, "", None, None, None).expect("no error");
+        let stub = super::generate_stub(&written.expect("a template method is dropped after the check"));
+        assert!(stub.contains("    fn conv[T](self, x: T) -> T:\n"), "{stub}");
+        assert_eq!(stub.matches("conv").count(), 1, "{stub}");
         crate::parser::Parser::new(crate::lexer::Lexer::new(&stub, "").tokenize(), None).parse_program().expect("the stub parses");
     }
 }

@@ -2,7 +2,7 @@
 
 use {
     crate::ast::{Expr, Stmt, TupleTarget},
-    crate::template_imports::{arrow_import, imports_holding_instances, instance_decl_name, template_decl_name},
+    crate::template_imports::{arrow_import, instance_decl_name, template_decl_name},
     crate::type_check::types::{FnTypeParam, InferredType},
     crate::type_check::TypeChecker,
 };
@@ -45,7 +45,7 @@ impl TypeChecker {
             .collect();
         // このモジュールが取り込んだモジュールの本体にだけある具体化（再エクスポートしたテンプレート・open_bugs.md の #81）
         if !first {
-            for nested in imports_holding_instances(body) {
+            for nested in crate::nested_templates::imports_holding_instances(body) {
                 let (lang, module, body) = arrow_import(nested).expect("an Arrow import");
                 self.annotate_module_body(lang, module, body);
             }

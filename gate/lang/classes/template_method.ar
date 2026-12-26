@@ -1,0 +1,133 @@
+# template_method.ar — クラスのメソッドに書いたテンプレート（正例・open_bugs.md #36）
+#
+# 以前は、呼び出し `c.conv[int](1)` が添字の呼び出しと読まれて、型検査か実行時に止まった。
+from ...lib.check import check_eq
+
+class Tag:
+    let n: int
+
+# ── メソッド・static・class_method・gen ──
+class C:
+    let k: int
+    mut n: int
+    fn conv[T](self, let x: T) -> tuple[T, int]:
+        return (x, self.k)
+    fn twice[T](self, let x: T) -> list[T]:
+        return [self.conv[T](x)[0], x]
+    static fn make[T](let x: T) -> list[T]:
+        return [x]
+    class_method fn of[T](cls: type[Self], let x: T) -> str:
+        return cls.__name__ + str(x)
+    gen each[T](self, let x: T, let times: int = 2) -> T:
+        for i in range(times):
+            yield x
+    fn put[T](mut self, let x: T, mut out: list[T]) -> None:
+        self.n += 1
+        out.append(x)
+    fn over[T](self, let x: T, let y: Option[T] = None) -> T:
+        if y is None:
+            return x
+        return y
+    fn filled[T](self, let x: T, let ns: list[int] = [i * 2 for i in range(3)]) -> list[T]:
+        return [x for n in ns]
+    fn hits[T](self) -> int:
+        static mut count: int = 0
+        count += 1
+        return count
+    private:
+    fn secret[T](self, let x: T) -> T:
+        return x
+    public:
+    fn open[T](self, let x: T) -> T:
+        return self.secret[T](x)
+
+let c = C(7, 0)
+check_eq([c.conv[int](2), c.conv[str]("a"), c.conv[Tag](Tag(3))[0].n], [(2, 7), ("a", 7), 3], "a method")
+check_eq(c.twice[float](1.5), [1.5, 1.5], "a template method calls another")
+check_eq([C.make[int](4), C.make[str]("s")], [[4], ["s"]], "a static method")
+check_eq(C.of[int](4), "C4", "a class method")
+check_eq([list(c.each[int](3)), list(c.each[str]("g", times=1))], [[3, 3], ["g"]], "a generator")
+check_eq([c.over[int](1), c.over[int](1, 2)], [1, 2], "a default value")
+check_eq(c.over[str]("p", y="q"), "q", "a keyword argument")
+check_eq(c.filled[str]("z"), ["z", "z", "z"], "a default value with a comprehension")
+check_eq([c.hits[int](), c.hits[int](), c.hits[str](), c.hits[ int ]()], [1, 2, 1, 3], "a static per instantiation")
+check_eq(c.open[int](3), 3, "a private template method")
+mut m = C(1, 0)
+mut out: list[str] = []
+m.put[str]("a", out)
+m.put[str]("b", out)
+check_eq([m.n, len(out)], [2, 2], "mut self and a mut parameter")
+
+# ── 値として読む ──
+let f = c.conv[int]
+check_eq(f(9), (9, 7), "a bound method")
+check_eq(f.__name__, "conv", "__name__")
+check_eq(list(map(c.twice[int], [1, 2])), [[1, 1], [2, 2]], "passed to map")
+let table: dict[str, function[int]->list[int]] = {"a": c.twice[int]}
+check_eq(table["a"](4), [4, 4], "kept in a dict")
+
+# ── テンプレートのクラスのメソッド ──
+class Box[T]:
+    let v: T
+    fn pair[U](self, let u: U) -> tuple[T, U]:
+        return (self.v, u)
+    fn count[U](self) -> int:
+        static mut n: int = 0
+        n += 1
+        return n
+check_eq([Box[int](3).pair[str]("p"), Box[str]("z").pair[int](1)], [(3, "p"), ("z", 1)], "a template class")
+check_eq([Box[int](1).count[str](), Box[int](2).count[str](), Box[str]("").count[str]()], [1, 2, 1], "a static per class instantiation")
+fn paired[T](let b: Box[T]) -> tuple[T, float]:
+    return b.pair[float](2.5)
+check_eq(paired[int](Box[int](8)), (8, 2.5), "from a template function")
+
+# ── 再帰（クラスの型引数とメソッドの型引数）──
+class Tree[T]:
+    let v: T
+    let kids: list[Tree[T]]
+    fn fold[A](self, let init: A, f: function[A, T]->A) -> A:
+        mut acc: A = f(init, self.v)
+        for k in self.kids:
+            acc = k.fold[A](acc, f)
+        return acc
+    fn mapped[U](self, f: function[T]->U) -> Tree[U]:
+        return Tree[U](f(self.v), [k.mapped[U](f) for k in self.kids])
+fn add(let a: int, let b: int) -> int:
+    return a + b
+fn show(let a: int) -> str:
+    return "<" + str(a) + ">"
+fn cat(let a: str, let b: str) -> str:
+    return a + b
+let tree = Tree[int](1, [Tree[int](2, []), Tree[int](3, [Tree[int](4, [])])])
+check_eq(tree.fold[int](0, add), 10, "a recursive template method")
+check_eq(tree.mapped[str](show).fold[str]("", cat), "<1><2><3><4>", "to another instantiation of the class")
+
+# ── 関数の中のテンプレートと組み合わせる ──
+fn outer(let k: int) -> list[Any]:
+    let d = C(k, 0)
+    fn inner[T](let x: T) -> tuple[T, int]:
+        return d.conv[T](x)
+    fn plain() -> tuple[bool, int]:
+        return d.conv[bool](True)
+    return [inner[str]("s"), inner[int](k), plain(), [d.conv[int](i)[0] for i in range(3)]]
+check_eq(outer(2), [("s", 2), (2, 2), (True, 2), [0, 1, 2]], "from nested functions")
+
+class Holder:
+    let k: int
+    fn conv[T](self, let x: T) -> list[T]:
+        let k = self.k
+        fn rep(let y: T) -> list[T]:
+            return [y for i in range(k)]
+        let g = rep
+        return g(x)
+check_eq([Holder(2).conv[str]("s"), Holder(1).conv[int](5)], [["s", "s"], [5]], "a nested function in the instance")
+
+# ── new_type・Self・async ──
+new_type Sub: C
+let s = Sub(5, 0)
+check_eq(s.conv[int](1), (1, 5), "through a new_type")
+let mng = AsyncManager()
+mng <- async->int:
+    block_return c.conv[int](41)[0] + 1
+mng.wait_for_finish()
+check_eq(mng.results[0], 42, "inside a task")

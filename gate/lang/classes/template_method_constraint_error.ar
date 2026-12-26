@@ -1,0 +1,9 @@
+# template_method_constraint_error.ar — テンプレートのメソッドの制約を満たさない型引数（open_bugs.md #36）
+# expect-file: expand TemplateError "type `int` does not satisfy trait `Named`"
+trait Named:
+    fn name(self) -> str:
+        ...
+class C:
+    fn conv[T: Named](self, let x: T) -> str:
+        return x.name()
+C().conv[int](1)

@@ -15,6 +15,10 @@ pub(crate) trait Rewriter {
     fn stmt(&mut self, _stmt: &mut Stmt) {}
     /// 中を歩き終えた式。`Name[T](..)` の呼び先（`Name[T]`）では呼ばない（呼び出しの式の側で見る）
     fn expr(&mut self, _expr: &mut Expr) {}
+    /// この文の中を歩かない（[`Self::stmt`] も呼ばない）
+    fn skips(&mut self, _stmt: &Stmt) -> bool {
+        false
+    }
     /// 関数・ジェネレータの定義の本体に入る・出る
     fn enter_fn(&mut self, _params: &mut [Param], _body: &[Stmt]) {}
     fn leave_fn(&mut self) {}
@@ -34,6 +38,8 @@ pub(crate) trait Rewriter {
     fn before(&mut self) -> Vec<Stmt> {
         Vec::new()
     }
+    /// ブロックかクラス・trait・protocol の本体の文を全部歩いた後（[`Self::block_out`] の前）
+    fn block_end(&mut self, _stmts: &mut Vec<Stmt>) {}
     /// クラス・trait・protocol の定義（文 `def`）の本体に入る・出る
     fn enter_type(&mut self, _def: &Stmt) {}
     fn leave_type(&mut self) {}
@@ -51,16 +57,18 @@ pub(crate) fn in_stmts(r: &mut impl Rewriter, stmts: &mut Vec<Stmt>) {
         stmts.splice(i..i, put);
         i += n + 1;
     }
+    r.block_end(stmts);
     r.block_out();
 }
 
 /// クラス・trait・protocol の本体。
-fn in_members(r: &mut impl Rewriter, body: &mut [Stmt]) {
+fn in_members(r: &mut impl Rewriter, body: &mut Vec<Stmt>) {
     r.block_in();
     for i in 0..body.len() {
         r.before_stmt(&body[i..]);
         in_stmt(r, &mut body[i]);
     }
+    r.block_end(body);
     r.block_out();
 }
 
@@ -111,6 +119,9 @@ fn in_fn(r: &mut impl Rewriter, params: &mut [Param], body: &mut Vec<Stmt>) {
 
 /// 文 1 つの中を全部歩いて書き直す。
 pub(crate) fn in_stmt(r: &mut impl Rewriter, stmt: &mut Stmt) {
+    if r.skips(stmt) {
+        return;
+    }
     if matches!(stmt, Stmt::ClassDef { .. } | Stmt::TraitDef { .. } | Stmt::ProtocolDef { .. }) {
         r.enter_type(stmt);
     }
@@ -195,9 +206,9 @@ pub(crate) fn in_stmt(r: &mut impl Rewriter, stmt: &mut Stmt) {
         | Stmt::Break(_)
         | Stmt::Continue(_)
         | Stmt::Pass
-        | Stmt::BreakPoint { .. } => {}
-        // 型検査の入口がクラスにする
-        Stmt::TagDef { .. } => unreachable!("{}", crate::dep_syntax::not_lowered()),
+        | Stmt::BreakPoint { .. }
+        // 述語は名前だけ（展開のあとの型検査の入口がクラスにする）
+        | Stmt::TagDef { .. } => {}
     }
     if matches!(stmt, Stmt::ClassDef { .. } | Stmt::TraitDef { .. } | Stmt::ProtocolDef { .. }) {
         r.leave_type();

@@ -1,0 +1,9 @@
+# nested_template_constraint_error.ar — 関数の中のテンプレートの、制約を満たさない型引数（open_bugs.md #36）
+# expect-file: expand TemplateError "type `int` does not satisfy trait `Named`"
+trait Named:
+    fn name(self) -> str:
+        ...
+fn outer() -> None:
+    fn call[T: Named](let x: T) -> str:
+        return x.name()
+    call[int](1)

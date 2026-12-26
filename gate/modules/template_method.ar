@@ -1,0 +1,37 @@
+# template_method.ar — 取り込んだクラス・trait の、テンプレートのメソッド（正例・open_bugs.md #36）
+#
+# 型引数は、書いたファイルの名前で指すクラスになる（モジュールにも `Item` がある）。
+from ..lib.check import check_eq
+import template_method_mods.tools as m
+from template_method_mods.tools import Tool, Shown, Counted
+
+class Item:
+    let s: str
+class S(Shown):
+    let q: int
+class A(Counted):
+    let q: int
+
+let t = Tool(5)
+check_eq(t.wrap[Item](Item("a"))[1].s, "a", "this file's class as the type argument")
+check_eq(t.both[m.Item](m.Item(8))[0][0].n, 8, "the module's class as the type argument")
+check_eq(m.Tool.make[int](3), [3], "a static method")
+check_eq([S(1).show[int](4), t.show[str]("x")], ["shown 4", "shown x"], "a default method of an imported trait")
+check_eq(m.Box[int](3).pair[str]("p"), (3, "p"), "a method of an imported template class")
+check_eq(list(t.each[int](3)), [3, 3], "a generator")
+check_eq(m.call(t, 3), [3, 3], "the module's own instantiation")
+
+# ── `static mut` は、同じ型引数なら共有する（どのファイルが書いても）──
+check_eq([m.local(), t.count[int](), t.count[str](), m.local()], [4, 2, 1, 6], "a static shared with the module")
+check_eq([A(1).hit[Item](), A(1).hit[Item](), A(1).hit[m.Item]()], [1, 2, 1], "two classes named Item")
+check_eq([A(1).hit[int](), m.B(1).hit[int]()], [1, 2], "a static of a default method")
+
+# ── モジュールの `Tool` にも `wrap` があり、モジュールに同じ名前の別の `Mode` がある（使うのは `Mine` の `wrap` だけ）──
+class Mine:
+    fn wrap[T](self, let x: T) -> str:
+        return "mine"
+fn local_enum() -> str:
+    enum Mode:
+        P
+    return Mine().wrap[Mode](Mode.P)
+check_eq(local_enum(), "mine", "an unrelated class with a method of the same name")

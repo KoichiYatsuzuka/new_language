@@ -111,12 +111,17 @@ pub struct Parser {
     /// `import` したモジュールのテンプレートは、束縛した綴り（`Box`・`c.Box`・`pkg.sub.Box`）で入る
     /// （[`Self::note_imported_templates`]・open_bugs.md の #81）。
     known_templates: HashSet<String>,
+    /// テンプレートのメソッド（`class C: fn conv[T](..)`）の名前。このファイルのクラスと、import した Arrow のモジュールのもの
+    /// （`c.conv[int](1)` を具体化と読む・open_bugs.md #36）。
+    template_methods: HashSet<String>,
     /// 最上位の `import` 文が読み込んだモジュールごとの、テンプレートを指す名前（[`crate::template_imports`]）。
     imported_templates: crate::template_imports::ModuleExports,
     /// 最上位の `import` 文が束縛した trait（`class D(tm.Named)`・open_bugs.md #38）。
     imported_traits: crate::trait_home::ImportedTraits,
     /// このファイルで変数として束縛する名前（`x[..](..)` を添字の呼び出しと読むか・open_bugs.md #84・`subscript_call.rs`）。
     known_variables: HashSet<String>,
+    /// 変数としても、関数・クラスなどとしても束縛する名前。
+    ambiguous_names: HashSet<String>,
     /// クラス・trait・`enum` などの名前（`C`・import した `m.C`）。メンバーの `C.reg[k]()` は添字の呼び出し（open_bugs.md #149）。
     known_classes: HashSet<String>,
     /// Names declared with `protocol` — instantiation of these is a parse-time error.
@@ -239,7 +244,8 @@ impl Parser {
         //      class Box[T]: ...                #   （宣言はこの後）
         //    さらに `trait X[T]` は**登録すらされていなかった**（class だけ登録していた）。
         let known_templates = Self::scan_template_names(&tokens);
-        let known_variables = Self::scan_variable_names(&tokens);
+        let template_methods = Self::scan_template_methods(&tokens);
+        let (known_variables, ambiguous_names) = Self::scan_variable_names(&tokens);
         let known_classes = Self::scan_class_names(&tokens);
         let tokens_rc = std::sync::Arc::new(tokens);
         Self {
@@ -255,9 +261,11 @@ impl Parser {
             known_new_types: HashSet::new(),
             aliases: HashMap::new(),
             known_templates,
+            template_methods,
             imported_templates: Default::default(),
             imported_traits: Default::default(),
             known_variables,
+            ambiguous_names,
             known_classes,
             known_protocols: HashSet::new(),
             source_dir: resolved.clone(),
@@ -394,6 +402,12 @@ impl Parser {
     pub(crate) fn set_known_traits(&mut self, known: std::collections::HashMap<String, TraitInfo>, imported: crate::trait_home::ImportedTraits) {
         self.known_traits.extend(known);
         self.imported_traits = imported;
+    }
+
+    /// 展開器が置いたコードから見えるテンプレートと、テンプレートのメソッドの名前を渡す。パースを始める前に呼ぶ。
+    pub(crate) fn set_known_templates(&mut self, templates: Vec<String>, methods: &HashSet<String>) {
+        self.known_templates.extend(templates);
+        self.template_methods.extend(methods.iter().cloned());
     }
 
     /// node-id カウンタを差し替える（設計書 §0.3 / タスク 2-1）。

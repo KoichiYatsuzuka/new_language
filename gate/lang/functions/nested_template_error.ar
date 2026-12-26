@@ -1,0 +1,20 @@
+# nested_template_error.ar — 関数の中のテンプレートの `fn` の誤った使い方（open_bugs.md #36）
+fn outer() -> None:
+    fn ident[T](let x: T) -> T:
+        return x
+    let a: str = ident[int](1)  # expect: static VarTypeMismatch
+    ident[int]("a")  # expect: static CallArgTypeMismatch
+    ident(1)  # expect: static TemplateMissingTypeArgs
+    let f = ident  # expect: static TemplateMissingTypeArgs
+    let g: function[int]->int = ident[str]  # expect: static VarTypeMismatch
+    if True:
+        fn inner[T](let x: T) -> int:
+            return x + 1  # expect: static IncompatibleBinOp
+        inner[int](1)
+        inner[str]("a")
+    inner[int](2)  # expect: static UndefinedName
+
+fn unused() -> None:
+    fn body[T](let x: T) -> T:
+        return missing  # expect: static UndefinedName
+outer()

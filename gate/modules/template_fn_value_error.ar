@@ -1,0 +1,16 @@
+# template_fn_value_error.ar — 型引数を書かずに、テンプレートの関数を値として読む（open_bugs.md #192）
+#
+# 以前は検査を通り、呼んだところで実行時の TemplateError になった。
+import template_method_mods.fns as lib
+from template_method_mods.fns import wrap
+fn ident[T](let x: T) -> T:
+    return x
+gen each[T](let x: T) -> T:
+    yield x
+let f = ident  # expect: static TemplateMissingTypeArgs "'ident'"
+let g = each  # expect: static TemplateMissingTypeArgs "'each'"
+let ys = list(map(ident, [1]))  # expect: static TemplateMissingTypeArgs "'ident'"
+let w = wrap  # expect: static TemplateMissingTypeArgs "'wrap'"
+let z = lib.wrap  # expect: static TemplateMissingTypeArgs "'template_method_mods.fns.wrap'"
+ident(1)  # expect: static TemplateMissingTypeArgs "'ident'"
+lib.wrap(1)  # expect: static TemplateMissingTypeArgs

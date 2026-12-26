@@ -498,7 +498,7 @@ impl TypeRegistryBuilder {
     }
 
     /// メインのプログラムの最上位の `fn` / `gen` なら名前を控える（`TypeRegistry::main_fn_names`・open_bugs.md #10）。
-    /// ⚠ モジュール（修飾名で載る）・外部言語のスタブ・入れ子のテンプレートの関数は控えない。
+    /// ⚠ モジュール（修飾名で載る）・外部言語のスタブは控えない。
     fn note_main_fn(&mut self, name: &str) {
         if self.cur_scope == 0
             && self.module_prefix.is_none()
@@ -530,14 +530,16 @@ impl TypeRegistryBuilder {
         }
     }
 
-    /// 最上位（とテンプレート）の `fn` / `gen` をシグネチャの表に登録し、本体の中の宣言を集める。
+    /// 最上位の `fn` / `gen` をシグネチャの表に登録し、本体の中の宣言を集める。
     fn register_fn(&mut self, name: &str, sig: FnSig, template_params: &[TemplateParam], body: &[Stmt]) {
-        if self.fn_depth == 0 || !template_params.is_empty() {
+        // 関数・ブロックの中のテンプレートは、検査するときにそのスコープへ宣言する（`CheckState::declare_local_template`・open_bugs.md #36）
+        let local_template = !template_params.is_empty() && self.fn_depth + self.block_depth > 0;
+        if self.fn_depth == 0 && !local_template {
             self.note_main_fn(name);
             self.reg.fn_sigs.entry(name.to_string()).or_default().push(sig);
+            // 実体化呼び出しの引数検査に要る（型変数名と並び）。
+            self.note_template_params(name, template_params);
         }
-        // 実体化呼び出しの引数検査に要る（型変数名と並び）。
-        self.note_template_params(name, template_params);
         self.collect_fn_body(body);
     }
 
@@ -621,6 +623,7 @@ impl TypeRegistryBuilder {
     fn collect_class_methods(&mut self, name: &str, body: &[Stmt]) {
         let cls_methods = class_methods(body, self.arrow_source());
         self.reg.class_method_sigs.insert(name.to_string(), cls_methods);
+        self.note_template_methods(name, body);
         // 今の Arrow から呼べない外部言語のメソッド（C# / Rust のスタブのフラグ・2-1・2-5）
         let what = crate::type_check::ffi_kind(self.foreign_lang.as_deref().unwrap_or(""), true);
         let unsupported: HashMap<String, (&'static str, String)> = body
@@ -634,6 +637,30 @@ impl TypeRegistryBuilder {
             .collect();
         if !unsupported.is_empty() {
             self.reg.class_method_ffi_unsupported.insert(name.to_string(), unsupported);
+        }
+    }
+
+    /// クラス・trait・protocol `name` の本体のテンプレートのメソッドを控える（open_bugs.md #36）。
+    fn note_template_methods(&mut self, name: &str, body: &[Stmt]) {
+        if self.foreign_depth > 0 {
+            return;
+        }
+        let mut found = HashMap::new();
+        for s in body {
+            match s {
+                Stmt::FnDef { name: m, template_params, .. } | Stmt::GenDef { name: m, template_params, .. } => {
+                    if crate::nested_templates::template_fn_name(s).is_some() {
+                        found.insert(m.clone(), template_params.clone());
+                    } else if m.ends_with(']') {
+                        // 具体化のエラーを、宣言のエラーとまとめる（`TypeChecker::dedup_instance_errors`）
+                        self.reg.instance_names.insert(m.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !found.is_empty() {
+            self.reg.template_methods.insert(name.to_string(), found);
         }
     }
 
@@ -662,6 +689,7 @@ impl TypeRegistryBuilder {
             }
         }
         self.reg.trait_method_sigs.insert(name.to_string(), members.methods);
+        self.note_template_methods(name, body);
         self.reg.trait_field_details.insert(name.to_string(), members.fields);
         let written = class_members(body);
         self.reg.trait_field_access.insert(name.to_string(), written.access);
@@ -677,5 +705,6 @@ impl TypeRegistryBuilder {
     /// protocol の本体の要求を `known_protocols` に登録する。
     fn collect_protocol(&mut self, name: &str, body: &[Stmt]) {
         self.reg.known_protocols.insert(name.to_string(), protocol_info(body, self.collecting_builtins));
+        self.note_template_methods(name, body);
     }
 }

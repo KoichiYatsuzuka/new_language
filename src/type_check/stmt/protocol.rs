@@ -118,7 +118,7 @@ impl TypeChecker {
             return Some(Vec::new());
         }
         self.protocol_assumptions.borrow_mut().push(key.clone());
-        let misses = self.protocol_misses_of(ty, &proto, &subst);
+        let misses = self.protocol_misses_of(ty, (proto_name, &proto), &subst);
         self.protocol_assumptions.borrow_mut().pop();
         // 型だけなら満たす。依存型の条件は、型検査の後で照らす
         if crate::dep_syntax::seen() && misses.as_ref().is_some_and(Vec::is_empty) {
@@ -266,7 +266,7 @@ impl TypeChecker {
     fn protocol_misses_of(
         &self,
         ty: &InferredType,
-        proto: &crate::type_check::types::ProtocolInfo,
+        (proto_name, proto): (&str, &crate::type_check::types::ProtocolInfo),
         subst: &std::collections::HashMap<String, InferredType>,
     ) -> Option<Vec<ProtocolMiss>> {
         let (owner, fields, methods) = match self.conformer_of(ty) {
@@ -308,7 +308,8 @@ impl TypeChecker {
                 misses.push(miss(format!("the value templates in the type of field `{}` would not be checked through the protocol", req.name)));
             }
         }
-        for req in &proto.methods {
+        // テンプレートのメソッドは宣言どうしを照らす。具体化は、型引数の合うクラスには必ずある（open_bugs.md #36）
+        for req in proto.methods.iter().filter(|m| !m.name.ends_with(']')) {
             let req_sig = crate::type_check::types::ProtocolMethod {
                 name: req.name.clone(),
                 params: req
@@ -323,6 +324,18 @@ impl TypeChecker {
                 misses.push(miss(format!("missing method `{}`", req.name)));
                 continue;
             };
+            let class = match ty {
+                InferredType::Protocol(p, _) => Some(p.as_str()),
+                _ => owner.as_deref(),
+            };
+            let renamed = match self.same_type_params(class.unwrap_or_default(), proto_name, &req.name, "protocol") {
+                Ok(renamed) => renamed,
+                Err(reason) => {
+                    misses.push(miss(reason));
+                    continue;
+                }
+            };
+            let sigs: &Vec<FnSig> = &if renamed.is_empty() { sigs.clone() } else { sigs.iter().map(|s| s.subst(&renamed)).collect() };
             // オーバーロードは 1 つでも一致すればよい
             let fits: Vec<&FnSig> = sigs.iter().filter(|sig| self.method_sig_matches_protocol(sig, &req_sig)).collect();
             if fits.is_empty() {
@@ -540,10 +553,18 @@ impl TypeChecker {
             .class_methods(class_name)
             .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect::<Vec<_>>())
             .unwrap_or_default();
-        for (mname, req_sigs) in &req_methods {
+        for (mname, req_sigs) in req_methods.iter().filter(|(n, _)| !n.ends_with(']')) {
             let Some((_, own_sigs)) = own_methods.iter().find(|(n, _)| n == mname) else {
                 continue; // 実装していない ＝ trait のデフォルト実装を使う（不足はパーサが検出済み）
             };
+            let renamed = match self.same_type_params(class_name, trait_name, mname, "trait") {
+                Ok(renamed) => renamed,
+                Err(reason) => {
+                    self.report_trait_error(class_name, trait_name, reason);
+                    continue;
+                }
+            };
+            let own_sigs: &Vec<FnSig> = &if renamed.is_empty() { own_sigs.clone() } else { own_sigs.iter().map(|s| s.subst(&renamed)).collect() };
             // trait 側・クラス側ともオーバーロードを持ちうる。
             // **どちらか 1 組でも噛み合えば適合**とする（`method_sig_matches_protocol` と同じ寛容さ）。
             let ok = req_sigs.iter().any(|req| {

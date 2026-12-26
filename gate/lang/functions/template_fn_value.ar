@@ -1,0 +1,24 @@
+# template_fn_value.ar — 具体化したテンプレートの関数を、値としていろいろな所に書く（正例・open_bugs.md #192）
+from ...lib.check import check_eq
+
+fn ident[T](let x: T) -> T:
+    return x
+class Box[T]:
+    let v: T
+class C:
+    let k: int
+    fn conv[T](self, let x: T) -> T:
+        return x
+
+let f = ident[int]
+let xs = [ident[int]]
+let d = {"a": ident[int], "b": ident[int]}
+check_eq([f(1), xs[0](2), [ident[int]][0](3), d["b"](4), (ident[int], 1)[0](5)], [1, 2, 3, 4, 5], "a top-level template")
+check_eq([Box[int]][0](1).v, 1, "a template class")
+let c = C(1)
+check_eq([[c.conv[int]][0](1), {"a": c.conv[int]}["a"](2)], [1, 2], "a template method")
+fn outer() -> list[int]:
+    fn inner[T](let x: T) -> T:
+        return x
+    return [[inner[int]][0](1), {"a": inner[int]}["a"](2)]
+check_eq(outer(), [1, 2], "a template in a function")

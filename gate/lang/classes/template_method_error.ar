@@ -1,0 +1,48 @@
+# template_method_error.ar — クラスのメソッドに書いたテンプレートの誤った使い方（open_bugs.md #36）
+class C:
+    let k: int
+    fn conv[T](self, let x: T) -> T:
+        return x
+    fn infer[T](self, let x: T) -> T:
+        return self.conv(x)  # expect: static TemplateMissingTypeArgs "'C.conv' must be called with explicit type arguments"
+    fn put[T](mut self, let x: T) -> None:
+        pass
+    fn bad[T](self, let x: T) -> int:
+        return x + 1  # expect: static IncompatibleBinOp
+    fn two[T, U](self, let x: T) -> int:
+        return 1
+    fn plain(self, let x: int) -> int:
+        return x
+    private:
+    fn secret[T](self, let x: T) -> T:
+        return x
+
+class One:
+    fn two[T](self, let x: T) -> int:
+        return 1
+
+let c = C(7)
+c.infer[int](1)
+c.conv(2)  # expect: static TemplateMissingTypeArgs "'C.conv'"
+let f = c.conv  # expect: static TemplateMissingTypeArgs "'C.conv'"
+c.conv[int]("a")  # expect: static CallArgTypeMismatch "'C.conv[int]' expects 'int' but got 'str'"
+let s: str = c.conv[int](1)  # expect: static VarTypeMismatch
+c.bad[int](1)
+c.bad[str]("a")
+c.two[int](1)  # expect: static MethodTypeArgs "'C.two' takes 2 type argument(s), got 1"
+One().two[int, str](1)  # expect: static MethodTypeArgs "'One.two' takes 1 type argument(s), got 2"
+c.nothing[int](1)  # expect: static NoSuchMember "'nothing'"
+c.put[int](1)  # expect: static MutatingMethodOnImmutable
+c.secret[int](1)  # expect: static PrivateAccessError
+
+trait Named:
+    fn name(self) -> str:
+        ...
+class Any1:
+    fn call[T](self, let x: T) -> int:
+        return 1
+class Only:
+    fn call[T: Named](self, let x: T) -> str:
+        return x.name()
+Any1().call[int](1)
+Only().call[int](1)  # expect: static MethodTypeArgs "do not satisfy the constraints of 'Only.call'"

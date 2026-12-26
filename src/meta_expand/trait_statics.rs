@@ -14,6 +14,7 @@ use std::collections::HashMap;
 
 use super::type_names::TypeNames;
 use crate::ast::Stmt;
+use crate::nested_templates::method_instance_name;
 use crate::template_imports::arrow_import;
 use crate::template_subst::map_type_names;
 
@@ -29,10 +30,12 @@ pub(super) fn canonical(stmts: &mut [Stmt]) {
     rewrite("", stmts, &names, &files);
 }
 
-/// 型引数に名前を書いた基底を持つクラスがあるか。
+/// 型引数に名前を書いた基底か、テンプレートのメソッドの具体化を持つクラスがあるか。
 fn needed(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|st| match st {
-        Stmt::ClassDef { base_args, .. } => base_args.iter().flatten().any(|a| names_a_type(a)),
+        Stmt::ClassDef { base_args, body, .. } => {
+            base_args.iter().flatten().any(|a| names_a_type(a)) || body.iter().any(|m| method_instance_name(m).is_some())
+        }
         _ => arrow_import(st).is_some_and(|(_, _, body)| needed(body)),
     })
 }
@@ -72,6 +75,11 @@ fn rewrite(module: &str, stmts: &mut [Stmt], names: &TypeNames, files: &HashMap<
     for st in stmts {
         match st {
             Stmt::ClassDef { base_args, body, .. } => {
+                // テンプレートのメソッドの具体化（`conv[Tag]`）には、それを置いたクラスのモジュールでの綴りが付いている。trait の既定の
+                // メソッドの具体化は、実装する別々のモジュールのクラスが同じ変数を持つ（open_bugs.md #36）
+                for m in body.iter_mut().filter(|m| method_instance_name(m).is_some()) {
+                    crate::ast_rewrite::in_stmt(&mut Every(&|a| spelled(a, module, names, files)), m);
+                }
                 for args in base_args.iter().filter(|args| args.iter().any(|a| names_a_type(a))) {
                     let mut key = Key { written: args, canonical: args.iter().map(|a| spelled(a, module, names, files)).collect() };
                     body.iter_mut().for_each(|m| crate::ast_rewrite::in_stmt(&mut key, m));
@@ -99,6 +107,17 @@ fn spelled(arg: &str, module: &str, names: &TypeNames, files: &HashMap<String, S
             None => format!("{home}.{name}"),
         }
     })
+}
+
+/// 全部の型引数を書き直す。
+struct Every<'a>(&'a dyn Fn(&str) -> String);
+
+impl crate::ast_rewrite::Rewriter for Every<'_> {
+    fn stmt(&mut self, st: &mut Stmt) {
+        if let Stmt::Static(.., Some(args)) = st {
+            args.iter_mut().for_each(|a| *a = (self.0)(a));
+        }
+    }
 }
 
 struct Key<'a> {

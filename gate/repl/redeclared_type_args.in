@@ -1,0 +1,29 @@
+class Box[T]:
+    let v: T
+fn first[T](let xs: list[T]) -> T:
+    return xs[0]
+class Mine:
+    let q: int
+class C:
+    let k: int
+    fn conv[T](self, let x: T) -> Box[T]:
+        return Box[T](x)
+let c = C(1)
+let old = Box[Mine](Mine(1))
+old.v.q + c.conv[Mine](Mine(5)).v.q + first[Mine]([Mine(3)]).q
+##REPL_EXEC##
+import gate.modules.template_method_mods.tools as m
+let t = m.Tool(2)
+t.wrap[Mine](Mine(7))[0].q + m.Box[Mine](Mine(9)).v.q
+##REPL_EXEC##
+class Mine:
+    let q: str
+##REPL_EXEC##
+let z = c.conv[Mine](Mine("new"))
+z.v.q + Box[Mine](Mine("b")).v.q + first[Mine]([Mine("f")]).q
+##REPL_EXEC##
+let w = m.Box[Mine](Mine("mod"))
+w.v.q + t.wrap[Mine](Mine("wr"))[1].q
+##REPL_EXEC##
+old.v.q
+##REPL_EXEC##

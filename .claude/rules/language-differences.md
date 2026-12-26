@@ -107,6 +107,10 @@
 - Functions use `fn` instead of `def`
 - Static type checking occurs after parsing and before execution
 - Supports templates
+  - Templates inside functions and template methods work too (open_bugs.md #36, decided 2026-12-26): `fn f[T]` / `gen g[T]` in a function or block
+    makes one closure per type argument at each run of the outer function; methods (`fn conv[T](self, ..)`, `static fn`, `class_method fn`, `gen`,
+    also in template classes, traits and protocols) are called with `c.conv[int](1)`. Type arguments are always written: calling a template function
+    or method, or reading it as a value (`let f = ident`), without them is a static `TemplateMissingTypeArgs`.
 - Mutable arguments must explicitly use `mut`
 - **`let` / `mut` is part of a function's signature** (open_bugs.md #47 / #48, decided 2026-12-25). A `let` value never reaches a `mut`
   parameter, also through values:

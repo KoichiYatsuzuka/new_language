@@ -69,7 +69,7 @@ pub fn cache_native(lang: &str, module_name: &str, native: ModuleNative) {
 ///
 /// Returns the paths of the two output files (`.arc`, `.ars`) on success.
 ///
-/// `written` は依存型の構文を消す前の構文木（`.ars` には書いたとおりの `<|N|>`・`{..}` を載せる）。
+/// `written` は依存型の構文と、テンプレートのメソッドの宣言を消す前の構文木（`.ars` には書いたとおりの `<|N|>`・`{..}`・`fn conv[T]` を載せる）。
 ///
 /// `annotations` は型検査が生成した AST 型解決層の注釈（#16 段階(c)）。codegen が
 /// node-id 索引で解決型を引き、自前の型再導出を置き換えるために使う。

@@ -1,0 +1,28 @@
+54
+a4
+64b4
+[True]
+[4]
+1
+21
+Pq4
+[33m<repl:10>:1:3[0m: [31mStaticTypeError[0m: argument 0 of '[1;35mC.conv[float][0m' expects '[1;35mfloat[0m' but got '[1;35mstr[0m'
+1.54
+18
+True8
+e3ez
+[8, 8]
+['w', 'w']
+f1
+13k3
+[33m<repl:20>:1:3[0m: [31mStaticTypeError[0m: template '[1;35mC.conv[0m' must be called with explicit type arguments (e.g. '[1;35mC.conv[T](...)[0m')
+TemplateError: expected 1 type argument(s), got 2 (in 'conv[int, str]')
+74
+['a', 'a']
+own
+4
+1
+3
+(3, 'p')
+(4, 5)
+['g', 'g']

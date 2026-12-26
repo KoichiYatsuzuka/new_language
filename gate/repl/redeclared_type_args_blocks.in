@@ -1,0 +1,35 @@
+class Mine:
+    let q: int
+fn first[T](let xs: list[T]) -> T:
+    return xs[0]
+class Box[T]:
+    let v: T
+    fn get(self) -> T:
+        return self.v
+class C:
+    let k: int
+    fn all[T](self, let xs: list[T], let n: int = len([v for v in [1, 2]])) -> int:
+        return len(xs) + n
+let c = C(1)
+c.all[Mine]([], 1) + first[Mine]([Mine(3)]).q + Box[Mine](Mine(1)).get().q
+##REPL_EXEC##
+class Mine:
+    let q: str
+first[Mine]([Mine("same")]).q + Box[Mine](Mine("block")).get().q + str(c.all[Mine]([Mine("x")])) + str(c.all[Mine]([], 1))
+##REPL_EXEC##
+class Pair[A, B]:
+    let a: A
+    let b: B
+class Other:
+    let z: int
+fn mk[A, B](let a: A, let b: B) -> Pair[A, B]:
+    return Pair[A, B](a, b)
+mk[Mine, Other](Mine("p"), Other(2)).b.z
+##REPL_EXEC##
+class Other:
+    let z: str
+class Mine:
+    let q: int
+let p = mk[Mine, Other](Mine(4), Other("zz"))
+p.b.z + str(p.a.q)
+##REPL_EXEC##

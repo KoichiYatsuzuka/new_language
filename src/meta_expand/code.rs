@@ -202,8 +202,15 @@ fn checked_identifier(s: &str) -> Result<String, String> {
     ))
 }
 
-/// 置いた所で見えている trait の宣言と `import`。
-type Traits<'a> = (&'a std::collections::HashMap<String, crate::parser::TraitInfo>, &'a crate::trait_home::ImportedTraits);
+/// 置いた所で見えている名前のうち、パーサが読み方を決めるのに使うもの。
+pub(super) struct Visible<'a> {
+    /// trait の宣言と `import`
+    pub(super) traits: &'a std::collections::HashMap<String, crate::parser::TraitInfo>,
+    pub(super) imported: &'a crate::trait_home::ImportedTraits,
+    /// テンプレートの名前と、テンプレートのメソッドの名前（`Box[int]` / `c.conv[int]` を添字でなく具体化と読む）
+    pub(super) templates: Vec<String>,
+    pub(super) methods: &'a std::collections::HashSet<String>,
+}
 
 /// 置き先の文脈。**読み方が変わる**ので区別が要る（タスク 2-0）。
 ///
@@ -234,12 +241,11 @@ pub enum Context {
 /// 衝突すると**別のノードの注釈を読む**。⇒ 展開器は必ず渡す。
 /// ⚠ 同じ `Code` を 2 回置いても、そのたびにパースし直すので採番は自然に分かれる
 /// （AST を複製して配り回さないので「クローン時の再採番」が要らない設計になっている）。
-/// `traits`: 置いたクラスが継げる trait。
 pub(super) fn code_to_stmts(
     lines: &[CodeLine],
     ctx: Context,
     counter: Option<std::rc::Rc<std::cell::Cell<u32>>>,
-    traits: Option<Traits<'_>>,
+    visible: Option<Visible<'_>>,
 ) -> Result<Vec<Stmt>, String> {
     let mut tokens: Vec<Spanned> = Vec::new();
     let mut depth: i32 = 0;
@@ -280,8 +286,9 @@ pub(super) fn code_to_stmts(
     if let Some(c) = counter {
         parser.set_node_counter(c);
     }
-    if let Some((known, imported)) = traits {
-        parser.set_known_traits(known.clone(), imported.for_placed_code());
+    if let Some(v) = visible {
+        parser.set_known_traits(v.traits.clone(), v.imported.for_placed_code());
+        parser.set_known_templates(v.templates, v.methods);
     }
     let parsed = match ctx {
         Context::TopLevel => parser.parse_program(),

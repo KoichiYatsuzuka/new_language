@@ -526,7 +526,7 @@ impl Chunk {
     /// 呼ぶ。
     pub fn set_nested_qualnames(&mut self, outer: &str) {
         for d in &mut self.fn_defs {
-            d.qualname = Some(std::rc::Rc::from(format!("{outer}.<locals>.{}", d.name)));
+            d.qualname = Some(std::rc::Rc::from(format!("{outer}.<locals>.{}", crate::template_subst::display_name(&d.name))));
         }
     }
 

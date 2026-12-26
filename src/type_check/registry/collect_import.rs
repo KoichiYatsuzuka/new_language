@@ -4,7 +4,7 @@ use super::builder::{annotation_names, is_arrow_source_lang, names_types_by_modu
 use super::scopes::NameScope;
 use crate::ast::Stmt;
 use crate::module_path::type_module_name;
-use crate::template_imports::{arrow_import, imports_holding_instances, instance_decl_name};
+use crate::template_imports::{arrow_import, instance_decl_name};
 
 /// `import` 文 `stmt` が束縛する名前を、文脈の表 `scope` に控える（`ModuleScopes::tables` の doc・10-8）。
 ///
@@ -99,7 +99,7 @@ impl TypeRegistryBuilder {
         if arrow {
             if let Some(idx) = self.reg.scopes.index_of(&modpath) {
                 let prev = std::mem::replace(&mut self.cur_scope, idx);
-                for nested in imports_holding_instances(body) {
+                for nested in crate::nested_templates::imports_holding_instances(body) {
                     let (lang, module, body) = arrow_import(nested).expect("an Arrow import");
                     self.collect_import(nested, lang, module, body);
                 }

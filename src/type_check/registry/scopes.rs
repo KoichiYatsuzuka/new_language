@@ -114,7 +114,7 @@ impl ModuleScopes {
     }
 
     /// `a.b.c.X` を、いちばん長いモジュールの接頭辞（`a.b`）と残り（`c.X`）に分ける。
-    pub(super) fn split_module_prefix<'n>(&self, name: &'n str) -> Option<(&'n str, &'n str)> {
+    pub(in crate::type_check) fn split_module_prefix<'n>(&self, name: &'n str) -> Option<(&'n str, &'n str)> {
         name.match_indices('.')
             .map(|(i, _)| (&name[..i], &name[i + 1..]))
             .filter(|(p, _)| self.is_module(p))

@@ -11,8 +11,10 @@
 //      （`make()[i]()`）: `fs[i]()`。`import` したモジュールの変数（`m.table[k]()`）と外部言語のモジュールの名前も変数とみる
 //   3. `[..]` の中の項が、変数の名前から始まる（`C.reg[k]()`。型の綴りは変数から始まらない）
 // ⚠ テンプレートは名前で書く（`Box[int]` / `m.Box[int]`・`template_base_name`）。変数・`self`・クラスのメンバー・呼び出しの結果が
-//   テンプレートのことは無い（大域の名前を内側で同じ名前の変数で隠すのは静的なエラー・メソッドは型パラメータを持てない）ので、
-//   2 と 3 で意味の変わる正しいプログラムは無い。
+//   テンプレートのことは、次の 2 つのほかには無い（大域の名前を内側で同じ名前の変数で隠すのは静的なエラー）ので、2 と 3 で意味の変わる
+//   正しいプログラムは無い。どちらも 1 と 3 に当たらないときだけ、具体化と読む（open_bugs.md #36）:
+//   - テンプレートのメソッド（`c.conv[int](1)`・[`Parser::base_is_template_method`]）
+//   - 関数の中のテンプレートの `fn`（別の関数の中の変数と同じ名前でありうる・[`Parser::base_is_template`]）
 // ⚠ 以前は 2 のクラスのメンバーとモジュールの変数、3 を見ておらず、`C.reg[k](3)` が型検査を通って実行時に
 //   `TemplateError: expression is not a template` で止まっていた（open_bugs.md #149）。
 // ⚠ 変数の名前はトークンの走査で集める（[`Parser::scan_variable_names`]・`scan_template_names` と同じ考え）。宣言より前に書いた
@@ -32,7 +34,8 @@ impl Parser {
     ///
     /// 拾う形: `let` / `mut` / `const` の直後の名前（宣言・組の宣言・`let` / `mut` の仮引数・`for mut`・`except .. as mut`）、
     /// `for` と `in` の間の名前、`except .. as` の名前、関数の仮引数（`(` の直下の `名前:` / `self`）、`名前 :=`。
-    pub(super) fn scan_variable_names(tokens: &[Spanned]) -> HashSet<String> {
+    /// 2 つ目は、変数としても、除くものとしても束縛する名前（関数の中の `fn at[T]` と、別の関数の変数 `at` など）。
+    pub(super) fn scan_variable_names(tokens: &[Spanned]) -> (HashSet<String>, HashSet<String>) {
         let tok = |i: usize| tokens.get(i).map(|t| &t.token);
         let mut vars: HashSet<String> = HashSet::new();
         let mut not_vars: HashSet<String> = HashSet::new();
@@ -158,8 +161,34 @@ impl Parser {
             }
             i += 1;
         }
-        vars.retain(|n| !not_vars.contains(n));
-        vars
+        vars.into_iter().partition(|n| !not_vars.contains(n))
+    }
+
+    /// トークン列から、クラス・trait・protocol の本体のテンプレートのメソッド（`fn conv[T](..)`）の名前を集める。
+    pub(super) fn scan_template_methods(tokens: &[Spanned]) -> HashSet<String> {
+        let mut out = HashSet::new();
+        // 今いるブロックが、クラスなどの本体か（外側から）と、次のブロックがそうか。`quote code:` の本体はクラスの本体に置きうる
+        let mut blocks: Vec<bool> = Vec::new();
+        let mut next = false;
+        for (i, t) in tokens.iter().enumerate() {
+            match &t.token {
+                Token::Class | Token::Trait | Token::Protocol | Token::Quote => next = true,
+                Token::Indent => blocks.push(std::mem::take(&mut next)),
+                Token::Dedent => {
+                    blocks.pop();
+                }
+                Token::Fn | Token::Gen if blocks.last() == Some(&true) => {
+                    // `fn __cast__[int](self)` の `[..]` は変換先の型
+                    if let (Some(Token::Ident(n)), Some(Token::LBracket)) = (tokens.get(i + 1).map(|t| &t.token), tokens.get(i + 2).map(|t| &t.token)) {
+                        if n != "__cast__" {
+                            out.insert(n.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
     }
 
     /// トークン列から、宣言するクラス・trait・`enum` などの名前を集める（`C.reg[k]()` の `C`・メンバーはテンプレートでない）。
@@ -191,6 +220,8 @@ impl Parser {
             });
             return;
         }
+        // 値はどのモジュールのクラスのものでもありうるので、読み込んだモジュールの全部
+        crate::nested_templates::note_method_names(std::slice::from_ref(st), &mut self.template_methods);
         // モジュールの名前 → このファイルでの綴り（束縛しなければ空）
         let prefix = match st {
             Stmt::Import { module, bind: Some(b), .. } => {
@@ -245,6 +276,7 @@ impl Parser {
     /// REPL の前のブロックの文が宣言・`import` したテンプレートとクラスの名前を足す（このブロックのトークンには無い）。
     #[allow(dead_code)] // エディタ用 wasm は REPL を持たない
     pub fn add_known_templates(&mut self, previous: &[Stmt]) {
+        crate::nested_templates::note_method_names(previous, &mut self.template_methods);
         for st in previous {
             self.known_templates.extend(crate::template_imports::template_decl_name(st).map(str::to_string));
             self.note_imported_names(st);
@@ -269,10 +301,24 @@ impl Parser {
     /// `[` の左の式 `base` が、テンプレートの名前（`Box`・`c.Box`・`pkg.sub.Box`）か。
     pub(super) fn base_is_template(&self, base: &Expr) -> bool {
         match base {
-            Expr::Ident { name, .. } => self.known_templates.contains(name),
+            Expr::Ident { name, .. } => {
+                self.known_templates.contains(name)
+                    // 関数の中のテンプレートの名前は、別の関数の中の変数の名前でもありうる
+                    && (!self.ambiguous_names.contains(name) || self.bracket_reads_as_types())
+            }
             Expr::Attr { .. } => base.dotted_path().is_some_and(|p| self.known_templates.contains(&p)),
             _ => false,
         }
+    }
+
+    /// `[` の左の式 `base` がテンプレートのメソッド（`c.conv`・`self::Named.conv`）で、`[..]` が型引数と読めるか。
+    pub(super) fn base_is_template_method(&self, base: &Expr) -> bool {
+        matches!(base, Expr::Attr { attr, .. } | Expr::TraitAccess { attr, .. } if self.template_methods.contains(attr)) && self.bracket_reads_as_types()
+    }
+
+    /// 今の `[` の中が型引数と読めるか（モジュールの doc の 1 と 3 のどちらでもない）。
+    fn bracket_reads_as_types(&self) -> bool {
+        !self.bracket_holds_non_type() && !self.bracket_starts_with_variable()
     }
 
     /// REPL の前のブロックが束縛した変数の名前を足す（このブロックのトークンには無い・[`Self::scan_variable_names`]）。

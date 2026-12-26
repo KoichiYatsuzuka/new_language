@@ -476,7 +476,8 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `SpreadArgNotIterable` / `DictSpreadNotADict` | `*xs` に反復できない値、`**d`・辞書リテラルの `**` に辞書でない値 |
 | `NoMatchingOverload` / `NoOverloadForArgTypes` | オーバーロードのどれにも引数の個数・型が合わない |
 | `OverloadNotDistinguishable` | 同じブロックの同名の `fn` / `gen` が実引数で見分けられない（`let` / `mut`・戻り値の型だけが違う組も） |
-| `TemplateMissingTypeArgs` | テンプレートを型引数なしで呼んだ |
+| `TemplateMissingTypeArgs` | テンプレートを型引数なしで呼んだ。テンプレートの関数・メソッドは、値として読んだときも |
+| `MethodTypeArgs` | テンプレートのメソッドの型引数の個数が違う |
 | `InvalidDecorator` | `@` デコレータを掛けた後の型が、元の関数・クラスの型と合わない（[05_functions.md](05_functions.md) の「デコレータ」） |
 | `StaticMethodOnInstance` | `static fn` / `class_method fn` をインスタンスから呼んだ・読んだ |
 | `TraitMethodThroughName` | `static fn`・本体の無いメソッド・型引数を持つ trait のメソッドを、trait の名前から呼んだ・読んだ |

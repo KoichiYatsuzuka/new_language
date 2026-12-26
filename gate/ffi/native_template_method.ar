@@ -1,0 +1,32 @@
+# native_template_method.ar — コンパイルしたモジュールのクラス・trait の、テンプレートのメソッド（open_bugs.md #36）
+#
+# 具体化は、使った側（このファイル）が足すことがある: コンパイルしたモジュールの機械語には無いので、読み込んだ後でクラスに足す。
+import .test_modules.native_template_method_module as m
+from ..lib.check import check_eq, check_compiled
+
+# モジュールにも同じ名前のクラスがある
+class Item:
+    let s: str
+
+let t = m.Tool(5)
+check_compiled(repr(m.call).startswith("<native function 'call'"), True, "a function using an instance is compiled")
+check_eq([m.local(), m.call(t, 3)], [4, [3, 3]], "the module's own instantiations")
+check_eq(t.wrap[Item](Item("a"))[1].s, "a", "an instantiation of the importer, with its class")
+check_eq([t.both[m.Item](m.Item(8))[0][0].n, t.both[str]("z")], [8, (["z", "z"], 5)], "an instance calling another")
+check_eq([m.Tool.make[int](3), t.show[int](4)], [[3], "shown 4"], "static and default methods")
+check_eq([t.count[int](), t.count[str](), m.local(), t.count[int]()], [2, 1, 6, 4], "a static shared with the module")
+check_eq(list(t.each[int](3)), [3, 3], "a generator")
+check_eq(m.Box[int](3).pair[str]("p"), (3, "p"), "a method of a template class")
+
+# ── 具体化の中の入れ子の関数 ──
+class P:
+    let s: str
+let a = m.A(2)
+check_eq([a.conv[str]("s"), a.conv[P](P("q"))[1].s], [["s", "s"], "q"], "nested functions in the instances")
+check_eq([a.first(), a.last(), a.plain(4), m.thousand(a)], [3, 200, 8, [1000, 1000]], "the other nested functions")
+
+# ── 既定値の内包表記・trait の class_method ──
+check_eq([m.early, m.defaults()], [9, [3, 8, 67, 9, 2]], "the module's own defaults")
+check_eq([m.D(1).conv[str]("a"), m.D(1).conv[int](1), m.D(1).after()], [9, 9, 67], "defaults of the instances")
+check_eq([m.Maker.mk[str]("z"), m.D.mk[bool](True)], [["z", "z"], [True, True]], "a class_method of a trait")
+check_eq([m.D(3).lab[str]("q"), m.Maker.lab[int](m.D(1), 5)], ["cq", "c5"], "a default method of a trait")

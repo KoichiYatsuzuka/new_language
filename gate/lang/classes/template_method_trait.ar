@@ -1,0 +1,68 @@
+# template_method_trait.ar — trait と protocol の、テンプレートのメソッド（正例・open_bugs.md #36）
+from ...lib.check import check_eq
+
+trait Named:
+    fn name(self) -> str:
+        ...
+    fn conv[T](self, let x: T) -> tuple[str, T]:
+        return (self.name(), x)
+    fn must[T](self, let x: T) -> list[T]:
+        ...
+    class_method fn made[T](cls: type[Self], let x: T) -> list[T]:
+        return [x, x]
+    fn hits[T](self) -> int:
+        static mut n: int = 0
+        n += 1
+        return n
+
+class A(Named):
+    fn name(self) -> str:
+        return "A"
+    fn must[T](self, let x: T) -> list[T]:
+        return [x]
+
+class B(Named):
+    fn name(self) -> str:
+        return "B"
+    fn conv[U](self, let x: U) -> tuple[str, U]:
+        let r = self::Named.conv[U](x)
+        return (r[0] + "!", r[1])
+    fn must[T](self, let x: T) -> list[T]:
+        return [x, x]
+
+fn use(let n: Named) -> list[Any]:
+    return [n.conv[int](1), n.must[str]("s")]
+check_eq(use(A()), [("A", 1), ["s"]], "through the trait, the default method")
+check_eq(use(B()), [("B!", 1), ["s", "s"]], "through the trait, an overriding method")
+check_eq(B().conv[Named](A())[1].name(), "A", "a trait as the type argument")
+check_eq([Named.made[int](3), A.made[int](4)], [[3, 3], [4, 4]], "a class_method through the trait and the class")
+check_eq(Named.conv[str](A(), "p"), ("A", "p"), "a method through the trait's name")
+check_eq([A().hits[int](), B().hits[int](), A().hits[str]()], [1, 2, 1], "a static of a default method")
+
+protocol Conv:
+    fn must[T](self, let x: T) -> list[T]:
+        ...
+fn use2(let p: Conv) -> list[float]:
+    return p.must[float](1.5)
+check_eq([use2(A()), use2(B())], [[1.5], [1.5, 1.5]], "through a protocol")
+
+# ── 実行時の `is` は、型パラメータの数と制約も見る ──
+class Same:
+    fn must[Z](self, let x: Z) -> list[Z]:
+        return [x]
+class Plain:
+    fn must(self, let x: int) -> list[int]:
+        return [x]
+class Two:
+    fn must[Z, W](self, let x: Z) -> list[Z]:
+        return [x]
+class Narrow:
+    fn must[Z: Named](self, let x: Z) -> list[Z]:
+        return [x]
+let xs: list[Any] = [A(), Same(), Plain(), Two(), Narrow(), 3]
+check_eq([x is Conv for x in xs], [True, True, False, False, False, False], "x is Conv")
+mut got: list[int] = []
+for x in xs:
+    if x is Conv:
+        got += x.must[int](4)
+check_eq(got, [4, 4], "called after narrowing")

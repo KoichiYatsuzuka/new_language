@@ -1,0 +1,29 @@
+# native_nested_template.ar — コンパイルしたモジュールの、関数の中のテンプレートの `fn` / `gen`（open_bugs.md #36）
+#
+# 以前は、そういう関数を持つ関数が機械語にならず、VM でも `VmForceError` で止まった。VM の側: gate/lang/functions/nested_template.ar
+import .test_modules.native_nested_template_module as m
+from ..lib.check import check_eq, check_compiled
+
+check_compiled(repr(m.outer), "<native function 'outer'>", "the module is compiled")
+check_compiled(repr(m.shared), "<native function 'shared'>", "a shared capture is compiled")
+check_eq([m.outer(1), m.outer(2)], [32, 34], "two instances capture the same variable")
+check_eq(m.shared(), [5, 5, 1], "a shared mut capture")
+let f3 = m.make(3)
+let f5 = m.make(5)
+check_eq([f3(10), f5(100)], [5, 8], "returned closures keep their own capture")
+check_eq(m.down(3), ["a", "a", "a"], "recursion")
+check_eq(m.wraps(), [(4, "w"), 2], "inside a template function")
+check_eq(m.Box(100).all(), [101, 120], "a method, with self captured")
+check_eq(m.rounds(), [1, 11, 21], "a template per round")
+check_eq([m.ticks(), m.ticks()], [[1, 2, 1], [3, 4, 2]], "a static per instantiation")
+check_eq(m.gens(), [[1, 2, 1, 2], ["a", "a", "a"]], "a generator")
+# 具体化を使うのはこのファイルだけ
+check_eq([m.ident[int](7), len(m.ident[str]("abc"))], [7, 3], "an instantiation of the importer")
+
+fn message() -> str:
+    try:
+        m.stops()
+    except ValueError as e:
+        return str(e)
+    return "no error"
+check_eq(message(), "in 3", "an exception from the instance")

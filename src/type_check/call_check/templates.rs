@@ -69,6 +69,7 @@ impl TypeChecker {
         // ⚠ 名前は今の文脈で修飾名へ引き直す（フェーズ10 10-8）。モジュールのテンプレートは
         //   `tags.Box` の名前で登録されている（`m.Box` は別名 `m` を引き直して `tags.Box`）。
         match base {
+            Expr::Ident { name, .. } if self.state.is_local_template(name) => None,
             Expr::Ident { name, .. } => Some(self.registry.resolve(name).into_owned()),
             // `a.b.Box[int]`（`import a.b` は `a` を束縛する・CPython 準拠）。
             Expr::Attr { object, attr, .. } if self.module_path_of_expr(object).is_some() => {

@@ -1,0 +1,85 @@
+# native_template_method_module.ar — テンプレートのメソッドを持つ、コンパイルしたモジュール（gate/ffi/native_template_method.ar が使う）
+class Item:
+    let n: int
+trait Shown:
+    fn show[T](self, let x: T) -> str:
+        return "shown " + str(x)
+class Tool(Shown):
+    let k: int
+    fn wrap[T](self, let x: T) -> list[T]:
+        return [x, x]
+    fn both[T](self, let x: T) -> tuple[list[T], int]:
+        return (self.wrap[T](x), self.k)
+    static fn make[T](let x: T) -> list[T]:
+        return [x]
+    fn count[T](self) -> int:
+        static mut n: int = 0
+        n += 1
+        return n
+    gen each[T](self, let x: T) -> T:
+        yield x
+        yield x
+class Box[T]:
+    let v: T
+    fn pair[U](self, let u: U) -> tuple[T, U]:
+        return (self.v, u)
+fn local() -> int:
+    return Tool(1).wrap[Item](Item(3))[0].n + Tool(2).count[int]()
+fn call(let t: Tool, let x: int) -> list[int]:
+    return t.wrap[int](x)
+
+# ── 入れ子の関数を持つ具体化を取り込む側が足しても、ほかの入れ子の関数とずれない ──
+class A:
+    let k: int
+    fn first(self) -> int:
+        fn add(let x: int) -> int:
+            return x + self.k
+        let g = add
+        return g(1)
+    fn conv[T](self, let x: T) -> list[T]:
+        let k = self.k
+        fn add(let y: T) -> list[T]:
+            return [y for i in range(k)]
+        let g = add
+        return g(x)
+    fn plain(self, let x: int) -> int:
+        return x * 2
+    fn last(self) -> int:
+        fn add(let x: int) -> int:
+            return x * 100
+        let g = add
+        return g(self.k)
+fn thousand(let a: A) -> list[int]:
+    fn add(let x: int) -> int:
+        return x * 1000
+    let g = add
+    return a.conv[int](g(1))
+
+# ── 既定値の内包表記・trait の class_method ──
+fn three(let xs: list[int] = [i for i in range(3)]) -> int:
+    return len(xs)
+trait Maker:
+    class_method fn mk[T](let cls: type[Self], let x: T, let xs: list[int] = [i for i in range(2)]) -> list[T]:
+        return [x for i in xs]
+    fn nm(self) -> str:
+        ...
+    fn lab[T](self, let x: T) -> str:
+        return self.nm() + str(x)
+class D(Maker):
+    let k: int
+    fn nm(self) -> str:
+        return "c"
+    fn conv[T](self, let x: T, let xs: list[int] = [i * 2 for i in range(4)]) -> int:
+        fn inner(let ys: list[int] = [i for i in range(5)]) -> int:
+            return len(ys)
+        return len(xs) + inner()
+    fn after(self, let xs: list[int] = [i * 2 for i in range(6)]) -> int:
+        fn inner(let ys: list[int] = [i for i in range(7)]) -> int:
+            return len(ys)
+        let g = inner
+        return len(xs) * 10 + g()
+fn eight(let xs: list[int] = [i for i in range(8)]) -> int:
+    return len(xs)
+let early = D(1).conv[int](3)
+fn defaults() -> list[int]:
+    return [three(), eight(), D(1).after(), D(2).conv[int](1), len(Maker.mk[int](1))]

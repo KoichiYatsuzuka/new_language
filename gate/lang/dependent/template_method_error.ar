@@ -1,0 +1,10 @@
+# template_method_error.ar — 前提条件を示せない、テンプレートのメソッドの呼び出し（open_bugs.md #36）
+class C:
+    let k: int
+    fn at[T](self, let xs: list[T], let i: int) {0 <= i and i < len(xs)} -> T:
+        return xs[i]
+let c = C(1)
+let i = int("2")
+let xs = [1, 2, 3]
+c.at[int](xs, i)  # expect: static ConditionUnproven "requires `0 <= i`"
+c.at[int](xs, 7)  # expect: static ConditionFalse "requires `i < len(xs)`"

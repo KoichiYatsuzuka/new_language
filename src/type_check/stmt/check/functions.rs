@@ -407,6 +407,9 @@ impl TypeChecker {
             // 組の名前として先に宣言済み（`predeclare_fn_group`・3-2）。
             self.group_predeclared.remove(i);
         } else if !self.state.in_class_body() {
+            if !template_params.is_empty() && self.state.scope_depth() > 0 {
+                self.state.declare_local_template(name);
+            }
             // 入れ子の関数のシグネチャは、ここでこのスコープへ積む（name_scope_plan.md の 1-7・`CheckState::declare_local_fn`）。
             if self.state.in_deferred_body() && template_params.is_empty() {
                 let ret = result(self);

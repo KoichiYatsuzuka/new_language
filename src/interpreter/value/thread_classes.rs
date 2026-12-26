@@ -81,6 +81,29 @@ pub(crate) fn prepare_for_sharing(class: &Rc<ClassValue>) {
     READY.with(|ready| ready.borrow_mut().insert(desc));
 }
 
+/// このスレッドの表のクラスの全部。
+pub(crate) fn own_classes() -> Vec<Rc<ClassValue>> {
+    OWN.with(|own| own.borrow().values().map(|c| (**c).clone()).collect())
+}
+
+/// このスレッドの表の、クラスから作った `new_type`（[`ClassValue::new_type_parent`]）の全部。
+pub(crate) fn own_new_types() -> Vec<Rc<ClassValue>> {
+    let mut classes = own_classes();
+    classes.retain(|c| c.new_type_parent.is_some());
+    classes
+}
+
+/// `class` にメソッドを足した後で（`exec/methods.rs`）、予備があれば作り直す（後で始めるタスクが、足したメソッドも引けるように）。
+pub(crate) fn renew_spare(class: &Rc<ClassValue>) {
+    let desc = class.desc.addr();
+    if !spares().contains_key(&desc) {
+        return;
+    }
+    let (copy, _) = isolated_class_copy_session(|| class.deep_clone_rc());
+    let old = spares().insert(desc, Spare(copy));
+    drop(old);
+}
+
 /// 非同期タスクの始めに、送られてきた値（大域・名前）とクラスの文脈のクラスを、このスレッドの表に入れる。
 ///
 /// 例: `register_task_classes(env.globals.iter().flatten().map(|(_, v, _)| v));`（`async_mgr::run_task`）

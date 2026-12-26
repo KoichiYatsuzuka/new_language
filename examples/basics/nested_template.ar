@@ -1,0 +1,32 @@
+# nested_template.ar — 関数の中のテンプレート（open_bugs.md #36）
+#
+# 関数の中の `fn f[T]` は、外の関数を呼ぶたびに、型引数ごとのクロージャになる。外の変数を読めて、`mut` の変数は外と共有する。
+fn describe(let label: str, let numbers: list[int], let names: list[str]) -> list[str]:
+    mut count = 0
+    fn line[T](let xs: list[T]) -> str:
+        count += len(xs)
+        return label + ": " + ", ".join([str(x) for x in xs])
+    let a = line[int](numbers)
+    let b = line[str](names)
+    return [a, b, "total " + str(count)]
+
+for text in describe("items", [1, 2], ["pen"]):
+    print(text)                       # items: 1, 2 / items: pen / total 3
+
+# 具体化した関数は、値として返せる
+fn adder(let base: int) -> function[int]->str:
+    fn show[T](let x: T) -> str:
+        return str(x) + "+" + str(base)
+    return show[int]
+
+let f = adder(10)
+let g = adder(20)
+print(f(1), g(1))                     # 1+10 1+20
+
+# テンプレートの中のテンプレート
+fn pair_up[A](let a: A) -> tuple[A, str]:
+    fn paired[B](let b: B) -> tuple[A, B]:
+        return (a, b)
+    return paired[str]("right")
+
+print(pair_up[int](1))                # (1, 'right')
