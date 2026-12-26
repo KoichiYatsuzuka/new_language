@@ -238,8 +238,7 @@ impl Interpreter {
 
         let dirs = self.import_search_dirs(origin);
         let Some(pp) = Self::find_cs_proc_host(&dirs, module, managed_name, &sub_dir) else {
-            let suffix = std::env::consts::EXE_SUFFIX;
-            let what = format!("the host '{managed_name}_proc{suffix}' or '{managed_name}{suffix}'");
+            let what = format!("the host '{managed_name}_proc{0}' or '{managed_name}{0}'", std::env::consts::EXE_SUFFIX);
             return Err(host_not_found(lang, module, origin, &what, &dirs));
         };
         crate::interpreter::cs_proc_runtime::launch_proc(&pp).map_err(|e| host_not_started(lang, module, origin, &e))?;

@@ -1,0 +1,9 @@
+# js_proc_no_node_error.ar — Node.js を起動できないときの import[js-proc]（open_bugs.md の #178）
+#
+# 同じディレクトリの ar_config.json が、無い名前の Node.js を指す。以前は警告を出したあと型のスタブの本体を実行し、`half()` が
+# 黙って `None` を返して exit 0 で終わった。
+# expect-file: runtime ImportError "import[js-proc] 'js_text_only': "
+import[js-proc] js_text_only as j
+
+let x: float = j.half()
+print(x)

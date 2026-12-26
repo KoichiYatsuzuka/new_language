@@ -24,7 +24,7 @@ use std::ptr::NonNull;
 use std::sync::OnceLock;
 
 use super::class_ptr::ClassPtr;
-use super::inst_ref::{mgmt, wait_shared};
+use super::inst_ref::mgmt;
 use super::{DictData, ListData};
 use crate::thread_stack;
 
@@ -343,25 +343,23 @@ impl<T: CollKind> SharedColl<T> {
         drop(unsafe { Box::from_raw(self.block.as_ptr()) });
     }
 
-    /// 読むために借りる。書くために借りている者がいればパニックする（`RefCell::borrow` と同じ。共有中なら、返すのを待つ・[`wait_shared`]）。
+    /// 読むために借りる。書くために借りている者がいればパニックする（`RefCell::borrow` と同じ。共有中なら、返すのを待つ・[`mgmt::try_read`]）。
     #[inline]
     #[track_caller]
     pub fn borrow(&self) -> CollReadGuard<'_, T> {
         match self.try_borrow() {
             Ok(g) => g,
-            Err(_) => wait_shared(self.word_ptr(), || self.try_borrow().ok())
-                .unwrap_or_else(|| borrow_failed("already mutably borrowed: the collection is being written")),
+            Err(_) => borrow_failed("already mutably borrowed: the collection is being written"),
         }
     }
 
-    /// 書くために借りる。誰かが借りていればパニックする（`RefCell::borrow_mut` と同じ。共有中なら、返すのを待つ・[`wait_shared`]）。
+    /// 書くために借りる。誰かが借りていればパニックする（`RefCell::borrow_mut` と同じ。共有中なら、返すのを待つ・[`mgmt::try_write`]）。
     #[inline]
     #[track_caller]
     pub fn borrow_mut(&self) -> CollWriteGuard<'_, T> {
         match self.try_borrow_mut() {
             Ok(g) => g,
-            Err(_) => wait_shared(self.word_ptr(), || self.try_borrow_mut().ok())
-                .unwrap_or_else(|| borrow_failed("already borrowed: the collection is being read or written")),
+            Err(_) => borrow_failed("already borrowed: the collection is being read or written"),
         }
     }
 

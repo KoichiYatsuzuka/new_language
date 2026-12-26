@@ -323,26 +323,6 @@ pub(crate) fn borrow_failed(what: &str) -> ! {
     panic!("{what}")
 }
 
-/// 共有中の値を借りられなかったとき、ほかのスレッドが返すのを待って借り直す（open_bugs.md #9）。`word` は管理用の 8 バイト。
-/// 借りるのは中身を読み書きする短い間だけなので、タスクと重なっただけならすぐに借りられる。同じスレッドが重ねて借りた誤りは待っても
-/// 借りられないので、1 秒で `None`（呼ぶ側がパニックにする）。
-/// ⚠ 値の途中の状態を読まないようにするだけで、タスクと本体の書き込みの順は決めない（同期ではない）。
-#[cold]
-#[inline(never)]
-pub(crate) fn wait_shared<G>(word: *mut u64, try_borrow: impl Fn() -> Option<G>) -> Option<G> {
-    if mgmt::load(word) & mgmt::SHARED == 0 {
-        return None;
-    }
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    while std::time::Instant::now() < end {
-        std::thread::yield_now();
-        if let Some(g) = try_borrow() {
-            return Some(g);
-        }
-    }
-    None
-}
-
 /// 借りられなかった（書くために借りている者がいる・読み書きを重ねて借りようとした）。
 ///
 /// 例: `let Ok(inst) = r.try_borrow() else { return None };`
@@ -553,7 +533,7 @@ impl InstRef {
         unsafe { self.block.as_ptr().cast::<u8>().sub(PREFIX).cast::<InstanceData>() }
     }
 
-    /// 読むために借りる。書くために借りている者がいればパニックする（`RefCell::borrow` と同じ。共有中なら、返すのを待つ・[`wait_shared`]）。
+    /// 読むために借りる。書くために借りている者がいればパニックする（`RefCell::borrow` と同じ。共有中なら、返すのを待つ・[`mgmt::try_read`]）。
     ///
     /// 例: `let n = r.borrow().boxed_fields().len();`
     #[inline]
@@ -561,12 +541,11 @@ impl InstRef {
     pub fn borrow(&self) -> InstReadGuard<'_> {
         match self.try_borrow() {
             Ok(g) => g,
-            Err(_) => wait_shared(self.block.as_ptr(), || self.try_borrow().ok())
-                .unwrap_or_else(|| borrow_failed("already mutably borrowed: the instance is being written")),
+            Err(_) => borrow_failed("already mutably borrowed: the instance is being written"),
         }
     }
 
-    /// 書くために借りる。誰かが借りていればパニックする（`RefCell::borrow_mut` と同じ。共有中なら、返すのを待つ・[`wait_shared`]）。
+    /// 書くために借りる。誰かが借りていればパニックする（`RefCell::borrow_mut` と同じ。共有中なら、返すのを待つ・[`mgmt::try_write`]）。
     ///
     /// 例: `r.borrow_mut().flags_or(INST_IMMUTABLE);`
     #[inline]
@@ -574,8 +553,7 @@ impl InstRef {
     pub fn borrow_mut(&self) -> InstWriteGuard<'_> {
         match self.try_borrow_mut() {
             Ok(g) => g,
-            Err(_) => wait_shared(self.block.as_ptr(), || self.try_borrow_mut().ok())
-                .unwrap_or_else(|| borrow_failed("already borrowed: the instance is being read or written")),
+            Err(_) => borrow_failed("already borrowed: the instance is being read or written"),
         }
     }
 
