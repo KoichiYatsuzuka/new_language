@@ -208,6 +208,11 @@ impl TypeChecker {
                     T::GenericInstance { name, args }
                 }
             }
+            // C の構造体を指すポインタ（`Ptr[fp.Rec]`）。同じ名前のほかの型を指すポインタとは別の型（open_bugs.md の #108）
+            T::Ptr(e) => match &**e {
+                super::types::PtrElem::Type(t) => T::Ptr(Box::new(super::types::PtrElem::Type(self.resolve_protocols(t)))),
+                _ => ty.clone(),
+            },
             T::ListOf(t) => T::ListOf(rec(t)),
             T::FixedListOf(t) => T::FixedListOf(rec(t)),
             T::ListLikeOf(t) => T::ListLikeOf(rec(t)),
@@ -244,44 +249,9 @@ impl TypeChecker {
     /// モジュールの本体から読んだ型（`fn make() -> Tag`）を外へ出すとき、`Tag` を `tags.Tag` にする
     /// （`Stmt::Import` / `Stmt::FromImport` の検査がモジュールの文脈で呼ぶ）。
     pub(super) fn canon_type(&self, ty: &InferredType) -> InferredType {
-        use InferredType as T;
-        let rec = |t: &T| Box::new(self.canon_type(t));
-        match ty {
-            T::NamedInstance(n) => T::NamedInstance(self.registry.resolve(n).into_owned()),
-            T::Protocol(n, args) => T::Protocol(
-                self.registry.resolve(n).into_owned(),
-                args.iter().map(|a| self.canon_type(a)).collect(),
-            ),
-            T::GenericInstance { name, args } => T::GenericInstance {
-                name: self.registry.resolve(name).into_owned(),
-                args: args.iter().map(|a| self.canon_type(a)).collect(),
-            },
-            T::ListOf(t) => T::ListOf(rec(t)),
-            T::FixedListOf(t) => T::FixedListOf(rec(t)),
-            T::ListLikeOf(t) => T::ListLikeOf(rec(t)),
-            T::SetOf(t) => T::SetOf(rec(t)),
-            T::FrozenSetOf(t) => T::FrozenSetOf(rec(t)),
-            T::IteratorOf(t) => T::IteratorOf(rec(t)),
-            T::TypeValOf(t) => T::TypeValOf(rec(t)),
-            T::DictOf(k, v) => T::DictOf(rec(k), rec(v)),
-            T::PyList(t) => T::PyList(rec(t)),
-            T::PySet(t) => T::PySet(rec(t)),
-            T::PyDict(k, v) => T::PyDict(rec(k), rec(v)),
-            T::Result(a, b) => T::Result(rec(a), rec(b)),
-            T::Union(ts) => T::Union(ts.iter().map(|t| self.canon_type(t)).collect()),
-            T::Intersection(ts) => T::Intersection(ts.iter().map(|t| self.canon_type(t)).collect()),
-            T::Tuple(ts) => T::Tuple(ts.iter().map(|t| self.canon_type(t)).collect()),
-            T::Function { params, return_type, mutates_immutable } => T::Function {
-                mutates_immutable: mutates_immutable.clone(),
-                params: params.as_ref().map(|ps| {
-                    ps.iter()
-                        .map(|p| super::types::FnTypeParam { ty: self.canon_type(&p.ty), ..p.clone() })
-                        .collect()
-                }),
-                return_type: rec(return_type),
-            },
-            _ => ty.clone(),
-        }
+        let mut ty = ty.clone();
+        ty.for_each_name_mut(&mut |n| *n = self.registry.resolve(n).into_owned());
+        ty
     }
 
     /// `got` を `expected` の位置へ渡してよいか。**protocol なら適合検査へ回す。**

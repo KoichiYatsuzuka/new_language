@@ -808,8 +808,11 @@ pub(super) extern "C-unwind" fn ar_get_global(name_ptr: *const u8, name_len: i32
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
-    // 今の大域だけを引く（open_bugs.md #55・`global_var`）
-    match interp.global_var(&name).map(|v| v.get_value()) {
+    // 今の大域だけを引く（open_bugs.md #55・`global_var`）。C++ の中継コードが引く構造体のクラスは、ライブラリを import したモジュールの
+    // どれかにある（関数の値を受け取ったモジュールは import していないことがある・open_bugs.md の #108）
+    let found = interp.global_var(&name).map(|v| v.get_value());
+    let found = found.or_else(|| name.starts_with(crate::interpreter::cpp_bridge::STRUCT_KEY_MARK).then(|| interp.global_value_anywhere(&name)).flatten());
+    match found {
         Some(v) => push_handle(v),
         None => {
             with_state(|s| s.borrow_mut().error.set(format!("NameError: '{name}' is not defined")));

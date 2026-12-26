@@ -242,6 +242,14 @@ print(pkg.core.LABEL)                # サブモジュール（wrapper が読み
     あっても C# の `Person` の具体化です（open_bugs.md の #107。以前は `TemplateError` でした）。エラーの文面では `cs_probe.Person`
     （C / C++ はヘッダの名前で `geo.Vec2`）と表示することがあります。
     ⚠ スタブのモジュールと同じ名前のモジュールがほかにあると、書き分けられないので `TemplateError` です。
+- **外部言語のスタブの型と、同じ名前の自分の型は、別の型**です（C# / JS / C / C++ / Rust・open_bugs.md の #108・利用者の決定 2026-12-26）。
+  `import[cs-proc] cs_probe as cp` の `Person` と、このファイルで宣言した `class Person` があるとき、名前だけの `Person` はこのファイルの、
+  `cp.Person` は C# の `Person` です。代入・引数・戻り値で取り違えると静的なエラーになり、`bob is Person` も `cp.Person` のインスタンスには
+  偽です（以前は 1 つの型とみなし、`let q: Person = <C# の Person>` が型検査を通って実行時に落ちました）。
+  - C の構造体は、フィールドの名前・型・順序が同じクラスとも別の型です。C の関数へは `fp.Pair(1, 2)` のように、ヘッダの構造体のクラスで
+    作って渡します（以前は、レイアウトの同じ別のクラスも渡せました）。
+  - 複数のスタブに同じ名前のクラスがあるときは、名前だけでは書けません（`cp.Person` / `fp.Person` と書き分けます）。
+  - 例: `examples/interop/foreign_same_name.ar`・`foreign_same_name_error.ar`
 - 型の表はプログラム全体で 1 つですが、**このファイルが束縛していないモジュールの型名は書けません**
   （CPython でも束縛していない名前は `NameError`）。別名で束縛していれば、使うべき綴りを案内します。
 - ⚠ 外部言語のスタブ（cpp / cs / js / rs）では、無いメンバーをエラーにしません。
@@ -657,9 +665,9 @@ import[cpp-lib] .test_modules.vec_math as vm   # 相対（このファイルの�
   | ほかのポインタの戻り値（`void*`・構造体ポインタ・`int*`） | 借用の `Option[Ptr[T]]`（`void*` は `Ptr[void]`、構造体は `Ptr[構造体名]`、`int*` は `Ptr[int32]`。Arrow は解放しない） |
   | `const char*` の引数 | `bytes` か `None`（NUL を含むと `ValueError`）。**`str` は静的エラー**: ライブラリの文字コードで `s.encode("utf-8")` / `s.encode("cp932")` |
   | `void*` の引数 | どの `Ptr` でも、または `None` |
-  | 構造体ポインタの引数 | 正確なレイアウトの構造体はインスタンス（書き戻しあり）か `Ptr[構造体名]`。前方宣言だけの構造体は `Ptr[構造体名]` か `None` |
+  | 構造体ポインタの引数 | 正確なレイアウトの構造体は、その構造体のクラスのインスタンス（書き戻しあり）か `Ptr[構造体名]` か `None`。前方宣言だけの構造体は `Ptr[構造体名]` か `None`。`Ptr[…]` の要素に、Arrow で宣言したクラスは書けない |
   | 構造体の値返し | その構造体のクラスのインスタンス（コピー）。正確なレイアウトはバイト列をそのまま写し、ポインタのフィールドは上の規則（`char*` → `bytes`、ほか → `Ptr`、`ArPtrProtocol` → 所有の `Ptr`）。コンストラクタは呼ばない |
-  | 構造体の値渡し | インスタンス。ポインタのフィールドも上の規則で組み立てる（`bytes` は呼び出しの間だけのコピー）。書き込み用の `char*` と `wchar_t*`（`const` も）のフィールド・関数ポインタ・入れ子の構造体・`ArPtrProtocol*`・ヘッダが構造体と宣言していない名前へのポインタのフィールドは渡せない |
+  | 構造体の値渡し | その構造体のクラスのインスタンス。ポインタのフィールドも上の規則で組み立てる（`bytes` は呼び出しの間だけのコピー）。書き込み用の `char*` と `wchar_t*`（`const` も）のフィールド・関数ポインタ・入れ子の構造体・`ArPtrProtocol*`・ヘッダが構造体と宣言していない名前へのポインタのフィールドは渡せない |
   | 構造体の配列（`ArPtrProtocol`） | `Ptr[構造体].to_list()` で `list[構造体]`。ポインタのフィールドは値返しと同じ規則（`char*` / `wchar_t*` → `bytes`、ほかのポインタ → 借用の `Ptr`、NULL → `None`・7-14）。`ArPtrProtocol` のフィールドを持つ構造体の配列は TypeError（展開するたびに持ち主が増えるため） |
   | `ArPtrProtocol` の戻り値（値返し） | `Option[Ptr[void]]`（所有なら最後の参照か `release()` で 1 回だけ解放・STATIC は解放しない）。`p mustbe Ptr[int32]` で要素型を照合してから `to_list()` / `to_bytes()` |
   | `ArPtrProtocol`（値・`const` ポインタ・ポインタ）の引数 | `Ptr` か `None`。`ArPtrProtocol*` を受けた関数が解放して `address` を 0 に書き戻すと、その `Ptr` は使えなくなる（`docs/ptr_protocol.md`）。`list` / `bytes` も渡せる（呼び出しの間だけのコピー。要素の型は int → `int64`・float → `float64`・C の構造体 → 構造体名・bytes → `uint8`。`ArPtrProtocol*` へ `mut` の list を渡すと C が書いた中身が書き戻される） |

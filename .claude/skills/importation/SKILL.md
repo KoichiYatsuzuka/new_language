@@ -61,7 +61,10 @@ Plan and decisions: `implementation_logs/IMPORT_RESOLUTION_PLAN.md`. The search 
   A type of a foreign stub (C# / JS / C++ / Rust, bare names in the registry) the template's module cannot name is respelled
   `__mod__.cs_probe.Person` (`TypeNames::absolute_stub`, open_bugs.md #107; a C/C++ header's name is its stem, `module_path::type_module_name`).
   The registry finds it the same way (`passed_stubs`) and qualifies **every** type of that stub module, as for `import[py]`
-  (`TypeRegistryBuilder::qualified_stubs`); stubs whose types are never passed keep their bare names.
+  (`TypeRegistryBuilder::qualified_stubs`). A stub is qualified too when one of its classes has the name of a type the program declares,
+  imports, or finds in another stub (`entry_types::clashing_stubs`, open_bugs.md #108); the other stubs keep their bare names.
+  A name found in two stubs is bound by neither (`ambiguous_stub_names`); write `cp.Person`. At run time the C++ relay DLL finds the class of a
+  struct it returns under a hidden key (`cpp_bridge::STRUCT_KEY_MARK`), never by the bare name.
   Messages (`module_path::shown_type`), the refine tables and the finished annotations (`with_written_entry_names`) use the written name.
 - Static errors: `ModuleHasNoMember` / `CannotImportName` (name is no declaration / re-export / submodule —
   members come from `module_member_cache` + `module_children`, built by `TypeChecker::namespace_type`),

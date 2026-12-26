@@ -17,10 +17,8 @@
 ///   整数・`void*` → `"int"`, `CType::FnPtr` → `"function"`。
 /// - プリミティブポインタ（`int*` / `double*` 等）は**ポインティ型**で注釈する
 ///   （`double*` → `"float"`）。実行時の write-back が書き戻す値型と一致させるため。
-/// - 構造体ポインタ・by-value 構造体は `"Any"` とする。名義型（構造体名）で縛ると
-///   構造互換な別名クラスのシャドウ変換（`MyVec` → `VECTOR*`、SKILL.md P3）と
-///   int ハンドル経路の両方を静的に壊すため。可変性検査（`mut`）は型注釈と
-///   独立に `Param::mutable` で機能する。
+/// - 構造体ポインタ・by-value 構造体は、その構造体のクラス（ポインタも渡せる: `Union[VECTOR, Ptr[VECTOR], None]`）。同じ名前・同じレイアウトの
+///   自分のクラスは別の型なので渡せない（open_bugs.md の #108・利用者の決定 2026-12-26。以前は `"Any"` で、何を渡しても型検査を通った）。
 /// C の型が型スタブのどこに現れるか（4-3 でポインタの型が位置で変わるようになった）。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CPos {
@@ -35,8 +33,8 @@ pub(crate) enum CPos {
 /// - `char*` / `wchar_t*` → `Option[bytes]`（戻り値は NUL 終端の借用をコピーした `bytes`、`wchar_t` は UTF-16LE。引数の
 ///   `const char*` は `bytes` だけ受ける。`str` は静的エラーにして文字コードを書かせる）
 /// - ほかのポインタの戻り値・`void*` の引数・レイアウトの分からない構造体ポインタの引数 → `Option[Ptr[T]]`（NULL は `None`）
-/// - 数値の書き込みポインタの引数は指す先の型（書き戻し・D-14）、正確なレイアウトの構造体ポインタの引数は `Any`
-///   （インスタンスを渡す・形の合う別のクラスも渡せる・c-abi-interop P6）
+/// - 数値の書き込みポインタの引数は指す先の型（書き戻し・D-14）、正確なレイアウトの構造体ポインタの引数は構造体のクラスのインスタンスか
+///   `Ptr` か `None`
 /// ⚠ 以前は `char*` を `str`、`void*` を `int` と注釈していた。
 pub(crate) fn ctype_to_tl_str(
     ct: &crate::cpp_header::CType,
@@ -56,11 +54,11 @@ pub(crate) fn ctype_to_tl_str(
         // 数値の書き込みポインタの引数は、書き戻す値の型（D-14）
         CType::Ptr { inner, .. } if pos == CPos::Param => ctype_to_tl_str(inner, pos, structs),
         CType::Ptr { .. } => ptr_of(ct),
-        CType::OpaqueStructPtr { type_name, .. } if pos == CPos::Param && exact(type_name) => "Any".to_string(),
+        CType::OpaqueStructPtr { type_name, .. } if pos == CPos::Param && exact(type_name) => format!("Union[{type_name}, Ptr[{type_name}], None]"),
         CType::OpaqueStructPtr { .. } => ptr_of(ct),
-        // 値返しの構造体は、その構造体のクラスの型（4-6）。引数は `Any`（形の合う別のクラスも渡せる・c-abi-interop P6）
-        CType::ByValueStruct { type_name } if pos == CPos::Return => type_name.clone(),
-        CType::ByValueStruct { .. } => "Any".to_string(),
+        // 値渡しの構造体は、その構造体のクラスの型（4-6）。正確なレイアウトなら、引数には `Ptr` も渡せる（指す先からコピーする・4-4）
+        CType::ByValueStruct { type_name } if pos == CPos::Param && exact(type_name) => format!("Union[{type_name}, Ptr[{type_name}]]"),
+        CType::ByValueStruct { type_name } => type_name.clone(),
         CType::FnPtr => "function".to_string(),
         // `ArPtrProtocol`（4-2・4-4・4-7）: 受け取りは `Option[Ptr[void]]`（要素の型は実行時に届くので、`p mustbe Ptr[T]` で
         // 照合して戻す・D-10・D-12）。引数は `Ptr`・`list`（int / float / C の構造体・呼び出しの間だけのコピー）・`bytes`・`None`

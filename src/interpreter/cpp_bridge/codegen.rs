@@ -332,11 +332,30 @@ pub unsafe extern "C" fn ar_init_cpp() {{
     let struct_map: HashMap<String, &CStructDef> =
         struct_defs.iter().filter(|d| struct_is_bridgeable(d)).map(|d| (d.name.clone(), d)).collect();
 
-    for sig in sigs {
-        src.push_str(&gen_dll_fn(sig, &struct_map, struct_defs));
+    let fns: String = sigs.iter().map(|sig| gen_dll_fn(sig, &struct_map, struct_defs)).collect();
+    if sigs.iter().any(|s| matches!(s.ret, CType::ByValueStruct { .. })) {
+        // このライブラリの構造体のクラスを引く名前の頭（`_STRUCT_PREFIX`）。中身から決めるので、置き場所が変わっても同じ
+        let id = crate::interpreter::exec::simple_hash(&format!("{src}{fns}"));
+        src.push_str(&format!(
+            r#"
+const _STRUCT_PREFIX: &str = "{STRUCT_KEY_MARK}{id:016x}$";
+
+#[no_mangle]
+pub unsafe extern "C" fn ar_struct_prefix(len: *mut usize) -> *const u8 {{
+    *len = _STRUCT_PREFIX.len();
+    _STRUCT_PREFIX.as_ptr()
+}}
+"#
+        ));
     }
-    src
+    src + &fns
 }
+
+/// ライブラリの構造体のクラスを引く名前（`<頭><構造体の名前>`・`ar_struct_prefix`）の始まり。Arrow の名前には書けない。
+///
+/// 中継コードは、値で返す構造体のクラスを `get_global` で引く。⚠ 以前は構造体の名前のまま引いていたので、呼び出し元のファイルに同じ名前の
+/// クラスがあると、そのクラスで作ろうとして落ちた（open_bugs.md の #108）。
+pub(crate) const STRUCT_KEY_MARK: &str = "$struct$";
 
 /// 1 つの C 関数シグネチャの中継のソース: 値を返す本体 `{name}_tl_value(argv, argc) -> i64` と、公開の入口 `{name}_tl`（[`relay_entry`]）。
 fn gen_dll_fn(sig: &CFnSig, struct_defs: &HashMap<String, &CStructDef>, all_defs: &[CStructDef]) -> String {
@@ -510,9 +529,8 @@ fn gen_call(sig: &CFnSig, args: &str, struct_defs: &HashMap<String, &CStructDef>
         ));
         // コンストラクタは呼ばない（4-6）: 正確なレイアウトなら C のバイト列をそのまま写し、ポインタのフィールドを持つ
         // 構造体は D-7 の規則で変換したフィールドを宣言順に入れる。⚠ 以前はフィールドをコンストラクタへ渡して作り直していた
-        let nlen = type_name.len();
         s.push_str(&format!(
-            "    let _cls = ((*CB).get_global)(b\"{type_name}\\0\".as_ptr(), {nlen});\n"
+            "    let _key = format!(\"{{_STRUCT_PREFIX}}{type_name}\");\n    let _cls = ((*CB).get_global)(_key.as_ptr(), _key.len() as i32);\n"
         ));
         if def.has_exact_layout() {
             s.push_str(&format!(

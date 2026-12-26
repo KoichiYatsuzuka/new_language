@@ -145,8 +145,10 @@
     (`pkg.util`; above the entry directory each level is `__parent__`, e.g. `__parent__.util`). The same file
     imported under different spellings is one module; two files never share a name (so `util.ar` and
     `pkg/util.ar` no longer collide). Rule and naming: `src/module_path.rs`.
-  - A foreign stub's class (`import[cs-proc] cs_probe as cp` → `Person`) is still registered under its bare name, but
-    type positions may also spell it through the alias (`cp.Person`, `x is cp.Person`; ffi_value_exchange_plan.md 7-6).
+  - A foreign stub's class (`import[cs-proc] cs_probe as cp` → `Person`; C# / JS / C / C++ / Rust) may be written bare or through the alias
+    (`cp.Person`, `x is cp.Person`; ffi_value_exchange_plan.md 7-6). A type of the program with the same name is **another type** (open_bugs.md
+    #108, decided 2026-12-26): bare `Person` is then the program's, `cp.Person` the stub's, and mixing them is a static error. This includes a class
+    with the same name and layout as a C struct (build the argument with `fp.Pair(1, 2)`); an Arrow class cannot be the element of a `Ptr`.
   - ⚠ A type can only be named through a module **this file imports** (`UnimportedModuleType`): the type
     table is program-wide, but `let t: util.Tag` is an error unless this file imports `util`.
   - Type arguments name the types of the file that writes them (open_bugs.md #45): `core.Box[o.Tag]` and, after `from o import Tag`,

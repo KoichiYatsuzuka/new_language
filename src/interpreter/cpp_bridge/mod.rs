@@ -25,6 +25,7 @@ pub use crate::cpp_header::{CType, CStructDef, CFnSig};
 pub(crate) use types::{int_raw_ann, int_rust_type};
 pub use crate::cpp_header::{parse_header_full, parse_header, collect_included_headers};
 pub use codegen::gen_dll_wrapper;
+pub(crate) use codegen::STRUCT_KEY_MARK;
 pub use crate::cpp_header::{CppBuildConfig, load_cpp_config};
 pub use compiler::{
     compile_wrapper, compile_tl_dll,

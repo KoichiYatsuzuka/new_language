@@ -1,0 +1,24 @@
+# 外部言語のスタブを取り込み、スタブと同じ名前のクラスも持つモジュール（foreign_same_name.ar・foreign_same_name_error.ar）
+import[cs-proc] cs_probe as cp
+import[cpp-lib] test_modules.ffi_probe as fp
+
+class Person:
+    let v: int
+
+class Rec:
+    let tag: str
+
+fn own(let v: int) -> Person:
+    return Person(v)
+
+fn make(let name: str) -> cp.Person:
+    return cp.Probe.make_person(name)
+
+fn name_of(let name: str) -> str:
+    let p = make(name)
+    return p.get_name()
+
+fn pair_sum(let x: int, let y: int) -> int:
+    let p = fp.fp_make_pair(x, y)
+    let r = fp.fp_make_rec(x, 0.5)
+    return p.y + r.id

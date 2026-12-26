@@ -1,5 +1,5 @@
 # c_value_calls_module.ar — 外から受け取った C の関数の値を呼ぶ関数（このモジュールは C のライブラリを import しない）。
-# ../native_c_value_calls.ar が使う（open_bugs.md #135）
+# ../native_c_value_calls_warning.ar が使う（open_bugs.md #135）
 fn fn_of_nothing(let v: Any, mut m: float) -> int:
     m = 9.0
     return 0

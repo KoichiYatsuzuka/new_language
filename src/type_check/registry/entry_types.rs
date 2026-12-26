@@ -8,11 +8,12 @@
 // エラーの文面・注釈テーブル・エディタの表示では、書いた名前に戻す（`module_path::shown_type`）。
 //
 // 外部言語のスタブ（C# / JS / C++ / Rust）の型も、素の名前で持つ。取り込んだモジュールのテンプレートへ `cs_probe` の `Person` を渡したら、
-// そのスタブのモジュールの型は、Python のモジュールの型と同じくモジュールの名前で修飾して（`cs_probe.Person`）登録する。
+// そのスタブのモジュールの型は、Python のモジュールの型と同じくモジュールの名前で修飾して（`cs_probe.Person`）登録する。スタブの型と同じ名前の
+// 型が、このプログラムのほかの所（入口のファイル・取り込んだモジュール・別のスタブ）にあるときも同じ（#108・[`clashing_stubs`]）。
 
 use std::collections::{HashMap, HashSet};
 
-use super::builder::{is_arrow_source_lang, names_types_by_module, stub_names, TypeRegistryBuilder};
+use super::builder::{ambiguous_stub_names, is_arrow_source_lang, names_types_by_module, stub_names, TypeRegistryBuilder};
 use super::TypeRegistry;
 use crate::ast::Stmt;
 use crate::module_path::{builtin_name, clashing_entry_type, strip_absolute, type_module_name, ABSOLUTE_PREFIX, CLASHING_ENTRY_SEGMENT};
@@ -22,11 +23,13 @@ use crate::template_subst::{subst_stmts, subst_type};
 /// 入口のファイルの文を集める。別の名前で登録する型は [`clashing_entry_types`] と [`passed_stubs`]。
 pub(in crate::type_check) fn collect_entry(builder: &mut TypeRegistryBuilder, stmts: &[Stmt]) {
     builder.qualified_stubs = passed_stubs(stmts);
+    builder.qualified_stubs.extend(clashing_stubs(stmts));
     if !builder.qualified_stubs.is_empty() {
         let own: HashSet<&str> = stmts.iter().filter_map(declared_type_name).collect();
+        let ambiguous = ambiguous_stub_names(stmts, &builder.qualified_stubs);
         for st in stmts {
             for (name, q) in stub_names(st, &builder.qualified_stubs) {
-                if !own.contains(name.as_str()) {
+                if !own.contains(name.as_str()) && !ambiguous.contains(&name) {
                     builder.reg.scopes.table_mut(0).names.entry(name).or_insert(q);
                 }
             }
@@ -123,6 +126,42 @@ fn passed_stubs(stmts: &[Stmt]) -> HashSet<String> {
     stubs(stmts, &mut found, &mut HashSet::new());
     found.retain(|m| named.contains(m));
     found
+}
+
+/// 型をモジュールの名前で修飾して登録する、外部言語のスタブのモジュールのうち、同じ名前の型がほかにもあるもの（open_bugs.md の #108・
+/// 利用者の決定 2026-12-26: どの言語でも別の型）。ほかの型とは、入口のファイルと取り込んだ Arrow のモジュールの最上位で宣言した型、そこで
+/// `from m import X` した名前、別のスタブのクラス。
+///
+/// ⚠ 以前は両方を素の名前で登録していたので、後から集めた宣言が前のものに混ざり、`cs_probe` の `Person` に自分の `Person` のメンバーを求めた。
+fn clashing_stubs(stmts: &[Stmt]) -> HashSet<String> {
+    #[derive(Default)]
+    struct Names {
+        own: HashSet<String>,
+        stubs: std::collections::BTreeMap<String, HashSet<String>>,
+        seen: HashSet<String>,
+    }
+    fn walk(body: &[Stmt], out: &mut Names) {
+        for st in body {
+            out.own.extend(declared_type_name(st).filter(|n| !n.contains('[')).map(str::to_string));
+            let (Stmt::Import { lang, module, body, .. } | Stmt::FromImport { lang, module, body, .. }) = st else { continue };
+            if !names_types_by_module(lang) {
+                let classes = body.iter().filter_map(declared_type_name).map(str::to_string);
+                out.stubs.entry(type_module_name(module)).or_default().extend(classes);
+                continue;
+            }
+            if let Stmt::FromImport { names, .. } = st {
+                out.own.extend(names.iter().map(|(orig, alias)| alias.as_ref().unwrap_or(orig).clone()));
+            }
+            if is_arrow_source_lang(lang) && out.seen.insert(module.join(".")) {
+                walk(body, out);
+            }
+        }
+    }
+    let mut found = Names::default();
+    walk(stmts, &mut found);
+    let in_other_stub = |module: &str, class: &String| found.stubs.iter().any(|(m, classes)| m != module && classes.contains(class));
+    let clashes = |module: &str, classes: &HashSet<String>| classes.iter().any(|c| found.own.contains(c) || in_other_stub(module, c));
+    found.stubs.iter().filter(|(m, classes)| clashes(m, classes)).map(|(m, _)| m.clone()).collect()
 }
 
 /// 具体化の名前の型引数のうち、どのモジュールからも同じ型を指す綴り（[`ABSOLUTE_PREFIX`]）の続き（`cs_probe.Person`）を順に渡す。

@@ -1,0 +1,30 @@
+# foreign_same_name_error.ar — 外部言語のスタブの型と、同じ名前の自分の型を取り違える（負例・open_bugs.md の #108・利用者の決定 2026-12-26）
+#
+# C / C++ の構造体は、同じ名前・同じレイアウトの自分のクラスでも別の型（以前はそのまま渡せた）。正例: foreign_same_name.ar
+import[cs-proc] cs_probe as cp
+import[cpp-lib] test_modules.ffi_probe as fp
+import test_modules.foreign_same_name_module as m
+
+class Person:
+    let age: str
+
+class Pair:
+    mut x: int32
+    mut y: int32
+
+let bob = cp.Probe.make_person("bob")
+let q: Person = bob                       # expect: static VarTypeMismatch "'cs_probe.Person'"
+print(bob.age)                            # expect: static NoSuchMember
+let r: cp.Person = Person("3")            # expect: static VarTypeMismatch
+print(fp.fp_pair_sum(Pair(10, 20)))       # expect: static CallArgTypeMismatch
+let p: Pair = fp.fp_make_pair(1, 2)       # expect: static VarTypeMismatch
+let s: m.Rec = fp.fp_make_rec(1, 0.5)     # expect: static VarTypeMismatch
+let t: m.Person = bob                     # expect: static VarTypeMismatch
+print(m.own(1) is Person)
+
+# ── ポインタの指す先 ──
+let rec = fp.fp_rec_static()
+let there: Option[Ptr[fp.Rec]] = rec
+let here: Option[Ptr[Pair]] = None       # expect: static PtrElemNotCType "'Pair'"
+print(rec is Ptr[Pair])                   # expect: static PtrElemNotCType
+let other: Option[Ptr[fp.Pair]] = rec     # expect: static VarTypeMismatch "Ptr[ffi_probe.Rec]"

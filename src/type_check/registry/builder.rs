@@ -60,7 +60,8 @@ pub(in crate::type_check) struct TypeRegistryBuilder {
     nested_enums: Vec<(String, Vec<(String, Option<Expr>)>)>,
     /// 今集めている外部言語のスタブの言語タグ（エラーの文で `C# method` / `Rust method` と呼び分ける・2-5）。
     pub(super) foreign_lang: Option<String>,
-    /// 型をモジュールの名前で修飾して登録する、外部言語のスタブのモジュール（`entry_types::passed_stubs`・open_bugs.md の #107）。
+    /// 型をモジュールの名前で修飾して登録する、外部言語のスタブのモジュール（`entry_types` の `passed_stubs` と
+    /// `clashing_stubs`・open_bugs.md の #107 / #108）。
     pub(super) qualified_stubs: HashSet<String>,
     /// 今集めている文が属する文脈（`ModuleScopes::tables` の添字・0 がメイン・フェーズ10 10-8）。
     /// `import` の別名・`from import` した名前をこの文脈の表に控える。
@@ -83,6 +84,18 @@ pub(super) fn stub_names(st: &Stmt, stubs: &HashSet<String>) -> Vec<(String, Str
     body.iter().filter_map(class).collect()
 }
 
+/// ファイルの本体 `body` が取り込む複数のスタブにあって、素の名前では書けないクラス（別名の `cp.Person` で書く・open_bugs.md の #108）。
+pub(super) fn ambiguous_stub_names(body: &[Stmt], stubs: &HashSet<String>) -> HashSet<String> {
+    let mut first: HashMap<String, String> = HashMap::new();
+    let mut ambiguous = HashSet::new();
+    for (name, q) in body.iter().flat_map(|st| stub_names(st, stubs)) {
+        if *first.entry(name.clone()).or_insert_with(|| q.clone()) != q {
+            ambiguous.insert(name);
+        }
+    }
+    ambiguous
+}
+
 /// モジュールの本体を、**宣言を `tags.X` の名前にした写し**にする（フェーズ10 10-8）。
 ///
 /// ⚠⚠ 収集パスが読むためだけのコピー（実行時と型検査の本体の検査は元の AST を使う）。
@@ -100,7 +113,8 @@ pub(super) fn stub_names(st: &Stmt, stubs: &HashSet<String>) -> Vec<(String, Str
 ///   別名のモジュールを Arrow が読み込んでいるとは限らないので置き換えない。
 pub(super) fn qualify_module_body(prefix: &str, body: &[Stmt], arrow: bool, stubs: &HashSet<String>) -> (Vec<Stmt>, NameScope) {
     let mut scope = NameScope::default();
-    scope.names.extend(body.iter().flat_map(|st| stub_names(st, stubs)));
+    let ambiguous = ambiguous_stub_names(body, stubs);
+    scope.names.extend(body.iter().flat_map(|st| stub_names(st, stubs)).filter(|(name, _)| !ambiguous.contains(name)));
     for st in body {
         match st {
             Stmt::ClassDef { name, .. }

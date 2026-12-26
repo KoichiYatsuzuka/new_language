@@ -1,0 +1,35 @@
+# foreign_same_name.ar — 外部言語の型と、同じ名前の自分の型は、別の型（正例）
+#
+# C# のスタブに `Person`、C のヘッダに `Pair` があっても、このファイルで同じ名前のクラスを宣言できる。名前だけの `Person` は
+# このファイルのクラスで、外部言語のほうは `import … as cp` の別名をつけて `cp.Person` と書く（docs/grammar/10_imports.md）。
+#
+# 実行には examples/interop/test_modules/ffi_probe.dll が要る（build_ffi_probe.ps1）。
+# 対になる負例: foreign_same_name_error.ar
+
+import[cpp-dll] test_modules.ffi_probe as fp
+import[cs-proc] cs_probe as cp
+
+class Person:
+    let age: int
+
+class Pair:
+    mut x: int32
+    mut y: int32
+
+fn check(let label: str, let ok: bool) -> None:
+    if not ok:
+        raise ValueError(label + ": unexpected value")
+    print(label + " OK")
+
+let me: Person = Person(3)
+let bob: cp.Person = cp.Probe.make_person("bob")
+check("own class", me.age == 3)
+check("C# class", bob.get_name() == "bob")
+check("type tests", me is Person and bob is cp.Person and not (bob is Person))
+
+# C の構造体は、名前とレイアウトが同じでも別の型。関数へ渡す構造体は `fp.Pair` で作る
+let mine = fp.Pair(1, 2)
+let sum = fp.fp_pair_sum(mine)
+check("C struct", sum == 3 and Pair(1, 2).y == 2 and not (mine is Pair))
+let made = fp.fp_make_pair(4, 5)
+check("returned C struct", made is fp.Pair and not (made is Pair) and made.x + made.y == 9)

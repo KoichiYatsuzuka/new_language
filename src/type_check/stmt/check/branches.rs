@@ -73,10 +73,10 @@ impl TypeChecker {
                 });
             }
             // `Ptr[T]` は要素型まで実行時に判定できる（ffi_value_exchange_plan.md 3-3・`ptr_ann_matches`）。
-            // 構造体の要素は名前が在るか、それ以外は C の型か（注釈と同じ規則）を見る。
+            // 要素は注釈と同じ規則（C の型か、名前の在る構造体）で見る。
             Some(InferredType::Ptr(ref e)) => {
                 let crate::type_check::PtrElem::Type(t) = &**e else { return };
-                if !matches!(t, InferredType::NamedInstance(_) | InferredType::GenericInstance { .. }) {
+                if !self.bad_ptr_elems(&InferredType::Ptr(e.clone())).is_empty() {
                     self.report_error(StaticTypeError {
                         kind: TypeErrorKind::Annotation(AnnotationError::PtrElemNotCType { elem: t.clone(), what: "type guard".to_string() }),
                         span: None,

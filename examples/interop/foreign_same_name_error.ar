@@ -1,0 +1,17 @@
+# foreign_same_name_error.ar — 外部言語の型と、同じ名前の自分の型を取り違える（負例）
+#
+# どちらも静的なエラー。C の構造体と同じレイアウトの自分のクラスも、C の関数には渡せない。
+# 対になる正例: foreign_same_name.ar
+
+import[cpp-dll] test_modules.ffi_probe as fp
+import[cs-proc] cs_probe as cp
+
+class Person:
+    let age: int
+
+class Pair:
+    mut x: int32
+    mut y: int32
+
+let p: Person = cp.Probe.make_person("bob")   # C# の `Person` は、このファイルの `Person` ではない
+print(p.age, fp.fp_pair_sum(Pair(1, 2)))      # C の `Pair` を受ける関数に、このファイルの `Pair`

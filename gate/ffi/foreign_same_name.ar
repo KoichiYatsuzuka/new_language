@@ -1,0 +1,81 @@
+# foreign_same_name.ar — 外部言語のスタブの型と、同じ名前の自分の型は、別の型（正例・open_bugs.md の #108・利用者の決定 2026-12-26）
+#
+# C# のスタブに `Person`、C++ のヘッダに `Pair` と `Rec`、Rust のクレートに `Vec2` があり、このファイルと、取り込むモジュールも同じ名前の
+# クラスを持つ。以前は型検査が 1 つの型とみなし、`cp.Probe.make_person("bob").get_name()` が静的なエラーに、`let q: Person = <C# の Person>` が
+# 実行時のエラーになった。C++ の関数が返す構造体は、このファイルのクラスで作ろうとして落ちた。
+# 対になる禁止の形: foreign_same_name_error.ar
+from ..lib.check import check_eq
+
+import[cs-proc] cs_probe as cp
+import[cpp-lib] test_modules.ffi_probe as fp
+import[rs] vec2
+import test_modules.foreign_same_name_module as m
+
+class Person:
+    let age: int
+
+class Pair:
+    mut x: int
+    mut y: int
+
+class Vec2:
+    let name: str
+
+# ── 自分の型 ──
+let me = Person(3)
+let mine: Person = me
+check_eq([mine.age, Pair(1, 2).y], [3, 2], "the classes of this file")
+check_eq(Vec2("v").name, "v", "a class named like a Rust struct")
+
+# ── C# ──
+let bob = cp.Probe.make_person("bob")
+let theirs: cp.Person = bob
+check_eq(theirs.get_name() + bob.hello(), "bobI am bob", "a C# object")
+check_eq([bob is cp.Person, bob is Person, me is cp.Person, me is Person], [True, False, False, True], "type tests")
+
+# ── C++ ──
+let pair = fp.fp_make_pair(2, 5)
+check_eq([pair.x, pair.y, fp.fp_pair_sum(pair), fp.fp_pair_sum(fp.Pair(10, 20))], [2, 5, 7, 30], "a C++ struct")
+check_eq([pair is fp.Pair, pair is Pair, Pair(1, 2) is fp.Pair], [True, False, False], "type tests of a struct")
+let made: list[fp.Pair] = [fp.fp_make_pair(i, i) for i in range(2)]
+check_eq([p.x for p in made], [0, 1], "a list of structs")
+let rec = fp.fp_make_rec(4, 1.5)
+check_eq([rec.id, fp.fp_make_rec(5, 2.5).id], [4, 5], "a struct whose name is only in the module")
+
+# ── C++ のポインタ ──
+let ptr = fp.fp_rec_static()
+let same: Option[Ptr[fp.Rec]] = ptr
+check_eq([same is Ptr[fp.Rec], same is Ptr[fp.Pair]], [True, False], "a pointer to a struct")
+
+# ── Rust ──
+let v = vec2.Vec2(3.0, 4.0)
+check_eq(v.length(), 5.0, "a Rust struct")
+check_eq([v is vec2.Vec2, v is Vec2], [True, False], "type tests of a Rust struct")
+
+# ── 同じ名前の型を持つモジュール ──
+check_eq([m.name_of("amy"), str(m.own(2).v), str(m.pair_sum(3, 4)), str(m.Rec("r").tag)], ["amy", "2", "7", "r"], "inside a module")
+let ann: cp.Person = m.make("ann")
+check_eq(ann.get_name(), "ann", "the stub's class through a module")
+
+# ── 分岐・関数の引数 ──
+fn kind(let x: Any) -> str:
+    match x:
+        is Person:
+            return "own"
+        is cp.Person:
+            return "cs"
+        is Pair:
+            return "pair"
+        is fp.Pair:
+            return "cpp"
+        case _:
+            return "?"
+check_eq([kind(me), kind(bob), kind(Pair(1, 2)), kind(pair), kind(v)], ["own", "cs", "pair", "cpp", "?"], "match")
+
+# ── タスクの中 ──
+let mng = AsyncManager(num_thread=1)
+mng <- async->int:
+    let p = fp.fp_make_pair(20, 22)
+    block_return p.x + p.y
+mng.wait_for_finish()
+check_eq(mng.results[0], 42, "in a task")

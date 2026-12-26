@@ -154,10 +154,7 @@ impl TypeChecker {
         }
         self.check_ann_names_exist(&ty, ann, what);
         self.check_ann_protocol_args(&ty, ann, what);
-        // `Ptr[int]` など、C の幅を持たない要素（3-3）
-        let mut bad = Vec::new();
-        ty.collect_bad_ptr_elems(&mut bad);
-        for elem in bad {
+        for elem in self.bad_ptr_elems(&ty) {
             self.report_error(StaticTypeError {
                 kind: TypeErrorKind::Annotation(AnnotationError::PtrElemNotCType { elem, what: what.to_string() }),
                 span: None,
@@ -180,6 +177,20 @@ impl TypeChecker {
             }),
             span: None,
         });
+    }
+
+    /// `Ptr[T]` の要素に書けない型: `Ptr[int]` など C の幅を持たないもの（3-3）と、Arrow で宣言したクラス（C のポインタが指すのは
+    /// ヘッダの構造体。同じ名前の自分のクラスとは別の型で、`fp.Rec` と書く・open_bugs.md の #108）。
+    pub(crate) fn bad_ptr_elems(&self, ty: &InferredType) -> Vec<InferredType> {
+        let mut bad = Vec::new();
+        ty.collect_ptr_elems(&mut |elem| {
+            let arrow_class = |n: &str| self.registry.arrow_class_names().contains(&*self.registry.resolve(n));
+            match elem {
+                InferredType::NamedInstance(n) | InferredType::GenericInstance { name: n, .. } if !arrow_class(n) => {}
+                _ => bad.push(elem.clone()),
+            }
+        });
+        bad
     }
 
     /// **注釈に現れる型名が実在するか**を検査する（タスク 8.5）。

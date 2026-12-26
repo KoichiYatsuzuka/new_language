@@ -77,7 +77,7 @@ fn find_js_config(search_dirs: &[PathBuf])
 
 /// Simple non-cryptographic hash of a string — used to generate stable temp
 /// file names for cpp bridge DLLs.
-fn simple_hash(s: &str) -> u64 {
+pub(crate) fn simple_hash(s: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in s.bytes() {
         h ^= b as u64;
@@ -343,6 +343,8 @@ fn collect_refs_expr(expr: &Expr, out: &mut HashSet<String>) {
 mod dispatch;
 pub(crate) mod vars;
 mod control_flow;
+#[cfg(feature = "native")]
+mod cpp_struct_class;
 mod definitions;
 mod trait_vars;
 pub(crate) use trait_vars::{TraitMembers, TraitVar, TraitVars};

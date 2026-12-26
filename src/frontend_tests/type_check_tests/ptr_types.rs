@@ -54,13 +54,19 @@ fn any_ptr_goes_to_void_but_not_back() {
 
 #[test]
 fn distinct_struct_pointers_are_distinct_types() {
-    let src = "class Db:\n    mut n: int\nclass File:\n    mut n: int\n\
-               fn take(let p: Ptr[Db]) -> None:\n    return\n\
-               fn f(let p: Ptr[File]) -> None:\n    take(p)\n";
-    assert!(err(src));
-    let ok_src = "class Db:\n    mut n: int\nfn take(let p: Ptr[Db]) -> None:\n    return\n\
-                  fn f(let p: Ptr[Db]) -> None:\n    take(p)\n";
-    assert!(ok(ok_src));
+    // 要素になる構造体は C のヘッダのもの（cargo test はリポジトリルートで実行される前提）
+    let errors = |arg: &str| {
+        let src = format!(
+            "import[cpp-lib] test_modules.ffi_probe as fp\nfn take(let p: Ptr[fp.Rec]) -> None:\n    return\n\
+             fn f(let p: Ptr[{arg}]) -> None:\n    take(p)\n"
+        );
+        let dir = std::path::PathBuf::from("examples/interop");
+        let stmts = Parser::new(Lexer::new(&src, "").tokenize(), Some(dir)).parse_program().expect("parse error");
+        TypeChecker::check(&stmts)
+    };
+    assert!(errors("fp.Rec").is_empty(), "{:?}", errors("fp.Rec"));
+    assert!(errors("Rec").is_empty(), "{:?}", errors("Rec"));
+    assert!(!errors("fp.Pair").is_empty());
 }
 
 #[test]
@@ -74,6 +80,8 @@ fn element_must_be_a_c_type() {
     let ks = kinds("fn f(let p: Ptr[int]) -> None:\n    return\n");
     assert!(ks.iter().any(|k| matches!(k, TypeErrorKind::Annotation(AnnotationError::PtrElemNotCType { .. }))), "{ks:?}");
     assert!(err("fn f(let p: Ptr[str]) -> None:\n    return\n"));
+    // Arrow で宣言したクラスは C の構造体ではない（open_bugs.md の #108）
+    assert!(err("class Rec:\n    let id: int\nfn f(let p: Ptr[Rec]) -> None:\n    return\n"));
     assert!(err("fn f(let p: Ptr[NoSuchStruct]) -> None:\n    return\n"));
 }
 

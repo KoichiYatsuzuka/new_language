@@ -1,6 +1,5 @@
 // exec/modules.rs — モジュール読み込みの実行: import 文、ネイティブ/C++/C# ブリッジ DLL のロードと型シグネチャ構築。
 
-use crate::ast::Resolution;
 use crate::template_imports::{arrow_import, imports_holding_instances, instance_decl_name};
 use {
     std::collections::HashMap, std::path::{Path, PathBuf},
@@ -8,7 +7,7 @@ use {
     crate::ast::{ImportBind, ImportOrigin, Stmt},
     crate::interpreter::{
         ExecResult,
-        Interpreter, ModuleState, NameMap, NamespaceData, NativeFnRef, NativeLibWrapper, Value, Var,
+        Interpreter, ModuleState, NamespaceData, NativeFnRef, NativeLibWrapper, Value, Var,
     },
 };
 use super::*;
@@ -158,8 +157,8 @@ impl Interpreter {
                 ns
             }
         };
-        // import したモジュールの大域に、関数と構造体のクラスを素の名前でも置く（`V3(..)` と書け、中継 DLL の `get_global("VECTOR")` も
-        // ここから引く）。⚠ 大域はモジュールごとなので、読み込み済みのときも置く。以前は最初に import したモジュールにだけ置いていて、
+        // import したモジュールの大域に、関数と構造体のクラスを素の名前でも置く（`V3(..)` と書ける）。中継 DLL が構造体のクラスを引く名前
+        // （`STRUCT_KEY_MARK`）も同じ。⚠ 大域はモジュールごとなので、読み込み済みのときも置く。以前は最初に import したモジュールにだけ置いていて、
         // エントリと import 先が同じライブラリを import すると、import 先の `V3(..)` が NameError になった（open_bugs.md #143）
         for (name, value) in &ns.members {
             if !self.scopes[0].contains_key(name) {
@@ -843,6 +842,7 @@ impl Interpreter {
         Self::init_native_lib(&lib, lib_path).map_err(|e| format!("CppImport: {e}"))?;
 
         let mut members: HashMap<String, Value> = HashMap::new();
+        let struct_prefix = super::cpp_struct_class::struct_key_prefix(&lib);
 
         // C 構造体名 → raw レイアウトの共有マップ。typed ABI シグネチャ（`AbiTy::Ptr`）は
         // `NativeFnRef` 越しに `Send + Sync` が要求されるため `Arc` で保持する。
@@ -861,96 +861,11 @@ impl Interpreter {
             if sdef.fields.is_empty() {
                 continue;
             }
-            use crate::interpreter::{ClassValue, FnValue};
-            use crate::ast::Param;
-            use crate::token::Span;
-
-            let mut field_mutability: NameMap<bool> = Default::default();
-            let mut field_index: NameMap<usize> = Default::default();
-            let mut field_mutability_vec: Vec<bool> = Vec::new();
-            let mut init_params: Vec<Param> = vec![Param {
-                name: "self".to_string(),
-                mutable: true,
-                type_ann: None,
-                default: None,
-                variadic: false,
-            }];
-            for (i, (fname, _)) in sdef.fields.iter().enumerate() {
-                field_mutability.insert(fname.clone(), true);
-                field_index.insert(fname.clone(), i);
-                field_mutability_vec.push(true);
-                init_params.push(Param {
-                    name: fname.clone(),
-                    mutable: false,
-                    type_ann: None,
-                    default: None,
-                    variadic: false,
-                });
+            let class = super::cpp_struct_class::class_of(sdef, struct_defs, raw_layouts.get(&sdef.name), module_name, self.cur_globals);
+            if let Some(prefix) = &struct_prefix {
+                members.insert(format!("{prefix}{}", sdef.name), class.clone());
             }
-            let field_count = sdef.fields.len();
-
-            // __init__ body: `self.field = field` for each field
-            let init_body: Vec<crate::ast::Stmt> = sdef
-                .fields
-                .iter()
-                .map(|(fname, _)| crate::ast::Stmt::AttrAssign {
-                    target: crate::ast::Expr::Attr {
-                        object: Box::new(crate::ast::Expr::Ident { name: "self".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() }),
-                        attr: fname.clone(),
-                        span: Span::unknown(),
-                        attr_span: Span::unknown(),
-                        cache: Default::default(),
-                        node_id: 0, // #16: 合成/変換コード（注釈対象外）
-                    },
-                    value: crate::ast::Expr::Ident { name: fname.clone(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() },
-                    span: crate::token::Span::unknown(),
-                })
-                .collect();
-
-            let init_fn = Rc::new(FnValue {
-                native: Default::default(),
-                capture_plan: Default::default(),
-                closure: None,
-                globals: self.cur_globals,
-                owner_class: None,
-                name: "__init__".to_string(),
-                params: init_params,
-                body: std::rc::Rc::from(init_body),
-                captured_env: HashMap::new(),
-            return_type: None,
-            vm_chunk: None,
-            bound: None,
-            qualname: None,
-                group: None,
-            });
-
-            let mut methods: NameMap<Vec<Rc<FnValue>>> = Default::default();
-            methods.insert("__init__".to_string(), vec![init_fn]);
-
-            // C/C++ 構造体のレイアウトが完全に判明している場合、インスタンスを
-            // C ABI 準拠の raw ブロックで生成する（フィールド幅・オフセットが C と一致
-            // するため、フィールドの領域〔`raw_bytes()`・`block::FIELDS_OFFSET` から〕をそのまま構造体ポインタとして渡せる）。
-            // `ClassValue.raw_layout` は `Rc`（スレッド境界を越えない）なので複製する。
-            let raw_layout = raw_layouts.get(&sdef.name).map(|l| Rc::new((**l).clone()));
-            // ポインタのフィールドを持つ構造体は、配列の要素ごとにフィールドを変換するための C のレイアウト（7-14）
-            let c_struct = match raw_layout {
-                Some(_) => None,
-                None => Some(Arc::new(sdef.c_struct_layout(struct_defs))),
-            };
-            let cls = Rc::new(ClassValue {
-                methods,
-                field_mutability,
-                field_index,
-                field_count,
-                field_mutability_vec,
-                static_method_names: Default::default(),
-                class_method_names: Default::default(),
-                raw_layout,
-                c_struct,
-                ..ClassValue::synthetic(sdef.name.clone(), crate::interpreter::value::ClassPtr::new_user(&sdef.name))
-            });
-
-            members.insert(sdef.name.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
+            members.insert(sdef.name.clone(), class);
         }
 
         for sig in sigs {

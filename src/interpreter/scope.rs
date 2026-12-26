@@ -110,6 +110,11 @@ impl Interpreter {
         scope.get(name).map(|v| v.get_value())
     }
 
+    /// どれかのモジュールの大域にある `name` の値。プログラムの中で 1 つの物しか指さない名前（`cpp_bridge` の構造体のクラスの名前）だけを引く。
+    pub(crate) fn global_value_anywhere(&self, name: &str) -> Option<Value> {
+        (0..self.global_scopes.len() as u32).find_map(|g| self.global_value_in(g, name))
+    }
+
     /// 組み込みの名前 `name` の、どの大域の宣言にも隠されない値（`__mod__.__builtins__.KeyError`・open_bugs.md の #160）。
     pub(crate) fn builtin_type_value(&self, name: &str) -> Option<Value> {
         let builtins = self.builtin_scope.get_or_init(|| Self::builtin_global_scope(&self.event_loop_value));

@@ -569,15 +569,13 @@ impl InferredType {
         });
     }
 
-    /// `Ptr[T]` の要素に書けない型（C の型でも構造体でもないもの: `Ptr[int]` / `Ptr[str]` / `Ptr[list[int]]` …）を集める（3-3）。
+    /// `Ptr[T]` の要素のうち、C の幅つきの数値でも `void` でもないもの（`Ptr[Db]` / `Ptr[int]` / `Ptr[list[int]]` …）を訪ねる（3-3）。
     /// ⚠ Arrow の `int` は C の幅を持たないので、指す先を読めない。`int32` / `int64` などと書く。
-    pub fn collect_bad_ptr_elems(&self, out: &mut Vec<InferredType>) {
+    pub(super) fn collect_ptr_elems(&self, f: &mut dyn FnMut(&InferredType)) {
         self.for_each_type(&mut |t| {
             if let Self::Ptr(e) = t {
                 if let PtrElem::Type(inner) = &**e {
-                    if !matches!(inner, Self::NamedInstance(_) | Self::GenericInstance { .. }) {
-                        out.push(inner.clone());
-                    }
+                    f(inner);
                 }
             }
         });
