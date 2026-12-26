@@ -532,6 +532,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `ResultSameTypes` | `Result[T, E]` の `T` と `E` が同じ型 |
 | `IntersectionMemberConflict` | 交差型の構成型どうしでメンバーの型・シグネチャがぶつかる |
 | `EnumVariantNotInt` | `enum` のメンバーの値が `int` でない |
+| `WriteToSharedLet` | `let` の値と同じものでありうる結果を、変数に受けずに書き換えた（`ident(ns).append(9)`。`mut x = ident(ns)` と受けてから書き換える） |
 | `EnumCalled` | `enum` を呼んだ（`Color(1)`。メンバーは `Color.Red` と書く） |
 | `CaseTypePattern` | 値の対象に `case 型:` と書いた（型のテストは `is 型:`・[04_control_flow.md](04_control_flow.md)） |
 | `ObjectCallInArrow` | Arrow のソースで `object()` を呼んだ |

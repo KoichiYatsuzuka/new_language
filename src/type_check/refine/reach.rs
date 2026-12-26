@@ -22,6 +22,7 @@
 mod asked;
 mod frames;
 mod pure;
+mod results;
 mod targets;
 
 use std::cell::RefCell;
@@ -44,7 +45,9 @@ use crate::type_check::types::InferredType as T;
 use crate::type_check::TypeChecker;
 use asked::Asked;
 use frames::{Globals, InFrame, each_stmt, frames};
-pub(super) use frames::{decorators, defaults, each_expr, field_inits};
+pub(super) use frames::{decorators, defaults, field_inits};
+pub(in crate::type_check) use frames::each_expr;
+pub(in crate::type_check) use results::Results;
 pub(super) use pure::is_plain_builtin;
 
 /// 見えない所から届く変数のどれか、を表す隠れた名前。
@@ -307,6 +310,26 @@ fn into_mut(args: &[CallArg], params: &[Par], skip: usize, f: &mut dyn FnMut(&Ex
     }
 }
 
+/// プログラム `stmts`（名前は空）と、そこから取り込む Arrow のモジュール（名前と本体）。
+pub(super) fn arrow_modules(stmts: &[Stmt]) -> Vec<(String, &[Stmt])> {
+    let mut modules: Vec<(String, &[Stmt])> = vec![(String::new(), stmts)];
+    let mut i = 0;
+    while let Some((_, body)) = modules.get(i).cloned() {
+        for s in body {
+            if let Stmt::Import { lang, module, body, .. } | Stmt::FromImport { lang, module, body, .. } = s {
+                let key = module.join(".");
+                // 外部言語のモジュールの本体は型スタブ（中で何をするかは書いていない）
+                let arrow = crate::module_path::is_arrow_source_lang(lang);
+                if arrow && !body.is_empty() && modules.iter().all(|(k, _)| *k != key) {
+                    modules.push((key, body));
+                }
+            }
+        }
+        i += 1;
+    }
+    modules
+}
+
 impl<'a> Reach<'a> {
     /// プログラム（と、そこから取り込む Arrow のモジュール）の関数の影響を求める。
     pub(super) fn new(stmts: &'a [Stmt], reg: &'a TypeRegistry, tables: &'a Tables, ann: &'a AstAnnotations) -> Self {
@@ -327,21 +350,7 @@ impl<'a> Reach<'a> {
             locals: RefCell::default(),
             asked: Asked::default(),
         };
-        let mut modules: Vec<(String, &'a [Stmt])> = vec![(String::new(), stmts)];
-        let mut i = 0;
-        while let Some((_, body)) = modules.get(i).cloned() {
-            for s in body {
-                if let Stmt::Import { lang, module, body, .. } | Stmt::FromImport { lang, module, body, .. } = s {
-                    let key = module.join(".");
-                    // 外部言語のモジュールの本体は型スタブ（中で何をするかは書いていない）
-                    let arrow = crate::module_path::is_arrow_source_lang(lang);
-                    if arrow && !body.is_empty() && modules.iter().all(|(k, _)| *k != key) {
-                        modules.push((key, body));
-                    }
-                }
-            }
-            i += 1;
-        }
+        let modules = arrow_modules(stmts);
         // 呼び先を見分けるのに、入れ子の関数の名前と仮引数が先に要る
         for (module, body) in &modules {
             r.names_in(module, body, 0);

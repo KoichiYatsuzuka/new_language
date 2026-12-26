@@ -1,0 +1,124 @@
+# shared_result_error.ar — `let` の値と同じものでありうる結果を、その場で書き換える形（open_bugs.md #104・利用者の決定 2026-12-26）
+fn ident(let x: list[int]) -> list[int]:
+    return x
+
+fn touch(mut xs: list[int]) -> None:
+    xs.append(9)
+
+fn touch_all(mut xss: list[list[int]]) -> None:
+    xss[0].append(9)
+
+let ns = [1, 2, 3]
+let nn = [[1], [2, 3]]
+
+# 結果を書き換えるメソッド・`mut` の仮引数・代入
+ident(ns).append(9)  # expect: static WriteToSharedLet
+touch(ident(ns))  # expect: static WriteToSharedLet
+ident(ns)[0] = 5  # expect: static WriteToSharedLet
+ident(ident(ns)).append(9)  # expect: static WriteToSharedLet
+ident(x=ns).append(9)  # expect: static WriteToSharedLet
+touch(ident(*[ns]))  # expect: static WriteToSharedLet
+
+# 要素を返す・ローカルを通す・分岐・ループ・分けて受ける
+fn first(let xss: list[list[int]]) -> list[int]:
+    return xss[0]
+
+fn through_local(let xss: list[list[int]], let i: int) -> list[int]:
+    let ys = xss[i]
+    if i > 0:
+        return ys
+    return []
+
+fn found(let xss: list[list[int]]) -> list[int]:
+    for xs in xss:
+        if len(xs) > 1:
+            return xs
+    return []
+
+fn unpacked(let t: tuple[int, list[int]]) -> list[int]:
+    let a, let b = t
+    return b
+
+fn chosen(let xs: list[int], let c: bool) -> list[int]:
+    return if c->list[int]:
+        block_return xs
+    else:
+        block_return [0]
+
+first(nn).append(9)  # expect: static WriteToSharedLet
+through_local(nn, 1).append(9)  # expect: static WriteToSharedLet
+found(nn).append(9)  # expect: static WriteToSharedLet
+unpacked((1, ns)).append(9)  # expect: static WriteToSharedLet
+chosen(ns, True).append(9)  # expect: static WriteToSharedLet
+
+# 新しいリストの中に、同じものを入れて返す
+fn pair(let x: list[int]) -> list[list[int]]:
+    return [x, [0]]
+
+pair(ns)[0].append(9)  # expect: static WriteToSharedLet
+touch_all(pair(ns))  # expect: static WriteToSharedLet
+touch_all([ns])  # expect: static WriteToSharedLet
+touch_all(nn + [[4]])  # expect: static WriteToSharedLet
+touch_all(nn[0:1])  # expect: static CallMutParamWithImmutableArg
+
+# 互いに呼ぶ関数
+fn even(let xs: list[int], let n: int) -> list[int]:
+    if n == 0:
+        return xs
+    return odd(xs, n - 1)
+
+fn odd(let xs: list[int], let n: int) -> list[int]:
+    if n == 0:
+        return [0]
+    return even(xs, n - 1)
+
+even(ns, 2).append(9)  # expect: static WriteToSharedLet
+
+# 引数に無いもの: 大域の `let` / `const`・捕まえた変数・省いた引数の既定値
+const TABLE = [1, 2]
+
+fn table() -> list[int]:
+    return TABLE
+
+fn default_table(let xs: list[int] = TABLE) -> list[int]:
+    return xs
+
+fn capturing(let xs: list[int]) -> int:
+    fn inner() -> list[int]:
+        return xs
+    inner().append(9)  # expect: static WriteToSharedLet
+    return len(xs)
+
+fn call_inner(let xs: list[int]) -> list[int]:
+    fn inner() -> list[int]:
+        return xs
+    return inner()
+
+table().append(3)  # expect: static WriteToSharedLet
+default_table().append(3)  # expect: static WriteToSharedLet
+call_inner(ns).append(9)  # expect: static WriteToSharedLet
+
+# テンプレート・関数の値・可変長の引数
+fn same[T](let x: T) -> T:
+    return x
+
+fn last_of(let ...: list[int]) -> list[int]:
+    let all = local::args
+    if all is not None:
+        return all[-1]
+    return []
+
+let by_value: function[list[int]]->list[int] = ident
+same[list[int]](ns).append(9)  # expect: static WriteToSharedLet
+by_value(ns).append(9)  # expect: static WriteToSharedLet
+last_of(... = [1], ns).append(9)  # expect: static WriteToSharedLet
+
+# 組み込みの関数・メソッド
+max(nn, key=len).append(7)  # expect: static WriteToSharedLet
+min(ns, [5]).append(7)  # expect: static WriteToSharedLet
+sorted(nn, key=len)[0].append(7)  # expect: static WriteToSharedLet
+list(nn)[0].append(7)  # expect: static WriteToSharedLet
+touch(sum([[1]], ns))  # expect: static WriteToSharedLet
+let d = {"a": [1]}
+d.get("a", ns).append(7)  # expect: static WriteToSharedLet
+{"a": [1]}.get("b", ns).append(7)  # expect: static WriteToSharedLet

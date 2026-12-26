@@ -60,6 +60,30 @@ fn greet(name: str, greeting: str = "Hello") -> None:
   「関数型の注釈」にあります。
 - 数・文字列・`bool` / `None` は、どちらでも値として渡ります。
 
+**結果をその場で書き換える**
+
+関数やメソッドの結果は写さずに返ります。`let` の仮引数や `self` のフィールドをそのまま返すと、結果は呼び出し元の `let` の値と同じ
+オブジェクトなので、変数に受けずに書き換えると静的なエラー `WriteToSharedLet` です。`mut` の変数に受けると写しになります。
+
+```ar
+fn longer(let a: list[int], let b: list[int]) -> list[int]:
+    if len(a) >= len(b):
+        return a
+    return b
+
+let xs = [1, 2, 3]
+let ys = [4]
+longer(xs, ys).append(9)       # 静的なエラー: xs と同じものでありうる
+mut best = longer(xs, ys)      # 写し
+best.append(9)                 # よい（xs は変わらない）
+```
+
+- 書き換えるメソッド・`mut` の仮引数へ渡すこと・添え字やフィールドへの代入が対象です。`max(data, key=len).append(7)` や
+  `c.get().append(3)`、`if` 式の結果も同じです。
+- 結果が何と同じものでありうるかは、型検査が関数の本体を読んで決めます（import 先のモジュールとコンパイル済みのモジュールも含む）。
+  `[v for v in a]` や `a.copy()` のように新しい値を返す関数の結果は、その場で書き換えてかまいません。
+- 数・文字列のような書き換えられない値は関係しません。
+
 ### 既定値と名前つき引数
 
 ```ar

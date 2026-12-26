@@ -656,6 +656,12 @@ a constructor call copies instead. `C.method(obj, ..)` is checked with the recei
 - **Built-ins and operators** (#102, `call_check/let_elements.rs`): elements of a `let` container passed by `map` / `filter` / `sorted` /
   `min` / `max` to a function with a `mut` parameter, and `let` operands of `a + x` / `x in a` / `a == x` / `a[x] = v` whose special method
   takes `mut`, are `CallMutParamWithImmutableArg`. An operator with overloads is an error only when every fitting definition takes `mut`.
+- **Results** (#104, `temp_writes.rs` + `refine/reach/results.rs`): a write into a value that is not held by a variable is noted while checking
+  (`note_temp_write`: mutating methods, `mut self`, `mut` arguments, subscript / attribute targets), and after the program is checked
+  `shared_writes` asks what the value may be the same object as. `Results` walks function bodies to a fixpoint (`Src::Param` / `Captured` /
+  `Fixed`, `Flow { whole, inner }`: the value itself / what it holds); reaching a `let` is `WriteToSharedLet`. Nothing is reported when the
+  result type cannot be written into. Compiled modules are read from the source in their `.arc`, so the same
+  bodies are walked.
 - **Traits / protocols**: a declared `let` parameter implemented as `mut`, or `self` as `mut self`, is `TraitConformanceFailed` /
   `ProtocolConformanceFailed` (`mut_breach` in `stmt/protocol.rs`, `FnSig::mut_receiver`); the other way is accepted. `x is P` at run
   time gives false for such an instance (`interpreter/protocols.rs::breaks_let`).

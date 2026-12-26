@@ -192,6 +192,12 @@ impl ModuleScopes {
         self.current.replace(idx)
     }
 
+    /// 今の文脈のモジュールの修飾名（入口は空）。
+    pub(in crate::type_check) fn current_module(&self) -> &str {
+        let at = self.current.get();
+        self.index.iter().find(|(_, i)| **i == at).map_or("", |(m, _)| m)
+    }
+
     /// [`Self::enter`]・[`Self::enter_table`] と対で呼ぶ。
     pub(in crate::type_check) fn leave(&self, prev: usize) {
         self.current.set(prev);

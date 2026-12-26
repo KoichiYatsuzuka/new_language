@@ -1,0 +1,17 @@
+# native_shared_result.ar — コンパイル済みのモジュールの関数の新しい結果は、その場で書き換えてよい（open_bugs.md #104）
+from ..lib.check import check_eq, check_compiled
+import test_modules.native_shared_result_module as m
+
+fn touch(mut xs: list[int]) -> list[int]:
+    xs.append(9)
+    return xs
+
+check_compiled(repr(m.ident), "<native function 'ident'>", "ident")
+let ns = [1]
+let b = m.Bag([1])
+check_eq(touch(m.made(ns)), [1, 7, 9], "a copy made in the function")
+check_eq(touch(m.ident([5])), [5, 9], "a literal argument")
+check_eq(touch(b.copied()), [1, 9], "`copy()` of a field")
+mut mine = m.ident(ns)
+mine.append(2)
+check_eq([mine, ns, b.get()], [[1, 2], [1], [1]], "the `let` values stay")

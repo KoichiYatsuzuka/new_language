@@ -1,0 +1,29 @@
+# shared_result.ar — 関数の結果を書き換えるときは、mut の変数に受ける
+#
+# `let` の仮引数をそのまま返す関数の結果は、渡した値と同じオブジェクトです。
+# mut の変数に受けると写しになるので、元の値は変わりません。
+fn longer(let a: list[int], let b: list[int]) -> list[int]:
+    if len(a) >= len(b):
+        return a
+    return b
+
+let xs = [1, 2, 3]
+let ys = [4]
+
+mut best = longer(xs, ys)
+best.append(9)
+print(best)  # [1, 2, 3, 9]
+print(xs)    # [1, 2, 3]
+
+# 読むだけなら、変数に受けなくてよい
+print(len(longer(xs, ys)))  # 3
+
+# 新しい値を作って返す関数の結果は、その場で書き換えてよい
+fn doubled(let a: list[int]) -> list[int]:
+    return [v * 2 for v in a]
+
+fn add_zero(mut a: list[int]) -> list[int]:
+    a.append(0)
+    return a
+
+print(add_zero(doubled(xs)))  # [2, 4, 6, 0]

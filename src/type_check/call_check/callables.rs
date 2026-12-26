@@ -207,7 +207,14 @@ impl TypeChecker {
         } else {
             self.mark_arg_cast(Some(arg_expr), arg_ty, &param.ty, param.mutable);
         }
-        if param.mutable && self.path_is_mutable(arg_expr) == Some(false) && !Self::mut_arg_exempt(arg_ty) {
+        if !param.mutable || Self::mut_arg_exempt(arg_ty) {
+            return;
+        }
+        let writable = self.path_is_mutable(arg_expr);
+        if writable.is_none() {
+            self.note_mut_arg(arg_expr, func_name, &param.name);
+        }
+        if writable == Some(false) {
             self.report_error_at(arg_expr, StaticTypeError {
                 kind: TypeErrorKind::Call(CallError::CallMutParamWithImmutableArg {
                     func_name: func_name.to_string(),

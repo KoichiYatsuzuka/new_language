@@ -510,7 +510,8 @@ impl TypeChecker {
         if !sig.param_mutable.get(param_pos).copied().unwrap_or(false) {
             return;
         }
-        if self.path_is_mutable(arg_expr) != Some(false) {
+        let writable = self.path_is_mutable(arg_expr);
+        if writable == Some(true) {
             return;
         }
         // ⚠ 関数値は書き戻しようがないので弾かない（A7-a。`mut_arg_exempt` の doc 参照）。
@@ -521,6 +522,9 @@ impl TypeChecker {
             return;
         }
         let param_name = sig.params.get(param_pos).map(|(n, _)| n.clone()).unwrap_or_default();
+        if writable.is_none() {
+            return self.note_mut_arg(arg_expr, fname, &param_name);
+        }
         self.report_error_at(arg_expr, StaticTypeError {
             kind: TypeErrorKind::Call(CallError::CallMutParamWithImmutableArg {
                 func_name: fname.to_string(),

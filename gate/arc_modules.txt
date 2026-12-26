@@ -30,6 +30,7 @@ native gate/ffi/test_modules/compiled_raise_module.ar
 native gate/ffi/test_modules/dependent_module.ar
 native gate/ffi/test_modules/dependent_trait_module.ar
 native gate/ffi/test_modules/native_template_static_module.ar
+native gate/ffi/test_modules/native_shared_result_module.ar
 native gate/ffi/test_modules/native_new_type_unknown_module.ar
 native gate/ffi/test_modules/native_match_type_arms_module.ar
 native gate/ffi/test_modules/value_module.ar

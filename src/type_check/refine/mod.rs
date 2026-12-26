@@ -26,6 +26,7 @@ pub(crate) mod linear;
 pub(crate) mod lower;
 mod loops;
 mod reach;
+pub(super) use reach::each_expr;
 mod shapes;
 mod sigs;
 mod state;
@@ -35,6 +36,7 @@ mod value;
 
 use super::annotations::Conforming;
 use super::errors::{DefinitionError, DependentError, MutabilityError, StaticTypeError, TypeErrorKind};
+use super::temp_writes::TempWrite;
 use super::TypeChecker;
 use crate::ast::Stmt;
 
@@ -85,6 +87,16 @@ fn kind_of(k: flow::ProblemKind) -> TypeErrorKind {
 
 /// 値テンプレートの宣言（`ImmutablePythonObject` の `binding`）。
 const VALUE_TEMPLATE: &str = "value template";
+
+/// 書き換え `writes` のそれぞれが書き換えうる `let` の値（open_bugs.md #104）。
+pub(super) fn shared_sources(tc: &TypeChecker, stmts: &[Stmt], writes: &[TempWrite]) -> Vec<Option<String>> {
+    let tables = sigs::Tables::collect(stmts);
+    let reach = reach::Reach::new(stmts, &tc.registry, &tables, &tc.annotations);
+    let modules = reach::arrow_modules(stmts);
+    let writable = |module: &str, name: &str| tc.global_writable(module, name);
+    let results = reach::Results::new(&reach, &modules, &writable);
+    writes.iter().map(|w| results.fixed_by(w)).collect()
+}
 
 /// 依存型のエラーを型検査のエラーに足す。型検査がもうエラーを出した行と、テンプレートの具体化ごとに同じものは除く
 /// （引数の数が違う呼び出しなどは、条件を照らしても的外れになる）。

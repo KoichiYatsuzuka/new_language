@@ -1,0 +1,13 @@
+# shared_result_error.ar — let の値と同じものでありうる結果は、その場で書き換えられない（静的なエラー WriteToSharedLet）
+fn longer(let a: list[int], let b: list[int]) -> list[int]:
+    if len(a) >= len(b):
+        return a
+    return b
+
+let xs = [1, 2, 3]
+let ys = [4]
+
+# longer(..) は xs か ys そのものを返すので、これは let の xs を変えてしまう
+longer(xs, ys).append(9)
+
+# 正しい書き方: mut best = longer(xs, ys) と受けてから best.append(9)

@@ -5,6 +5,7 @@ mod state;
 mod registry;
 mod members;
 mod scope;
+mod temp_writes;
 mod stmt;
 mod infer;
 mod type_utils;
@@ -484,7 +485,10 @@ impl TypeChecker {
         }
         let mut tc = Self::new(stmts);
         tc.check_stmts(stmts);
-        tc.diags.into_parts().0
+        let shared = tc.shared_writes(stmts);
+        let mut errors = tc.diags.into_parts().0;
+        temp_writes::add_shared(&mut errors, shared);
+        errors
     }
 
 
@@ -649,10 +653,13 @@ impl TypeChecker {
             }
             tc.check_stmts(stmts);
         });
+        let mut tc = tc;
+        let shared = tc.shared_writes(stmts);
         let instance_names = tc.registry.instance_names().clone();
         let (errors, warnings, annotations, records) = tc.into_results();
         let mut errors = Self::merge_instance_errors(errors, &instance_names);
         refine::add_problems(&mut errors, refined);
+        temp_writes::add_shared(&mut errors, shared);
         (errors, warnings, annotations, records)
     }
 

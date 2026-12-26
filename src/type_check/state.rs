@@ -295,6 +295,18 @@ impl CheckState {
         self.scope_stack.iter().rev().find_map(|s| s.get(name))
     }
 
+    /// 見えるローカル変数のうち、中身を書き換えられないもの。
+    pub(super) fn fixed_locals(&self) -> std::collections::BTreeSet<String> {
+        let mut out = std::collections::BTreeSet::new();
+        for (name, v) in self.scope_stack.iter().skip(1).flatten() {
+            match v.contents_mutable {
+                true => out.remove(name),
+                false => out.insert(name.clone()),
+            };
+        }
+        out
+    }
+
     /// 今のスコープの深さ（グローバルが 0）。
     pub(super) fn scope_depth(&self) -> usize {
         self.scope_stack.len() - 1

@@ -1,0 +1,24 @@
+# native_shared_result_error.ar — コンパイル済みのモジュールの関数の結果を、その場で書き換える形（open_bugs.md #104）
+#
+# 型検査は `.arc` に入っているソースの本体を読む。
+import test_modules.native_shared_result_module as m
+
+fn touch(mut xs: list[int]) -> None:
+    xs.append(9)
+
+let ns = [1]
+let nn = [[1], [2]]
+let b = m.Bag([1])
+
+m.ident(ns).append(9)  # expect: static WriteToSharedLet
+m.first(nn).append(9)  # expect: static WriteToSharedLet
+m.pair(ns)[0].append(9)  # expect: static WriteToSharedLet
+m.table().append(9)  # expect: static WriteToSharedLet
+b.get().append(9)  # expect: static WriteToSharedLet
+touch(next(m.each_of(nn)))  # expect: static WriteToSharedLet
+
+# 新しい値はよい
+m.made(ns).append(9)
+m.pair(ns).append([9])
+m.ident([1]).append(9)
+b.copied().append(9)

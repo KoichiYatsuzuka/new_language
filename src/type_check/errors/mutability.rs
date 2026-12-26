@@ -60,6 +60,13 @@ pub enum MutabilityError {
         class_name: String,
         field_name: String,
     },
+    /// 関数の結果など、変数で受けていない値の書き換え（`ident(ns).append(9)`・`touch(ident(ns))`）で、その値が `let` の値
+    /// `source`（かその中身）と同じものでありうる（利用者の決定 2026-12-26・open_bugs.md #104）。変数で受ければ写す。
+    WriteToSharedLet {
+        /// 書き換え方（文面）
+        what: String,
+        source: String,
+    },
 }
 
 impl MutabilityError {
@@ -73,6 +80,7 @@ impl MutabilityError {
             Self::AssignToConst { .. } => "AssignToConst",
             Self::ModifyConst { .. } => "ModifyConst",
             Self::ModifyLetField { .. } => "ModifyLetField",
+            Self::WriteToSharedLet { .. } => "WriteToSharedLet",
         }
     }
 
@@ -131,6 +139,10 @@ impl MutabilityError {
             ),
             Self::ModifyLetField { class_name, field_name } => format!(
                 "cannot modify the contents of immutable field {} of class {}", hl_q(field_name), hl_q(class_name)
+            ),
+            Self::WriteToSharedLet { what, source } => format!(
+                "this value may be the same object as the immutable {}, and {what} would change it; bind a copy first ({})",
+                hl_q(source), hl_bt("mut x = ...")
             ),
         }
     }

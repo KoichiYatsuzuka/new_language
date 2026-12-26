@@ -562,6 +562,7 @@ impl TypeChecker {
             }
             None => {}
         }
+        self.note_temp_write(object, false, || format!("calling '{attr}' on it"), Some(span.clone()));
         if self.path_is_mutable(object) != Some(false) {
             return;
         }
@@ -622,6 +623,7 @@ impl TypeChecker {
             });
             return;
         }
+        self.note_temp_write(object, true, || format!("calling '{method}' on it"), Some(span.clone()));
         if self.path_is_mutable(object) != Some(false) {
             return;
         }
@@ -885,6 +887,15 @@ pub(super) enum ReadOnly {
 }
 
 impl ReadOnly {
+    /// エラーに出す書き方。
+    pub(super) fn shown(&self) -> String {
+        match self {
+            ReadOnly::Const { owner, member } => format!("{owner}.{member}"),
+            ReadOnly::Immutable { name } => name.clone(),
+            ReadOnly::LetField { class_name, field_name } => format!("{class_name}.{field_name}"),
+        }
+    }
+
     /// 経路の途中のこれを書き換えようとしたときのエラー。
     pub(super) fn modify_error(self) -> TypeErrorKind {
         match self {

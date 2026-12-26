@@ -60,6 +60,9 @@ impl TypeChecker {
             }
         }
         self.check_immutable_field_assign(target);
+        if let Expr::Subscript { object, .. } | Expr::Attr { object, .. } | Expr::TraitAccess { object, .. } = target {
+            self.note_temp_write(object, false, || "assigning to its contents".to_string(), None);
+        }
         // ⚠ `infer(target)` は属性なら**フィールドの宣言型**を返す（`infer_attr` が
         //    `class_field_details` から引く）。この戻り値をそのまま期待型に使うことで、
         //    クラス名の解決のために**オブジェクトを二度推論しないで済む**。

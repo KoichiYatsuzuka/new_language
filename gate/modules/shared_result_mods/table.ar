@@ -1,0 +1,21 @@
+# table.ar — ../shared_result_module_error.ar の import 先
+let ROWS = [[1], [2]]
+mut LOG = [0]
+
+fn ident(let x: list[int]) -> list[int]:
+    return x
+
+fn row(let i: int) -> list[int]:
+    return ROWS[i]
+
+fn log() -> list[int]:
+    return LOG
+
+class Table:
+    let rows: list[list[int]]
+
+    fn __init__(mut self, let rows: list[list[int]]) -> None:
+        self.rows = rows
+
+    fn at(self, let i: int) -> list[int]:
+        return self.rows[i]

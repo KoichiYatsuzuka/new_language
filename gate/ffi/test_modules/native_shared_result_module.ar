@@ -1,0 +1,35 @@
+# native_shared_result_module.ar — 結果が引数や大域の `let` の値と同じものでありうる関数（コンパイル済みのモジュール・open_bugs.md #104）
+let TABLE = [1, 2]
+
+fn ident(let x: list[int]) -> list[int]:
+    return x
+
+fn first(let xss: list[list[int]]) -> list[int]:
+    return xss[0]
+
+fn pair(let x: list[int]) -> list[list[int]]:
+    return [x, [0]]
+
+fn table() -> list[int]:
+    return TABLE
+
+fn made(let x: list[int]) -> list[int]:
+    mut y = x
+    y.append(7)
+    return y
+
+gen each_of(let xss: list[list[int]]) -> list[int]:
+    for xs in xss:
+        yield xs
+
+class Bag:
+    let items: list[int]
+
+    fn __init__(mut self, let items: list[int]) -> None:
+        self.items = items
+
+    fn get(self) -> list[int]:
+        return self.items
+
+    fn copied(self) -> list[int]:
+        return self.items.copy()

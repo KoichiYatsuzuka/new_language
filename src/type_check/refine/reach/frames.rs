@@ -195,7 +195,7 @@ fn leaks_out(e: &Expr, name: &str) -> bool {
 }
 
 /// `body` の中の式を、入れ子の本体の中も含めて全部渡す。
-pub(in crate::type_check::refine) fn each_expr(body: &[Stmt], f: &mut dyn FnMut(&Expr)) {
+pub(in crate::type_check) fn each_expr(body: &[Stmt], f: &mut dyn FnMut(&Expr)) {
     InFrame { stmt: &mut |_| {}, expr: f }.body(body);
     frames(body, &mut |inner| each_expr(inner.body, f));
 }

@@ -105,6 +105,10 @@ impl TypeChecker {
         //     2026-11-23 に例題で数百件）が出る。外部のコード自身の正しさはその言語が確かめるので、
         //     具体化のエラー以外は今までどおり出さない（「掬いきれなかった選択肢はエラーにする」の例外）。
         let report_all = first && crate::module_path::is_arrow_source_lang(lang);
+        let mut module_diags = module_diags;
+        if crate::module_path::is_arrow_source_lang(lang) {
+            module_diags.take_temp_writes().into_iter().for_each(|w| self.diags.note_temp_write(w));
+        }
         let (errors, _) = module_diags.into_parts_tagged();
         let instance_names = self.registry.instance_names().clone();
         for (e, from_instance) in Self::dedup_instance_errors(errors, &instance_names) {

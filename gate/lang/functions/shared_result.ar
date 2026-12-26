@@ -1,0 +1,74 @@
+# shared_result.ar — 関数の結果をその場で書き換えてよい形（open_bugs.md #104・利用者の決定 2026-12-26）
+#
+# `let` の値と同じものでありうる結果の書き換えは静的なエラー（`shared_result_error.ar`）。新しい値・`mut` の変数から来た値はよい。
+from ...lib.check import check_eq
+
+fn ident(let x: list[int]) -> list[int]:
+    return x
+
+fn touch(mut xs: list[int]) -> list[int]:
+    xs.append(9)
+    return xs
+
+fn copied(let x: list[int]) -> list[int]:
+    mut y = x
+    y.append(7)
+    return y
+
+fn made(let n: int) -> list[int]:
+    let ys = [n]
+    return ys
+
+fn comprehended(let xs: list[int]) -> list[int]:
+    return [x + 1 for x in xs]
+
+fn dup(let xss: list[list[int]]) -> list[list[int]]:
+    return [xs.copy() for xs in xss]
+
+let ns = [1, 2, 3]
+let nn = [[1], [2, 3]]
+mut free = [1]
+
+# 変数で受けると写す
+mut ys = ident(ns)
+ys.append(4)
+check_eq([ns, ys], [[1, 2, 3], [1, 2, 3, 4]], "bound with `mut`")
+
+# 新しい値
+check_eq(touch(copied(ns)), [1, 2, 3, 7, 9], "a copy made in the function")
+check_eq(touch(made(3)), [3, 9], "a new list")
+check_eq(touch(comprehended(ns)), [2, 3, 4, 9], "a comprehension")
+check_eq(touch(ident([5])), [5, 9], "a literal argument")
+check_eq(touch(ns.copy()), [1, 2, 3, 9], "`copy()`")
+check_eq(touch(ns + [4]), [1, 2, 3, 4, 9], "`+`")
+check_eq(touch(sorted(ns, reverse=True)), [3, 2, 1, 9], "`sorted` of numbers")
+dup(nn)[0].append(5)
+check_eq(nn, [[1], [2, 3]], "copied elements")
+
+# `mut` の変数から来た値
+touch(ident(free))
+touch(touch(free))
+check_eq(free[-1], 9, "a `mut` argument is the caller's own list")
+
+class Bag:
+    mut items: list[int]
+    fn __init__(mut self, let items: list[int]) -> None:
+        self.items = items
+    fn own(mut self) -> list[int]:
+        return self.items
+    fn get(self) -> list[int]:
+        return self.items
+
+mut b = Bag([1])
+b.own().append(2)
+check_eq(b.items, [1, 2], "a `mut` field through `mut self`")
+b.get().append(3)
+Bag([1]).own().append(3)
+let made_bag = Bag(ns)
+check_eq(touch(Bag(ident(ns)).own()), [1, 2, 3, 9], "a constructor copies")
+check_eq([ns, made_bag.items], [[1, 2, 3], [1, 2, 3]], "the `let` values stay")
+
+# 読むだけなら、同じものでもよい
+check_eq(len(ident(ns)) + ident(ns)[0] + max(nn, key=len)[0], 6, "reading")
+let kept = ident(ns)
+check_eq(kept, ns, "bound with `let`")

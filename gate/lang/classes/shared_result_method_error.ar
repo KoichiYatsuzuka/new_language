@@ -1,0 +1,80 @@
+# shared_result_method_error.ar — `self` や `let` のフィールドと同じものを返すメソッドの結果を、その場で書き換える形（open_bugs.md #104）
+class Bag:
+    let items: list[int]
+    mut more: list[int]
+
+    fn __init__(mut self, let items: list[int]) -> None:
+        self.items = items
+        self.more = items
+
+    fn get(self) -> list[int]:
+        return self.items
+
+    fn get_more(self) -> list[int]:
+        return self.more
+
+    fn me(self) -> Bag:
+        return self
+
+    fn add(mut self, let n: int) -> None:
+        self.more.append(n)
+
+    fn fixed(mut self) -> list[int]:
+        return self.items
+
+    fn __add__(self, let other: Bag) -> Bag:
+        return self
+
+    fn __getitem__(self, let i: int) -> list[int]:
+        return self.items
+
+    gen each(self) -> list[int]:
+        yield self.items
+
+fn touch(mut xs: list[int]) -> int:
+    xs.append(9)
+    return len(xs)
+
+let b = Bag([1])
+mut m = Bag([2])
+
+b.get().append(3)  # expect: static WriteToSharedLet
+b.get_more().append(3)  # expect: static WriteToSharedLet
+b.me().add(3)  # expect: static WriteToSharedLet
+(b + m).add(3)  # expect: static WriteToSharedLet
+b[0].append(3)  # expect: static MutatingMethodOnImmutable
+touch(next(b.each()))  # expect: static WriteToSharedLet
+# `let` のフィールドは、`mut` の変数からも書き換えられない
+m.fixed().append(3)  # expect: static WriteToSharedLet
+
+# trait の型の値: 実装するクラスのどれか
+trait Holder:
+    fn held(self) -> list[int]:
+        ...
+
+class Keeps(Holder):
+    let xs: list[int]
+    fn __init__(mut self, let xs: list[int]) -> None:
+        self.xs = xs
+    fn held(self) -> list[int]:
+        return self.xs
+
+class Makes(Holder):
+    fn held(self) -> list[int]:
+        return [1]
+
+fn grow(let h: Holder) -> None:
+    h.held().append(3)  # expect: static WriteToSharedLet
+
+grow(Keeps([1]))
+grow(Makes())
+
+# ジェネレータ
+gen each_of(let xss: list[list[int]]) -> list[int]:
+    for xs in xss:
+        yield xs
+
+let nn = [[1], [2]]
+touch(next(each_of(nn)))  # expect: static WriteToSharedLet
+list(map(touch, each_of(nn)))  # expect: static WriteToSharedLet
+list(each_of(nn))[0].append(9)  # expect: static WriteToSharedLet

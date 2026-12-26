@@ -97,6 +97,10 @@
   - A value typed only `function` / `Any` / `type` and a function replaced by a decorator are checked when called: `TypeError`.
   - Functions called by a built-in (`map` / `filter` / `sorted(key=)` / `min` / `max`), a `Signal` or an operator follow the same rule:
     elements of a `let` container do not reach a `mut` parameter (open_bugs.md #102).
+  - Results are returned uncopied, so writing on the spot into a result that may be the same object as a `let` value (a `let` argument,
+    `self`'s field, a `let` global) is a static `WriteToSharedLet`: `ident(ns).append(9)`, `touch(c.get())`,
+    `max(data, key=len).append(7)` (open_bugs.md #104, decided 2026-12-26). Bind a copy first (`mut ys = ident(ns)`). The checker reads
+    the bodies of the called functions, those of imported modules included.
   - A trait / protocol method declared with a `let` parameter or `self` cannot be implemented with `mut` / `mut self`
     (`TraitConformanceFailed` / `ProtocolConformanceFailed`); the other way is allowed. Declare `mut self` in the trait when an
     implementation may change the instance.

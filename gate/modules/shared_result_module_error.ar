@@ -1,0 +1,18 @@
+# shared_result_module_error.ar — import した Arrow のモジュールの関数・メソッドの結果を、その場で書き換える形（open_bugs.md #104）
+import shared_result_mods.table as t
+from shared_result_mods.table import row, ident as same
+
+let ns = [1]
+let made = t.Table([[1], [2]])
+
+t.ident(ns).append(9)  # expect: static WriteToSharedLet
+same(ns).append(9)  # expect: static WriteToSharedLet
+row(0).append(9)  # expect: static WriteToSharedLet
+t.row(0)[0] = 9  # expect: static WriteToSharedLet
+made.at(1).append(9)  # expect: static WriteToSharedLet
+
+# `mut` の大域の変数と、写したものは書き換えてよい
+t.log().append(9)
+t.Table([[1]]).at(0).append(9)
+mut mine = row(0)
+mine.append(9)

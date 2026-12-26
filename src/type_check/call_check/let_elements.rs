@@ -44,6 +44,8 @@ impl TypeChecker {
                 | InferredType::SetOf(_)
                 | InferredType::FrozenSetOf(_)
                 | InferredType::Tuple(_) => self.iter_element_type(ty),
+                // 変数でない式なら、どの値から来るかを後で確かめる（`temp_writes.rs`）
+                InferredType::IteratorOf(e) if self.path_is_mutable(args[i].expr()).is_none() => (**e).clone(),
                 // イテレータの要素・文字列の 1 文字は、その場で作った値かもしれない
                 _ => continue,
             };
@@ -54,8 +56,13 @@ impl TypeChecker {
 
     /// `expr`（関数へ渡るのは型 `passed` の値）が `let` の値なら、`mut` の仮引数 `param` へ渡せないことを報告する。
     fn report_let_into_mut(&mut self, expr: &Expr, passed: &InferredType, func: &str, param: &str) {
-        if self.path_is_mutable(expr) != Some(false) || Self::mut_arg_exempt(passed) {
+        if Self::mut_arg_exempt(passed) {
             return;
+        }
+        match self.path_is_mutable(expr) {
+            Some(true) => return,
+            None => return self.note_mut_arg(expr, func, param),
+            Some(false) => {}
         }
         self.report_error_at(expr, StaticTypeError {
             kind: TypeErrorKind::Call(CallError::CallMutParamWithImmutableArg { func_name: func.to_string(), param_name: param.to_string() }),

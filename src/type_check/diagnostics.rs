@@ -6,6 +6,7 @@
 // 置いてはならない。積むかどうかの判断は呼び出し側（TypeChecker）の責務。
 
 use super::errors::{StaticTypeError, StaticTypeWarning, TypeErrorKind};
+use super::temp_writes::TempWrite;
 use crate::token::Span;
 
 /// trait の既定のメソッドの本体で報告した診断の印（種類の名前・クラスごとの部分・位置）の集まり（open_bugs.md #33）。
@@ -46,7 +47,12 @@ pub(super) struct Diagnostics {
     /// `rollback` でエラーと一緒に捨てるので、ここに持つ。
     stmt_at: Vec<Option<Span>>,
     warnings: Vec<StaticTypeWarning>,
+    /// その場で作った値への書き込み。エラーかどうかは、全部の検査が済んでから決まる（`temp_writes.rs`）。
+    temp_writes: Vec<TempWrite>,
 }
+
+/// [`Diagnostics::mark`] の位置（エラー・警告・控えた書き込みの数）。
+pub(super) type Mark = (usize, usize, usize);
 
 impl Diagnostics {
     /// 静的型エラーを追加する。`stmt_at` は報告したときに検査していた文の位置。
@@ -66,22 +72,31 @@ impl Diagnostics {
         self.warnings.push(w);
     }
 
+    pub(super) fn note_temp_write(&mut self, w: TempWrite) {
+        self.temp_writes.push(w);
+    }
+
+    pub(super) fn take_temp_writes(&mut self) -> Vec<TempWrite> {
+        std::mem::take(&mut self.temp_writes)
+    }
+
     /// 今の診断の数（[`Diagnostics::rollback`] で戻す位置）。
-    pub(super) fn mark(&self) -> (usize, usize) {
-        (self.errors.len(), self.warnings.len())
+    pub(super) fn mark(&self) -> Mark {
+        (self.errors.len(), self.warnings.len(), self.temp_writes.len())
     }
 
     /// [`Diagnostics::mark`] の後に積んだ診断を捨てる（型だけが欲しい推論のため）。
-    pub(super) fn rollback(&mut self, mark: (usize, usize)) {
+    pub(super) fn rollback(&mut self, mark: Mark) {
         self.errors.truncate(mark.0);
         self.from_instance.truncate(mark.0);
         self.stmt_at.truncate(mark.0);
         self.warnings.truncate(mark.1);
+        self.temp_writes.truncate(mark.2);
     }
 
     /// [`Diagnostics::mark`] の後に積んだ診断のうち、`seen`（trait の既定のメソッドの本体で報告済み）にあるものを捨てる。`add` なら、
     /// 残したものを `seen` に足す（trait の本体と、クラスへ `Trait::name` の名前で入れた写し）。
-    pub(super) fn merge_trait_body(&mut self, mark: (usize, usize), seen: &mut TraitBodyReported, add: bool) {
+    pub(super) fn merge_trait_body(&mut self, mark: Mark, seen: &mut TraitBodyReported, add: bool) {
         let mut added = Vec::new();
         let mut i = mark.0;
         while i < self.errors.len() {
