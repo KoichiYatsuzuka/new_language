@@ -10,16 +10,17 @@
 // Linux は glibc と `libgcc_s`、macOS は OS のライブラリに頼る（静的には入れない・7-5・U-13）。
 
 use super::module_compiler::{private_temp_dir, run_clang, ModuleObject};
+use crate::build_target::Target;
+use crate::cpp_header::TargetOs;
 use crate::linked::MAIN_SYMBOL;
 use std::path::Path;
 
-/// 実行時の静的ライブラリのファイル名。
-pub const RUNTIME_LIB: &str = if cfg!(windows) { "arrow_standalone_rt.lib" } else { "libarrow_standalone_rt.a" };
+/// 実行時の静的ライブラリの名前（ファイル名は `Target::static_lib_file`）。
+pub const RUNTIME_LIB: &str = "arrow_standalone_rt";
 
 /// 静的ライブラリが使う OS のライブラリ（Windows は import ライブラリ）。依存を足してリンクが `undefined symbol` で落ちるようになったら、ここに足す。一覧は
 /// `cargo rustc --release -p arrow-standalone --lib -- --print native-static-libs` が出す（`python312.lib` / `-lpython3.12` は要らない・`build.rs`）。
-#[cfg(windows)]
-const SYSTEM_LIBS: &[&str] = &[
+const SYSTEM_LIBS_WINDOWS: &[&str] = &[
     "advapi32",
     "bcrypt",
     "dbghelp",
@@ -35,25 +36,30 @@ const SYSTEM_LIBS: &[&str] = &[
     "ws2_32",
 ];
 // 2.34 より前の glibc は `dlopen`・スレッドなどを別のライブラリに分けている（後の版では中身が空）
-#[cfg(all(unix, not(target_os = "macos")))]
-const SYSTEM_LIBS: &[&str] = &["gcc_s", "util", "rt", "pthread", "m", "dl", "c"];
-#[cfg(target_os = "macos")]
-const SYSTEM_LIBS: &[&str] = &["iconv", "System", "c", "m"];
+const SYSTEM_LIBS_LINUX: &[&str] = &["gcc_s", "util", "rt", "pthread", "m", "dl", "c"];
+const SYSTEM_LIBS_MACOS: &[&str] = &["iconv", "System", "c", "m"];
 
 /// リンカーへの指定。C ランタイムは `arrow.exe` と同じ組み合わせにする（`.cargo/config_template.toml`・D-2）: UCRT は OS のもの、VCRUNTIME は静的。
 /// ⚠ `/OPT:ICF`（中身の同じ関数を 1 つにまとめる）は静的ライブラリの Rust の関数だけに効く。モジュールの関数は関数ごとの節に分けていないので、
 ///   まとめられず、番地で見分けられる（`ar_closures` の表などが番地を鍵にする）。clang に `-ffunction-sections` を足さないこと。
-#[cfg(windows)]
-const LINK_OPTIONS: &[&str] =
+const LINK_OPTIONS_WINDOWS: &[&str] =
     &["-Wl,/NODEFAULTLIB:libucrt.lib", "-Wl,/DEFAULTLIB:ucrt.lib", "-Wl,/OPT:REF", "-Wl,/OPT:ICF"];
 // 使わない関数と、使わないライブラリへの依存を捨て、記号の名前を消す（元の名前を残さない・6-6）。`--no-relax` は `build.rs` の
 // `keep_python_slots` と同じ理由
-#[cfg(all(unix, not(target_os = "macos")))]
-const LINK_OPTIONS: &[&str] = &["-fPIE", "-pie", "-Wl,--gc-sections", "-Wl,--as-needed", "-Wl,-s", "-Wl,--no-relax"];
-#[cfg(target_os = "macos")]
-const LINK_OPTIONS: &[&str] = &["-Wl,-dead_strip", "-Wl,-x"];
+const LINK_OPTIONS_LINUX: &[&str] = &["-fPIE", "-pie", "-Wl,--gc-sections", "-Wl,--as-needed", "-Wl,-s", "-Wl,--no-relax"];
+const LINK_OPTIONS_MACOS: &[&str] = &["-Wl,-dead_strip", "-Wl,-x"];
+
+/// 相手の OS のライブラリと、リンカーへの指定。
+fn options(os: TargetOs) -> (&'static [&'static str], &'static [&'static str]) {
+    match os {
+        TargetOs::Windows => (SYSTEM_LIBS_WINDOWS, LINK_OPTIONS_WINDOWS),
+        TargetOs::Linux => (SYSTEM_LIBS_LINUX, LINK_OPTIONS_LINUX),
+        TargetOs::MacOs => (SYSTEM_LIBS_MACOS, LINK_OPTIONS_MACOS),
+    }
+}
 
 /// Python を起動するときに読む OS（`build.rs` の `python_link_flags`）だけの、`libpython` のリンクの指定。
+/// ⚠ これと下の `PYTHON_DATA` は、この機械の静的ライブラリのもの。名前で指定できる相手（`Target::parse`）は全部、Python を初めて使うときに読む。
 const PYTHON: Option<&str> = option_env!("ARROW_PY_LINK");
 
 /// macOS: CPython のデータの名前を書いた空のライブラリの記述（`build.rs` の `macos_python`・7-10）。弱くリンクする。
@@ -65,36 +71,43 @@ const PYTHON_DATA: Option<&str> = None;
 /// 一時フォルダの中の、できた exe の名前。
 const PROGRAM: &str = "program.exe";
 
-/// `objects` を静的ライブラリ `lib` とリンクした exe の中身を返す。
-pub fn link(objects: &[&ModuleObject], lib: &Path) -> Result<Vec<u8>, String> {
+/// `objects` を静的ライブラリ `lib` とリンクした、`target` 向けの exe の中身を返す（どちらも `target` 向けのもの）。
+pub fn link(objects: &[&ModuleObject], lib: &Path, target: Target) -> Result<Vec<u8>, String> {
     let lib = crate::module_path::absolute(lib);
     let dir = private_temp_dir("ar_link").map_err(|e| format!("Error: cannot create a temp dir: {e}"))?;
-    let result = link_in(&dir, objects, &lib);
+    let result = link_in(&dir, objects, &lib, target);
     // ⚠ 片付けの失敗は無視してよい（古いものは次の `private_temp_dir` が消す）
     let _ = std::fs::remove_dir_all(&dir);
     result
 }
 
-fn link_in(dir: &Path, objects: &[&ModuleObject], lib: &Path) -> Result<Vec<u8>, String> {
+fn link_in(dir: &Path, objects: &[&ModuleObject], lib: &Path, target: Target) -> Result<Vec<u8>, String> {
+    let here = target == Target::HOST;
+    if !here && target.os == TargetOs::MacOs {
+        // `PYTHON_DATA` に当たる、相手の静的ライブラリのものが要る（8-7）
+        return Err("Error: a macOS program can be linked only on that kind of Mac yet".to_string());
+    }
+    let (python, python_data) = if here { (PYTHON.unwrap_or_default(), PYTHON_DATA) } else { ("", None) };
+    let (system_libs, link_options) = options(target.os);
     let write = |name: &str, bytes: &[u8]| {
         std::fs::write(dir.join(name), bytes).map_err(|e| format!("Error: cannot write '{}': {e}", dir.join(name).display()))
     };
     // ⚠ 作業ディレクトリを `dir` にして、短い相対の名前で渡す（モジュールが多くてもコマンドの長さの上限に届かないように）
     let mut inputs = vec!["main.ll".to_string()];
     for (i, o) in objects.iter().enumerate() {
-        let name = format!("m{i}.{}", if cfg!(windows) { "obj" } else { "o" });
+        let name = format!("m{i}.o");
         write(&name, &o.bytes)?;
         inputs.push(name);
     }
     write("main.ll", main_ir(objects.iter().flat_map(|o| o.symbols.iter().map(String::as_str))).as_bytes())?;
-    if let Some(stub) = PYTHON_DATA {
+    if let Some(stub) = python_data {
         write("python_data.tbd", stub.as_bytes())?;
     }
     run_clang(|clang| {
-        clang.current_dir(dir).args(["-O2", "-Wno-override-module", "-o", PROGRAM]).args(&inputs).arg(lib);
-        clang.args(SYSTEM_LIBS.iter().map(|l| format!("-l{l}"))).args(LINK_OPTIONS);
-        clang.args(PYTHON.unwrap_or_default().split_whitespace());
-        clang.args(PYTHON_DATA.map(|_| "-Wl,-weak_library,python_data.tbd"));
+        clang.current_dir(dir).args(target.clang_flags()).args(["-O2", "-Wno-override-module", "-o", PROGRAM]).args(&inputs).arg(lib);
+        clang.args(system_libs.iter().map(|l| format!("-l{l}"))).args(link_options);
+        clang.args(python.split_whitespace());
+        clang.args(python_data.map(|_| "-Wl,-weak_library,python_data.tbd"));
     })
     .map_err(|e| link_error(&e, lib))?;
     std::fs::read(dir.join(PROGRAM)).map_err(|e| format!("Error: cannot read the linked program: {e}"))

@@ -86,6 +86,8 @@ mod native_target;
 // 生成コードと実行時は、64 ビットのポインタとリトルエンディアンの並びを前提にする（文字列のボックス・構造体のブロック・`.arc` の形式）。
 #[cfg(all(feature = "native", not(all(target_pointer_width = "64", target_endian = "little"))))]
 compile_error!("arrow runs only on 64-bit little-endian CPUs (full_compile_plan.md, goal 4)");
+// 機械語を作る相手の OS と CPU（8-2）。
+mod build_target;
 mod partial_compiler;
 mod py_stubs;
 // 手で書いた `__init__` が写さずに受け取れる仮引数の解析（open_bugs.md の #58 / #105）。

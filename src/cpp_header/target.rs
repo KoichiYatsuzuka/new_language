@@ -61,14 +61,26 @@ impl TargetOs {
         !self.is_windows()
     }
 
-    /// 動いている OS（CLI は Arrow を作った OS、拡張はホストの `process.platform`）。分からなければ `None`。
+    /// プログラムが動く OS: 別の OS 向けに作っていれば（[`build_for`]）その OS、ほかは動いている OS（CLI は Arrow を作った OS、拡張は
+    /// ホストの `process.platform`）。分からなければ `None`。
     pub fn host() -> Option<TargetOs> {
+        BUILD_FOR.with(|b| b.get()).or_else(Self::running)
+    }
+
+    /// 今動いている OS。
+    fn running() -> Option<TargetOs> {
         crate::import_fs::host_os().and_then(|s| TargetOs::parse(&s).ok())
     }
 }
 
 thread_local! {
     static TARGET: Cell<Option<TargetOs>> = const { Cell::new(None) };
+    static BUILD_FOR: Cell<Option<TargetOs>> = const { Cell::new(None) };
+}
+
+/// このスレッドは、`os` で動くプログラムをコンパイルする（`crate::build_target`・full_compile_plan.md 8-2）。ソースを読む前に呼ぶ。
+pub fn build_for(os: TargetOs) {
+    BUILD_FOR.with(|b| b.set(Some(os)));
 }
 
 /// 今の C の型の幅に使う OS: `set_target_os`（`apply_config_os`）で置いたもの、無ければ動いている OS。
@@ -95,8 +107,9 @@ pub fn apply_config_os(cfg: &super::CppBuildConfig, check_host: bool) -> Result<
     if check_host {
         if let Some(host) = TargetOs::host() {
             if host != os {
+                let runs = if TargetOs::running() == Some(host) { "Arrow runs on" } else { "the program is built for" };
                 return Err(format!(
-                    "ar_config.json says \"os\": \"{}\", but Arrow runs on {}; a C library built for another OS cannot be loaded",
+                    "ar_config.json says \"os\": \"{}\", but {runs} {}; a C library built for another OS cannot be loaded",
                     os.name(),
                     host.name()
                 ));
@@ -169,6 +182,13 @@ mod tests {
         assert_eq!(apply_config_os(&cfg, true).unwrap(), host, "unwritten: the running OS");
         cfg.os = Some("plan9".to_string());
         assert!(apply_config_os(&cfg, false).is_err());
+        // 別の OS 向けに作るときは、その OS が「動く OS」になる
+        let other = if host == TargetOs::Linux { TargetOs::MacOs } else { TargetOs::Linux };
+        build_for(other);
+        cfg.os = None;
+        assert_eq!(apply_config_os(&cfg, true).unwrap(), other);
+        cfg.os = Some(host.name().to_string());
+        assert!(apply_config_os(&cfg, true).unwrap_err().contains(&format!("built for {}", other.name())));
     }
 
     /// UTF-32 の `wchar_t`（Linux / macOS）は UTF-16LE に符号化し直す。サロゲート対になる文字も

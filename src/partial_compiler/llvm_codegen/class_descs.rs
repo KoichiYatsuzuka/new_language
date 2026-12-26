@@ -160,7 +160,7 @@ impl GenCtx<'_> {
 
 /// [`GenCtx::class_descs`] の型記述子と `ar_class_descs` の IR（大域の定義だけ）。出す型記述子が無ければ空。`windows` なら
 /// `ar_class_descs` に `dllexport` を付ける。文字列は `ctx` の定数（`str_const`）を使う。
-pub(super) fn class_descs_ir(ctx: &mut GenCtx, windows: bool) -> String {
+pub(super) fn class_descs_ir(ctx: &mut GenCtx) -> String {
     use crate::interpreter::value::{ANCESTOR_BUILTIN, DESC_PROTOCOL, DESC_TRAIT};
     let mut out = String::new();
     let descs = ctx.class_descs.clone();
@@ -223,7 +223,7 @@ pub(super) fn class_descs_ir(ctx: &mut GenCtx, windows: bool) -> String {
     let entries: Vec<String> = (0..n).map(|i| format!("ptr @_cd{i}")).collect();
     out.push_str(&format!(
         "@ar_class_descs = {}constant {{ i64, [{n} x ptr] }} {{ i64 {n}, [{n} x ptr] [{}] }}, align 8\n",
-        if windows { "dllexport " } else { "" },
+        ctx.target.export_attr(),
         entries.join(", ")
     ));
     out

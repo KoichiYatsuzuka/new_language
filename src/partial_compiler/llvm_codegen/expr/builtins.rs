@@ -125,7 +125,7 @@ impl<'a> GenCtx<'a> {
     fn emit_math_float(&mut self, name: &str, x: &str) -> String {
         const INF: &str = "0x7FF0000000000000";
         // Windows 以外の C ランタイムの `cbrt` は、インタープリターの `f64::cbrt` と最後の桁が違うことがある（`ar_cbrt`）
-        if name == "cbrt" && !cfg!(windows) {
+        if name == "cbrt" && !self.target.os.is_windows() {
             return self.call_pure_rt(CB_CBRT, &format!("double {x}"));
         }
         // 計算は先に行う（intrinsic は定義域の外でも NaN / inf を返すだけで未定義動作にならない）。

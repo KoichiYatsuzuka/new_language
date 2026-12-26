@@ -156,9 +156,9 @@ def group_of(tags, text):
     return groups
 
 
-def write_config():
-    """JS と C++ の import のテストが使う設定。リポジトリの ar_config.json（開発機の設定）が無いときだけ、要る所だけを書く"""
-    path = os.path.join(REPO, "ar_config.json")
+def write_config(folder=REPO):
+    """JS と C++ の import のテストが使う設定。`folder` に ar_config.json（リポジトリでは開発機の設定）が無いときだけ、要る所だけを書く"""
+    path = os.path.join(folder, "ar_config.json")
     if not os.path.exists(path):
         with open(path, "w", encoding="utf-8") as f:
             json.dump({"javascript": {"node_path": "node", "bridge_script": "bridge/js_bridge.cjs", "bridge_root": "."},

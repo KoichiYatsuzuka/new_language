@@ -34,7 +34,7 @@
   },
   "src/partial_compiler/llvm_codegen/context.rs": {
    "max": 3297,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +10。Python の値の確かめの呼び出しで +3（open_bugs.md の #121・#130・2026-12-26）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む。利用者の決定の実装（open_bugs.md #43・#44・#75・#155・2026-12-26）で +5。open_bugs.md #167・#169・#180・#182・#199: 組み込みの結果の型・値の出どころ・レシーバの読む順で +1。変数に入れ直す前の Python のハンドルを手放すため（open_bugs.md の #171）で +1"
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +10。Python の値の確かめの呼び出しで +3（open_bugs.md の #121・#130・2026-12-26）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む。利用者の決定の実装（open_bugs.md #43・#44・#75・#155・2026-12-26）で +5。open_bugs.md #167・#169・#180・#182・#199: 組み込みの結果の型・値の出どころ・レシーバの読む順で +1。変数に入れ直す前の Python のハンドルを手放すため（open_bugs.md の #171）で +1。相手の OS と CPU を渡す引数（full_compile_plan.md 8-2）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/expr/calls.rs": {
    "max": 1324,
@@ -46,7 +46,7 @@
   },
   "src/partial_compiler/llvm_codegen/mod.rs": {
    "max": 2992,
-   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +9。クラスの名前・仮引数の数・先に評価した呼び先の表と、分けたモジュールの宣言で +13（open_bugs.md の #121・#130・#149・2026-12-26）。クラスの関数の直接呼び出し・`Self` の束縛（open_bugs.md #159・#163）の配線で +7。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む。関数の中のテンプレートとテンプレートのメソッド（open_bugs.md #36）で +25。open_bugs.md #167・#169・#180・#182・#199: 組み込みの結果の型・値の出どころ・レシーバの読む順で +5。変数に入れ直す前の Python のハンドルを手放すため（open_bugs.md の #171）で +2"
+   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +9。クラスの名前・仮引数の数・先に評価した呼び先の表と、分けたモジュールの宣言で +13（open_bugs.md の #121・#130・#149・2026-12-26）。クラスの関数の直接呼び出し・`Self` の束縛（open_bugs.md #159・#163）の配線で +7。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む。関数の中のテンプレートとテンプレートのメソッド（open_bugs.md #36）で +25。open_bugs.md #167・#169・#180・#182・#199: 組み込みの結果の型・値の出どころ・レシーバの読む順で +5。変数に入れ直す前の Python のハンドルを手放すため（open_bugs.md の #171）で +2。相手の OS と CPU を渡す引数（full_compile_plan.md 8-2）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/owned_locals.rs": {
    "max": 1169,
@@ -132,11 +132,11 @@
   },
   "src/partial_compiler/llvm_codegen/mod.rs::generate_lowered": {
    "max": 638,
-   "reason": "フェーズ 7: full_compile が触る範囲リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +2。クラスの名前・仮引数の数の表で +4（open_bugs.md の #121・2026-12-26）。open_bugs.md #167・#169・#180・#182・#199: 組み込みの結果の型・値の出どころ・レシーバの読む順で +2"
+   "reason": "フェーズ 7: full_compile が触る範囲リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +2。クラスの名前・仮引数の数の表で +4（open_bugs.md の #121・2026-12-26）。open_bugs.md #167・#169・#180・#182・#199: 組み込みの結果の型・値の出どころ・レシーバの読む順で +2。相手の OS と CPU を渡す引数（full_compile_plan.md 8-2）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/context.rs::new": {
    "max": 211,
-   "reason": "フェーズ 7: full_compile が触る範囲リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +2。足したフィールドの初期値で +3（open_bugs.md の #121・#149・2026-12-26）。open_bugs.md #167・#169・#180・#182・#199: 組み込みの結果の型・値の出どころ・レシーバの読む順で +1。変数に入れ直す前の Python のハンドルを手放すため（open_bugs.md の #171）で +1"
+   "reason": "フェーズ 7: full_compile が触る範囲リベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +2。足したフィールドの初期値で +3（open_bugs.md の #121・#149・2026-12-26）。open_bugs.md #167・#169・#180・#182・#199: 組み込みの結果の型・値の出どころ・レシーバの読む順で +1。変数に入れ直す前の Python のハンドルを手放すため（open_bugs.md の #171）で +1。相手の OS と CPU を渡す引数（full_compile_plan.md 8-2）で増えた分を含む"
   }
  },
  "dup": {
@@ -272,7 +272,7 @@
   },
   "GenCtx": {
    "max": 22950,
-   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +376。Python の値の確かめと解放・呼び先を先に評価する分で +244（open_bugs.md の #121・#130・#149・2026-12-26）。#159 の読み替え（class_fns.rs）で +29。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む。利用者の決定の実装（open_bugs.md #43・#44・#75・#155・2026-12-26）で +16。2026-12-26 の決定（open_bugs.md の #67・#68・#69・#72・#94・#97・#166・#168・#181）で +5。open_bugs.md #167・#169・#180・#182・#199: 組み込みの結果の型・値の出どころ・レシーバの読む順で +46。引数の型の検査（open_bugs.md #200・#202）で +23。変数に入れ直す前の Python のハンドルを手放すため（open_bugs.md の #171）で +67"
+   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含むリベース（2026-12-26）で `full_compile` と `bugfix_open_bugs` の変更が合わさって +376。Python の値の確かめと解放・呼び先を先に評価する分で +244（open_bugs.md の #121・#130・#149・2026-12-26）。#159 の読み替え（class_fns.rs）で +29。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む。利用者の決定の実装（open_bugs.md #43・#44・#75・#155・2026-12-26）で +16。2026-12-26 の決定（open_bugs.md の #67・#68・#69・#72・#94・#97・#166・#168・#181）で +5。open_bugs.md #167・#169・#180・#182・#199: 組み込みの結果の型・値の出どころ・レシーバの読む順で +46。引数の型の検査（open_bugs.md #200・#202）で +23。変数に入れ直す前の Python のハンドルを手放すため（open_bugs.md の #171）で +67。相手の OS と CPU を渡す引数（full_compile_plan.md 8-2）で増えた分を含む"
   },
   "InstanceData": {
    "max": 945,

@@ -70,8 +70,8 @@ impl ModuleGlobals {
     }
 
     /// 名前の表の IR。`names` は名前ごとの定数（`ptr @_sN`, 長さ）。変数が無ければ空。
-    pub(super) fn table_ir(&self, names: &[(String, usize)], windows: bool) -> String {
-        src_names::name_table_ir(TABLE, names, windows)
+    pub(super) fn table_ir(&self, names: &[(String, usize)], export: &str) -> String {
+        src_names::name_table_ir(TABLE, names, export)
     }
 
     pub(super) fn names(&self) -> &[String] {

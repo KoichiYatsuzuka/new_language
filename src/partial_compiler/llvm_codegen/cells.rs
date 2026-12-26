@@ -169,7 +169,7 @@ impl ClosureRow {
 ///
 /// 行は `{ i64 番号, ptr 名前, i64 長さ, ptr 入口, i64 捕まえる数, ptr 捕まえる名前の配列 }`、配列の要素は `{ ptr 名前, i64 長さ, i64 種類 }`
 /// （種類は [`CapKind::code`]。機械語の仮引数でないものは [`crate::arc_format::CAPTURE_ENV_ONLY`] を足す）。読む側は `callbacks/closures.rs`。
-pub(super) fn rows_ir(rows: &[ClosureRow], mut name_ptr: impl FnMut(&str) -> String, windows: bool) -> String {
+pub(super) fn rows_ir(rows: &[ClosureRow], mut name_ptr: impl FnMut(&str) -> String, export: &str) -> String {
     if rows.is_empty() {
         return String::new();
     }
@@ -193,7 +193,7 @@ pub(super) fn rows_ir(rows: &[ClosureRow], mut name_ptr: impl FnMut(&str) -> Str
     let ptrs: Vec<String> = (0..rows.len()).map(|k| format!("ptr @_ar_clo{k}")).collect();
     out.push_str(&format!(
         "@{ROWS_TABLE} = {}constant {{ i64, [{n} x ptr] }} {{ i64 {n}, [{n} x ptr] [{}] }}, align 8\n",
-        if windows { "dllexport " } else { "" },
+        export,
         ptrs.join(", "),
         n = rows.len(),
     ));

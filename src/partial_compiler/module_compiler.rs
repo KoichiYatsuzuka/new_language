@@ -11,6 +11,8 @@ use super::llvm_codegen as codegen;
 use super::stub_gen;
 use crate::arc_format::{MAGIC, OBJECT_LAYOUT, VERSION_V0, VERSION_V5, VERSION_V6};
 use crate::ast::Stmt;
+use crate::build_target::Target;
+use crate::cpp_header::TargetOs;
 use crate::type_check::AstAnnotations;
 
 // ---------------------------------------------------------------------------
@@ -79,6 +81,7 @@ pub fn compile(
     stmts: &[Stmt],
     source_path: &Path,
     annotations: &AstAnnotations,
+    target: Target,
 ) -> std::io::Result<(std::path::PathBuf, std::path::PathBuf)> {
     let stem = source_path
         .file_stem()
@@ -95,7 +98,7 @@ pub fn compile(
     std::fs::write(&tls_path, &stub)?;
 
     // Attempt native compilation.
-    let native = compile_native(stmts, annotations, &src_file, stem, Purpose::Module)
+    let native = compile_native(stmts, annotations, &src_file, stem, Purpose::Module, target)
         .and_then(|n| n.ok_or_else(|| "the module is empty".to_string()));
     let arc = match native {
         Ok(n) => {
@@ -125,8 +128,9 @@ pub fn compile_to_bytes(
     source_path: &Path,
     module: &str,
     annotations: &AstAnnotations,
+    target: Target,
 ) -> Result<(Vec<u8>, usize), String> {
-    Ok(match compile_native(stmts, annotations, &source_path.to_string_lossy(), module, Purpose::Standalone)? {
+    Ok(match compile_native(stmts, annotations, &source_path.to_string_lossy(), module, Purpose::Standalone, target)? {
         Some(n) => (arc_with_native(None, module, &n.exports, &n.code, n.callbacks), n.functions),
         None => (arc_with_native(None, module, &[], &[], (0, 0)), 0),
     })
@@ -148,21 +152,15 @@ pub fn compile_to_object(
     source_path: &Path,
     module: &str,
     annotations: &AstAnnotations,
+    target: Target,
 ) -> Result<Option<ModuleObject>, String> {
-    let native = compile_native(stmts, annotations, &source_path.to_string_lossy(), module, Purpose::Linked)?;
+    let native = compile_native(stmts, annotations, &source_path.to_string_lossy(), module, Purpose::Linked, target)?;
     Ok(native.map(|n| ModuleObject { bytes: n.code, symbols: n.symbols, functions: n.functions }))
 }
 
-/// Platform native-library extension (`dll` / `so` / `dylib`).
-/// Used when extracting the embedded DLL to a temp file at runtime.
+/// この機械の共有ライブラリの拡張子（`dll` / `so` / `dylib`）。埋め込みの DLL を読み込むときに使う。
 pub fn native_lib_ext() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "dll"
-    } else if cfg!(target_os = "macos") {
-        "dylib"
-    } else {
-        "so"
-    }
+    Target::HOST.native_lib_ext()
 }
 
 /// 読み込む DLL の中身 `bytes` を一時ディレクトリに置き、そのパスを返す（copy_alloc_speed_plan.md 7-8）。
@@ -438,9 +436,10 @@ fn compile_native(
     src_file: &str,
     module: &str,
     purpose: Purpose,
+    target: Target,
 ) -> Result<Option<CompiledNative>, String> {
     let mut report = Vec::new();
-    let result = compile_native_reporting(stmts, annotations, src_file, module, purpose, &mut report);
+    let result = compile_native_reporting(stmts, annotations, src_file, module, purpose, target, &mut report);
     if let Err(e) = &result {
         let first = e.lines().next().unwrap_or_default();
         for s in &mut report {
@@ -495,9 +494,10 @@ fn compile_native_reporting(
     src_file: &str,
     module: &str,
     purpose: Purpose,
+    target: Target,
     report: &mut Vec<codegen::FnStatus>,
 ) -> Result<Option<CompiledNative>, String> {
-    let generated = codegen::generate_llvm_module_of_file(stmts, annotations, src_file, report);
+    let generated = codegen::generate_llvm_module_of_file(stmts, annotations, src_file, target, report);
     let left: Vec<(String, &str)> = report
         .iter()
         .filter_map(|s| match &s.outcome {
@@ -539,7 +539,7 @@ fn compile_native_reporting(
     let tmp_dir  = private_temp_dir("ar_native_module")
         .map_err(|e| format!("cannot create a temp dir: {e}"))?;
     let ll_path  = tmp_dir.join("ar_native_module.ll");
-    let ext      = if purpose == Purpose::Linked { "obj" } else { native_lib_ext() };
+    let ext      = if purpose == Purpose::Linked { "obj" } else { target.native_lib_ext() };
     let out_path = tmp_dir.join(format!("ar_native_module.{ext}"));
 
     // 開発用フック（object_memory_plan.md 3-1 の ⅵ の ①）: `AR_REPLACE_LL=<path>` を指定すると、生成 IR の代わりにそのファイルを
@@ -554,7 +554,7 @@ fn compile_native_reporting(
     // 診断 `AR_CB_COUNT=1`（object_memory_plan.md 3-15）: コールバックを引くたびに DLL の表のエントリへ 1 を足す命令を差し込む（実行の終わりに
     // `crate::cb_count` が読む）。付けないときの IR は変わらない
     let llvm_ir = match std::env::var("AR_CB_COUNT") {
-        Ok(v) if !v.is_empty() => super::llvm_codegen::cb_count_instrument(&llvm_ir),
+        Ok(v) if !v.is_empty() => super::llvm_codegen::cb_count_instrument(&llvm_ir, target.export_attr()),
         _ => llvm_ir,
     };
     // 公開の記号にモジュールの名前を付ける（full_compile_plan.md 5-8）
@@ -564,7 +564,7 @@ fn compile_native_reporting(
         Purpose::Module | Purpose::Standalone => (llvm_ir, Vec::new()),
     };
     // RISC-V の呼び出し規約の印（ほかの CPU では何もしない・full_compile_plan.md 7-6）
-    let llvm_ir = super::llvm_codegen::int_ext::for_this_cpu(llvm_ir);
+    let llvm_ir = super::llvm_codegen::int_ext::for_cpu(llvm_ir, target);
     std::fs::write(&ll_path, &llvm_ir)
         .map_err(|e| format!("cannot write LLVM IR: {e}"))?;
 
@@ -585,11 +585,11 @@ fn compile_native_reporting(
         }
     }
 
-    let result = invoke_clang(&ll_path, &out_path, purpose).or_else(|e| match super::llvm_codegen::gens::with_old_coro_end(&llvm_ir) {
+    let result = invoke_clang(&ll_path, &out_path, purpose, target).or_else(|e| match super::llvm_codegen::gens::with_old_coro_end(&llvm_ir) {
         // 22 より前の clang は `gen` の宣言の 1 つの型が違う
         Some(old) if e.contains("llvm.coro.end") => {
             std::fs::write(&ll_path, old).map_err(|e| format!("cannot write IR: {e}"))?;
-            invoke_clang(&ll_path, &out_path, purpose)
+            invoke_clang(&ll_path, &out_path, purpose, target)
         }
         _ => Err(e),
     });
@@ -601,25 +601,26 @@ fn compile_native_reporting(
     Ok(Some(CompiledNative { code: code?, symbols, exports, callbacks, functions: fn_names.len() }))
 }
 
-/// `clang -O3` で `ll_path` を `out_path`（DLL か、[`Purpose::Linked`] ならオブジェクト）にする。
-fn invoke_clang(ll_path: &Path, out_path: &Path, purpose: Purpose) -> Result<(), String> {
+/// `clang -O3` で `ll_path` を `target` 向けの `out_path`（DLL か、[`Purpose::Linked`] ならオブジェクト）にする。
+fn invoke_clang(ll_path: &Path, out_path: &Path, purpose: Purpose, target: Target) -> Result<(), String> {
     let kind = if purpose == Purpose::Linked { "-c" } else { "-shared" };
     let mut args: Vec<&std::ffi::OsStr> =
         vec!["-O3".as_ref(), kind.as_ref(), "-o".as_ref(), out_path.as_os_str(), ll_path.as_os_str()];
-    #[cfg(not(target_os = "windows"))]
-    args.push("-fPIC".as_ref());
+    if target.os.is_windows() {
+        args.push("-Wno-dll-attribute-on-redeclaration".as_ref());
+    } else {
+        args.push("-fPIC".as_ref());
+    }
     // `pow`・`exp` などは libm にある。`arrow` が読んでいるものに頼ると、それを読んでいない exe（`--standalone`）で名前が見つからない。
     // `-z defs`: 足りない名前があれば、読み込むときではなくここで止める
-    #[cfg(not(target_os = "windows"))]
-    if purpose != Purpose::Linked {
+    if purpose != Purpose::Linked && !target.os.is_windows() {
         args.push("-lm".as_ref());
-        #[cfg(not(target_os = "macos"))]
-        args.push("-Wl,-z,defs".as_ref());
+        if target.os == TargetOs::Linux {
+            args.push("-Wl,-z,defs".as_ref());
+        }
     }
-    #[cfg(target_os = "windows")]
-    args.push("-Wno-dll-attribute-on-redeclaration".as_ref());
     run_clang(|clang| {
-        clang.args(&args);
+        clang.args(target.clang_flags()).args(&args);
     })
 }
 

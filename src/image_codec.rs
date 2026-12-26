@@ -14,6 +14,7 @@
 // 変え（[`write_with_paths`]）、読むときに今の入口のディレクトリに付け直す（[`read_with_paths`]）。
 
 use crate::shared_text::SharedText;
+use crate::build_target::Target;
 use serde::de::{self, DeserializeOwned, DeserializeSeed, IntoDeserializer, Visitor};
 use serde::ser::{self, Serialize};
 use std::cell::RefCell;
@@ -543,6 +544,8 @@ pub struct WritePaths {
     pub files: HashMap<String, String>,
     /// 入口のディレクトリ（絶対パス）
     pub entry_dir: PathBuf,
+    /// 写しを読む機械（パスの区切りをその OS のものにする・full_compile_plan.md 8-2）
+    pub target: Target,
 }
 
 impl WritePaths {
@@ -553,7 +556,7 @@ impl WritePaths {
             return s.clone();
         }
         let path = Path::new(file);
-        if path.is_file() { self.relative(path).to_string_lossy().into_owned() } else { file.to_string() }
+        if path.is_file() { self.target.path_text(&self.relative(path)) } else { file.to_string() }
     }
 
     fn relative(&self, path: &Path) -> PathBuf {
@@ -641,8 +644,9 @@ pub mod base_dir {
 
     pub fn serialize<S: ser::Serializer>(dir: &Option<PathBuf>, s: S) -> std::result::Result<S::Ok, S::Error> {
         let rel = dir.as_ref().map(|d| {
-            let rel = WRITING.with(|w| w.borrow().as_ref().map_or_else(|| d.clone(), |p| p.relative(d)));
-            rel.to_str().map(str::to_string).ok_or_else(|| ser::Error::custom(format!("'{}' is not a Unicode path", d.display())))
+            let (rel, target) = WRITING.with(|w| w.borrow().as_ref().map_or_else(|| (d.clone(), Target::HOST), |p| (p.relative(d), p.target)));
+            let unicode = rel.to_str().is_some();
+            unicode.then(|| target.path_text(&rel)).ok_or_else(|| ser::Error::custom(format!("'{}' is not a Unicode path", d.display())))
         });
         rel.transpose()?.serialize(s)
     }
@@ -741,7 +745,7 @@ mod tests {
     #[test]
     fn file_names_are_mapped_and_shared() {
         let span = |line| Span { file: "C:/work/run.ar".into(), line, col: 1 };
-        let paths = WritePaths { files: [("C:/work/run.ar".to_string(), "run.ar".to_string())].into(), entry_dir: "C:/work".into() };
+        let paths = WritePaths { files: [("C:/work/run.ar".to_string(), "run.ar".to_string())].into(), entry_dir: "C:/work".into(), target: Target::HOST };
         let bytes = write_with_paths(&vec![span(1), span(2)], paths).unwrap();
         let back: Vec<Span> = read_with_paths(&bytes, Path::new("C:/other")).unwrap();
         assert_eq!((&*back[0].file, back[1].line), ("run.ar", 2));

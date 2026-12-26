@@ -100,6 +100,7 @@ src/partial_compiler/
 ├── llvm_codegen/      — LLVM IR text generator (compiled to a DLL or an object file by clang)
 ├── stub_gen.rs        — .ars stub text generator
 └── rs_loader/         — import[rs] native Rust crate loader
+src/build_target.rs    — `Target`: the OS and CPU the machine code is made for (see "The target")
 src/arc_format.rs      — the .arc header: versions, OBJECT_LAYOUT, table lengths, `parse` (also used by the VS Code extension)
 ```
 
@@ -217,10 +218,11 @@ Entry point called by `lib.rs` when `--compile` is given.
 `lib.rs` and `standalone.rs` share `standalone::analyze` (parse → expand metafunctions → static check) in front of it.
 
 1. **Stub** — always runs first: calls `stub_gen::generate_stub(stmts)` and writes `{stem}.ars`.
-2. **Native** — calls `compile_native(stmts)`: `llvm_codegen::generate_llvm_module_of_file(stmts, annotations, file)` → `clang` → the DLL's bytes
+2. **Native** — calls `compile_native(stmts)`: `llvm_codegen::generate_llvm_module_of_file(stmts, annotations, file, target)` → `clang` → the DLL's bytes
    (development hooks: `AR_DUMP_LL=<path>` writes the generated IR; `AR_REPLACE_LL=<path>` hands that file to clang
    instead — for measuring hand-edited IR, e.g. checks removed; the export table and callback count stay the generated
-   IR's, object_memory_plan.md 3-1 ⅵ ①)
+   IR's, object_memory_plan.md 3-1 ⅵ ①; `AR_DUMP_LL_TARGET=linux-aarch64` with `AR_DUMP_LL_ONLY=1` dumps the IR for another
+   machine, full_compile_plan.md 8-2)
 3. **Write** — the bytes of `arc_with_native(…)` (version 5) or `arc_of_source` (source only), depending on the outcome.
 4. Returns the paths of the `.arc` and the `.ars`.
 
@@ -2059,6 +2061,16 @@ Top-level variable declarations and executable statements are silently skipped (
 Access section headers are suppressed when all members in the class/trait are `public` — the section markers add no information in that case.
 
 ---
+
+## The target (`src/build_target.rs` — `Target`, full_compile_plan.md 8-2)
+
+Everything that depends on the OS and CPU a program is compiled **for** is decided by one value, `Target { os, cpu }`, passed from `cli.rs`
+(`Target::HOST` until `--target` exists, 8-4) through `standalone.rs` / `module_compiler.rs` / `linker.rs` to `GenCtx.target`: `dllexport` and
+`cbrt` in the IR, RISC-V's `signext`, clang's `--target` flags (none for the host), file names and extensions, path separators written into the
+program image, and the widths of C types while headers are read (`cpp_header::build_for(os)`, per thread).
+⚠ Do not write `cfg!(windows)` / `cfg!(target_os = ..)` in code that produces something for the target: only `Target::HOST` may. `cfg!` stays right
+for the running arrow itself (loading libraries, temporary files, the name of `clang`).
+Check after changing any of this: `scripts/platforms/target_ir.py` (the IR made here for a target must equal the IR arrow makes on that machine).
 
 ## clang Invocation (`module_compiler.rs` — `invoke_clang`)
 

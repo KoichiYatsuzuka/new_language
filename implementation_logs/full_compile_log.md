@@ -1543,3 +1543,47 @@ RISC-V 64 は CI に無く、7-8 と 7-10 のソースでは走らせ直して�
 
 - 走らせたのは一部のテスト（`^lang/functions/`。Linux は `^ffi/py` も）。上の 2 行で落ちる 1 件は、どちらも `recursion_limit`（D-6）。
 - 3 行目で、今の `arrow` が `--standalone x.ar -o d` の後ろの引数を黙って捨てることが分かった（`src/cli.rs`）。終了コード 0 で Windows 向けができる。8-4 で直す。
+
+## 8-2 相手の OS・CPU を 1 つの値から決める（2026-12-26）
+
+- `src/build_target.rs` の `Target { os, cpu }`。`cli.rs` から `standalone.rs`・`module_compiler.rs`・`linker.rs`・`GenCtx.target` へ渡す。
+  `cfg!` で相手を決めるのは `Target::HOST` だけ（D-28 の決まりをファイルの先頭に書いた）。
+
+| 違い | 前 | 今 |
+|---|---|---|
+| IR の `dllexport`・`cbrt`・RISC-V の `signext` | `cfg!` | `ctx.target`・`export_attr`・`int_ext::for_cpu(ir, target)` |
+| clang への指定 | `cfg!` | `Target::clang_flags`。この機械なら何も足さない（前と同じ）。別の相手は `--target=..`・`-fuse-ld=lld` |
+| `--standalone-exe` のリンク | `#[cfg]` の定数 | `linker::options(os)`。別の機械から macOS 向けはエラー（8-7） |
+| 付属のファイル・exe の名前と拡張子 | `cfg!`・`std::env::consts` | `lib_file`・`static_lib_file`・`exe_file` |
+| プログラムの像に書くパスの区切り | 作る側のもの | 相手のもの（`path_text`） |
+| C の型の幅・`wchar_t` | `TargetOs::host()` | `cpp_header::build_for(os)`（スレッドごと） |
+
+- 作る側の OS のままにした所: 動いている `arrow` 自身のこと（DLL の読み込み・一時ファイル・`clang` のファイル名）と、外部言語の中継を作る所
+  （`rs_loader`・`cpp_bridge`・`cpp_header/config.rs` の既定のライブラリ名）。中継はその言語の道具が作る側の機械向けに作るもので、目標 5 の
+  対象（外部言語を使わないものと Python だけのもの）に入らない。
+- 開発用の `AR_DUMP_LL_TARGET=<相手>`（`AR_DUMP_LL_ONLY=1` と一緒にだけ使える）で、別の相手向けの IR を書ける。
+- `scripts/platforms/target_ir.py`: `gate/` の `.ar` の全部（`_error` を除く 1,200 個）の IR を書き、2 つのフォルダをバイト単位で比べる。
+  設定はどの機械でも同じもの（`platform_gate.write_config`）を使う。初めは開発機の `ar_config.json` を写していて、`"os": "windows"` のために
+  C のヘッダを読む 24 個が比べられていなかった。
+
+### 確かめたこと
+
+| 比べたもの | 同じ / 比べた数 |
+|---|---|
+| 変更の前と後の `arrow.exe`（指定なし・`compare_native_ir`） | 324 / 324 |
+| Windows で作った Linux x86-64 向け と Linux x86-64 の `arrow` | 1,196 / 1,197 |
+| Windows で作った Linux RISC-V 64 向け と Linux RISC-V 64 の `arrow` | 1,187 / 1,187 |
+| Windows で作った Linux AArch64 向け と Linux x86-64 向け | 1,197 / 1,197 |
+| Windows で作った macOS AArch64 向け と Linux x86-64 向け | 1,197 / 1,197 |
+| Windows で作った Windows AArch64 向け と Windows x86-64 向け | 1,197 / 1,197 |
+
+- x86-64 で違う 1 件は `py_numpy_types.ar`。numpy の `.pyi` の版が違うため（この PC は 2.5.4 で `shape` は `_ShapeT_co`、仮想マシンは 1.26.4 で
+  `_Shape`）で、相手の OS によるものではない。⇒ Python のモジュールの型は、作る側に入っているパッケージの版で決まる。
+- RISC-V 64 で比べていない 10 個は、仮想マシンに numpy と cargo が無いもの。どの機械でも IR が無い 3 個は、静的なエラーを持つ import 先のモジュール。
+- AArch64 の 2 つと macOS は、その機械の `arrow` が作る IR とは比べていない（x86-64 との間で違いが無いことだけ）。
+
+### ゲート
+- `gates_every_time`: 1,347 / 1,347。`compare_wasm_frontend`: 1,661 / 1,661（VSIX を作り直した）。
+- `standalone_gate`: Windows x86-64 は目標 1・2 とも 697 / 698・Python 146 / 146（落ちるのは `recursion_limit` だけ）。Linux x86-64 の `platform_gate` は `.arc` 252 / 252・`gate/` 1,346 / 1,346・目標 1 が 842 / 844・目標 2 が 843 / 844（7-2〜7-10 と同じ）。ほかの OS・CPU では走らせていない（macOS のリンクの指定は、値を変えずに書き直しただけで、CI では確かめていない）。
+- `cargo test`: 1,827 件が通り、`test_real_dxlib_header_structs` だけが落ちる（DxLib のヘッダがこの PC に無い）。`arrow-runtime`・`arrow-launcher`・`arrow-standalone` は 14 / 14。
+- `structure_check`: 上限を 6 つ上げて OK（引数とフィールドが増えた分・理由は `exceptions.json`）。`stale_doc_refs`: OK。

@@ -6352,7 +6352,7 @@ fn churn(let n: int) -> int:
 /// 本体はその大域から読む（object_memory_plan.md 3-22 の ⅱ）。写す行のスロットの番号は `RT_DATA_GLOBALS` と同じ。
 #[test]
 fn data_fields_are_copied_at_init() {
-    let header = super::module_header();
+    let header = super::module_header("");
     let init = &header[header.find("void @ar_init_runtime(").expect("ar_init_runtime")..];
     let init: Vec<&str> = init.lines().take_while(|l| *l != "}").collect();
     for (field, global) in super::RT_DATA_GLOBALS {
@@ -6561,7 +6561,7 @@ trait Named:
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let mut report: Vec<FnStatus> = Vec::new();
-    super::generate_llvm_module_of_file(&stmts, &annotations, "", &mut report).expect("eligible functions");
+    super::generate_llvm_module_of_file(&stmts, &annotations, "", super::Target::HOST, &mut report).expect("eligible functions");
     let got: Vec<(String, FnOutcome)> = report.into_iter().map(|s| (s.name, s.outcome)).collect();
     let why = |w: &str| FnOutcome::Interpreted(w.to_string());
     let want = vec![
@@ -6594,7 +6594,7 @@ pub(super) fn module_ir_and_report(src: &str) -> (Option<String>, Vec<(String, s
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let mut report: Vec<super::FnStatus> = Vec::new();
-    let ir = super::generate_llvm_module_of_file(&stmts, &annotations, "", &mut report).map(|(ir, _)| ir);
+    let ir = super::generate_llvm_module_of_file(&stmts, &annotations, "", super::Target::HOST, &mut report).map(|(ir, _)| ir);
     (ir, report.into_iter().map(|s| (s.name, s.outcome)).collect())
 }
 

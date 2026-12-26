@@ -664,13 +664,12 @@ pub(super) fn cb_sig(field: usize) -> (&'static str, &'static str) {
     }
 }
 
-/// 2 つの表の型と、表を受け取る公開の関数 `ar_init` / `ar_init_runtime`（モジュールの先頭に書く IR）。`ar_init_runtime` は、データのエントリ
+/// 2 つの表の型と、表を受け取る公開の関数 `ar_init` / `ar_init_runtime`（モジュールの先頭に書く IR・`export` は `Target::export_attr`）。`ar_init_runtime` は、データのエントリ
 /// （[`RT_DATA_GLOBALS`]）と、組み込みの `list` の型記述子のポインタ（`CB_LIST_DESC` を 1 度だけ呼んだ結果・`heap_ops` の `@_ar_list_new` が
 /// ブロックのバイト 8〜15 へ書く）をモジュールの大域へ写す。
 ///
-/// 例: `tables_ir()` は `%ArRuntime = type { ptr, .. }` と `define dllexport void @ar_init_runtime(ptr %rt)`（Windows）を含む
-pub(super) fn tables_ir() -> String {
-    let export = super::export_attr();
+/// 例: `tables_ir("dllexport ")` は `%ArRuntime = type { ptr, .. }` と `define dllexport void @ar_init_runtime(ptr %rt)` を含む
+pub(super) fn tables_ir(export: &str) -> String {
     let table_type = |entries: u32| vec!["ptr"; entries as usize].join(", ");
     let entry = |field: usize| format!("getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 {}", field - RT_BASE);
     let (mut globals, mut copies) = (String::new(), String::new());

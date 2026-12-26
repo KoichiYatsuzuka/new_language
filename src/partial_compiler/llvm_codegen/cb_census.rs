@@ -245,13 +245,13 @@ pub(crate) fn cb_name_kind(field: usize) -> Option<(&'static str, &'static str)>
 
 /// 実行時の回数を数える版（3-15 の残り・`AR_CB_COUNT` を付けてコンパイルしたときだけ・`module_compiler.rs`）: 生成 IR のコールバックを
 /// 引く行（`getelementptr inbounds %ArCallbacks, .., i32 N`・実行時の表 `%ArRuntime` も）の直後に、DLL の大域の表 `@_cb_counts`
-/// （スロットの通し番号ごとの `i64`・`dllexport`・長さ [`CB_COUNT_LEN`]）のスロット N へ 1 を足す命令を差し込み、表の定義を足す。表は実行の終わりに `crate::cb_count` が読む。付けないときの IR は変わらない。
+/// （スロットの通し番号ごとの `i64`・公開の印 `export`・長さ [`CB_COUNT_LEN`]）のスロット N へ 1 を足す命令を差し込み、表の定義を足す。表は実行の終わりに `crate::cb_count` が読む。付けないときの IR は変わらない。
 /// 引く行ごと（箇所ごと）の回数も `@_cb_sites`（箇所ごとの `i64`）へ足し、箇所 k の `関数\tスロットの番号` を k 行目に書いた表
 /// `@_cb_site_map`（0 で終わる文字列）を足す（関数ごとの実行時の回数・object_memory_plan.md 3-14 の ⅰ）。
 ///
 /// 例: `%_r5 = getelementptr inbounds %ArCallbacks, ptr %_r4, i32 0, i32 11` の後に
 /// `%_cbk0 = getelementptr inbounds [<表の長さ> x i64], ptr @_cb_counts, i64 0, i64 11` と `atomicrmw add` の 2 行、箇所の 2 行
-pub(crate) fn cb_count_instrument(ir: &str) -> String {
+pub(crate) fn cb_count_instrument(ir: &str, export: &str) -> String {
     let len = CB_COUNT_LEN;
     let mut out = String::with_capacity(ir.len() + ir.len() / 4);
     let mut k = 0usize;
@@ -272,15 +272,15 @@ pub(crate) fn cb_count_instrument(ir: &str) -> String {
         site_map.push_str(&format!("{func}\t{n}\n"));
         k += 1;
     }
-    out.push_str(&format!("\n@_cb_counts = dllexport global [{len} x i64] zeroinitializer, align 8\n"));
-    out.push_str(&format!("@_cb_sites = dllexport global [{} x i64] zeroinitializer, align 8\n", k.max(1)));
+    out.push_str(&format!("\n@_cb_counts = {export}global [{len} x i64] zeroinitializer, align 8\n"));
+    out.push_str(&format!("@_cb_sites = {export}global [{} x i64] zeroinitializer, align 8\n", k.max(1)));
     // LLVM の文字列の定数: 英数字と `_` のほかは `\XX`（16 進）で逃がす
     let bytes = site_map.as_bytes();
     let escaped: String = bytes
         .iter()
         .map(|&b| if b.is_ascii_alphanumeric() || b == b'_' { (b as char).to_string() } else { format!("\\{b:02X}") })
         .collect();
-    out.push_str(&format!("@_cb_site_map = dllexport constant [{} x i8] c\"{escaped}\\00\", align 1\n", bytes.len() + 1));
+    out.push_str(&format!("@_cb_site_map = {export}constant [{} x i8] c\"{escaped}\\00\", align 1\n", bytes.len() + 1));
     out
 }
 
@@ -356,7 +356,7 @@ mod tests {
             .replace("{EXC}", &(CB_EXC_PENDING - RT_BASE).to_string());
         let t = cb_census_tsv(&ir);
         assert_eq!(t, format!("f_impl\t{CB_EXC_PENDING}\tEXC_PENDING\tRuntime\t1\n"));
-        let c = cb_count_instrument(&ir);
+        let c = cb_count_instrument(&ir, "dllexport ");
         assert!(c.contains(&format!("ptr @_cb_counts, i64 0, i64 {CB_EXC_PENDING}\n")), "{c}");
     }
 
@@ -369,7 +369,7 @@ mod tests {
                   \x20 ret i64 0\n\
                   }\n"
             .replace("{SAVE}", &CB_ARENA_SAVE.to_string());
-        let t = cb_count_instrument(&ir);
+        let t = cb_count_instrument(&ir, "dllexport ");
         let len = CB_COUNT_LEN;
         assert!(t.contains(&format!("%_cbk0 = getelementptr inbounds [{len} x i64], ptr @_cb_counts, i64 0, i64 {CB_ARENA_SAVE}\n")), "{t}");
         assert!(t.contains("%_cbv0 = atomicrmw add ptr %_cbk0, i64 1 monotonic\n"), "{t}");
