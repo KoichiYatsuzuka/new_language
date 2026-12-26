@@ -62,6 +62,7 @@ impl<'a> GenCtx<'a> {
             cur_call_span:   None,
             frame_sites:     HashMap::new(),
             src_file:        String::new(),
+            target:          Target::HOST,
             src_names:       Vec::new(),
             fn_fails:        HashSet::new(),
             fail_sites:      0,

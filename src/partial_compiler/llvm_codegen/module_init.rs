@@ -138,7 +138,7 @@ impl<'s> ModuleInit<'s> {
     }
 
     /// 初期化関数と、部分の入口の並び `@_ar_tops` の IR。`label_ptr` は文の名前を DLL の定数にする（`ptr @_sN`）。
-    pub(super) fn body_ir(&self, ok: &[Elig], mut label_ptr: impl FnMut(&str) -> String, windows: bool) -> String {
+    pub(super) fn body_ir(&self, ok: &[Elig], mut label_ptr: impl FnMut(&str) -> String, export: &str) -> String {
         let entries: Vec<String> =
             ok.iter().enumerate().map(|(k, o)| if o.is_ok() { format!("ptr @{}_tl", part_symbol(k)) } else { "ptr null".to_string() }).collect();
         let mut out = String::new();
@@ -148,7 +148,7 @@ impl<'s> ModuleInit<'s> {
         let (ret, args) = cb_sig(CB_MODULE_STMT);
         out.push_str(&format!(
             "\ndefine {}i32 @{BODY}(ptr %run) {{\nentry:\n  %cb = load ptr, ptr @CB\n  %fp = getelementptr inbounds %ArCallbacks, ptr %cb, i32 0, i32 {CB_MODULE_STMT}\n  %f = load ptr, ptr %fp\n",
-            if windows { "dllexport " } else { "" },
+            export,
         ));
         let mut first = 0usize;
         for (i, s) in self.stmts.iter().enumerate() {

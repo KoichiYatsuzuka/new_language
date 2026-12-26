@@ -124,7 +124,7 @@ impl GenCtx<'_> {
 
         // 変数の領域の確保は入口の先頭（LLVM がフレームへ移せる位置）、その初期化はフレームを作った後
         let (allocas, inits): (Vec<&str>, Vec<&str>) = self.alloca_buf.split_inclusive('\n').partition(|l| l.contains(" = alloca "));
-        let vis = export_attr();
+        let vis = self.target.export_attr();
         self.fn_defs.push_str(&format!(
             "\ndefine {vis}void @{name}_gen(ptr %args, i32 %_n, ptr %_gs) {CORO_ATTR} {{
 entry:

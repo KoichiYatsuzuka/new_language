@@ -2,6 +2,7 @@
 //!
 //! feature `vm` のときだけ入る。単独で動くプログラムの中身（`crates/arrow-core`・full_compile_plan.md 6-3）は、ビルドのときに作った写しを
 //! 走らせる（`run_program`）ので、ここを使わない。
+use crate::build_target::Target;
 use crate::interpreter;
 use crate::lexer::Lexer;
 use crate::parser::{self, Parser};
@@ -9,7 +10,7 @@ use crate::parser::{self, Parser};
 use crate::prof;
 #[cfg(feature = "tw_stats")]
 use crate::syntax_cov;
-use crate::{cb_count, dep_syntax, diag_out, meta_expand, obj_census, partial_compiler, readonly_fns, repl, type_check};
+use crate::{cb_count, cpp_header, dep_syntax, diag_out, meta_expand, obj_census, partial_compiler, readonly_fns, repl, type_check};
 use crate::{load_entry, run_program, take_user_param, CliArgs, Entry, Prepared, INTERP_STACK_SIZE};
 
 /// インタープリタの実行モードを表す列挙型。
@@ -522,7 +523,7 @@ fn interpreter_main() {
         Mode::Standalone(entry, out) => {
             // 起動用 exe と付属 DLL は、コンパイルする前に確かめる（無い・古いならすぐ止める）
             let built = partial_compiler::standalone::RuntimeFiles::beside_this_exe().and_then(|runtime| {
-                partial_compiler::standalone::build(std::path::Path::new(&entry), std::path::Path::new(&out), Some(&runtime))
+                partial_compiler::standalone::build(std::path::Path::new(&entry), std::path::Path::new(&out), Some(&runtime), Target::HOST)
             });
             if let Err(e) = built {
                 eprintln!("{e}");
@@ -533,7 +534,7 @@ fn interpreter_main() {
         Mode::StandaloneExe(entry, out) => {
             // 静的ライブラリは、コンパイルする前に確かめる（無ければすぐ止める）
             let built = partial_compiler::standalone::runtime_lib_beside_this_exe().and_then(|lib| {
-                partial_compiler::standalone::build_exe(std::path::Path::new(&entry), std::path::Path::new(&out), &lib)
+                partial_compiler::standalone::build_exe(std::path::Path::new(&entry), std::path::Path::new(&out), &lib, Target::HOST)
             });
             if let Err(e) = built {
                 eprintln!("{e}");
@@ -600,13 +601,13 @@ pub fn bundle_folder(folder: &std::path::Path, base: &std::path::Path, out: &std
 /// 構文解析と検査は深いので、`arrow.exe` と同じ大きさのスタックのスレッドで走らせる。エラーは表示する文字列。
 pub fn build_standalone_exe(entry: &std::path::Path, out: &std::path::Path, lib: &std::path::Path) -> Result<(), String> {
     let (entry, out, lib) = (entry.to_path_buf(), out.to_path_buf(), lib.to_path_buf());
-    on_build_thread(move || partial_compiler::standalone::build_exe(&entry, &out, &lib))
+    on_build_thread(move || partial_compiler::standalone::build_exe(&entry, &out, &lib, Target::HOST))
 }
 
 /// `arrow --standalone` の `modules/` だけを `out` に作る（起動用 exe と付属 DLL は写さない）。`crates/` の付属の exe のテストが使う。
 pub fn build_standalone_modules(entry: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     let (entry, out) = (entry.to_path_buf(), out.to_path_buf());
-    on_build_thread(move || partial_compiler::standalone::build(&entry, &out, None))
+    on_build_thread(move || partial_compiler::standalone::build(&entry, &out, None, Target::HOST))
 }
 
 fn on_build_thread(build: impl FnOnce() -> Result<(), String> + Send + 'static) -> Result<(), String> {
@@ -683,8 +684,24 @@ fn gen_cs_exports(path: &str, out: Option<&str>) {
     println!("Exports  : {}", out_path.display());
 }
 
+/// 開発用: `AR_DUMP_LL_TARGET=linux-aarch64` を書いたら、その相手向けの IR を `AR_DUMP_LL` に書く（相手の機械の arrow が作る IR と比べる・
+/// full_compile_plan.md 8-2）。書かなければこの機械。⚠ 相手の部品が無いので `.arc` は作れない: `AR_DUMP_LL_ONLY=1` と一緒にだけ使える。
+fn dump_target() -> Result<Target, String> {
+    let set = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let Some(name) = set("AR_DUMP_LL_TARGET") else { return Ok(Target::HOST) };
+    if set("AR_DUMP_LL_ONLY").is_none() {
+        return Err("AR_DUMP_LL_TARGET needs AR_DUMP_LL_ONLY=1".to_string());
+    }
+    Target::parse(&name)
+}
+
 /// `--compile` モード: ソースをパース・型検査して `.arc` と `.ars` を生成する。
 fn compile_module(path: &str) {
+    let target = dump_target().unwrap_or_else(|e| {
+        eprintln!("Error: {e}");
+        std::process::exit(1);
+    });
+    cpp_header::build_for(target.os);
     let source = read_file(path);
     let source_dir = std::path::Path::new(path).parent().map(|p| p.to_path_buf());
     let (stmts, annotations, written) =
@@ -694,7 +711,7 @@ fn compile_module(path: &str) {
         });
 
     let written = written.as_deref().unwrap_or(&stmts);
-    match partial_compiler::compile(&source, written, &stmts, std::path::Path::new(path), &annotations) {
+    match partial_compiler::compile(&source, written, &stmts, std::path::Path::new(path), &annotations, target) {
         Ok((tlc, tls)) => {
             println!("Compiled : {}", tlc.display());
             println!("Stub     : {}", tls.display());

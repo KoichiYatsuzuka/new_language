@@ -56,12 +56,12 @@ pub(crate) fn shown_name(baked: &str, module_file: &str) -> Option<String> {
 }
 
 /// `ar_src_names` の IR。`names` は（定数のポインタ `ptr @_sN`, 長さ）。箇所が無ければ空。
-pub(super) fn src_names_ir(names: &[(String, usize)], windows: bool) -> String {
-    name_table_ir("ar_src_names", names, windows)
+pub(super) fn src_names_ir(names: &[(String, usize)], export: &str) -> String {
+    name_table_ir("ar_src_names", names, export)
 }
 
-/// DLL の外へ出す文字列の表 `symbol`（`{ i64 数, [数 x { ptr, i64 }] }`）の IR。`names` は（定数のポインタ `ptr @_sN`, 長さ）。無ければ空。
-pub(super) fn name_table_ir(symbol: &str, names: &[(String, usize)], windows: bool) -> String {
+/// DLL の外へ出す文字列の表 `symbol`（`{ i64 数, [数 x { ptr, i64 }] }`）の IR。`names` は（定数のポインタ `ptr @_sN`, 長さ）。無ければ空。`export` は `Target::export_attr`。
+pub(super) fn name_table_ir(symbol: &str, names: &[(String, usize)], export: &str) -> String {
     if names.is_empty() {
         return String::new();
     }
@@ -69,7 +69,7 @@ pub(super) fn name_table_ir(symbol: &str, names: &[(String, usize)], windows: bo
     let entries: Vec<String> = names.iter().map(|(p, len)| format!("{{ ptr, i64 }} {{ {p}, i64 {len} }}")).collect();
     format!(
         "@{symbol} = {}constant {{ i64, [{n} x {{ ptr, i64 }}] }} {{ i64 {n}, [{n} x {{ ptr, i64 }}] [{}] }}, align 8\n",
-        if windows { "dllexport " } else { "" },
+        export,
         entries.join(", ")
     )
 }

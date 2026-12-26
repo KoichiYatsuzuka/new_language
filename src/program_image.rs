@@ -212,7 +212,7 @@ freeze d
             crate::meta_expand::expand_program_with_metafns(stmts, parser.node_counter(), parser.known_traits()).expect("expand");
         let (_, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
         let readonly = crate::readonly_fns::analyze(&stmts);
-        let paths = || WritePaths { files: HashMap::new(), entry_dir: PathBuf::from("C:/work") };
+        let paths = || WritePaths { files: HashMap::new(), entry_dir: PathBuf::from("C:/work"), target: crate::build_target::Target::HOST };
         let read = |bytes: &[u8]| -> Image { image_codec::read_with_paths(bytes, Path::new("C:/work")).unwrap() };
         let program = Prepared { stmts, annotations, readonly, metafns, warnings: vec!["w".into()] };
         let whole = Image { program, modules: Vec::new(), builtin_types: crate::type_check::builtins::type_decls(), dependent: false };

@@ -220,7 +220,7 @@ impl ExternRow {
 
 /// 行の IR: 行 `@_ar_ext番号`（`{ typed の入口〔0 = まだ引いていない・1 = 無い〕, 道, 道の長さ }`・`callbacks/extern_calls.rs` の `ExternFnRow`）と、
 /// 宣言の表 [`TABLE`]。
-pub(super) fn rows_ir(rows: &[ExternRow], mut str_const: impl FnMut(&str) -> String, windows: bool) -> String {
+pub(super) fn rows_ir(rows: &[ExternRow], mut str_const: impl FnMut(&str) -> String, export: &str) -> String {
     let mut out = String::new();
     for (k, r) in rows.iter().enumerate() {
         let path = str_const(&r.path);
@@ -233,7 +233,7 @@ pub(super) fn rows_ir(rows: &[ExternRow], mut str_const: impl FnMut(&str) -> Str
             (str_const(&text), text.len())
         })
         .collect();
-    out + &src_names::name_table_ir(TABLE, &names, windows)
+    out + &src_names::name_table_ir(TABLE, &names, export)
 }
 
 /// 表 [`TABLE`] の行 `rows` のうち、`stmts`（同じモジュールの今の最上位の文）の import 先の宣言と違うものの道（全部同じなら `None`）。

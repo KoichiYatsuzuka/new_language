@@ -302,7 +302,7 @@ impl<'a> GenCtx<'a> {
             self.fn_returns_fresh.insert(name.to_string());
         }
 
-        let attr = export_attr();
+        let attr = self.target.export_attr();
         // 最上位の文の部分（5-3・5-4）の入口は、DLL の中の並び（`@_ar_tops`）からだけ指す
         let vis  = if module_init::is_toplevel_part(name) { "internal " } else { attr };
         let sig  = param_sigs.join(", ");
@@ -962,7 +962,7 @@ call:
             return None;
         }
 
-        let attr = export_attr();
+        let attr = self.target.export_attr();
         let vis = if attr.is_empty() { "" } else { attr };
         self.finish_block_cache();
         Some(format!(

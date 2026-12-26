@@ -177,7 +177,7 @@ def push(name, m, only):
             for f in tracked:
                 if f and "/obj/" not in f and "/bin/" not in f and os.path.isfile(os.path.join(REPO, f)):
                     add(os.path.join(REPO, f), "arrow/repo/" + f)
-        for f in ("platform_gate.py", "made_programs.py"):
+        for f in ("platform_gate.py", "made_programs.py", "target_ir.py"):
             p = os.path.join(REPO, "scripts", "platforms", f)
             if os.path.exists(p):
                 add(p, "arrow/repo/scripts/platforms/" + f)

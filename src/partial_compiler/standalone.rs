@@ -31,6 +31,7 @@
 // ⚠ `--compile` と違い、モジュールは入口から import したときと同じ起点で読む（ドット無しの import は入口のディレクトリから）。
 
 use crate::ast::Stmt;
+use crate::build_target::Target;
 use crate::lexer::Lexer;
 use crate::parser::imports::{ScannedModule, StandaloneScan};
 use crate::parser::Parser;
@@ -60,10 +61,8 @@ pub struct RuntimeFiles {
     pub dll: PathBuf,
 }
 
-/// 付属 DLL のファイル名（`arrow_runtime.dll`）。起動用 exe が自分のフォルダで探す名前。
-fn dll_file_name() -> String {
-    format!("{}arrow_runtime{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX)
-}
+/// 付属 DLL の名前（ファイル名は `Target::lib_file`: `arrow_runtime.dll`）。起動用 exe が自分のフォルダで探す。
+const RUNTIME_DLL: &str = "arrow_runtime";
 
 impl RuntimeFiles {
     /// この `arrow.exe` の隣にある起動用 exe と付属 DLL。無い・付属 DLL がこの `arrow.exe` と別のソースから作ったもの（版が違う）ならエラー。
@@ -72,8 +71,8 @@ impl RuntimeFiles {
         let exe = std::env::current_exe().map_err(|e| format!("Error: cannot find arrow's own file: {e}"))?;
         let dir = exe.parent().unwrap_or(Path::new(""));
         let files = RuntimeFiles {
-            launcher: dir.join(format!("arrow_launcher{}", std::env::consts::EXE_SUFFIX)),
-            dll: dir.join(dll_file_name()),
+            launcher: dir.join(Target::HOST.exe_file("arrow_launcher")),
+            dll: dir.join(Target::HOST.lib_file(RUNTIME_DLL)),
         };
         const HOW: &str = "build them with `cargo build --release -p arrow-runtime -p arrow-launcher`";
         for f in [&files.launcher, &files.dll] {
@@ -278,8 +277,9 @@ struct Program {
     python_import: Option<crate::token::Span>,
 }
 
-/// 入口 `entry`（`.ar` か `.arc`）を検査しながら届くモジュールを記録し、全部を `form` の形にコンパイルする（何も書かない）。
-fn compile_program(entry: &Path, form: Form) -> Result<Program, String> {
+/// 入口 `entry`（`.ar` か `.arc`）を検査しながら届くモジュールを記録し、全部を `target` 向けの `form` の形にコンパイルする（何も書かない）。
+fn compile_program(entry: &Path, form: Form, target: Target) -> Result<Program, String> {
+    crate::cpp_header::build_for(target.os);
     // 静的なエラーは import 先の分も入口の検査で出る
     let entry_module = read_entry(entry)?;
     let root_dir = entry.parent().unwrap_or(Path::new("")).to_path_buf();
@@ -299,13 +299,13 @@ fn compile_program(entry: &Path, form: Form) -> Result<Program, String> {
     dirs.extend(python.config.iter().map(|(dir, _)| dir.clone()));
     let base = common_dir(&modules, &dirs)?;
     let labels = module_labels(&modules, &base, form);
-    let image = program_image(stmts, annotations, metafns, &warnings, &modules, &labels, &base, form)?;
+    let image = program_image(stmts, annotations, metafns, &warnings, &modules, &labels, &base, form, target)?;
     let jobs = match form {
         Form::Folder => distinct_modules(modules, labels, &base)?,
         // 同じファイルを 2 つのモジュールとして読むなら、機械語も 2 つ要る（[`module_labels`]）
         Form::Linked => jobs_of(modules, labels, &base).collect(),
     };
-    let built = compile_all(&jobs, &instances, &root_dir, form)?;
+    let built = compile_all(&jobs, &instances, &root_dir, form, target)?;
     let mut copies_in = Vec::new();
     for f in &python.files {
         let bytes = std::fs::read(f).map_err(|e| format!("Error reading {}: {e}", f.display()))?;
@@ -357,13 +357,14 @@ fn program_image(
     labels: &[String],
     base: &Path,
     form: Form,
+    target: Target,
 ) -> Result<Vec<u8>, String> {
     use crate::image_codec::WritePaths;
     use crate::program_image::{write, CodePlace, ModuleCode, Prepared};
     let entry_dir = modules[0].path.parent().unwrap_or(Path::new("")).to_path_buf();
     // 付属 DLL が `.arc` を読むときに付けていた名前（`load_entry` / `ar_modules` の `shown_root`）と同じ
-    let shown = |m: &ScannedModule| module_path::relative_to(&m.path, &entry_dir).with_extension("ar").to_string_lossy().into_owned();
-    let paths = WritePaths { files: modules.iter().map(|m| (m.filename.clone(), shown(m))).collect(), entry_dir: entry_dir.clone() };
+    let shown = |m: &ScannedModule| target.path_text(&module_path::relative_to(&m.path, &entry_dir).with_extension("ar"));
+    let paths = WritePaths { files: modules.iter().map(|m| (m.filename.clone(), shown(m))).collect(), entry_dir: entry_dir.clone(), target };
     let warnings = warnings
         .iter()
         .map(|w| {
@@ -398,6 +399,7 @@ fn program_image(
     _: &[String],
     _: &Path,
     _: Form,
+    _: Target,
 ) -> Result<Vec<u8>, String> {
     Err("Error: this arrow cannot build standalone programs (no feature `native`)".to_string())
 }
@@ -422,8 +424,8 @@ fn report(program: &Program, shown: impl Fn(&Path) -> String, where_: &str) {
 }
 
 /// 入口 `entry`（`.ar` か `.arc`）から届く全モジュールをコンパイルして、`out/modules/` に置く。`runtime` があれば、起動用 exe を
-/// `out/<入口の名前>.exe`、付属 DLL を `out/` に写す（`None` はモジュールだけ・単体テスト）。
-pub fn build(entry: &Path, out: &Path, runtime: Option<&RuntimeFiles>) -> Result<(), String> {
+/// `out/<入口の名前>.exe`、付属 DLL を `out/` に写す（`None` はモジュールだけ・単体テスト）。機械語も写すものも `target` 向け。
+pub fn build(entry: &Path, out: &Path, runtime: Option<&RuntimeFiles>, target: Target) -> Result<(), String> {
     let modules_dir = out.join(MODULES_DIR);
     let ours = modules_dir.join(MANIFEST).is_file();
     if modules_dir.exists() && !ours {
@@ -435,8 +437,8 @@ pub fn build(entry: &Path, out: &Path, runtime: Option<&RuntimeFiles>) -> Result
     let stem = entry.file_stem().ok_or_else(|| format!("Error: '{}' has no file name", entry.display()))?;
     let copies: Vec<(&Path, PathBuf)> = match runtime {
         Some(r) => vec![
-            (r.launcher.as_path(), out.join(format!("{}{}", stem.to_string_lossy(), std::env::consts::EXE_SUFFIX))),
-            (r.dll.as_path(), out.join(dll_file_name())),
+            (r.launcher.as_path(), out.join(target.exe_file(&stem.to_string_lossy()))),
+            (r.dll.as_path(), out.join(target.lib_file(RUNTIME_DLL))),
         ],
         None => Vec::new(),
     };
@@ -456,7 +458,7 @@ pub fn build(entry: &Path, out: &Path, runtime: Option<&RuntimeFiles>) -> Result
         ));
     }
 
-    let program = compile_program(entry, Form::Folder)?;
+    let program = compile_program(entry, Form::Folder, target)?;
 
     // 書くのは全部できてから。隣に作ってから名前を変える（途中で失敗しても、前に作ったものは残る）
     let existed = out.exists();
@@ -666,15 +668,17 @@ fn compile_all(
     instances: &HashMap<String, UsedInstances>,
     root_dir: &Path,
     form: Form,
+    target: Target,
 ) -> Result<Vec<Built>, String> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let (here, jobs): (Vec<_>, Vec<_>) = modules.iter().partition(|j| instances.contains_key(&j.module.name));
     let next = AtomicUsize::new(0);
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(jobs.len());
     let worker = || {
+        crate::cpp_header::build_for(target.os);
         let mut done = Vec::new();
         while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-            done.push((&job.label, compile_one(job, None, root_dir, form)));
+            done.push((&job.label, compile_one(job, None, root_dir, form, target)));
         }
         done
     };
@@ -688,7 +692,7 @@ fn compile_all(
             })
             .collect::<Result<_, String>>()?;
         let mut all: Vec<_> =
-            here.iter().map(|j| (&j.label, compile_one(j, instances.get(&j.module.name).cloned(), root_dir, form))).collect();
+            here.iter().map(|j| (&j.label, compile_one(j, instances.get(&j.module.name).cloned(), root_dir, form, target))).collect();
         for t in threads {
             all.extend(t.join().map_err(|_| "Error: a compiler thread panicked".to_string())?);
         }
@@ -711,7 +715,7 @@ fn compile_all(
 }
 
 /// モジュールを、ほかのモジュールが使う具体化 `used` を足して、`form` の形にコンパイルする。
-fn compile_one(job: &Job, used: Option<UsedInstances>, root_dir: &Path, form: Form) -> Result<Built, String> {
+fn compile_one(job: &Job, used: Option<UsedInstances>, root_dir: &Path, form: Form, target: Target) -> Result<Built, String> {
     let m = &job.module;
     let file = Path::new(&m.filename);
     let dir = file.parent().map(Path::to_path_buf);
@@ -722,8 +726,8 @@ fn compile_one(job: &Job, used: Option<UsedInstances>, root_dir: &Path, form: Fo
         None => check(&mut stmts)?.0,
     };
     let compiled = match form {
-        Form::Folder => partial_compiler::compile_to_bytes(&stmts, file, &job.label, &annotations).map(|(arc, n)| (Code::Arc(arc), n)),
-        Form::Linked => partial_compiler::compile_to_object(&stmts, file, &job.label, &annotations).map(|o| {
+        Form::Folder => partial_compiler::compile_to_bytes(&stmts, file, &job.label, &annotations, target).map(|(arc, n)| (Code::Arc(arc), n)),
+        Form::Linked => partial_compiler::compile_to_object(&stmts, file, &job.label, &annotations, target).map(|o| {
             let functions = o.as_ref().map_or(0, |o| o.functions);
             (Code::Object(o), functions)
         }),
@@ -824,7 +828,7 @@ pub fn read_manifest(modules: &Path) -> Result<(PathBuf, String), String> {
 /// `--bundle` が束を付ける元の exe（VM の無い出来合いの exe `arrow_standalone.exe`・`crates/arrow-standalone`・full_compile_plan.md 4-1）
 /// のファイル名。
 pub fn standalone_exe_name() -> String {
-    format!("arrow_standalone{}", std::env::consts::EXE_SUFFIX)
+    Target::HOST.exe_file("arrow_standalone")
 }
 
 /// この `arrow.exe` の隣の出来合いの exe（`--bundle`。起動用 exe・付属 DLL と同じ置き場・[`RuntimeFiles::beside_this_exe`]）。無ければエラー。
@@ -834,7 +838,7 @@ pub fn standalone_exe_beside_this_exe() -> Result<PathBuf, String> {
 
 /// この `arrow.exe` の隣の、実行時の静的ライブラリ（`--standalone-exe`・`crates/arrow-standalone`）。無ければエラー。
 pub fn runtime_lib_beside_this_exe() -> Result<PathBuf, String> {
-    file_beside_this_exe(linker::RUNTIME_LIB)
+    file_beside_this_exe(&Target::HOST.static_lib_file(linker::RUNTIME_LIB))
 }
 
 fn file_beside_this_exe(name: &str) -> Result<PathBuf, String> {
@@ -848,12 +852,12 @@ fn file_beside_this_exe(name: &str) -> Result<PathBuf, String> {
 }
 
 /// `arrow --standalone-exe <入口> -o <フォルダ>`（full_compile_plan.md 4-2・6-7）: 入口から届く全モジュールをコンパイルし、実行時の静的
-/// ライブラリ `lib` と直接リンクして `out/<入口の名前>.exe` に書く。機械語でないもの（写し・`standalone.json`・Python のモジュール）は exe の後ろに
+/// ライブラリ `lib`（`target` 向けのもの）と直接リンクして `out/<入口の名前>.exe` に書く。機械語でないもの（写し・`standalone.json`・Python のモジュール）は exe の後ろに
 /// 付ける。フォルダに置くのはこの exe 1 つだけ（目標 2）。
 /// ⚠ 前に `--standalone-exe` か `--bundle` が作った exe（束の付いた exe）だけを置き換え、ほかのファイルは上書きしない。
-pub fn build_exe(entry: &Path, out: &Path, lib: &Path) -> Result<(), String> {
+pub fn build_exe(entry: &Path, out: &Path, lib: &Path, target: Target) -> Result<(), String> {
     let stem = entry.file_stem().ok_or_else(|| format!("Error: '{}' has no file name", entry.display()))?;
-    let exe = out.join(format!("{}{}", stem.to_string_lossy(), std::env::consts::EXE_SUFFIX));
+    let exe = out.join(target.exe_file(&stem.to_string_lossy()));
     if exe.exists() && !matches!(crate::bundle::read_from_file(&exe), Ok(Some(_))) {
         return Err(format!(
             "Error: '{}' already exists and was not made by `--standalone-exe`; choose another output folder",
@@ -861,7 +865,7 @@ pub fn build_exe(entry: &Path, out: &Path, lib: &Path) -> Result<(), String> {
         ));
     }
 
-    let program = compile_program(entry, Form::Linked)?;
+    let program = compile_program(entry, Form::Linked, target)?;
     let name = |rel: &Path| -> Result<String, String> {
         let parts: Option<Vec<&str>> = rel.components().map(|c| c.as_os_str().to_str()).collect();
         parts.map(|p| p.join("/")).ok_or_else(|| format!("Error: '{}' is not a Unicode path; it cannot go into an exe", rel.display()))
@@ -881,7 +885,7 @@ pub fn build_exe(entry: &Path, out: &Path, lib: &Path) -> Result<(), String> {
         Code::Object(o) => o.as_ref(),
         Code::Arc(_) => None,
     });
-    let mut bytes = linker::link(&objects.collect::<Vec<_>>(), lib)?;
+    let mut bytes = linker::link(&objects.collect::<Vec<_>>(), lib, target)?;
     bytes.extend(crate::bundle::pack(&files));
 
     // 隣に書いてから名前を変える（途中で失敗しても、前に作った exe は残る。走っている exe は置き換えられずエラー）

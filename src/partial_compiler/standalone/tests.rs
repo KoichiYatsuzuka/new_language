@@ -23,7 +23,7 @@ fn build_with(entry: &Path, out: &Path, runtime: Option<RuntimeFiles>) -> Option
     let (entry, out) = (entry.to_path_buf(), out.to_path_buf());
     let r = std::thread::Builder::new()
         .stack_size(crate::INTERP_STACK_SIZE)
-        .spawn(move || build(&entry, &out, runtime.as_ref()))
+        .spawn(move || build(&entry, &out, runtime.as_ref(), Target::HOST))
         .unwrap()
         .join()
         .unwrap();
@@ -174,7 +174,7 @@ fn the_launcher_and_the_dll_are_copied_into_the_folder() {
     let Some(r) = build_with(&d.join("app/hello.ar"), &out, Some(runtime.clone())) else { return };
     r.unwrap();
     let exe = out.join(&program);
-    let dll = out.join(dll_file_name());
+    let dll = out.join(Target::HOST.lib_file(RUNTIME_DLL));
     assert_eq!((std::fs::read_to_string(&exe).unwrap(), std::fs::read_to_string(&dll).unwrap()), ("L1".into(), "D1".into()));
     assert!(out.join(MODULES_DIR).join("hello.arc").is_file());
     // 作り直すと置き換わる（一時ファイルは残らない）
@@ -183,7 +183,7 @@ fn the_launcher_and_the_dll_are_copied_into_the_folder() {
     assert_eq!(std::fs::read_to_string(&exe).unwrap(), "L2");
     let mut names: Vec<String> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     names.sort();
-    let mut expected = [dll_file_name(), program, MODULES_DIR.to_string()];
+    let mut expected = [Target::HOST.lib_file(RUNTIME_DLL), program, MODULES_DIR.to_string()];
     expected.sort();
     assert_eq!(names, expected);
     // `--standalone` が作っていないフォルダの exe は上書きしない

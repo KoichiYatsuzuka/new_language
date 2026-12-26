@@ -9,9 +9,11 @@
 //!
 //! x86-64 と AArch64 の規約にこの約束は無いので、付けない（IR は今までどおり）。
 
-/// `ir` に `signext` を付ける（この機械の規約に要らなければそのまま）。
-pub(in crate::partial_compiler) fn for_this_cpu(ir: String) -> String {
-    if cfg!(target_arch = "riscv64") { with_signext(&ir) } else { ir }
+use crate::build_target::Target;
+
+/// `ir` に `signext` を付ける（相手 `target` の規約に要らなければそのまま）。
+pub(in crate::partial_compiler) fn for_cpu(ir: String, target: Target) -> String {
+    if target.cpu == "riscv64" { with_signext(&ir) } else { ir }
 }
 
 fn with_signext(ir: &str) -> String {
