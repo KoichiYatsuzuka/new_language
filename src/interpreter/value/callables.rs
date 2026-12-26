@@ -719,11 +719,11 @@ pub enum FieldCheck {
     /// 判定しない（`int`/`float`/`str`/`bool` は `field_tags` が見る。
     /// 型変数・未定義名・`list[T]`・`Union[...]`・後から定義されるクラスもここ）。
     None,
-    /// クラス型。インスタンスのクラス名が**完全一致**すること（継承が無いので一致のみ）。
+    /// クラス型。利用者のクラスは型記述子で、組み込み・外部の言語のクラスは名前で照らす（[`FieldCheck::class_fits`]）。
     /// - `name`: クラスを定義した名前（注釈の綴りではない: `from tags import Tag as T` の `mut t: T` は `Tag`。以前は `T` のままで、
     ///   正しい値の格納が「宣言の型と合わない」になっていた・open_bugs.md の #89・2026-12-23）
-    /// - `arrow`: 利用者のクラス（組み込み・例外でない）か。そのスロットには `Value::Instance` しか入らない
-    Class { name: std::rc::Rc<str>, arrow: bool },
+    /// - `arrow`: 利用者のクラス（組み込み・例外でない）の型記述子。そのスロットには `Value::Instance` しか入らない
+    Class { name: std::rc::Rc<str>, arrow: Option<crate::interpreter::ClassPtr> },
     /// trait 型。インスタンスのクラスが、この trait（型記述子）を基に持つこと。
     Trait(crate::interpreter::ClassPtr),
     /// protocol 型。**構造的**に満たすかを見る（必須メンバーが全て在ること）。
@@ -735,6 +735,13 @@ pub enum FieldCheck {
 }
 
 impl FieldCheck {
+    /// クラス型のフィールド（[`FieldCheck::Class`] の `name` と `arrow`）に、`class` のインスタンスが入るか。
+    ///
+    /// ⚠ 利用者のクラスを名前で比べると、2 つのモジュールの違う `Tag` を区別できない（open_bugs.md の #187）。
+    pub(crate) fn class_fits(class: &ClassValue, name: &str, arrow: Option<crate::interpreter::ClassPtr>) -> bool {
+        arrow.map_or_else(|| class.is_a(name), |desc| class.desc == desc)
+    }
+
     /// 中の `Rc` を作り直したコピー（`ClassValue::deep_clone`・スレッドへ送るコピーが元と参照カウントを共有しない・7-26）。
     pub(crate) fn unshared(&self) -> FieldCheck {
         match self {
@@ -1165,6 +1172,15 @@ impl ClassValue {
         // 利用者の例外（`class MyErr(Error)`）は `Exception`（とその上の `BaseException`）の派生。
         matches!(type_name, "Exception" | "BaseException")
             && (self.is_exception || self.bases.iter().any(|b| b == "Error" || b == "Exception"))
+    }
+
+    /// この型の値のクラスの型記述子。`enum` は、`Color` そのものとメンバー（`Color.RED`）のクラスが別のクラス（[`Self::enum_of`]）。
+    pub(crate) fn instance_desc(&self) -> super::ClassPtr {
+        let member = self.class_vars.values().filter(|_| self.is_enum).find_map(|v| match v {
+            Value::Instance(i) => Some(i.borrow().class().desc),
+            _ => None,
+        });
+        member.unwrap_or(self.desc)
     }
 
     /// 合成クラス（組み込み型・`enum` の実体型・`new_type` ラッパー等）の**土台**（#80）。

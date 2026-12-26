@@ -1,0 +1,5 @@
+# モジュールの変数を freeze する既定のメソッド（trait_of_module_freeze_error.ar）
+mut g: list[int] = [1]
+trait F:
+    fn z(self) -> None:
+        freeze g

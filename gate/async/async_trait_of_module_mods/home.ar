@@ -1,0 +1,26 @@
+# async_trait_of_module.ar の trait を宣言するモジュール
+class Tag:
+    let s: str
+
+const SIZE: int = 3
+let sep: str = "-"
+mut calls: int = 0
+
+fn wrap(let s: str) -> str:
+    return "<" + s + ">"
+
+trait Named:
+    let name: str
+    let tag: Tag
+
+    fn label(self) -> str:
+        return wrap(self.name) + sep + self.tag.s
+
+    fn count(self) -> int:
+        calls += 1
+        return calls
+
+    fn mk(self) -> Tag:
+        let t: Tag = Tag("mk")
+        return t
+

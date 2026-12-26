@@ -1069,16 +1069,16 @@ impl Interpreter {
                 None => FieldCheck::None,
             };
         }
-        let bound = self.get_val(type_ann);
+        let bound = self.base_value(type_ann);
         if let Some(Value::Protocol(p)) = &bound {
             return self.protocol_def(p).map_or(FieldCheck::None, |p| FieldCheck::Protocol(std::sync::Arc::clone(p)));
         }
         // クラスかどうかはスコープを引いて確かめる。引けなければ（型変数・未定義名・
-        // 後から定義されるクラス）`None` に倒す。
+        // 後から定義されるクラス）`None` に倒す。外部言語の型も（値が Arrow のインスタンスとは限らない。型検査が確かめてある）。
         match bound {
-            Some(Value::Class(c)) => FieldCheck::Class {
+            Some(Value::Class(c)) if !ModuleState::is_stub_class(self, &c) => FieldCheck::Class {
                 name: c.name.as_str().into(),
-                arrow: !c.desc.is_builtin() && !c.is_exception,
+                arrow: (!c.desc.is_builtin() && !c.is_exception).then(|| c.instance_desc()),
             },
             Some(Value::Trait(t)) => FieldCheck::Trait(t),
             _ => FieldCheck::None,
@@ -1135,7 +1135,8 @@ impl Interpreter {
         for base in bases {
             if let Some(members) = self.trait_members_of(base) {
                 for (fname, is_mutable, type_ann) in &members.fields {
-                    let qualified = format!("{}::{}", base, fname);
+                    let type_ann = &*self.inherited_type(base, members, type_ann);
+                    let qualified = crate::trait_home::member_key(base, fname);
                     // 同じ trait を 2 度は数えない（同じ修飾名は同じスロット）
                     if field_index.contains_key(qualified.as_str()) {
                         continue;

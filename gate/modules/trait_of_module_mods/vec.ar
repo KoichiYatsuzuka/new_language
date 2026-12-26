@@ -1,0 +1,17 @@
+# 値テンプレートと条件を持つ trait・定数・`static mut`（trait_of_module.ar）
+const SIZE: int = 3
+
+trait Vector<|N: int|>:
+    let xs: list[float]<|N|>
+    fn dot(self, let o: list[float]<|N|>) -> float:
+        let n: int = SIZE
+        return sum([a * b for a, b in zip(self.xs, o)])
+    fn at(self, let i: int) {0 <= i and i < N} -> float:
+        return self.xs[i]
+
+trait Three:
+    let ys: list[int]<|SIZE|>
+    const K: int = SIZE + 1
+    static mut made: int = 0
+    fn total(self) -> int:
+        return sum(self.ys) + self.K

@@ -1,0 +1,10 @@
+# trait_of_module_body_error.ar — trait の本体のエラーは、trait の位置で 1 度だけ出る（継ぐクラスごとに繰り返さない・open_bugs.md の #38）
+# expect-file: static IncompatibleBinOp
+# expect-file: static NoSuchMember
+from trait_of_module_mods.broken import B
+
+class A(B):
+    pass
+
+class A2(B):
+    pass

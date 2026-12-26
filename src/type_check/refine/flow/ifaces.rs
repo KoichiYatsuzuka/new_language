@@ -15,6 +15,7 @@ use super::super::ty::Ty;
 use crate::ast::{Expr, FieldKind, Stmt};
 use crate::parser::member_names;
 use crate::template_subst::display_name;
+use crate::trait_home::bare_name;
 use crate::token::Span;
 
 impl Flow<'_> {
@@ -68,7 +69,7 @@ impl Flow<'_> {
             let k = nth.entry(name.as_str()).or_default();
             let info = ci.methods.get(name).and_then(|ms| ms.get(*k)).cloned();
             *k += 1;
-            let seen = copied_from(body, i).is_some_and(|t| !name.contains("::") || !self.tables.is_template(&qualify(&ci.module, t)));
+            let seen = copied_from(body, i).is_some_and(|t| !name.contains("::") || !ci.bases.iter().any(|b| bare_name(b) == t && self.tables.is_template(b)));
             let Some(info) = info.filter(|_| !seen) else { continue };
             self.stmt_pos = m.position().cloned().or(self.stmt_pos.take());
             let same = ci.methods.get(name).map_or(1, Vec::len);

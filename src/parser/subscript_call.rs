@@ -231,8 +231,14 @@ impl Parser {
     /// （open_bugs.md の #81）。
     pub(crate) fn note_imported_templates(&mut self, st: &Stmt) {
         for st in self.pending_stmts.iter().chain(std::iter::once(st)) {
-            let bound = self.imported_templates.note(st);
-            self.known_templates.extend(bound.into_iter().map(|b| b.spelled));
+            for b in self.imported_templates.note(st) {
+                match b.home {
+                    Some(home) => self.imported_traits.note(b.spelled, home),
+                    None => {
+                        self.known_templates.insert(b.spelled);
+                    }
+                }
+            }
         }
     }
 
@@ -242,11 +248,16 @@ impl Parser {
         for st in previous {
             self.known_templates.extend(crate::template_imports::template_decl_name(st).map(str::to_string));
             self.note_imported_names(st);
+            // 前のブロックの trait を継げるように（本体は展開した後のもの）
+            if let Stmt::TraitDef { name, template_params, body, .. } = st {
+                self.known_traits.insert(name.clone(), super::classes::trait_info_from_body(template_params, body, false));
+            }
             each_declared_name(st, &mut |n, origin, _| {
                 use DeclOrigin::*;
                 match origin {
                     Class | Trait | Protocol | Enum | NewType => {
                         self.known_classes.insert(n.to_string());
+                        self.imported_traits.hide(n);
                     }
                     // 変数は [`Self::add_known_variables`]、`import` はすぐ上
                     Let | Mut | Static | TupleLet | TupleMut | Fn | Gen | Import | FromImport => {}

@@ -152,7 +152,7 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
             Ok(list(template_params_of(m)?.iter().map(template_param_record).collect()))
         }
         Projection::Bases => Ok(list(
-            bases_of(m)?.iter().map(|b| Value::str(b.as_str())).collect(),
+            bases_of(m)?.iter().map(|b| Value::str(&*crate::module_path::shown_type(b))).collect(),
         )),
         Projection::Variants => Ok(list(
             variants_of(m)?.iter().map(|(n, _)| Value::str(n.as_str())).collect(),
@@ -460,7 +460,8 @@ pub fn meta_method(
         "implements" => {
             return Some(
                 one_str_arg(method, args)
-                    .and_then(|t| Ok(Value::Bool(bases_of(m)?.iter().any(|b| *b == t))))
+                    // 別のモジュールの trait は、モジュールの名前から書いたもの（`m.tm.Named`・`.bases` と同じ）でも、素の名前でも引ける
+                    .and_then(|t| Ok(Value::Bool(bases_of(m)?.iter().any(|b| *crate::module_path::shown_type(b) == t || crate::trait_home::bare_name(b) == t))))
                     .map_err(|e| name_the_projection(e, &shown)),
             )
         }

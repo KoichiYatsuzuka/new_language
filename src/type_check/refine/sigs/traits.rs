@@ -6,13 +6,15 @@ use std::rc::Rc;
 use super::values::{ValueTy, Values};
 use super::{qualify, ClassInfo, FieldInfo, FnInfo, Tables};
 use crate::ast::{DepSig, Expr, FieldKind, Stmt, ValueParam};
-use crate::template_subst::{split_instance_name, subst_type};
+use crate::template_subst::{map_type_names, split_instance_name, subst_type};
 use crate::type_check::refine::lower::replace_names;
 use crate::type_check::refine::ty::Ty;
 
 /// trait の宣言のうち、継ぐクラスの表を作るのに使うもの。
 #[derive(Debug)]
 pub(super) struct TraitDecl {
+    /// 宣言したモジュール
+    module: Rc<str>,
     /// 型引数の名前
     params: Vec<String>,
     fields: Vec<TraitField>,
@@ -137,7 +139,7 @@ impl Tables {
         });
         let params: Vec<String> = template_params.iter().map(|p| p.name.clone()).collect();
         let values = dep.iter().flat_map(|d| d.values.iter().cloned()).collect();
-        let decl = TraitDecl { params, fields: fields.collect(), values };
+        let decl = TraitDecl { module: Rc::clone(module), params, fields: fields.collect(), values };
         self.traits.insert(qualify(module, name), decl);
         self.add_iface(def, module);
     }
@@ -274,6 +276,16 @@ impl Tables {
         out
     }
 
+    /// モジュール `module` の中で書いた型 `ann` の中の、宣言した名前（`own` のほか）を、モジュール `to` で読める綴りにする。
+    fn movable(&self, module: &str, to: &str, ann: &str, own: &[&str]) -> String {
+        let home = crate::module_path::home_alias(to, module);
+        let declared = |w: &str| {
+            let q = qualify(module, w);
+            self.names.declares(module, w) || self.consts.contains_key(&q) || self.fixed.contains_key(&q)
+        };
+        map_type_names(ann, |w| if declared(w) && !own.contains(&w) { format!("{home}.{w}") } else { w.to_string() })
+    }
+
     /// クラス `class` が基底に書いて決めた、trait の値テンプレート。`type_params`: クラスの型引数。
     pub(super) fn derived_values(&self, class: &str, bases: &[String], base_args: &[Vec<String>], dep: Option<&DepSig>, module: &str, type_params: &[String]) -> Vec<Derived> {
         let mut out = Vec::new();
@@ -283,7 +295,8 @@ impl Tables {
             let args = base_args.get(i).into_iter().flatten().cloned();
             let types: HashMap<String, String> = t.params.iter().cloned().zip(args).collect();
             for (v, e) in t.values.iter().zip(given) {
-                let v = ValueParam { ty: subst_type(&v.ty, &types), ..v.clone() };
+                let declared = if *t.module == *module { v.ty.clone() } else { self.movable(&t.module, module, &v.ty, &[]) };
+                let v = ValueParam { ty: subst_type(&declared, &types), ..v.clone() };
                 let ty = self.value_ty(&v, module, Some(class), type_params);
                 out.push(Derived { of: Rc::from(of.as_str()), name: v.name, expr: e.clone(), ty });
             }
@@ -291,7 +304,8 @@ impl Tables {
         out
     }
 
-    /// クラス `class`（モジュール `module`）が trait `bases` から継ぐフィールドを足す。trait は、同じモジュールのものしか継げない。
+    /// クラス `class`（モジュール `module`）が trait `bases` から継ぐフィールドを足す。別のモジュールの trait のフィールドの型は、
+    /// trait のモジュールの名前で読む。
     /// `derived`: 基底に書いて決めた、trait の値テンプレート。
     pub(super) fn inherit_fields(&mut self, class: &str, bases: &[String], base_args: &[Vec<String>], module: &Rc<str>, derived: &[Derived], out: &mut Fields) {
         let mut consts = Vec::new();
@@ -301,16 +315,21 @@ impl Tables {
             let args = base_args.get(i).into_iter().flatten().cloned();
             let types: HashMap<String, String> = t.params.iter().cloned().zip(args).collect();
             for f in &t.fields {
-                let ann = subst_type(&f.ann, &types);
+                let ann = if t.module == *module {
+                    subst_type(&f.ann, &types)
+                } else {
+                    let own: Vec<&str> = t.params.iter().map(String::as_str).chain(t.values.iter().map(|v| v.name.as_str())).collect();
+                    subst_type(&self.movable(&t.module, module, &f.ann, &own), &types)
+                };
                 if let (FieldKind::Const, Some(e)) = (&f.kind, &f.default) {
-                    consts.push((qualify(&qualify(module, class), &f.name), ann.clone(), e.clone()));
+                    consts.push((qualify(&qualify(module, class), &f.name), Rc::clone(&t.module), ann.clone(), e.clone()));
                 }
                 let ty = settle(self.ty_in(&ann, module, Some(class)), derived);
                 out.inherit(&of, &f.name, FieldInfo { kind: f.kind.clone(), ann, ty });
             }
         }
-        for (q, ann, e) in consts {
-            self.add_fixed(q, module, Some(ann), &e);
+        for (q, home, ann, e) in consts {
+            self.add_fixed(q, &home, Some(ann), &e);
         }
     }
 }

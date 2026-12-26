@@ -48,6 +48,7 @@ pub(super) fn baked_name(src_file: &str, file: &str) -> String {
 pub(crate) fn shown_name(baked: &str, module_file: &str) -> Option<String> {
     // テンプレートの具体化の `static mut` のセルのキー（`<compiled:m>[int]`・`ast::static_key`）
     if let Some((file, args)) = baked.split_once(">[") {
+        let args = crate::ast::map_key_files(args, |file| shown_name(file, module_file).unwrap_or_else(|| file.to_string()));
         return shown_name(&format!("{file}>"), module_file).map(|file| format!("{file}[{args}"));
     }
     let rel = baked.strip_prefix(HEAD)?.strip_suffix('>')?;
@@ -95,5 +96,8 @@ mod tests {
         assert_eq!(shown_name("<compiled:lib/m>", "x/run.ar"), Some(p(&["x", "lib", "m.ar"])));
         assert_eq!(shown_name("<compiled:../lib/m>", "x/run.ar"), Some(p(&["lib", "m.ar"])));
         assert_eq!(shown_name("<stdin>", "x/run.ar"), None);
+        // `static mut` のキーの型引数の、型を宣言したファイル
+        let key = format!("{}[{}]", p(&["x", "lib", "m.ar"]), format!("list[Tag@{}|], int, Tag@x/run.ar|", p(&["x", "lib", "m.ar"])));
+        assert_eq!(shown_name("<compiled:lib/m>[list[Tag@<compiled:lib/m>|], int, Tag@<compiled:run>|]", "x/run.ar"), Some(key));
     }
 }

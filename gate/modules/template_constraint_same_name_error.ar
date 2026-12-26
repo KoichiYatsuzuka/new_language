@@ -1,0 +1,15 @@
+# template_constraint_same_name_error.ar — テンプレートの制約の trait と同じ名前の、別の trait を継ぐクラスは、制約を満たさない（open_bugs.md の #38）
+# expect-file: expand TemplateError "does not satisfy trait `template_type_args_mods.core.Named`"
+import template_type_args_mods.core as c
+
+trait Named:
+    fn name(self) -> str:
+        ...
+
+class Kit(Named):
+    let k: str
+
+    fn name(self) -> str:
+        return "entry " + self.k
+
+let s = c.named[Kit](Kit("a"))

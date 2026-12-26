@@ -1,0 +1,7 @@
+# trait_of_module_missing_error.ar — 本体の無いメソッドを実装していない（open_bugs.md の #38）
+import trait_of_module_mods.other as other
+
+class D(other.Fr):
+    pass
+
+print("unreachable")   # expect: parse - "must override virtual method `v` from trait `trait_of_module_mods.other.Fr`"

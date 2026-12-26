@@ -149,7 +149,8 @@ impl<'a> Flow<'a> {
         let shape = self.place_shape(st, target);
         match target {
             Expr::Attr { object, attr, .. } | Expr::TraitAccess { object, attr, .. } => {
-                let o = self.eval(st, object);
+                // `C.made = ..`（`static mut`）の `C` は、値として渡してはいない（open_bugs.md の #188）
+                let o = self.eval_class_operand(st, object);
                 // 書いた `__init__` の `self.N = ..`
                 if let Some(n) = self.info(o).args.get(attr).cloned() {
                     let have = self.code_of(v);

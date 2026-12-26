@@ -1,0 +1,48 @@
+# ソースで動く trait のモジュールの trait を継ぐ、コンパイル済みのクラス（native_trait_of_module.ar）
+from .trait_home_module import Named, Tag
+import .trait_home_module as st
+
+class D(Named):
+    let x: int
+    fn label(self) -> str:
+        return "D" + self::Named.label()
+
+class Loc:
+    let q: int
+
+class P1(st.Pool[Loc]):
+    pass
+
+class P2(st.Pool[st.Tag]):
+    pass
+
+class V3(st.Vector<|3|>):
+    let nm: str
+
+class T3(st.Three):
+    pass
+
+fn make(let name: str) -> D:
+    return D(name, Tag("g"), 4)
+
+fn run(let d: D) -> str:
+    return d.label() + d.mk().s + d.name + d.tag.s + d::Named.name + str(d.count())
+
+fn over(let n: Named) -> str:
+    return n.label()
+
+fn is_named(let x: Any) -> bool:
+    return x is Named
+
+fn sums() -> float:
+    let a = V3([1.0, 2.0, 3.0], "nm")
+    let t = T3([1, 2, 3])
+    return a.dot([1.0, 1.0, 1.0]) + a.at(2) + float(t.total() + T3.K)
+
+fn pools() -> list[int]:
+    mut a = P1()
+    mut b = P2()
+    a.put(Loc(1))
+    a.put(Loc(2))
+    b.put(st.Tag(str(1)))
+    return [a.put(Loc(3)), len(a.all), b.put(st.Tag("x")), len(b.all)]

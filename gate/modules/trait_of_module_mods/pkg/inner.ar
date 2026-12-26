@@ -1,0 +1,48 @@
+# 別のモジュールの trait を並べて継ぐクラスを持つモジュール（trait_of_module.ar）
+from ..named import Tag, helper as h, Named
+import trait_of_module_mods.named as base
+mut log: list[str] = []
+enum Kind:
+    A
+    B
+new_type Meter: float
+fn note(let s: str) -> None:
+    log.append(s)
+trait Show:
+    fn body(self) -> str:
+        ...
+    fn show(self, let kind: Kind = Kind.A) -> str:
+        note("show")
+        let helper: int = 3
+        let f = fn_of(helper)
+        let t: base.Tag = Tag("q")
+        let m: Meter = Meter(2.0)
+        try:
+            raise ValueError("x")
+        except ValueError as e:
+            note(str(e))
+        match kind:
+            case Kind.A:
+                return h(self.body()) + str(f) + t.s
+            case Kind.B:
+                return "B" + str(len(log)) + str(m => float)
+        return "?"
+    gen each(self) -> int:
+        for i in range(2):
+            yield i + twice(i)
+    fn cl(self) -> int:
+        mut k: int = 0
+        fn bump(let by: int) -> int:
+            k += by + twice(1)
+            return k
+        bump(1)
+        return bump(2)
+    fn lam(self) -> list[int]:
+        return sorted([3, 1, 2], key = twice)
+fn fn_of(let x: int) -> int:
+    return x * 10
+fn twice(let x: int) -> int:
+    return x * 2
+class Both(Show, Named):
+    fn body(self) -> str:
+        return "both"

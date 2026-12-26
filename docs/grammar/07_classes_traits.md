@@ -316,6 +316,45 @@ trait のフィールドは `self.name` で読み書きします。どの trait 
 （[03_expressions.md](03_expressions.md) の「トレイト修飾アクセス」）。`except` で捕まえる利用者の例外クラスは、
 組み込みの `Error` trait を実装します（[08_exceptions.md](08_exceptions.md)）。
 
+### 別のモジュールの trait を継ぐ
+
+`import` した trait も、クラスの基底に書けます。`from m.shapes import Shape` の `Shape` でも、モジュールの名前を通した `shapes.Shape` でも同じ trait です。
+
+```ar
+# shapes.ar
+class Color:
+    let name: str
+
+let unit: str = "cm2"
+
+trait Shape:
+    let color: Color
+    fn area(self) -> float:
+        ...
+    fn label(self) -> str:
+        return self.color.name + " " + str(self.area()) + unit
+```
+
+```ar
+# main.ar
+import shapes
+
+class Square(shapes.Shape):
+    let side: float
+    fn area(self) -> float:
+        return self.side * self.side
+
+print(Square(shapes.Color("red"), 2.0).label())   # red 4.0cm2
+```
+
+- 既定の実装とフィールドの型は、**trait を宣言したモジュールの名前**で読みます。`unit` や `Color` を `main.ar` で取り込む必要はなく、
+  `main.ar` に同じ名前の `Color` があっても、それは使いません（`Square(Color(..), 2.0)` は静的エラーです）。
+- メソッドの中から trait の実装を呼ぶときは、基底と同じく `self::shapes.Shape.label()` と書けます。
+- 同じ名前の 2 つの trait（`a.Named` と `b.Named`）を 1 つのクラスで一緒に継ぐことはできません（`cannot inherit from both`）。
+- 既定の実装が使う組み込みの名前（`str`・`len` など）を、継ぐクラスのファイルが別の意味で宣言していると静的エラーです。
+- 既定の実装がモジュールの変数を `freeze` する trait は、別のファイルでは継げません。
+- テンプレートの制約（`fn show[T: Named]`）は、テンプレートを宣言したモジュールの `Named` を指します。同じ名前の別の trait を継ぐクラスは満たしません。
+
 ### Self 型
 
 trait のメソッドの中の `Self` は、そのメソッドを実装したクラスの型を表します。

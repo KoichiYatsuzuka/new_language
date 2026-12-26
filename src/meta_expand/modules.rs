@@ -52,6 +52,7 @@ struct FrameState {
     tags: std::collections::HashSet<String>,
     own_checked: bool,
     owner: Option<Rc<Stmt>>,
+    known_traits: HashMap<String, crate::parser::TraitInfo>,
 }
 
 /// モジュールを（初めてなら）展開して返す（タスク 2-12）。
@@ -82,9 +83,13 @@ pub(super) fn expand_module(
         tags: ex.interp.meta_swap_tags(Default::default()),
         own_checked: ex.own_checked,
         owner: ex.owner.take(),
+        known_traits: std::mem::take(&mut ex.known_traits),
     };
+    // モジュールから見える trait は、組み込みの `Error` と、モジュールが宣言・`import` するものだけ
+    ex.known_traits.extend(saved.known_traits.get_key_value("Error").map(|(n, t)| (n.clone(), t.clone())));
     super::prescan_runtime_names(ex, &body);
     ex.mono.templates = super::monomorph::Templates::of_module(&shown);
+    ex.mono.templates.traits = saved.templates.traits.other_frame(&shown);
     // ⚠ 単相化は有効になっている（メタ関数を持つモジュールだけがここへ来て、そのプログラムは `expand_with` が最初から
     //   有効にする・open_bugs.md #18）。
     debug_assert!(ex.mono.enabled, "メタ関数を持つモジュールの展開で単相化が無効");
@@ -96,6 +101,7 @@ pub(super) fn expand_module(
                 &out,
                 &ordinary::MetaNames { plain: &ex.metafns, modules: &ex.modules },
             )?;
+            ex.mono.templates.traits.check(&out).map_err(|(_, e)| e)?;
             Ok(out)
         });
 
@@ -104,6 +110,7 @@ pub(super) fn expand_module(
     let metafns = std::mem::replace(&mut ex.metafns, saved.metafns);
     ex.modules = saved.modules;
     ex.runtime_names = saved.runtime_names;
+    ex.known_traits = saved.known_traits;
     ex.mono.templates = saved.templates;
     ex.interp.meta_swap_tags(saved.tags);
     (ex.own_checked, ex.owner) = (saved.own_checked, saved.owner);

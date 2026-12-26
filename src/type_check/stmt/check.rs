@@ -35,12 +35,15 @@ impl TypeChecker {
     /// `inject_trait_default_methods`）で検査する。写しは元と同じ位置を持つので、同じ種類・位置の診断は最初の 1 件だけ残す
     /// （以前は写しの数だけ並んだ）。クラスが自分で書いたメソッドは位置が違うので、まとめる対象にならない。
     /// ⚠ 写しの検査は省けない: クラスごとの型の注釈（コードを作る元）を焼く。
-    fn with_trait_body_dedup(&mut self, name: &str, f: impl FnOnce(&mut Self)) {
+    fn with_trait_body_dedup(&mut self, name: &str, src: &Option<crate::ast::SrcRange>, f: impl FnOnce(&mut Self)) {
         if !self.state.in_class_body() {
             return f(self);
         }
         let mark = self.diags.mark();
+        let copy = src.as_ref().is_some_and(|s| self.state.home_copies.iter().any(|h| h.same_place(s)));
+        let outer = std::mem::replace(&mut self.state.in_home_copy, copy);
         f(self);
+        self.state.in_home_copy = outer;
         let add = self.state.in_trait_body || name.contains("::");
         self.diags.merge_trait_body(mark, &mut self.trait_body_reported, add);
     }
@@ -191,15 +194,17 @@ impl TypeChecker {
             }
 
             // --- 関数定義 ---
-            Stmt::FnDef { name, params, return_type, body, decorators, template_params, dep, .. } => {
-                self.with_trait_body_dedup(name, |c| {
+            Stmt::FnDef { name, params, return_type, body, decorators, template_params, dep, src, .. } => {
+                self.with_trait_body_dedup(name, src, |c| {
                     c.check_fn_def(name, params, return_type.as_deref(), body, decorators, template_params, dep.as_deref())
                 });
             }
 
             // --- クラス・trait 定義 ---
-            Stmt::ClassDef { name, body, decorators, template_params, .. } => {
+            Stmt::ClassDef { name, bases, body, decorators, template_params, .. } => {
+                let outer = std::mem::replace(&mut self.state.home_copies, crate::trait_home::copies(bases, body));
                 self.check_class_def(name, body, decorators, template_params);
+                self.state.home_copies = outer;
             }
             Stmt::TraitDef { name, template_params, body, .. } => self.check_trait_def(name, template_params, body),
             Stmt::ProtocolDef { name, template_params, body } => {
@@ -233,8 +238,9 @@ impl TypeChecker {
                 params,
                 yield_type,
                 body,
+                src,
                 ..
-            } => self.check_gen_def(name, template_params, params, yield_type.as_deref(), body),
+            } => self.with_trait_body_dedup(name, src, |c| c.check_gen_def(name, template_params, params, yield_type.as_deref(), body)),
 
             Stmt::MetaFnDef { name, return_type, is_placing, .. } => {
                 self.declare_meta_fn(name, return_type.as_deref(), *is_placing);

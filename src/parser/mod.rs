@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use crate::ast::{Expr, FieldKind, Stmt, TemplateParam};
+use crate::ast::{Expr, FieldKind, Stmt};
 use crate::token::{Span, Spanned, Token};
 
 /// `alias Name: rhs` で導入される別名の実体（コンパイル時 AST 置換のペイロード）。
@@ -62,34 +62,12 @@ mod editor_hooks;
 #[cfg_attr(feature = "editor", allow(dead_code))]
 pub(crate) mod cs_assembly;
 
+pub(crate) use crate::trait_info::TraitInfo;
+
 /// tl 言語の再帰降下パーサ。
 ///
 /// トークン列（`Vec<Spanned>`）を受け取り、プログラム全体の AST（`Vec<Stmt>`）を生成する。
 /// import 文の解決・モジュールキャッシュ・循環 import 検出なども担当する。
-/// `trait` 宣言のうち、**後続のクラス定義が必要とする情報**だけを抜き出したもの。
-///
-/// ⚠ 元は 3 要素タプルだったが、デフォルト実装（`default_methods`）を運ぶ必要が出たので
-/// 名前付きにした。要素が増えたときタプルの位置で覚える必要がなくなる。
-#[derive(Clone)]
-pub(crate) struct TraitInfo {
-    pub(crate) template_params: Vec<TemplateParam>,
-    /// `(name, kind, type_ann, has_default)`
-    pub(crate) fields: Vec<(String, FieldKind, String, bool)>,
-    /// **本体が `...` の仮想メソッド**名。クラスは必ず override しなければならない
-    /// （`collect_trait_fields_and_check_virtuals` が検査する）。
-    pub(crate) virtual_methods: Vec<String>,
-    /// **本体を持つメソッド（デフォルト実装）。** クラスが同名を定義していなければ
-    /// クラス本体へ注入する（`inject_trait_default_methods`）。
-    ///
-    /// ⚠ 注入は**パース時**に行う。`exec_trait_def` は trait のメソッド本体を保持しないので
-    /// 実行時に引き継ぐ先が無く、これが無いと「宣言はできるが呼べない」状態になっていた。
-    pub(crate) default_methods: Vec<Stmt>,
-    /// 本体に展開で増えるメンバー（`!装飾子`・配置メタ関数の呼び出し）があるか（open_bugs.md #60）。立っていれば、上の 3 つは
-    /// 展開器が trait の本体を展開した後に作り直し（`meta_expand` の `Stmt::TraitDef` のアーム）、この trait を継ぐクラスの仕上げも
-    /// 展開の後へ回す（[`crate::parser::classes::class_finalize_deferred`]）。
-    pub(crate) deferred: bool,
-}
-
 pub struct Parser {
     /// ⚠ `Rc` で持つ（タスク 4-7）。宣言の `SrcRange` がファイル 1 本を**共有**するため。
     /// 別名展開（`expand_alias_as_type`）は一時的に差し替えるので、宣言の範囲は
@@ -135,6 +113,8 @@ pub struct Parser {
     known_templates: HashSet<String>,
     /// 最上位の `import` 文が読み込んだモジュールごとの、テンプレートを指す名前（[`crate::template_imports`]）。
     imported_templates: crate::template_imports::ModuleExports,
+    /// 最上位の `import` 文が束縛した trait（`class D(tm.Named)`・open_bugs.md #38）。
+    imported_traits: crate::trait_home::ImportedTraits,
     /// このファイルで変数として束縛する名前（`x[..](..)` を添字の呼び出しと読むか・open_bugs.md #84・`subscript_call.rs`）。
     known_variables: HashSet<String>,
     /// クラス・trait・`enum` などの名前（`C`・import した `m.C`）。メンバーの `C.reg[k]()` は添字の呼び出し（open_bugs.md #149）。
@@ -276,6 +256,7 @@ impl Parser {
             aliases: HashMap::new(),
             known_templates,
             imported_templates: Default::default(),
+            imported_traits: Default::default(),
             known_variables,
             known_classes,
             known_protocols: HashSet::new(),
@@ -407,6 +388,12 @@ impl Parser {
     /// trait デフォルト実装の注入をやり直す必要がある。
     pub(crate) fn known_traits(&self) -> std::collections::HashMap<String, TraitInfo> {
         self.known_traits.clone()
+    }
+
+    /// 展開器が置いたコードのクラスが継げる trait を渡す（置いた所で見えている宣言と `import`）。パースを始める前に呼ぶ。
+    pub(crate) fn set_known_traits(&mut self, known: std::collections::HashMap<String, TraitInfo>, imported: crate::trait_home::ImportedTraits) {
+        self.known_traits.extend(known);
+        self.imported_traits = imported;
     }
 
     /// node-id カウンタを差し替える（設計書 §0.3 / タスク 2-1）。

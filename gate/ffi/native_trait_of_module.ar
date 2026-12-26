@@ -1,0 +1,37 @@
+# native_trait_of_module.ar — 別のモジュールの trait を継ぐクラスを、コンパイル済みのコードで動かす（正例・open_bugs.md の #38）
+#
+# 継いだメソッドは、trait のモジュールの変数・関数・クラスを使う。trait のモジュールがソースで動くときも、コンパイル済みのときも同じ結果。
+from ..lib.check import check_eq, check_compiled
+
+import test_modules.trait_home_module as src
+import test_modules.trait_home_native_module as nat
+import test_modules.trait_heir_module as a
+import test_modules.trait_heir_native_module as b
+
+check_compiled([repr(a.run), repr(b.run)], ["<native function 'run'>", "<native function 'run'>"], "compiled")
+
+# ── trait のモジュールはソース ──
+let d = a.make("n")
+check_eq([a.run(d), a.run(d), str(src.calls)], ["D<n>-gmkngn1", "D<n>-gmkngn2", "2"], "a source trait module")
+check_eq([d is src.Named, d is nat.Named, a.is_named(d), a.is_named(b.make("n"))], [True, False, True, False], "type tests")
+check_eq([a.over(d), a.over(src.Own("o", src.Tag("i"), 2))], ["D<n>-g", "<o>-i"], "as an argument")
+check_eq([str(a.sums()), str(a.pools())], ["23.0", "[3, 3, 2, 2]"], "lengths, constants and static mut")
+mut mine = src.Mine()
+check_eq([mine.put(src.Tag("m")), len(mine.all)], [3, 3], "static mut is shared with the module's own class")
+
+# ── trait のモジュールもコンパイル済み ──
+let e = b.make("n")
+check_eq([b.run(e), b.run(e), str(nat.calls)], ["D<n>-gmkngn1", "D<n>-gmkngn2", "2"], "a compiled trait module")
+check_eq([e is nat.Named, e is src.Named, b.is_named(e)], [True, False, True], "type tests of a compiled trait")
+check_eq([str(b.sums()), str(b.pools())], ["23.0", "[3, 3, 2, 2]"], "lengths, constants and static mut (compiled)")
+mut mine2 = nat.Mine()
+check_eq([mine2.put(nat.Tag("m")), len(mine2.all)], [3, 3], "static mut (compiled)")
+
+# ── このファイルのクラスが、コンパイル済みのモジュールの trait を継ぐ ──
+class Tag:
+    let z: int
+class Here(nat.Named, src.Three):
+    let t: Tag
+let h = Here("h", nat.Tag("k"), [4, 5, 6], Tag(9))
+check_eq([h.label(), b.over(h), h.mk().s, str(h.total()), str(h.t.z)], ["<h>-k", "<h>-k", "mk", "19", "9"], "a class of the main program")
+check_eq(h.count(), 3, "a mut variable of a compiled module")

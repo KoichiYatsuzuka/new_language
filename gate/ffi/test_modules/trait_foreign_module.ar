@@ -1,0 +1,27 @@
+# foreign_trait_of_module.ar の trait を宣言するモジュール。既定のメソッドが、このモジュールの取り込んだ外部言語のモジュールと型を使う
+import[cs-proc] cs_probe as cp
+import[cpp-lib] test_modules.ffi_probe as fp
+import[py] math as pm
+
+class Person:
+    let v: int
+
+trait Greeter:
+    let who: cp.Person
+    let own: Person
+
+    fn greet(self) -> str:
+        return self.who.hello() + str(self.own.v)
+
+    fn other(self, let name: str) -> cp.Person:
+        return cp.Probe.make_person(name)
+
+    fn sum(self) -> int:
+        let p = fp.Pair(3, 4)
+        return p.x + p.y
+
+    fn root(self, let x: float) -> float:
+        return pm.sqrt(x)
+
+    fn is_foreign(self, let x: Any) -> list[bool]:
+        return [x is cp.Person, x is Person]

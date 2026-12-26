@@ -37,6 +37,9 @@ mod trait_class_fns;
 mod toplevel_code;
 // `import` が束縛するテンプレートの名前（パーサと単相化が使う・open_bugs.md の #81）。
 mod template_imports;
+// 別のモジュールの trait を継ぐクラスへ写す宣言の書き直し（open_bugs.md #38）と、trait の宣言のうちクラスの仕上げが使うもの。
+mod trait_home;
+mod trait_info;
 // テンプレートの型変数を具体型へ置き換える AST 置換（タスク 2-7）。実行時・展開時・型検査で共有する。
 mod template_subst;
 // 例題スイートの構文カバレッジ計測（#85）。診断専用なので tw_stats と同じ feature に閉じる。

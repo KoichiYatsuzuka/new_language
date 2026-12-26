@@ -1,0 +1,14 @@
+# trait_from_module_error.ar — 別のモジュールの trait のフィールドの型は、trait のモジュールの型
+import trait_modules.shapes as shapes
+
+class Color:
+    let number: int
+
+class Square(shapes.Shape):
+    let side: float
+
+    fn area(self) -> float:
+        return self.side * self.side
+
+# 静的エラー: argument 0 of 'Square.__init__' expects 'trait_modules.shapes.Color' but got 'Color'
+let s = Square(Color(1), 2.0)

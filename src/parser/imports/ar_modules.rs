@@ -71,6 +71,7 @@ impl Parser {
         abs_path: &Path,
         source: &str,
         filename: &str,
+        name: &[String],
         cache_key: (String, PathBuf),
     ) -> Result<Vec<Stmt>, String> {
         self.loading.insert(abs_path.to_path_buf());
@@ -87,6 +88,7 @@ impl Parser {
         sub.module_cache = self.module_cache.clone();
         sub.loading = self.loading.clone();
         sub.root_dir = self.root_dir.clone();
+        sub.imported_traits = crate::trait_home::ImportedTraits::of_module(&crate::module_path::type_module_name(name));
         sub.module_names = std::rc::Rc::clone(&self.module_names);
         sub.py_raw_stubs = std::rc::Rc::clone(&self.py_raw_stubs);
         sub.compiled_entry = self.compiled_entry;
@@ -285,7 +287,7 @@ impl Parser {
             scan.borrow_mut().note_module(kind.lang(), abs_path.clone(), &source, &filename, &name);
         }
 
-        let body = self.parse_sub_module(&shown_path, &abs_path, &source, &filename, cache_key)?;
+        let body = self.parse_sub_module(&shown_path, &abs_path, &source, &filename, &name, cache_key)?;
         Ok(LoadedModule { body, name, root: None })
     }
 }

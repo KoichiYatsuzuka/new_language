@@ -1,0 +1,40 @@
+# trait_of_module_meta.ar — メタ関数のある trait を継ぐ（正例・open_bugs.md の #38・#185・#186）
+from ..lib.check import check_eq
+
+import trait_of_module_mods.meta as mt
+from trait_of_module_mods.meta import Made as MM, same
+
+# 飾ったメンバを持つモジュールのクラスが、同じモジュールの trait を継ぐ（以前はフィールドと既定のメソッドが消えた・#185）
+let h = mt.Here("p", "q", 5)
+check_eq([h.plain(), h.hi(), h.tail(), h.own(), str(h.extra)], ["p1", "deco2", "tailq3", "own", "5"], "a decorated member")
+check_eq(mt.Here2("q", 5).hi(), "deco4", "a plain class")
+
+# 別のファイルのクラスが継ぐ。メタ関数が置いたメソッドとフィールドも入る
+class A(mt.Plain):
+    !same
+    fn x(self) -> int:
+        return 1
+class B(MM):
+    let z: int
+class C(MM, mt.Plain):
+    !mt.same
+    fn y(self) -> str:
+        return self.hi() + self::MM.tail()
+check_eq([A("a").plain(), str(A("a").x())], ["a5", "1"], "a decorated member of the heir")
+let b = B("b", 7, 8)
+check_eq([b.hi(), b.tail(), str(b.extra), str(b.z)], ["deco6", "tailb7", "7", "8"], "placed members are inherited")
+check_eq(C("c", 1, "p").y(), "deco8tailc9", "two traits")
+
+# クラスそのものを飾る（以前は「the placed `Code` does not parse: class `W` cannot inherit from `Own`」・#186）
+trait Own:
+    let o: str
+    fn mine(self) -> str:
+        return self.o
+!same
+class W(Own):
+    fn x(self) -> int:
+        return 1
+!same
+class W2(mt.Plain, Own):
+    pass
+check_eq([W("w").mine(), W2("a", "o").plain() + W2("a", "o").mine()], ["w", "a10o"], "a decorated class")

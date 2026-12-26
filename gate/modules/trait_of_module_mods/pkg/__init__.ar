@@ -1,0 +1,3 @@
+# trait を別の名前で再エクスポートするパッケージ（trait_of_module.ar）
+from .inner import Show as Shown, note
+import trait_of_module_mods.pkg.inner as inner

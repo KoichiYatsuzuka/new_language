@@ -1,0 +1,9 @@
+# trait_of_module_field_error.ar — trait のフィールドを宣言し直している（open_bugs.md の #38）
+import trait_of_module_mods.other as other
+
+class D(other.Fr):
+    let w: int
+    fn v(self) -> int:
+        return 1
+
+print("unreachable")   # expect: parse - "redeclares field `w`"

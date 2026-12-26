@@ -517,7 +517,7 @@ impl Parser {
                         && matches!(self.tokens.get(self.pos + 2).map(|s| &s.token), Some(Token::Dot)) =>
                 {
                     self.advance(); // `::` を消費
-                    let trait_name = self.expect_ident()?;
+                    let trait_name = self.parse_trait_path()?;
                     self.eat(&Token::Dot)?;
                     let attr = self.expect_attr_name()?;
                     expr = Expr::TraitAccess {

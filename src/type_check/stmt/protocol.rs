@@ -605,6 +605,8 @@ impl TypeChecker {
                 .cloned()
                 .collect()
         };
+        // 同じ型を、trait とクラスで違う綴り（`Tag` と `t.Tag`）で書いてもよい
+        let same = |a: &InferredType, b: &InferredType| a == b || self.canon_type(a) == self.canon_type(b);
         let (o, r) = (strip(own), strip(req));
         if o.len() != r.len() {
             return false;
@@ -619,7 +621,7 @@ impl TypeChecker {
                 if self.mentions_type_param(ot) || self.mentions_type_param(rt) {
                     continue;
                 }
-                if ot != rt {
+                if !same(ot, rt) {
                     return false;
                 }
             }
@@ -629,7 +631,7 @@ impl TypeChecker {
                 if self.mentions_type_param(o) || self.mentions_type_param(r) {
                     true
                 } else {
-                    o == r
+                    same(o, r)
                 }
             }
             _ => true, // どちらかに注釈が無ければ見送る

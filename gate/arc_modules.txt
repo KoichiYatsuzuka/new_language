@@ -292,3 +292,6 @@ native gate/ffi/test_modules/native_py_params_module.ar
 native gate/ffi/test_modules/c_value_calls_module.ar
 native gate/ffi/test_modules/native_block_enums_module.ar
 native gate/ffi/test_modules/native_decorated_overloads_module.ar
+native gate/ffi/test_modules/trait_home_native_module.ar
+native gate/ffi/test_modules/trait_heir_module.ar
+native gate/ffi/test_modules/trait_heir_native_module.ar

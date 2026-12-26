@@ -475,12 +475,31 @@ impl TypeChecker {
     pub(super) fn infer_trait_access(&mut self, object: &Expr, trait_name: &str, attr: &str) -> InferredType {
         let obj_ty = self.infer(object);
         let class_subst = self.class_and_subst(&obj_ty);
+        // クラスが継いだ trait のうち、この名前が指すもの。このファイルから見えない名前は、素の名前で探す（別のモジュールのクラスの基底は、
+        // 取り込まなくても `item::HasTag.tag` と書ける。基底の素の名前は 1 つのクラスの中で重ならない）
+        let bases = class_subst.as_ref().and_then(|(class, _)| Some((class.clone(), self.registry.class_bases(class)?.to_vec())));
+        let found = bases.map(|(class, bases)| {
+            let of = self.registry.resolve(trait_name);
+            let hidden = !self.registry.is_known_trait(trait_name) && !trait_name.contains('.');
+            let same = |b: &&String| self.registry.resolve(b) == of || hidden && crate::trait_home::bare_name(b) == trait_name;
+            (class, bases.iter().find(same).cloned())
+        });
+        let trait_name = match &found {
+            Some((_, Some(base))) => base,
+            // 継いでいない trait。実行時のキー `Trait::name` は素の名前なので、ここで確かめる
+            Some((class, None)) if !self.registry_incomplete => {
+                let class_name = format!("{class}::{}", crate::module_path::shown_type(trait_name));
+                self.report_error(StaticTypeError { kind: TypeErrorKind::NoSuchMember { class_name, member: attr.to_string() }, span: None });
+                return InferredType::Unresolved;
+            }
+            _ => trait_name,
+        };
         if let Some((_, ty)) =
             self.registry.trait_field_details(trait_name).and_then(|f| f.get(attr))
         {
             return class_subst.map_or(ty.clone(), |(_, map)| crate::type_check::type_subst::subst_type_params(ty, &map));
         }
-        let qualified = format!("{trait_name}::{attr}");
+        let qualified = crate::trait_home::member_key(trait_name, attr);
         if let Some(ty) = self.bound_method_type(object, &obj_ty, &qualified, class_subst.as_ref()) {
             return ty;
         }
@@ -492,7 +511,7 @@ impl TypeChecker {
         if let Some((class, _)) = class_subst {
             if !self.registry_incomplete && members_known {
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::NoSuchMember { class_name: format!("{class}::{trait_name}"), member: attr.to_string() },
+                    kind: TypeErrorKind::NoSuchMember { class_name: format!("{class}::{}", crate::module_path::shown_type(trait_name)), member: attr.to_string() },
                     span: None,
                 });
             }

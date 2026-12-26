@@ -665,6 +665,18 @@ pub enum FieldKind {
     StaticMut,
 }
 
+/// `static mut` のキーの型引数の中の「名前@ファイル|」（`meta_expand::trait_statics`）のファイルを `file` で置き換える。
+pub fn map_key_files(args: &str, file: impl Fn(&str) -> String) -> String {
+    let mut out = String::new();
+    let mut rest = args;
+    while let Some((before, after)) = rest.split_once('@') {
+        let Some((path, tail)) = after.split_once('|') else { break };
+        out += &format!("{before}@{}|", file(path));
+        rest = tail;
+    }
+    out + rest
+}
+
 /// 位置 `span` に書いた `static mut` のセルのキー。`args` はテンプレートの具体化の写しの型引数（[`Stmt::Static`] の 5 つ目）、`file` は
 /// ファイルの表し方（生成コードは、読み込む側が直す名前を書く・`llvm_codegen::src_names`）。
 ///
@@ -675,7 +687,7 @@ pub enum FieldKind {
 pub fn static_key(span: &Span, args: Option<&[String]>, file: impl Fn(&str) -> String) -> Span {
     let mut key = file(&span.file);
     if let Some(args) = args.filter(|a| !a.is_empty()) {
-        key = format!("{key}[{}]", args.join(", "));
+        key = format!("{key}[{}]", map_key_files(&args.join(", "), &file));
     }
     Span { file: key.into(), ..span.clone() }
 }

@@ -205,7 +205,8 @@ pub(crate) fn in_stmt(r: &mut impl Rewriter, stmt: &mut Stmt) {
     r.stmt(stmt);
 }
 
-fn in_expr(r: &mut impl Rewriter, expr: &mut Expr) {
+/// 式 1 つの中を全部歩いて書き直す。
+pub(crate) fn in_expr(r: &mut impl Rewriter, expr: &mut Expr) {
     match expr {
         Expr::ForExpr { targets, iter, body, .. } => {
             in_expr(r, iter);

@@ -61,6 +61,8 @@ pub(crate) type TraitVars = HashMap<(usize, String), Rc<Vec<TraitVarDecl>>>;
 pub(crate) struct TraitMembers {
     pub(crate) fields: Vec<(String, bool, String)>,
     pub(crate) access: HashMap<String, Accessibility>,
+    /// trait を定義したモジュールの大域
+    pub(crate) globals: u32,
 }
 
 impl TraitMembers {
@@ -68,7 +70,7 @@ impl TraitMembers {
     /// object_memory_plan.md 3-20 の ⅵ）。
     pub(crate) fn error_trait() -> (ClassPtr, Self) {
         let fields = crate::interpreter::value::ERROR_TRAIT_FIELDS.iter().map(|(n, t)| (n.to_string(), false, t.to_string()));
-        (ClassPtr::builtin_trait("Error", false), TraitMembers { fields: fields.collect(), access: HashMap::new() })
+        (ClassPtr::builtin_trait("Error", false), TraitMembers { fields: fields.collect(), ..Default::default() })
     }
 }
 
@@ -175,13 +177,13 @@ impl Interpreter {
             return;
         }
         for (i, base) in bases.iter().enumerate() {
-            let Some(Value::Trait(desc)) = self.get_val(base) else { continue };
+            let Some(Value::Trait(desc)) = self.base_value(base) else { continue };
             let args = base_args.get(i).map_or(&[][..], Vec::as_slice);
             let Some(vars) = self.trait_vars_of(desc, args) else { continue };
             for decl in vars.iter() {
                 let elsewhere = bases.iter().any(|b| b != base && self.trait_declares(b, &decl.name));
                 let plain = (!elsewhere).then(|| decl.name.clone());
-                for name in std::iter::once(format!("{base}::{}", decl.name)).chain(plain) {
+                for name in std::iter::once(crate::trait_home::member_key(base, &decl.name)).chain(plain) {
                     match &decl.var {
                         // メソッドは、写しがクラスの本体に入っている
                         TraitVar::Method(_) => {}
@@ -198,9 +200,24 @@ impl Interpreter {
         }
     }
 
+    /// クラスの基かフィールドの型に書いた名前 `name`（`Named`・`m.Tag`・別のモジュールの trait の `__mod__.m.tm.Named`）が指す値。
+    pub(crate) fn base_value(&self, name: &str) -> Option<Value> {
+        if name.contains('.') { self.dotted_value(name) } else { self.get_val(name) }
+    }
+
+    /// クラスが基 `base` から継ぐフィールドの型 `ann` を、クラスのモジュールで読める綴りにする。別のモジュールの trait なら、そのモジュールの
+    /// 名前を、モジュールの名前から書いた綴り（`Tag` → `__mod__.m.tm.Tag`）に直す。
+    pub(crate) fn inherited_type<'a>(&self, base: &str, members: &TraitMembers, ann: &'a str) -> std::borrow::Cow<'a, str> {
+        let Some((module, _)) = base.rsplit_once('.').filter(|_| crate::trait_home::is_foreign(base)) else { return ann.into() };
+        let heads = ann.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.'))).map(|w| w.split('.').next().unwrap_or(w));
+        let own = heads.filter(|n| self.builtin_type_value(n).is_none() && self.global_value_in(members.globals, n).is_some());
+        let map: HashMap<String, String> = own.map(|n| (n.to_string(), format!("{module}.{n}"))).collect();
+        crate::template_subst::subst_type(ann, &map).into()
+    }
+
     /// クラスの基に書いた名前 `base` が指す trait の、フィールドとアクセス可能性。trait でなければ `None`。
     pub(crate) fn trait_members_of(&self, base: &str) -> Option<&TraitMembers> {
-        match self.get_val(base)? {
+        match self.base_value(base)? {
             Value::Trait(desc) => self.trait_members.get(&desc),
             _ => None,
         }
@@ -209,12 +226,20 @@ impl Interpreter {
     /// trait `base` がフィールド・`const` / `static mut` の `name` を宣言しているか。
     fn trait_declares(&self, base: &str, name: &str) -> bool {
         self.trait_members_of(base).is_some_and(|m| m.fields.iter().any(|(n, _, _)| n == name))
-            || matches!(self.get_val(base), Some(Value::Trait(desc)) if matches!(self.trait_var(desc, name), Some(TraitVar::Const(_) | TraitVar::Static(_))))
+            || matches!(self.base_value(base), Some(Value::Trait(desc)) if matches!(self.trait_var(desc, name), Some(TraitVar::Const(_) | TraitVar::Static(_))))
     }
 
     /// trait `desc` の、型引数 `args` の `const` / `static mut`。型引数があって初めて使う組なら、定義の値を写して作る。
     fn trait_vars_of(&mut self, desc: ClassPtr, args: &[String]) -> Option<Rc<Vec<TraitVarDecl>>> {
-        let key = (desc.addr(), args.join(","));
+        // 型引数の名前は、指すクラスで見分ける（2 つのモジュールの違う `Tag`・`Tag` と `t.Tag`）
+        let spelled = |a: &String| {
+            crate::template_subst::map_type_names(a, |w| match self.dotted_value(w) {
+                Some(Value::Class(c)) => format!("#{}", c.desc.addr()),
+                Some(Value::Trait(t) | Value::Protocol(t)) => format!("#{}", t.addr()),
+                _ => w.to_string(),
+            })
+        };
+        let key = (desc.addr(), args.iter().map(spelled).collect::<Vec<_>>().join(","));
         if let Some(v) = self.trait_vars.get(&key) {
             return Some(v.clone());
         }
@@ -303,7 +328,7 @@ impl Interpreter {
         match obj_val {
                 Value::Instance(inst_rc) => {
                     // Trait fields are stored with a namespaced key "TraitName::field"
-                    let key = format!("{}::{}", trait_name, attr);
+                    let key = crate::trait_home::member_key(trait_name, attr);
                     let inst_class = inst_rc.borrow().class().clone();
                     // アクセス制御チェック（トレイトフィールドのキーで検索）
                     let Some(&idx) = inst_class.field_index.get(&key) else {
@@ -316,7 +341,7 @@ impl Interpreter {
                             return Err(format!("TypeError: cannot assign to class variable '{attr}' (declared const)"));
                         }
                         return Err(format!(
-                            "AttributeError: trait field '{trait_name}::{attr}' not found on '{}'",
+                            "AttributeError: trait field '{key}' not found on '{}'",
                             inst_class.name
                         ));
                     };

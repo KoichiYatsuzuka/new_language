@@ -276,7 +276,7 @@ impl Interpreter {
     /// `trait` 定義を実行してトレイト値をスコープに登録する。アクセス制御情報とフィールド順序も収集する。
     pub(crate) fn exec_trait_def(&mut self, name: &str, body: &[Stmt]) -> Result<ExecResult, String> {
         reject_unexpanded_member_decorators("trait", name, body)?;
-        let mut members = super::TraitMembers::default();
+        let mut members = super::TraitMembers { globals: self.cur_globals, ..Default::default() };
         for stmt in body {
             if let Stmt::Field {
                 name: fname,
@@ -506,7 +506,7 @@ impl Interpreter {
         let builtin = |n: &str| builtin_desc_index(n).map(|i| ((i as u64) << 1) | ANCESTOR_BUILTIN);
         let mut out: Vec<u64> = Vec::new();
         for b in bases.iter().filter(|b| !b.contains('[')) {
-            let e = match self.get_val(b) {
+            let e = match self.base_value(b) {
                 Some(Value::Class(c)) => ancestor_entry(c.desc),
                 Some(Value::Trait(t) | Value::Protocol(t)) => ancestor_entry(t),
                 other => {
@@ -588,7 +588,7 @@ impl Interpreter {
         for base in bases {
             if let Some(members) = self.trait_members_of(base) {
                 for (fname, acc) in &members.access {
-                    field_access.insert(format!("{}::{}", base, fname), acc.clone());
+                    field_access.insert(crate::trait_home::member_key(base, fname), acc.clone());
                 }
             }
         }
@@ -795,7 +795,7 @@ impl Interpreter {
             instance_name: name
                 .ends_with(']')
                 .then(|| name.chars().filter(|c| !c.is_whitespace()).collect()),
-            bases: bases.to_vec(),
+            bases: bases.iter().map(|b| crate::module_path::shown_type(b).into_owned()).collect(),
             methods,
             gen_methods,
             field_defaults,

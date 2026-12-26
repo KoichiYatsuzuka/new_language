@@ -1,0 +1,49 @@
+# trait_from_module.ar — 別のモジュールの trait を継ぐ
+#
+# 対になるエラー: trait_from_module_error.ar
+from trait_modules.shapes import Shape
+import trait_modules.shapes as shapes
+
+# このファイルにも同じ名前の Color がある。trait の `Color` とは別の型
+class Color:
+    let number: int
+
+# `from .. import` した名前でも、モジュールの名前を通しても書ける
+class Square(Shape):
+    let side: float
+    let number: Color
+
+    fn area(self) -> float:
+        return self.side * self.side
+
+class Circle(shapes.Shape):
+    let r: float
+
+    fn area(self) -> float:
+        return 3.0 * self.r * self.r
+
+    fn label(self) -> str:
+        return "circle: " + self::shapes.Shape.label()
+
+let s = Square(shapes.Color("red"), 2.0, Color(7))
+let c = Circle(shapes.Color("blue"), 1.0)
+
+# 既定の実装は、trait のモジュールの `describe` / `unit` / `Color` を使う（このファイルで取り込まなくてよい）
+print(s.label())              # red 4.0cm2
+print(c.label())              # circle: blue 3.0cm2
+print(s.painted().name)       # light red
+print(shapes.drawn)           # 2
+print(s is Shape, c is shapes.Shape)   # True True
+
+fn total(let xs: list[Shape]) -> float:
+    mut n = 0.0
+    for x in xs:
+        n += x.area()
+    return n
+print(total([s, c]))          # 7.0
+
+# 総称の trait。型引数は、このファイルの型
+class Codes(shapes.Stack[Color]):
+    pass
+mut codes = Codes([])
+print(codes.push(Color(1)), codes.push(Color(2)), codes.items[1].number)   # 1 2 2

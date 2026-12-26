@@ -1,0 +1,33 @@
+# module_field_types.ar — `setattr` は、フィールドの宣言の型をクラスで照らす（正例・open_bugs.md の #187）
+#
+# 以前は名前だけを比べたので、`m.Tag` のフィールドに、このファイルの同じ名前の `Tag` が入った。`m.Tag` とモジュールを通して書いた型は、
+# 何も照らさず `int` も入った。
+from ..lib.check import check_eq
+
+import trait_of_module_mods.rich as m
+from trait_of_module_mods.rich import Tag as NTag
+
+class Tag:
+    let q: str
+
+class Holder:
+    mut dotted: m.Tag
+    mut renamed: NTag
+    mut own: Tag
+    mut color: m.Color
+
+mut h = Holder(m.Tag("a"), m.Tag("b"), Tag("c"), m.Color.RED)
+
+fn refused(let name: str, let value: Any) -> bool:
+    try:
+        setattr(h, name, value)
+    except TypeError as e:
+        return True
+    return False
+
+check_eq([refused("dotted", Tag("x")), refused("dotted", 3), refused("dotted", m.Color.RED)], [True, True, True], "m.Tag")
+check_eq([refused("renamed", Tag("x")), refused("own", m.Tag("x"))], [True, True], "two classes named Tag")
+check_eq([refused("color", 1), refused("color", m.Tag("x"))], [True, True], "an enum")
+check_eq([refused("dotted", m.Tag("p")), refused("renamed", m.Tag("q")), refused("own", Tag("r")), refused("color", m.Color.BLUE)],
+    [False, False, False, False], "the declared types")
+check_eq([h.dotted.s, h.renamed.s, h.own.q, str(h.color == m.Color.BLUE)], ["p", "q", "r", "True"], "the stored values")

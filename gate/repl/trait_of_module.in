@@ -1,0 +1,34 @@
+# trait_of_module.in — 対話 REPL: 前のブロックで import したモジュールの trait・前のブロックの trait を、後のブロックのクラスが継ぐ（open_bugs.md の #38）
+##REPL_EXEC##
+import gate.modules.trait_of_module_mods.named as tm
+from gate.modules.trait_of_module_mods.named import Named, Tag
+##REPL_EXEC##
+class D(Named):
+    let x: int
+let d = D("n", Tag("t"), 3)
+d.label()
+##REPL_EXEC##
+trait Loc:
+    fn f(self) -> int:
+        return 7
+##REPL_EXEC##
+class L(Loc):
+    pass
+L().f()
+##REPL_EXEC##
+class E(tm.Named, Loc):
+    pass
+E("e", Tag("t")).label()
+##REPL_EXEC##
+[str(d is Named), str(E("q", Tag("t")).f()), str(d.count()), str(tm.calls)]
+##REPL_EXEC##
+class Bad(tm.Tag):
+    pass
+##REPL_EXEC##
+trait Named:
+    fn own(self) -> str:
+        return "mine"
+class F(Named):
+    pass
+F().own()
+##REPL_EXEC##

@@ -98,9 +98,79 @@ pub fn builtin_name(name: &str) -> Option<&str> {
     name.strip_prefix(ABSOLUTE_PREFIX).unwrap_or(name).strip_prefix(BUILTIN_SEGMENT)?.strip_prefix('.')
 }
 
-/// 文字列の中の型の綴りを、利用者に見せる形にする（[`strip_absolute`] に加えて `__entry__.Tag` → `Tag`・`__builtins__.KeyError` → `KeyError`）。
+/// [`home_alias`] の先頭。
+const HOME_PREFIX: &str = "__home__";
+
+/// モジュール `from` のクラスが別のモジュールの trait を継ぐとき、クラスに入れた写しが trait のモジュール `to`（`m.tm`）の名前を引く、隠れた
+/// 別名（`trait_home.rs`・open_bugs.md #38）。
+///
+/// `from` のディレクトリからの相対で書く（`__home__<上る数>__<その先>`）。モジュールの名前は入口のファイルのディレクトリからの名前なので、同じ
+/// モジュールでも入口によって変わる。別名はコンパイル済みのコードに焼き付くので、コンパイルしたときと読み込むときで変わってはいけない。
+///
+/// - `home_alias("m.heir", "m.tm")` == `"__home__0__tm"`（`m/heir.ar` を入口にすれば `home_alias("", "tm")` で、同じ）
+/// - `home_alias("m.heir", "tm")` == `"__home__1__tm"`
+pub fn home_alias(from: &str, to: &str) -> String {
+    let ups = |path: &[&str]| path.iter().take_while(|s| **s == PARENT_SEGMENT).count();
+    let from: Vec<&str> = from.split('.').collect();
+    let dir = &from[..from.len() - 1];
+    let to: Vec<&str> = to.split('.').collect();
+    let common = dir.iter().zip(&to[..to.len() - 1]).take_while(|(a, b)| a == b).count();
+    let (dir, to) = (&dir[common..], &to[common..]);
+    // `dir` が入口より上のディレクトリなら、`to` へ下りるディレクトリの名前が分からないので、入口からの名前のまま使う
+    let climbed = ups(to);
+    let up = if ups(dir) > 0 { ENTRY_SEGMENT.to_string() } else { (dir.len() + climbed).to_string() };
+    let rest = if ups(dir) > 0 { to } else { &to[climbed..] };
+    format!("{HOME_PREFIX}{up}__{}", rest.join("__dot__"))
+}
+
+/// 文字列の中の、モジュール `from` に置いた [`home_alias`] を、モジュールの名前にする（`from` が `m.heir` なら `__home__0__tm.Tag` → `m.tm.Tag`）。
+pub fn resolve_home<'a>(from: &str, text: &'a str) -> std::borrow::Cow<'a, str> {
+    let dir: Vec<&str> = from.split('.').collect();
+    let dir = &dir[..dir.len() - 1];
+    map_home(text, |up, rest| {
+        let mut path: Vec<&str> = match up {
+            None => Vec::new(),
+            Some(up) => {
+                let kept = dir.len().saturating_sub(up);
+                let climbed = up.saturating_sub(dir.len());
+                dir[..kept].iter().copied().chain(std::iter::repeat_n(PARENT_SEGMENT, climbed)).collect()
+            }
+        };
+        path.push(rest);
+        path.join(".")
+    })
+}
+
+/// 文字列の中の [`home_alias`]（上る数 `up`・その先 `rest`。`up` が `None` なら `rest` は入口からの名前）を `f` の答えに置き換える。
+fn map_home(text: &str, f: impl Fn(Option<usize>, &str) -> String) -> std::borrow::Cow<'_, str> {
+    if !text.contains(HOME_PREFIX) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut parts = text.split(HOME_PREFIX);
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for p in parts {
+        let end = p.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(p.len());
+        let digits = p.find(|c: char| !c.is_ascii_digit()).unwrap_or(p.len());
+        let up = p[..digits].parse().ok();
+        let head = if up.is_some() { digits } else { ENTRY_SEGMENT.len() };
+        out += &f(up, &p[(head + "__".len()).min(end)..end].replace("__dot__", "."));
+        out += &p[end..];
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+/// 名前 `name` の頭が [`home_alias`] か。
+pub fn is_home_alias(name: &str) -> bool {
+    name.starts_with(HOME_PREFIX)
+}
+
+/// 文字列の中の型の綴りを、利用者に見せる形にする（[`strip_absolute`] に加えて `__entry__.Tag` → `Tag`・`__builtins__.KeyError` → `KeyError`・
+/// [`home_alias`] → モジュールのファイルの名前。どのモジュールに置いた別名か分かるところでは [`resolve_home`] を使う）。
 pub fn shown_type(text: &str) -> std::borrow::Cow<'_, str> {
-    let text = strip_absolute(text);
+    let mut text = strip_absolute(text);
+    if text.contains(HOME_PREFIX) {
+        text = std::borrow::Cow::Owned(map_home(&text, |_, rest| rest.to_string()).into_owned());
+    }
     if !text.contains(CLASHING_ENTRY_SEGMENT) && !text.contains(BUILTIN_SEGMENT) {
         return text;
     }
@@ -373,6 +443,31 @@ mod tests {
         assert_eq!(shown_type(&absolute_type("a.b", "Tag")), "a.b.Tag");
         assert_eq!(entry_name("a.b.Tag"), None);
         assert_eq!(entry_name("__main__x.Tag"), None);
+    }
+
+    #[test]
+    fn home_aliases_do_not_depend_on_the_entry() {
+        // 同じ 2 つのファイル（heir.ar と tm.ar）を、`m/` の外・中の入口から見る
+        assert_eq!(home_alias("m.heir", "m.tm"), "__home__0__tm");
+        assert_eq!(home_alias("", "tm"), "__home__0__tm");
+        assert_eq!(home_alias("m.heir", "tm"), home_alias("", "__parent__.tm"));
+        assert_eq!(home_alias("m.sub.heir", "m.lib.tm"), home_alias("", "__parent__.lib.tm"));
+        // パッケージそのもの（`m/__init__.ar`）
+        assert_eq!(home_alias("m.heir", "m"), "__home__1__m");
+        for (from, to) in [
+            ("m.heir", "m.tm"),
+            ("", "a.b.tm"),
+            ("m.sub.heir", "m.lib.tm"),
+            ("m.heir", "__parent__.x.tm"),
+            ("__parent__.heir", "m.tm"),
+            ("__parent__.a.heir", "__parent__.b.tm"),
+            ("m.heir", "m"),
+        ] {
+            let text = format!("list[{}.Tag, int]", home_alias(from, to));
+            assert_eq!(resolve_home(from, &text), format!("list[{to}.Tag, int]"), "{from} -> {to}");
+        }
+        assert_eq!(shown_type(&home_alias("", "a.b.tm")), "a.b.tm");
+        assert_eq!(shown_type(&home_alias("__parent__.heir", "m.tm")), "m.tm");
     }
 
     #[test]

@@ -80,6 +80,10 @@ impl Parser {
             // 文と文の間の空白行をスキップ
             self.skip_newlines();
         }
+        if let Err((at, e)) = self.imported_traits.check(&stmts) {
+            self.pos = at;
+            return Err(e);
+        }
         Ok(stmts)
     }
 

@@ -62,6 +62,7 @@ impl Parser {
         //   作り直す（open_bugs.md #60）
         let deferred = body_has_expansions(&body);
         self.known_traits.insert(name.clone(), trait_info_from_body(&template_params, &body, deferred));
+        self.imported_traits.hide(&name);
 
         Ok(Stmt::TraitDef { src: None,
             name,
@@ -97,6 +98,7 @@ impl Parser {
         &mut self,
         decorators: Vec<Expr>,
     ) -> Result<Stmt, String> {
+        let class_at = self.pos;
         self.advance(); // `class` を消費
         let name = self.expect_ident()?;
         let decl_h = self.note_def(&name, crate::parser::editor_hooks::EditorKind::Class);
@@ -112,12 +114,17 @@ impl Parser {
         // bases_with_args: (トレイト名, 具体型引数リスト)
         let mut bases_with_args: Vec<(String, Vec<String>)> = Vec::new();
         let mut bases = Vec::new();
+        // ソースに書いた綴り（`tm.Named`）。`bases` と同じ並び
+        let mut written = Vec::new();
         // 基底の値テンプレート（`Vector<|3|>` の `3`）。`bases` と同じ並び
         let mut base_values: Vec<Vec<Expr>> = Vec::new();
         if *self.current() == Token::LParen {
             self.advance();
             while *self.current() != Token::RParen && *self.current() != Token::Eof {
-                let base_name = self.expect_ident()?;
+                let spelled = self.parse_base_name()?;
+                // 別のモジュールの trait（open_bugs.md #38）は、どのモジュールから書いても同じ綴りにする
+                let base_name = self.imported_traits.inherit(&spelled, &mut self.known_traits)?.unwrap_or_else(|| spelled.clone());
+                written.push(spelled);
                 // テンプレートトレイトを具体化する型引数（例: `Container[int]`）
                 let type_args = self.parse_type_args()?;
                 base_values.push(self.parse_base_values()?);
@@ -139,8 +146,17 @@ impl Parser {
                 ));
             }
         }
+        if let Some((a, b)) = crate::trait_home::repeated_base(&bases) {
+            let shown = crate::module_path::shown_type;
+            return Err(format!(
+                "StaticTypeError: class `{name}` cannot inherit from both `{}` and `{}`: their members would share the name `{}::..`",
+                shown(a),
+                shown(b),
+                crate::trait_home::bare_name(b)
+            ));
+        }
         self.eat(&Token::Colon)?;
-        self.note_bases(decl_h, &bases);
+        self.note_bases(decl_h, &written);
         self.note_signature(decl_h, &format!("{name}{}", crate::dep_syntax::values_decl(&values)));
         // Self 型が有効なスコープに入る
         self.class_or_trait_depth += 1;
@@ -168,6 +184,8 @@ impl Parser {
         // ⚠ 展開で増えるメンバーを持つ trait（`TraitInfo::deferred`）を継ぐクラスも保留する（trait の顔ぶれが展開の後に決まる・#60）。
         if !class_finalize_deferred(&self.known_traits, &bases, &body) {
             finalize_class_body(&self.known_traits, &name, &bases_with_args, &mut body, &self.node_counter)?;
+            // 入れた写しが trait のモジュールの名前を引く `import` 文（`trait_home.rs`）。保留したクラスのものは展開器が置く
+            self.pending_stmts.extend(self.imported_traits.finished(&name, class_at, &bases));
         }
 
         Ok(Stmt::ClassDef { src: None,
@@ -181,6 +199,37 @@ impl Parser {
             decorators,
             dep: DepSig { values, cond: None, bases: base_values }.boxed(),
         })
+    }
+
+    /// 基底に書いた名前（`Named`・`tm.Named`・`pkg.sub.Named`）。
+    fn parse_base_name(&mut self) -> Result<String, String> {
+        let mut out = self.expect_ident()?;
+        while *self.current() == Token::Dot {
+            self.advance();
+            out = format!("{out}.{}", self.expect_ident()?);
+        }
+        Ok(out)
+    }
+
+    /// `obj::` の後の trait の名前（`Named.x`・`tm.Named.x`・別名）を読み、`.` の手前で止まる。`import` した trait なら、どのモジュールから
+    /// 書いても同じ綴りを返す。どの trait の名前でもなければ、名前 1 つ（型検査がエラーにする）。
+    pub(super) fn parse_trait_path(&mut self) -> Result<String, String> {
+        let mut path = self.expect_ident()?;
+        if self.known_traits.contains_key(&path) && self.imported_traits.absolute(&path).is_none() {
+            return Ok(path);
+        }
+        let start = (self.pos, path.clone());
+        loop {
+            if let Some(absolute) = self.imported_traits.absolute(&path) {
+                return Ok(absolute);
+            }
+            let (Token::Dot, Token::Ident(next)) = (self.current().clone(), self.peek1().clone()) else { break };
+            self.advance();
+            self.advance();
+            path = format!("{path}.{next}");
+        }
+        self.pos = start.0;
+        Ok(start.1)
     }
 
 }

@@ -134,10 +134,10 @@ impl Interpreter {
             (TypeTag::Other, FieldCheck::None, _) => true,
             (TypeTag::Other, FieldCheck::Class { name, arrow }, v) => {
                 // 組み込みのクラス・外部の言語のクラスのスロットには、インスタンスでない値も入る
-                let fits = is_instance_of(v, &|c| c.is_a(name)) || (!arrow && !matches!(v, Value::Instance(_)));
+                let fits = is_instance_of(v, &|c| FieldCheck::class_fits(c, name, *arrow)) || (arrow.is_none() && !matches!(v, Value::Instance(_)));
                 if !fits {
                     // `new_type` の値は、親の型の値にして入れる
-                    return self.new_type_as_parent(v, &|c| c.is_a(name));
+                    return self.new_type_as_parent(v, &|c| FieldCheck::class_fits(c, name, *arrow));
                 }
                 true
             }

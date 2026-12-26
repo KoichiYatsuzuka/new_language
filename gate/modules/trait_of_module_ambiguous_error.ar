@@ -1,0 +1,9 @@
+# trait_of_module_ambiguous_error.ar — 2 つの trait が同じ名前の既定のメソッドを持つ（open_bugs.md の #38）
+import trait_of_module_mods.other as other
+from trait_of_module_mods.named import Named
+
+class D(other.Fr, Named):
+    fn v(self) -> int:
+        return 1
+
+print("unreachable")   # expect: parse - "inherits a default implementation of `label` from both"

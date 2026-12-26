@@ -564,7 +564,7 @@ impl Interpreter {
         match obj_val {
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
-                let key = format!("{}::{}", trait_name, attr);
+                let key = crate::trait_home::member_key(trait_name, attr);
                 if let Some(&idx) = inst.class().field_index.get(&key) {
                     if let Some(v) = inst.field_value(idx) {
                         return Ok(v);
@@ -591,7 +591,7 @@ impl Interpreter {
                     return Ok(crate::interpreter::FnValue::bind(Value::Instance(inst_rc.clone()), crate::interpreter::value::BoundTarget::Gen(gen_fn)));
                 }
                 Err(format!(
-                    "AttributeError: trait field '{trait_name}::{attr}' not found on '{}'",
+                    "AttributeError: trait field '{key}' not found on '{}'",
                     inst.class().name
                 ))
             }

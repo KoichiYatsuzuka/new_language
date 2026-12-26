@@ -1,0 +1,5 @@
+# trait_of_module_class_error.ar — 別のモジュールのクラスは、基底にできない（継げるのは trait だけ）
+import trait_of_module_mods.named as tm
+
+class D(tm.Tag):                                   # expect: parse - "cannot inherit from `tm.Tag`"
+    pass

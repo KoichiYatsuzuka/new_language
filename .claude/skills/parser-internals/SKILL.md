@@ -191,6 +191,17 @@ items make an `Expr::Tuple` (`a[1:, 0]`; pandas_import_plan.md 2-3). ⚠ A postf
 
 `parse_class_def()` — parses `class Name[T](Base1, Base2):` body. For each inherited trait in `known_traits`, auto-generates the expected `__init__` parameters and field declarations if not already present.
 
+**A trait of another module as a base** (open_bugs.md #38, `src/trait_home.rs`): `Parser::imported_traits` / the expander's `Templates::traits`
+(`ImportedTraits`) know the traits `import` binds (`template_imports.rs` finds them, re-exports included). The base is stored as
+`__mod__.m.tm.Named` (`module_path::absolute_type`), and the default methods copied into the class are first rewritten so that every name of the
+trait's module goes through a hidden alias, `__home__0__tm.helper(..)`; `import .. as __home__0__tm` is placed before the class.
+- The alias is relative to the class's file (`module_path::home_alias(from, to)`): module names start at the entry file, so an alias made of the module's
+  name would differ between compiling the module and importing it, and the native code would be refused.
+- `module_path::shown_type` turns both spellings into what the user reads; use `trait_home::bare_name` / `member_key` for `Trait::name` keys.
+- `check_outer_names` rejects a file that redeclares a built-in name the copies use. A trait whose members come from metafunctions is finished in the
+  expander (`TraitInfo::deferred`, `ImportedTraits::refresh`).
+- The type checker lets the copies declare locals that a top-level name of the class's file also has (`CheckState::in_home_copy`).
+
 `parse_class_body()` — shared body parser for both class and trait. Handles access-control section markers (`public:` / `private:` / `protected:`) which set the `Accessibility` on all subsequent member declarations.
 
 `parse_fn_def_with_flags(decorators, is_static, is_class_method)` — shared function-definition parser used by `fn`, `static fn`, `class_method fn`, and decorated variants.

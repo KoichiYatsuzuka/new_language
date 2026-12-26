@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use crate::template_subst::map_type_names;
+
 /// 1 つのモジュールの、最上位の名前の引き方。
 ///
 /// 型レジストリの `NameScope` と同じことを、型検査の前の構文木だけから引く（依存型を消す処理は、型レジストリを作る前に走る）。
@@ -17,10 +19,20 @@ pub(super) struct Scope {
 #[derive(Default)]
 pub(super) struct NameTable(pub(super) HashMap<String, Scope>);
 
-/// 修飾名（`module` が空ならメインのプログラム）。具体化の名前は [`NameTable::declared_name`]。
+/// 修飾名（`module` が空ならメインのプログラム）。どのモジュールから書いても同じ綴り（`__mod__.m.tm.Named`）なら、`module` によらない。具体化の名前は [`NameTable::declared_name`]。
 pub(crate) fn qualify(module: &str, name: &str) -> String {
-    let name = crate::module_path::shown_type(name);
+    let foreign = is_absolute(name);
+    let name = crate::module_path::resolve_home(module, name);
+    let name = crate::module_path::shown_type(&name);
+    if foreign {
+        return name.into_owned();
+    }
     if module.is_empty() { name.to_string() } else { format!("{module}.{name}") }
+}
+
+/// どのモジュールから書いても同じものを指す綴り（`__mod__.m.tm.Named`・別のモジュールの trait を継いだクラスの隠れた別名）か。
+fn is_absolute(name: &str) -> bool {
+    name.starts_with(crate::module_path::ABSOLUTE_PREFIX) || crate::module_path::is_home_alias(name)
 }
 
 /// `Mat[m.Tag]` を、`Mat` と `[m.Tag]` に分ける（型引数が無ければ後ろは空）。
@@ -28,28 +40,12 @@ fn split_args(name: &str) -> (&str, &str) {
     name.split_at(name.find('[').unwrap_or(name.len()))
 }
 
-/// 型の綴り `written` の中の名前（`.` でつないだものは 1 つ）を `f` の答えに置き換える。
-fn map_words(written: &str, f: impl Fn(&str) -> String) -> String {
-    let mut out = String::with_capacity(written.len());
-    let mut rest = written;
-    while !rest.is_empty() {
-        let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).unwrap_or(rest.len());
-        if end > 0 {
-            out.push_str(&f(&rest[..end]));
-        }
-        let next = rest[end..].chars().next().map_or(0, char::len_utf8);
-        out.push_str(&rest[end..end + next]);
-        rest = &rest[end + next..];
-    }
-    out
-}
-
 impl NameTable {
     /// モジュール `module` の中で `written`（`Mat`・`m.Mat`・`Mat[m.Tag]`）と書いた名前の修飾名。型引数は、宣言した名前だけを修飾名にする
     /// （`m.Mat[m.Tag]`・`m.Mat[int]`）。
     pub(super) fn resolve_in(&self, module: &str, written: &str) -> String {
         let (base, args) = split_args(written);
-        map_words(base, |w| self.resolve_word(module, w)) + &self.resolve_args(module, args)
+        map_type_names(base, |w| self.resolve_word(module, w)) + &self.resolve_args(module, args)
     }
 
     /// モジュール `module` が最上位で宣言した `name` の修飾名。具体化の型引数は [`Self::resolve_in`] と同じ綴りにするので、`m` が自分の
@@ -60,19 +56,19 @@ impl NameTable {
     }
 
     fn resolve_args(&self, module: &str, args: &str) -> String {
-        let known = |w: &str| w.starts_with(crate::module_path::ABSOLUTE_PREFIX) || self.declares(module, w);
-        map_words(args, |w| if known(w) { self.resolve_word(module, w) } else { w.to_string() })
+        let known = |w: &str| is_absolute(w) || self.declares(module, w);
+        map_type_names(args, |w| if known(w) { self.resolve_word(module, w) } else { w.to_string() })
     }
 
     /// `word`（`Tag`・`m.Tag`）の頭が、モジュール `module` の宣言した名前か、取り込んだ名前か。
-    fn declares(&self, module: &str, word: &str) -> bool {
+    pub(super) fn declares(&self, module: &str, word: &str) -> bool {
         let head = word.split('.').next().unwrap_or(word);
         self.0.get(module).is_some_and(|s| s.names.contains_key(head) || s.modules.contains_key(head))
     }
 
     fn resolve_word(&self, module: &str, word: &str) -> String {
-        if word.starts_with(crate::module_path::ABSOLUTE_PREFIX) {
-            return crate::module_path::shown_type(word).into_owned();
+        if is_absolute(word) {
+            return qualify(module, word);
         }
         let (mut module, mut word) = (module.to_string(), word.to_string());
         // 再エクスポート（`from core import x` した名前を、さらに取り込む）をたどる

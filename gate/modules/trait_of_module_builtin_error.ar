@@ -1,0 +1,8 @@
+# trait_of_module_builtin_error.ar — 継ぐメソッドが使う組み込みの名前を、クラスのファイルが宣言し直している（open_bugs.md の #38）
+from trait_of_module_mods.named import Named
+
+fn str(let x: int) -> int:
+    return x
+
+class D(Named):                                    # expect: parse - "use the built-in `str`, which this file declares with another meaning"
+    pass

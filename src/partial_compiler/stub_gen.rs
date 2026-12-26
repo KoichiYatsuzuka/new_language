@@ -19,7 +19,8 @@ pub fn generate_stub(stmts: &[Stmt]) -> String {
             first = false;
         }
     }
-    out
+    // 別のモジュールの trait から写したメソッドの型は、隠れた別名を通して書いてある（`trait_home.rs`）
+    crate::module_path::shown_type(&out).into_owned()
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────

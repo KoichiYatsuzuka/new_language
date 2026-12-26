@@ -649,7 +649,9 @@ impl Lower<'_> {
                 // 同じ名前のものがほかの trait にもある（クラスの宣言の所でエラーになる）
                 if c.derived.iter().any(|o| o.name == d.name && o.of != d.of) || c.fields.keys().any(|k| *field_name(k) == *d.name) {
                     if let Stmt::AttrAssign { target, .. } = &mut store {
-                        let trait_name = d.of.rsplit('.').next().unwrap_or_default().to_string();
+                        let bare = crate::trait_home::bare_name(&d.of).to_string();
+                        // 別のモジュールの trait は、基底に書いてある綴りにする
+                        let trait_name = if qualify(&c.module, &bare) == *d.of { bare } else { format!("{}{}", crate::module_path::ABSOLUTE_PREFIX, d.of) };
                         *target = Expr::TraitAccess { object: Box::new(place.ident("self")), trait_name, attr: d.name.clone() };
                     }
                 }

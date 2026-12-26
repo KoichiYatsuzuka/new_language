@@ -36,6 +36,10 @@ pub(super) struct CheckState {
     current_class_name: Option<String>,
     /// trait の本体を検査中か。クラスの本体（trait の既定のメソッドの写しを含む）では `false`。
     pub(super) in_trait_body: bool,
+    /// 検査中のクラスが別のモジュールの trait から継いだメソッドの写しの、元の宣言（`TypeChecker::home_copies`・open_bugs.md #38）。
+    pub(super) home_copies: Vec<crate::ast::SrcRange>,
+    /// その写しの本体を検査中か。写しは trait のモジュールの名前しか使わないので、このファイルの最上位の名前を隠してもよい。
+    pub(super) in_home_copy: bool,
     /// **`gen` 本体の直下を検査中か**（bug_fix.md B13）。
     ///
     /// ⚠⚠ `yield` は**自分のフレームにしか現れてはいけない**。これが崩れると
@@ -135,6 +139,8 @@ impl CheckState {
             current_fn_return: None,
             current_class_name: None,
             in_trait_body: false,
+            home_copies: Vec::new(),
+            in_home_copy: false,
             in_gen_body: false,
             block_return_forbidden_depth: 0,
             jump_frames: Vec::new(),

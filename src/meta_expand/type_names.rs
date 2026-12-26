@@ -13,6 +13,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::Stmt;
+use crate::template_subst::map_type_names;
 use crate::module_path::{absolute_type, is_arrow_source_lang, type_module_name};
 
 /// 型の名前が指すもの。
@@ -67,33 +68,6 @@ fn declared_type(st: &Stmt) -> Option<(&str, &[String])> {
         | Stmt::NewTypeDef { name, .. } => Some((name, &[])),
         _ => None,
     }
-}
-
-/// 名前空間を除いた名前（`c.Named` → `Named`）。
-fn bare(name: &str) -> &str {
-    name.rsplit('.').next().unwrap_or(name)
-}
-
-/// 型の綴り `spelling` の中の名前（`.` でつないだものは 1 つ）を `f` の答えに置き換える。
-fn map_words(spelling: &str, mut f: impl FnMut(&str) -> String) -> String {
-    let mut out = String::with_capacity(spelling.len());
-    let mut word = String::new();
-    let mut flush = |word: &mut String, out: &mut String| {
-        if !word.is_empty() {
-            out.push_str(&f(word));
-            word.clear();
-        }
-    };
-    crate::dep_syntax::each_char(spelling, &mut |_, c, quoted| {
-        if !quoted && (c.is_alphanumeric() || matches!(c, '_' | '.')) {
-            word.push(c);
-        } else {
-            flush(&mut word, &mut out);
-            out.push(c);
-        }
-    });
-    flush(&mut word, &mut out);
-    out
 }
 
 impl TypeNames {
@@ -230,7 +204,7 @@ impl TypeNames {
     /// 関数の中の `enum`・例外でない組み込みの型と同じ名前の型が `to` にある（[`Self::unknown_word`]）。
     pub(super) fn translate(&self, arg: &str, from: &str, to: &str) -> Result<String, String> {
         let mut failed = None;
-        let out = map_words(arg, |word| {
+        let out = map_type_names(arg, |word| {
             self.spell(word, from, to).unwrap_or_else(|e| {
                 failed = Some(e);
                 String::new()
@@ -243,7 +217,7 @@ impl TypeNames {
     /// 具体化が作り済みかを照らすのに使う。以前は書いた綴りで照らしたので、`Box[l.Tag]` と `Box[Tag]` が 2 つのクラスになり、型検査では
     /// 同じ型なのに `x is Box[Tag]` が偽だった（open_bugs.md の #103）。
     pub(super) fn identity(&self, arg: &str, module: &str) -> String {
-        map_words(arg, |word| match self.resolve(module, word) {
+        map_type_names(arg, |word| match self.resolve(module, word) {
             // 組み込みの例外は素の名前（ほかの型はどれもモジュールの名前から書くので、混ざらない）
             _ if crate::module_path::builtin_name(word).is_some() => crate::module_path::shown_type(word).into_owned(),
             Some(Target { home: Home::Module(m), name }) => match self.py_homes.get(&format!("{m}.{name}")) {
@@ -338,14 +312,20 @@ impl TypeNames {
         self.scopes.get(module).is_some_and(|s| s.own.contains_key(name))
     }
 
+    /// モジュール `module` で `word` と書いた型を宣言したモジュールと、宣言の名前。
+    pub(super) fn declared_in(&self, module: &str, word: &str) -> Option<(String, String)> {
+        let Target { home: Home::Module(home) | Home::Foreign(home), name } = self.resolve(module, word)?;
+        Some((home, name))
+    }
+
     /// 型引数 `arg`（モジュール `module` での綴り）が trait `constraint` を実装するか。クラスでなければ `None`。
     ///
-    /// ⚠ trait は名前だけで見る（実行時の `check_template_constraints` と同じ）: 別のモジュールの trait は継承できない（open_bugs.md の #38）
-    ///   ので、どのモジュールの trait かまで見ると、取り込んだテンプレートの制約を満たすクラスを書けなくなる。具体化した本体は
-    ///   具体的なクラスで検査するので、足りないメソッドはそこでエラーになる。
+    /// 制約の trait は、テンプレートのモジュール `module` の名前が指すもの。同じ名前の別の trait を継ぐクラスは満たさない（別のモジュールの
+    /// trait も継げる・open_bugs.md #38）。実行時の `check_template_constraints` は名前だけを見る（ここで確かめてある）。
     pub(super) fn implements(&self, module: &str, arg: &str, constraint: &str) -> Option<bool> {
         let Target { home: Home::Module(home), name } = self.resolve(module, arg)? else { return None };
         let bases = self.scopes.get(&home)?.own.get(&name)?;
-        Some(bases.iter().any(|b| bare(b) == bare(constraint)))
+        let want = self.resolve(module, constraint);
+        Some(bases.iter().any(|b| self.resolve(&home, b) == want && (want.is_some() || b == constraint)))
     }
 }

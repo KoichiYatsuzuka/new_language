@@ -1,0 +1,46 @@
+# 既定のメソッドが、このモジュールの変数・関数・クラスを使う trait（trait_of_module.ar）
+class Tag:
+    let s: str
+
+let sep: str = "-"
+mut calls: int = 0
+
+fn helper(let s: str) -> str:
+    return "<" + s + ">"
+
+trait Named:
+    let name: str
+    let tag: Tag
+
+    fn label(self) -> str:
+        return helper(self.name) + sep + self.tag.s
+
+    fn count(self) -> int:
+        calls += 1
+        return calls
+
+    fn mk(self) -> Tag:
+        let t: Tag = Tag("mk")
+        return t
+
+    fn deep(self) -> list[str]:
+        return [helper(str(x)) for x in range(2)]
+
+    class_method fn describe(cls: type) -> str:
+        return helper("cls")
+
+trait H[T]:
+    mut items: list[T]
+    static mut all: list[T] = []
+
+    fn push(mut self, let x: T) -> int:
+        self.items.append(x)
+        static mut n: int = 0
+        n += 1
+        return n
+
+    fn first(self) -> T:
+        return self.items[0]
+
+class Own(Named):
+    let z: int

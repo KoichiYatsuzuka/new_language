@@ -1,0 +1,36 @@
+# メタ関数を使う trait（trait_of_module_meta.ar）
+exprconst !fn hello(m) -> None:
+    quote code:
+        fn hi(self) -> str:
+            return greet("deco")
+exprconst !fn put_field() -> None:
+    quote code:
+        mut extra: int
+exprconst !fn same(m) -> None:
+    quote m.code()
+
+mut n: int = 0
+fn greet(let s: str) -> str:
+    n += 1
+    return s + str(n)
+
+trait Plain:
+    let p: str
+    fn plain(self) -> str:
+        return greet(self.p)
+
+trait Made:
+    let q: str
+    put_field()
+    !hello
+    fn gone(self) -> str:
+        return ""
+    fn tail(self) -> str:
+        return greet("tail" + self.q)
+
+class Here(Plain, Made):
+    !same
+    fn own(self) -> str:
+        return "own"
+class Here2(Made):
+    pass

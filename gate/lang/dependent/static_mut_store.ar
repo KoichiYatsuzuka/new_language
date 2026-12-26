@@ -1,0 +1,29 @@
+# static_mut_store.ar — 値テンプレート・前提条件を持つクラスの `static mut` へ、クラスの名前から書く（正例・open_bugs.md の #188）
+#
+# 以前は `Row.made += 1` が「'Row' has value templates … cannot be used as a value」になった（クラスを値として渡したと数えていた）。
+# 対になる禁止の形: static_mut_store_error.ar
+from ...lib.check import check_eq
+
+class Row<|N: int|>:
+    let xs: list[int]<|N|>
+    static mut made: int = 0
+    static mut log: list[int] = [1]
+
+class Positive:
+    let n: int
+    static mut seen: int = 0
+    fn __init__(mut self, let n: int) {n > 0} -> None:
+        self.n = n
+        Positive.seen += 1
+
+fn bump() -> None:
+    Row.made += 1
+    Row.made = Row.made + 1
+    Row.log.append(3)
+    Row.log[0] += 1
+
+bump()
+check_eq([[Row.made], Row.log], [[2], [2, 3]], "a class with a value template")
+let p = Positive(3)
+Positive.seen += 10
+check_eq([Positive.seen, p.seen], [11, 11], "a class with a precondition")

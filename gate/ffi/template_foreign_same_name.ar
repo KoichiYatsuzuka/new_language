@@ -72,3 +72,15 @@ check_eq([pair.x, pair.y], [2, 5], "a C++ struct through first")
 check_eq(fp.fp_pair_sum(pair), 7, "passed back to C++")
 check_eq(fp.fp_pair_sum(Pair(10, 20)), 30, "built in Arrow")
 check_eq(m.first[m.Pair]([m.Pair("l")]).left, "l", "the module's own class of that name")
+
+# ── 外部言語の型のフィールド ──
+class Holder:
+    mut who: cp.Person
+    mut pair: fp.Pair
+    mut own: m.Person
+
+mut held = Holder(bob, fp.fp_make_pair(1, 2), m.Person(3))
+held.who = cp.Probe.make_person("eve")
+held.pair = fp.fp_make_pair(4, 5)
+setattr(held, "who", cp.Probe.make_person("fay"))
+check_eq([held.who.get_name(), str(held.pair.y), str(held.own.v)], ["fay", "5", "3"], "fields of a stub's class")

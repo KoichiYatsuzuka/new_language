@@ -61,6 +61,10 @@ pub mod walk_mut;
 // `import` が束縛するテンプレートの名前（パーサと単相化が使う・open_bugs.md の #81）。
 #[path = "../../../src/template_imports.rs"]
 pub mod template_imports;
+#[path = "../../../src/trait_home.rs"]
+pub mod trait_home;
+#[path = "../../../src/trait_info.rs"]
+pub mod trait_info;
 // テンプレートの AST 置換（タスク 2-7）。単相化（2-8）を展開器・型検査から呼ぶため。
 #[path = "../../../src/template_subst.rs"]
 pub mod template_subst;

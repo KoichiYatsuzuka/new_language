@@ -1,0 +1,57 @@
+class Tag:
+    let s: str
+    fn __init__(mut self, s: str) -> None:
+        ...
+
+
+fn wrap(s: str) -> str:
+    ...
+
+trait Named:
+    let name: str
+    let tag: Tag
+    fn label(self) -> str:
+        ...
+    fn count(self) -> int:
+        ...
+    fn mk(self) -> Tag:
+        ...
+
+
+trait Pool[T]:
+    static mut all: list[T] = ...
+    fn put(mut self, x: T) -> int:
+        ...
+
+
+trait Vector<|N: int|>:
+    let xs: list[float]<|N|>
+    fn dot(self, o: list[float]<|N|>) -> float:
+        ...
+    fn at(self, i: int) {0 <= i and i < N} -> float:
+        ...
+
+
+trait Three:
+    let ys: list[int]<|SIZE|>
+    const K: int = ...
+    fn total(self) -> int:
+        ...
+
+
+class Own(Named):
+    let z: int
+    fn label(self) -> str:
+        ...
+    fn count(self) -> int:
+        ...
+    fn mk(self) -> Tag:
+        ...
+    fn __init__(mut self, name: str, tag: Tag, z: int) -> None:
+        ...
+
+
+class Mine(Pool[Tag]):
+    fn put(mut self, x: Tag) -> int:
+        ...
+

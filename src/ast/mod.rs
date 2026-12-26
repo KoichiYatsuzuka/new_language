@@ -100,6 +100,13 @@ pub struct SrcRange {
     pub end: usize,
 }
 
+impl SrcRange {
+    /// 同じファイルの同じ宣言か（写した宣言は、元の宣言と同じ範囲を持つ）。
+    pub(crate) fn same_place(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.tokens, &other.tokens) && self.start == other.start
+    }
+}
+
 /// 宣言の最初の位置だけを書く（[`Stmt::position`]）。トークンを使うのは、ビルドのときに終わるメタ関数だけ（full_compile_plan.md 6-2）。
 #[cfg(feature = "native")]
 impl serde::Serialize for SrcRange {

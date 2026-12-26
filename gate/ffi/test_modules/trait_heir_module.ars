@@ -1,0 +1,62 @@
+class D(trait_home_module.Named):
+    let x: int
+    fn label(self) -> str:
+        ...
+    fn count(self) -> int:
+        ...
+    fn mk(self) -> trait_home_module.Tag:
+        ...
+    fn __init__(mut self, name: str, tag: trait_home_module.Tag, x: int) -> None:
+        ...
+
+
+class Loc:
+    let q: int
+    fn __init__(mut self, q: int) -> None:
+        ...
+
+
+class P1(trait_home_module.Pool[Loc]):
+    fn put(mut self, x: Loc) -> int:
+        ...
+
+
+class P2(trait_home_module.Pool[st.Tag]):
+    fn put(mut self, x: st.Tag) -> int:
+        ...
+
+
+class V3(trait_home_module.Vector<|3|>):
+    let nm: str
+    fn dot(self, o: list[float]<|N|>) -> float:
+        ...
+    fn at(self, i: int) {0 <= i and i < N} -> float:
+        ...
+    fn __init__(mut self, xs: list[float]<|N|>, nm: str) -> None:
+        ...
+
+
+class T3(trait_home_module.Three):
+    fn total(self) -> int:
+        ...
+    fn __init__(mut self, ys: list[int]<|trait_home_module.SIZE|>) -> None:
+        ...
+
+
+fn make(name: str) -> D:
+    ...
+
+fn run(d: D) -> str:
+    ...
+
+fn over(n: Named) -> str:
+    ...
+
+fn is_named(x: Any) -> bool:
+    ...
+
+fn sums() -> float:
+    ...
+
+fn pools() -> list[int]:
+    ...

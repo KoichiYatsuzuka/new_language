@@ -315,7 +315,7 @@ impl<'a> Flow<'a> {
                 let v = self.eval(st, object);
                 let of = self.tables.iface_in(&self.module, trait_name).and_then(|t| t.methods.get(attr).cloned());
                 let own = self.info(v).class.as_ref().filter(|c| c.iface.is_none());
-                let own = own.and_then(|c| c.methods.get(&format!("{trait_name}::{attr}")).or_else(|| of.as_ref().and(c.methods.get(attr))).cloned());
+                let own = own.and_then(|c| c.methods.get(&crate::trait_home::member_key(trait_name, attr)).or_else(|| of.as_ref().and(c.methods.get(attr))).cloned());
                 own.or(of).map_or(Callee::Unknown, |fs| Callee::Fns(fs, Some(v)))
             }
             // `Box[int](..)`・`last[int](..)`: 具体化したクラスと関数

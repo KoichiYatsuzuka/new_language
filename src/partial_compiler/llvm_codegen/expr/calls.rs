@@ -1159,7 +1159,7 @@ impl<'a> GenCtx<'a> {
         // Method call via attribute access: obj.method(args)
         if let Expr::Attr { object, attr, .. } | Expr::TraitAccess { object, attr, .. } = func {
             let key = if let Expr::TraitAccess { trait_name, .. } = func {
-                format!("{trait_name}::{attr}")
+                crate::trait_home::member_key(trait_name, attr)
             } else {
                 attr.clone()
             };

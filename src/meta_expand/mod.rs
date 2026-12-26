@@ -30,6 +30,7 @@
 mod code;
 mod modules;
 mod monomorph;
+mod trait_statics;
 mod type_names;
 mod walk;
 // ⚠ エディタ（wasm）用。CLI は展開器の中で単相化するので、ルート crate では使わない。
@@ -41,7 +42,7 @@ mod signature;
 #[cfg_attr(feature = "editor", allow(dead_code))]
 pub mod shared_instances;
 
-pub use code::{code_concat, code_lines_as_values, code_shift, code_to_stmts_with, fill_splices, splice_count, Context};
+pub use code::{code_concat, code_lines_as_values, code_shift, fill_splices, splice_count, Context};
 pub(crate) use code::canonical_type;
 use walk::{decorator_label, expand_stmts, CHECKED};
 
@@ -341,7 +342,8 @@ impl Expander {
 
     /// 置き先の文脈に合わせて `Code` を文へ戻す（採番は本体と共有）。
     fn place(&self, code: &[CodeLine], ctx: Context) -> Result<Vec<Stmt>, String> {
-        code_to_stmts_with(code, ctx, Some(std::rc::Rc::clone(&self.node_counter)))
+        let traits = (&self.known_traits, &self.mono.templates.traits);
+        code::code_to_stmts(code, ctx, Some(std::rc::Rc::clone(&self.node_counter)), Some(traits))
     }
 
     /// 前口上（`gensym` など）を展開用インタプリタへ読み込む（タスク 3-1）。
@@ -685,11 +687,13 @@ fn expand_with(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String>
 fn expand_body(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String> {
     prescan_runtime_names(ex, &stmts);
     ex.mono.scan_type_names(&stmts);
-    let out = expand_stmts(ex, stmts, Context::TopLevel, std::rc::Rc::new(Vec::new()))?;
+    let mut out = expand_stmts(ex, stmts, Context::TopLevel, std::rc::Rc::new(Vec::new()))?;
+    trait_statics::canonical(&mut out);
     // ⚠⚠ 展開後の通常コードに残ったメタ関数への言及を弾く（§1.1・タスク 2-11）。
     //   関数の中の呼び出し・値としての使用・入れ子の定義・通常コードの `^`。
     if ex.has_metafns {
         ordinary::check(&out, &ordinary::MetaNames { plain: &ex.metafns, modules: &ex.modules })?;
+        ex.mono.templates.traits.check(&out).map_err(|(_, e)| e)?;
     }
     Ok(out)
 }

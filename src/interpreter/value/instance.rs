@@ -362,7 +362,7 @@ impl SlotDesc {
                     (TypeTag::Str, _) => SlotKind::Str,
                     (TypeTag::Other, FieldCheck::Typed(t)) if matches!(**t, InferredType::ListOf(_)) => SlotKind::List,
                     (TypeTag::Other, FieldCheck::Typed(t)) if matches!(**t, InferredType::DictOf(..)) => SlotKind::Dict,
-                    (TypeTag::Other, FieldCheck::Class { arrow: true, .. }) => SlotKind::Inst,
+                    (TypeTag::Other, FieldCheck::Class { arrow: Some(_), .. }) => SlotKind::Inst,
                     _ => SlotKind::Val,
                 };
                 let elem = match check {
@@ -1322,9 +1322,9 @@ impl InstanceData {
                 let ok = match self.shape().field_checks.get(idx) {
                     // ⚠ Arrow はクラス継承を許さない（trait だけが base）ので基本は完全一致。
                     //   ⚠ ただし `Exception` のスロットはすべての例外を受ける（`ClassValue::is_a`・10-19）。
-                    Some(FieldCheck::Class { name: expected, .. }) => {
+                    Some(FieldCheck::Class { name: expected, arrow }) => {
                         let vb = v_rc.borrow();
-                        vb.class().is_a(expected)
+                        FieldCheck::class_fits(vb.class(), expected, *arrow)
                             // new_type ラッパは基底名でも受ける（`new_type M: Dog` を Dog へ）。
                             || vb.class().new_type_base.as_deref() == Some(&**expected)
                     }

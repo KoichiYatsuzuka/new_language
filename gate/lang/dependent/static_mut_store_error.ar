@@ -1,0 +1,8 @@
+# static_mut_store_error.ar — 前提条件や値テンプレートを持つクラスは、`static mut` へ書くときの名前でなければ、値として使えない（open_bugs.md の #188）
+class Row<|N: int|>:
+    let xs: list[int]<|N|>
+    static mut made: int = 0
+
+Row.made = "x"  # expect: static FieldTypeMismatch
+let c = Row  # expect: static ConditionLost
+Row.made += [Row].count(1)  # expect: static ConditionLost

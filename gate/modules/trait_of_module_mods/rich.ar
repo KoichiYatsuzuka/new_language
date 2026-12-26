@@ -1,0 +1,56 @@
+# フィールドの型・private・例外・列挙・protocol・自分のサブクラスの判定（trait_of_module.ar）
+class Tag:
+    let s: str
+enum Color:
+    RED
+    BLUE
+protocol HasS:
+    let s: str
+mut log: list[str] = []
+let table: dict[str, int] = {"a": 1}
+trait Rich:
+    mut tag: Tag
+    mut opt: Option[Tag]
+    let col: Color
+    private:
+    mut hid: int
+    public:
+    fn set_hid(mut self, let n: int) -> int:
+        self.hid = n + table["a"]
+        return self.hid
+    fn swap(mut self, let t: Tag) -> Tag:
+        let old = self.tag
+        self.tag = t
+        log.append(t.s)
+        return old
+    fn kind(self) -> str:
+        if self.col == Color.RED:
+            return "red"
+        return "blue"
+    fn who(self) -> str:
+        if self is Special:
+            return "special " + self.nick
+        return "plain"
+    fn fail(self) -> None:
+        raise Oops("bad")
+    fn guarded(self) -> str:
+        try:
+            self.fail()
+        except Oops as e:
+            return "caught " + e.message
+        return ""
+    fn pick(self, let x: Union[Tag, int]) -> str:
+        match x:
+            is Tag:
+                return x.s
+            is int:
+                return str(x)
+        return ""
+    fn proto(self, let h: HasS) -> str:
+        return h.s
+    fn comp(self) -> list[Tag]:
+        return [Tag(k) for k in table]
+class Oops(Error):
+    pass
+class Special(Rich):
+    let nick: str

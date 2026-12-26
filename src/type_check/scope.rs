@@ -143,6 +143,11 @@ impl TypeChecker {
     /// ⚠ エントリのファイルの CLI の引数 `args`（`cli_args_type`・open_bugs.md の #30）も大域の変数なので同じ（実行時も最上位の
     ///   `let args = ..` は `NameError: variable 'args' is already declared`）。仮引数の `args` は大域を隠せる（ほかの大域と同じ）。
     pub(super) fn already_declared(&self, name: &str) -> bool {
+        // 別のモジュールの trait から継いだメソッドの本体は、trait のモジュールで確かめてある。このファイルの最上位の名前は使わないので、
+        // 同じ名前のローカルを宣言してよい（open_bugs.md #38）
+        if self.state.in_home_copy {
+            return self.state.lookup_depth(name).is_some_and(|d| d > 0);
+        }
         self.lookup(name).is_some() || super::names::is_runtime_global_name(name) || self.cli_args_type(name).is_some()
     }
 

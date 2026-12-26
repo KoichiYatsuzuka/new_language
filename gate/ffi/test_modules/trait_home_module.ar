@@ -1,0 +1,53 @@
+# native_trait_of_module.ar の trait を宣言するモジュール（コンパイルしない）
+class Tag:
+    let s: str
+
+const SIZE: int = 3
+let sep: str = "-"
+mut calls: int = 0
+
+fn wrap(let s: str) -> str:
+    return "<" + s + ">"
+
+trait Named:
+    let name: str
+    let tag: Tag
+
+    fn label(self) -> str:
+        return wrap(self.name) + sep + self.tag.s
+
+    fn count(self) -> int:
+        calls += 1
+        return calls
+
+    fn mk(self) -> Tag:
+        let t: Tag = Tag("mk")
+        return t
+
+trait Pool[T]:
+    static mut all: list[T] = []
+    fn put(mut self, let x: T) -> int:
+        static mut n: list[T] = []
+        n.append(x)
+        self.all.append(x)
+        return len(n)
+
+trait Vector<|N: int|>:
+    let xs: list[float]<|N|>
+    fn dot(self, let o: list[float]<|N|>) -> float:
+        let n: int = SIZE
+        return sum([a * b for a, b in zip(self.xs, o)])
+    fn at(self, let i: int) {0 <= i and i < N} -> float:
+        return self.xs[i]
+
+trait Three:
+    let ys: list[int]<|SIZE|>
+    const K: int = SIZE + 1
+    fn total(self) -> int:
+        return sum(self.ys) + self.K
+
+class Own(Named):
+    let z: int
+
+class Mine(Pool[Tag]):
+    pass

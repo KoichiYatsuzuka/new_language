@@ -1,0 +1,18 @@
+# foreign_trait_of_module.ar — 外部言語の型を使う、別のモジュールの trait を継ぐ（正例・open_bugs.md の #38）
+#
+# 継ぐ側のファイルは `cs_probe` も `ffi_probe` も `math` も取り込んでいない。trait のメソッドは、trait のモジュールが取り込んだものを使う。
+from ..lib.check import check_eq
+
+from test_modules.trait_foreign_module import Greeter
+import test_modules.trait_foreign_module as m
+
+class Person:
+    let q: str
+
+class Host(Greeter):
+    let mine: Person
+
+let h = Host(m.cp.Probe.make_person("bob"), m.Person(7), Person("me"))
+check_eq([h.greet(), h.other("ann").get_name(), h.mine.q], ["I am bob7", "ann", "me"], "a C# object in a trait's field")
+check_eq([h.sum(), int(h.root(16.0))], [7, 4], "a C++ struct and a Python module")
+check_eq([h.is_foreign(h.who), h.is_foreign(h.own), h.is_foreign(h.mine)], [[True, False], [False, True], [False, False]], "three types named Person")

@@ -32,6 +32,13 @@ class Kit(Named):
     fn name(self) -> str:
         return "entry " + self.k
 
+# テンプレートのモジュールの trait を継ぐクラス。同じ名前の自分の `Named` を継ぐ `Kit` は `c.named` の制約を満たさない（open_bugs.md #38）
+class Heir(c.Named):
+    let k: str
+
+    fn name(self) -> str:
+        return "heir " + self.k
+
 enum Color:
     GREEN
     BLACK
@@ -102,7 +109,7 @@ check_eq(c.first[Mine[Tag]]([m]).get().q, 3, "an instantiation of the entry's te
 check_eq(c.first[Color]([Color.BLACK]) == Color.BLACK, True, "enum")
 check_eq(c.first[Meter]([Meter(1.5)]) is Meter, True, "new_type")
 check_eq(c.first[Kit]([Kit("tama")]).loud(), "entry tama!", "a class with a trait of the same name")
-check_eq(c.named[Kit](Kit("mike")), "entry mike", "a constraint")
+check_eq(c.named[Heir](Heir("mike")), "heir mike", "a constraint")
 
 # 名前がぶつかる型の、テンプレートと関係の無い使い方
 let u: Option[Tag] = make(1)

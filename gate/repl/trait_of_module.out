@@ -1,0 +1,6 @@
+<n>-t
+7
+<e>-t
+['True', '7', '1', '1']
+ParseError: ParseError: class `Bad` cannot inherit from `tm.Tag` (only traits are allowed as bases)
+mine

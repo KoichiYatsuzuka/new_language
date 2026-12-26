@@ -1,0 +1,44 @@
+# trait_of_module_error.ar — 別のモジュールの trait を継ぐクラスの、静的なエラー（open_bugs.md の #38）。正例: trait_of_module.ar
+from trait_of_module_mods.named import Named, Tag as NTag
+import trait_of_module_mods.other as other
+import trait_of_module_mods.rich as mo
+from trait_of_module_mods.rich import Rich
+import trait_of_module_mods.vec as v
+
+class Tag:
+    let z: int
+
+# trait のフィールドとメソッドの型は、trait のモジュールの `Tag`
+class R(Rich):
+    pass
+mut r = R(Tag(1), None, mo.Color.RED, 0)           # expect: static CallArgTypeMismatch "rich.Tag"
+r.tag = Tag(1)                                     # expect: static FieldTypeMismatch "rich.Tag"
+let hid = r.hid                                    # expect: static PrivateAccessError
+let t: Tag = r.swap(mo.Tag("a"))                   # expect: static VarTypeMismatch "rich.Tag"
+r.nope()                                           # expect: static NoSuchMember
+
+# 値テンプレートと条件
+class V3(v.Vector<|3|>):
+    pass
+class T3(v.Three):
+    pass
+let a = V3([1.0, 2.0])                             # expect: static ConditionFalse
+let dot = a.dot([1.0, 1.0])                        # expect: static ConditionFalse
+let at = a.at(3)                                   # expect: static ConditionFalse
+let t3 = T3([1, 2])                                # expect: static ConditionFalse
+
+# シグネチャの合わない上書き・`Trait` を通した読み書き
+class F(other.Fr):                                 # expect: static TraitConformanceFailed "other.Fr"
+    fn v(self) -> str:
+        return ""
+mut f = F(1)
+f.w = 3                                            # expect: static AssignToImmutableField
+let u = f::other.Fr.nope                           # expect: static NoSuchMember "other.Fr"
+let w = f::Named.name                              # expect: static NoSuchMember
+
+# 渡せるのは、その trait を継ぐクラスだけ（`other.Named` は同じ名前の別の trait）
+class O(other.Named):
+    pass
+fn show(let n: Named) -> str:
+    return n.label()
+let s = show(O())                                  # expect: static CallArgTypeMismatch

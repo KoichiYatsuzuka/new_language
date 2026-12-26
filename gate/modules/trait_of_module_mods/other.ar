@@ -1,0 +1,12 @@
+# named.ar と同じ名前の trait・本体の無いメソッド（trait_of_module_*_error.ar）
+trait Named:
+    fn f(self) -> int:
+        return 1
+trait Fr:
+    fn v(self) -> int:
+        ...
+    let w: int
+    fn f(self) -> int:
+        return 1
+    fn label(self) -> str:
+        return ""

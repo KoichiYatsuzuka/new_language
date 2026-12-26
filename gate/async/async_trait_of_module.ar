@@ -1,0 +1,25 @@
+# async_trait_of_module.ar — 別のモジュールの trait を継ぐクラスのインスタンスを、タスクで使う（正例・open_bugs.md の #38）
+from ..lib.check import check_eq
+
+import async_trait_of_module_mods.home as home
+from async_trait_of_module_mods.home import Named
+
+class Tag:
+    let z: int
+
+class D(Named):
+    let mine: Tag
+
+let d = D("n", home.Tag("t"), Tag(1))
+let mng = AsyncManager()
+mng <- async->list[str]:
+    block_return [d.label(), d.mk().s, str(d is Named), str(d is home.Named), str(d.mine.z)]
+mng <- async->list[str]:
+    let made = D("m", home.Tag("u"), Tag(2))
+    block_return [made.label(), str(made.count()), str(made.tag is home.Tag), str(made.tag is Tag), str(made.mine.z)]
+mng.wait_for_finish()
+check_eq(mng.error_list, [None, None], "no error in the tasks")
+let results = mng.results
+check_eq(results[0], ["<n>-t", "mk", "True", "True", "1"], "an instance made by the caller")
+check_eq(results[1], ["<m>-u", "1", "True", "False", "2"], "an instance made by the task")
+check_eq(d.count(), 1, "the caller's module variable")

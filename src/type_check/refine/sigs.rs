@@ -391,6 +391,8 @@ impl Tables {
     }
 
     fn collect_module(&mut self, module: &str, stmts: &[Stmt], seen: &mut HashSet<String>) {
+        // クラスの表は、継ぐ trait の宣言から作る（別のモジュールの trait も・open_bugs.md #38）
+        for_each_module(stmts, seen, &mut |key, body, seen| self.collect_module(key, body, seen));
         let module: Rc<str> = Rc::from(module);
         for st in stmts {
             match st {
@@ -422,7 +424,6 @@ impl Tables {
                 _ => {}
             }
         }
-        for_each_module(stmts, seen, &mut |key, body, seen| self.collect_module(key, body, seen));
     }
 
     fn add_fixed(&mut self, q: String, module: &Rc<str>, ann: Option<String>, init: &Expr) {

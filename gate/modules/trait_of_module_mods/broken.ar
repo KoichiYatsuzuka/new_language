@@ -1,0 +1,7 @@
+# 本体にエラーのある trait（trait_of_module_body_error.ar）
+trait B:
+    let a: int
+    fn z(self) -> int:
+        return self.a + "x"
+    fn w(self) -> int:
+        return self.nothing

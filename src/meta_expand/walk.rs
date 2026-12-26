@@ -98,7 +98,7 @@ fn expand_placing_call(
     ex.place(&code, ctx)
 }
 
-/// クラスの本体を展開し、パーサが保留した仕上げ（自動 `__init__`・trait の既定の実装）を行う。
+/// クラスの本体を展開し、パーサが保留した仕上げ（自動 `__init__`・trait の既定の実装）を行う。`out`: クラスの前に置いた文。
 fn expand_class_body(
     ex: &mut Expander,
     name: &str,
@@ -106,6 +106,7 @@ fn expand_class_body(
     base_args: &[Vec<String>],
     body: Vec<Stmt>,
     here: &std::rc::Rc<Vec<Frame>>,
+    out: &mut Vec<Stmt>,
 ) -> Result<Vec<Stmt>, String> {
     // ⚠⚠ 装飾子があったクラスは**パース時に仕上げを保留してある**
     //    （タスク 2-4。`parse_class_def` を参照）。展開でメンバーが確定した
@@ -118,6 +119,7 @@ fn expand_class_body(
     let mut body = expand_stmts(ex, body, Context::TypeBody, std::rc::Rc::clone(here))?;
     reject_leftover_body_calls(&body, name)?;
     if deferred {
+        ex.mono.templates.traits.refresh(bases, &mut ex.known_traits)?;
         let bases_with_args: Vec<(String, Vec<String>)> = bases
             .iter()
             .cloned()
@@ -131,6 +133,7 @@ fn expand_class_body(
             &ex.node_counter,
         )
         .map_err(|e| format!("MetaError: while finishing class '{name}': {e}"))?;
+        out.extend(ex.mono.templates.traits.finished(name, 0, bases));
     }
     Ok(body)
 }
@@ -157,13 +160,16 @@ fn expand_trait_body(
     // 展開で増えたメンバー（置いたメソッド・フィールド）を、この trait を継ぐクラスの仕上げへ届ける（open_bugs.md #60）。
     // パーサが本体から作った情報（`TraitInfo`）は展開の前の顔ぶれなので作り直す。継ぐクラスは仕上げを保留してあり、この後ろで
     // 展開するときに仕上げる（`class_finalize_deferred`）。⚠ 置いたメソッドの型注釈もパーサと同じ規則で確かめる
+    // ⚠ モジュールの trait は、パーサの情報がここまで届かない（モジュールごとの別のパーサが読む）ので、いつも作る
     if deferred {
         crate::parser::classes::check_trait_method_annotations(&body)
             .map_err(|e| format!("MetaError: while finishing trait '{name}': {e}"))?;
-        ex.known_traits.insert(
-            name.to_string(),
-            crate::parser::classes::trait_info_from_body(template_params, &body, true),
-        );
+        let absolute = crate::module_path::absolute_type(&ex.mono.templates.module, name);
+        ex.mono.templates.traits.note_deferred(absolute);
+    }
+    if ex.has_metafns && (deferred || !ex.known_traits.contains_key(name)) {
+        let info = crate::parser::classes::trait_info_from_body(template_params, &body, deferred);
+        ex.known_traits.insert(name.to_string(), info);
     }
     Ok(body)
 }
@@ -317,7 +323,7 @@ pub(super) fn expand_stmts(
                     })
                 });
                 let outer = std::mem::replace(&mut ex.owner, owner);
-                let body = expand_class_body(ex, &name, &bases, &base_args, body, &here);
+                let body = expand_class_body(ex, &name, &bases, &base_args, body, &here, &mut out);
                 ex.owner = outer;
                 let body = body?;
                 out.push(Stmt::ClassDef { src: src.clone(),

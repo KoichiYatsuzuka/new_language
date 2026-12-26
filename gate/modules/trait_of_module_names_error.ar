@@ -1,0 +1,6 @@
+# trait_of_module_names_error.ar — 同じ名前の 2 つの trait は、一緒に継げない（`Named::label` が 2 つになる・open_bugs.md の #38）
+from trait_of_module_mods.named import Named
+import trait_of_module_mods.other as other
+
+class D(Named, other.Named):                       # expect: parse - "cannot inherit from both"
+    pass

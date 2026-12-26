@@ -589,7 +589,9 @@ impl TypeRegistryBuilder {
                 self.reg.arrow_class_names.insert(bare.to_string());
             }
         }
-        self.reg.class_bases.insert(name.to_string(), bases.to_vec());
+        // 別のモジュールの trait（`__mod__.m.tm.Named`・open_bugs.md #38）は修飾名で持つ
+        let bases: Vec<String> = bases.iter().map(|b| strip_absolute(b).into_owned()).collect();
+        self.reg.class_bases.insert(name.to_string(), bases.clone());
         // ⚠ `bases` と `base_args` は**同じ順序**（`ast.rs` の不変条件）。
         //   zip なので長さがずれても壊れず、足りない分が落ちるだけ。
         self.reg.class_base_args.insert(

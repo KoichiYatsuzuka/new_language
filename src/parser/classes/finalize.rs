@@ -5,11 +5,7 @@ use std::collections::HashMap;
 use super::annotations::ann_indistinguishable;
 use crate::ast::{Accessibility, Expr, FieldKind, Param, Resolution, Stmt};
 use crate::token::Span;
-
-/// 本体に展開で増えるメンバー（`!装飾子` の付いたメンバー・配置メタ関数の呼び出し）があるか。
-pub(crate) fn body_has_expansions(body: &[Stmt]) -> bool {
-    body.iter().any(|s| matches!(s, Stmt::MetaDecorated { .. } | Stmt::Expr(_, ..)))
-}
+pub(crate) use crate::trait_info::{body_has_expansions, trait_info_from_body};
 
 /// クラスの仕上げ（[`finalize_class_body`]）を展開の後へ回すか: 本体に展開で増えるメンバーがあるか、基底の trait の顔ぶれが
 /// 展開の後に決まる（[`crate::parser::TraitInfo::deferred`]・open_bugs.md #60）。パーサ（`parse_class_def`）と展開器が同じ判定を使う。
@@ -43,43 +39,6 @@ pub(crate) fn check_trait_method_annotations(body: &[Stmt]) -> Result<(), String
     Ok(())
 }
 
-/// trait の本体から、クラスの仕上げが使う情報（フィールド・仮想メソッド・本体を持つメソッド）を集める。
-///
-/// **本体を持つメソッド（デフォルト実装）**は、クラスが同名を定義していなければクラス本体へ注入する（`inject_trait_default_methods`）。
-/// ⚠ `exec_trait_def` は trait のメソッド本体を保持しないので、実行時に引き継ぐ先が無い。
-///   これが無いと「trait にデフォルト実装を書けるが呼べない」状態になる（実バグ）。
-pub(crate) fn trait_info_from_body(
-    template_params: &[crate::ast::TemplateParam],
-    body: &[Stmt],
-    deferred: bool,
-) -> crate::parser::TraitInfo {
-    // フィールド情報（名前・種別・型・デフォルト有無）
-    let fields: Vec<(String, FieldKind, String, bool)> = body
-        .iter()
-        .filter_map(|s| match s {
-            Stmt::Field { name, kind, type_ann, default, .. } => {
-                Some((name.clone(), kind.clone(), type_ann.clone(), default.is_some()))
-            }
-            _ => None,
-        })
-        .collect();
-    // 仮想メソッド（is_abstract: true）の名前
-    let virtual_methods: Vec<String> = body
-        .iter()
-        .filter_map(|s| match s {
-            Stmt::FnDef { name, is_abstract: true, .. } => Some(name.clone()),
-            _ => None,
-        })
-        .collect();
-    // `gen` のメソッドはいつも本体を持つ（open_bugs.md の #37。以前は `fn` だけを集め、`gen` の既定のメソッドはクラスに入らなかった）
-    let default_methods: Vec<Stmt> = body
-        .iter()
-        .filter(|s| matches!(s, Stmt::FnDef { is_abstract: false, .. } | Stmt::GenDef { .. }))
-        .cloned()
-        .collect();
-    crate::parser::TraitInfo { template_params: template_params.to_vec(), fields, virtual_methods, default_methods, deferred }
-}
-
 /// trait の型変数 → クラスが基底に書いた型引数（`class I(H[int])` なら `T` → `int`）。個数が違えばエラー（以前は、足りない型変数は
 /// そのまま残り、余りは捨てていた・open_bugs.md #35）。
 /// ⚠ 型引数を書かない `class C(H)` は照合せず、何も置き換えない（`gate/lang/classes/trait_template_args.ar`・型検査の
@@ -93,6 +52,7 @@ fn trait_type_map(
     args: &[String],
 ) -> Result<HashMap<String, String>, String> {
     let params = &info.template_params;
+    let base = crate::module_path::shown_type(base);
     if !args.is_empty() && params.len() != args.len() {
         return Err(format!(
             "StaticTypeError: class `{class_name}` gives {} type argument(s) to trait `{base}`, which takes {}{}",
@@ -158,8 +118,10 @@ pub(crate) fn finalize_class_body(
             }
             return Err(format!(
                 "StaticTypeError: class `{class_name}` inherits field `{fname}` without a default from both \
-                 `{prev}` and `{tname}`, so the generated `__init__` cannot take both — define `__init__` and \
-                 set them as `self::{prev}.{fname}` and `self::{tname}.{fname}`"
+                 `{0}` and `{1}`, so the generated `__init__` cannot take both — define `__init__` and \
+                 set them as `self::{0}.{fname}` and `self::{1}.{fname}`",
+                crate::module_path::shown_type(prev),
+                crate::module_path::shown_type(tname)
             ));
         }
     }
@@ -197,6 +159,7 @@ pub(crate) fn collect_trait_fields_and_check_virtuals(
     body: &[Stmt],
 ) -> Result<Vec<(String, String, String, bool)>, String> {
     let mut trait_required = Vec::new();
+    let shown = crate::module_path::shown_type;
     // ⚠ 2 つの trait が同じ名前のフィールドを持ってよい（open_bugs.md #43・2026-12-15 の利用者の決定「①」）: 別々のスロット
     //   （`build_field_index`）として持ち、`obj::Creature.hp` / `obj::Item.hp` で書き分ける。無修飾の `obj.hp` だけが
     //   型検査の曖昧のエラー（`AmbiguousTraitField`）。以前はここで、書き分けていても定義そのものをエラーにしていた
@@ -220,7 +183,8 @@ pub(crate) fn collect_trait_fields_and_check_virtuals(
                 if !overridden {
                     return Err(format!(
                         "StaticTypeError: class `{class_name}` must override virtual method \
-                         `{virt}` from trait `{base}`"
+                         `{virt}` from trait `{}`",
+                        shown(base)
                     ));
                 }
             }
@@ -243,10 +207,11 @@ pub(crate) fn collect_trait_fields_and_check_virtuals(
                 if own_field_names.contains(&fname.as_str()) {
                     return Err(format!(
                         "StaticTypeError: class `{class_name}` redeclares field `{fname}` \
-                         which is already declared in trait `{base}`; \
+                         which is already declared in trait `{0}`; \
                          field redeclaration is not allowed — \
-                         access the trait's field as `self::{base}.{fname}` \
-                         (overriding applies to methods, not fields)"
+                         access the trait's field as `self::{0}.{fname}` \
+                         (overriding applies to methods, not fields)",
+                        shown(base)
                     ));
                 }
                 if !has_default {
@@ -311,7 +276,7 @@ pub(crate) fn inject_trait_default_methods(
                 continue;
             };
             // 総称の trait の `static mut` は、型引数ごとに別の変数（総称でない trait なら、継ぐクラスの全部で 1 つ・open_bugs.md #75）
-            // ⚠ 型引数の綴りは trait と同じファイルのもの（別のモジュールの trait は継げない・open_bugs.md #38）
+            // ⚠ 型引数の綴りはクラスのファイルのもの。別のモジュールの trait の同じ名前の型と混ざらないように、`trait_statics.rs` が展開の後で見分ける綴りにする
             let copy = || {
                 let mut copy = crate::template_subst::subst_stmt_renumbered(m, &type_map, node_counter);
                 crate::template_subst::mark_statics(&mut copy, args);
@@ -322,7 +287,7 @@ pub(crate) fn inject_trait_default_methods(
             // 生成コードの `obj::Trait.m()` も `Trait::m` のメソッドを呼ぶ。⚠ 名前に `::` を含むので、ソースから `obj.name` では引けない
             let mut qualified = copy();
             if let Stmt::FnDef { name: q, .. } | Stmt::GenDef { name: q, .. } = &mut qualified {
-                *q = format!("{base}::{mname}");
+                *q = crate::trait_home::member_key(base, mname);
             }
             to_add.push(qualified);
             if own_methods.contains(mname) {
@@ -332,8 +297,10 @@ pub(crate) fn inject_trait_default_methods(
             if let Some(prev) = seen.get(mname).filter(|prev| *prev != base) {
                 return Err(format!(
                     "StaticTypeError: class `{class_name}` inherits a default \
-                     implementation of `{mname}` from both `{prev}` and `{base}`; \
-                     override it in `{class_name}` to resolve the ambiguity"
+                     implementation of `{mname}` from both `{}` and `{}`; \
+                     override it in `{class_name}` to resolve the ambiguity",
+                    crate::module_path::shown_type(prev),
+                    crate::module_path::shown_type(base)
                 ));
             }
             seen.insert(mname.clone(), base.clone());

@@ -73,6 +73,28 @@ pub(crate) fn subst_type(type_name: &str, type_map: &HashMap<String, String>) ->
     out
 }
 
+/// 型の綴り `spelling` の中の名前（`.` でつないだものは 1 つ）を `f` の答えに置き換える。
+pub(crate) fn map_type_names(spelling: &str, mut f: impl FnMut(&str) -> String) -> String {
+    let mut out = String::with_capacity(spelling.len());
+    let mut word = String::new();
+    let mut flush = |word: &mut String, out: &mut String| {
+        if !word.is_empty() {
+            out.push_str(&f(word));
+            word.clear();
+        }
+    };
+    crate::dep_syntax::each_char(spelling, &mut |_, c, quoted| {
+        if !quoted && (c.is_alphanumeric() || matches!(c, '_' | '.')) {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(c);
+        }
+    });
+    flush(&mut word, &mut out);
+    out
+}
+
 /// 具体化の名前（`Box` と `[int]` から `"Box[int]"`・タスク 2-8）。
 ///
 /// ⚠⚠ **展開器（宣言を置く側）と実行時（登録する側）が同じ綴りを使う。** 実行時は定義した
@@ -637,7 +659,7 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
             handlers: handlers
                 .iter()
                 .map(|h| ExceptHandler {
-                    exc_type: h.exc_type.clone(),
+                    exc_type: subst_opt_type(&h.exc_type, type_map),
                     name: h.name.clone(),
                     name_mut: h.name_mut,
                     body: subst_stmts(&h.body, type_map),

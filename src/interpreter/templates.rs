@@ -44,6 +44,18 @@ impl ModuleState {
         });
         found.next().filter(|_| found.next().is_none())
     }
+
+    /// `class` が、外部言語のスタブ（C# / JS / C++ / Rust）が宣言したクラスか。その型の値は `Value::Instance` とは限らない（C# のオブジェクトは
+    /// `Value::CsObject`）。
+    pub(crate) fn is_stub_class(interp: &Interpreter, class: &crate::interpreter::ClassValue) -> bool {
+        interp.module_cache.iter().any(|((lang, _), state)| match state {
+            _ if crate::module_path::is_arrow_source_lang(lang) || lang == "py" => false,
+            ModuleState::Loaded(ns) => {
+                matches!(interp.namespace_member(ns, &class.name), Some(Value::Class(c)) if c.desc == class.desc)
+            }
+            _ => false,
+        })
+    }
 }
 
 impl TemplateInstances {
@@ -126,7 +138,7 @@ impl Interpreter {
             // ⚠ trait の名前はテンプレートのモジュールのもの。どの trait かは展開のときに確かめてあり（`TypeNames::implements`）、
             //   ここは名前だけを見る
             Some(Value::Class(cls)) => {
-                let bare = |n: &str| n.rsplit('.').next() == Some(trait_name);
+                let bare = |n: &str| crate::trait_home::bare_name(n) == crate::trait_home::bare_name(trait_name);
                 Ok(cls.bases.iter().any(|b| bare(b)))
             }
             Some(_) => Ok(false), // クラスでない値は trait を実装していない

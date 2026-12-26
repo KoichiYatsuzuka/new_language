@@ -62,7 +62,7 @@ pub(super) struct Templates {
     /// （型レベルの再帰 `Node[T]` の中の `Node[T]` で無限に潜らないように）。
     made: HashSet<String>,
     /// この枠のモジュールの名前（メインは空文字列）。型引数の名前を引く文脈（[`TypeNames`]）。
-    module: String,
+    pub(super) module: String,
     /// それまでに宣言されたクラス。制約付きの具体化は、型引数のクラスの宣言より後に置く（タスク 2-16）。
     classes: HashSet<String>,
     /// **テンプレートの宣言より前**に書かれた具体化（タスク 2-14）。宣言に出会ったら作る。
@@ -76,6 +76,8 @@ pub(super) struct Templates {
     /// `import` したモジュールごとの枠（タスク 2-15）。鍵は `lang:モジュールパス`（[`module_key`]）で、同じモジュールを
     /// 1 つの枠にまとめる（2-16・[`note_import`]）。
     modules: HashMap<String, ModuleFrame>,
+    /// `import` した trait（それを継ぐクラスの仕上げに使う・open_bugs.md #38）。
+    pub(super) traits: crate::trait_home::ImportedTraits,
 }
 
 /// `import` したモジュールの枠（タスク 2-15）。具体化は**その `import` 文の本体の末尾**に置く（モジュールの名前は
@@ -194,6 +196,10 @@ fn note_import(t: &mut Templates, names: &TypeNames, st: &Stmt, at: usize) -> Ve
     }
     let mut noted = Vec::new();
     for b in t.exports.note(st) {
+        if let Some(home) = b.home {
+            t.traits.note(b.spelled, home);
+            continue;
+        }
         t.imports.insert(b.spelled.clone(), (b.module, b.name));
         noted.push(b.spelled);
     }
@@ -240,7 +246,7 @@ fn made_key_of(names: &TypeNames, name: &str, module: &str) -> String {
 impl Templates {
     /// モジュール `module`（メインは空文字列）の空の枠。
     pub(super) fn of_module(module: &str) -> Self {
-        Self { module: module.to_string(), ..Self::default() }
+        Self { module: module.to_string(), traits: crate::trait_home::ImportedTraits::of_module(module), ..Self::default() }
     }
 
     /// 具体化 `base[args]`（この枠での綴り）を作り済みか。`import` したテンプレートは、宣言したモジュールの枠までたどる。
@@ -503,7 +509,9 @@ fn instantiate(
             Some(_) => {
                 let missing = |c: &&String| m.names.implements(&m.templates.module, a, c) != Some(true);
                 if let Some(c) = p.constraints.iter().find(missing) {
-                    return Err(constraint_violation(a, c, &p.name));
+                    // 同じ名前の別の trait を継ぐクラスもあるので、モジュールの名前から書く
+                    let c = m.names.identity(c, &m.templates.module);
+                    return Err(constraint_violation(a, &crate::module_path::shown_type(&c), &p.name));
                 }
             }
             // ⚠ まだ宣言されていないクラス（関数の本体の中の具体化など）。そのクラスの宣言に

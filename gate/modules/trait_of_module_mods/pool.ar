@@ -1,0 +1,12 @@
+# 総称の trait の `static mut`。`Tag` は取り込むファイルにも別の `Tag` がある（trait_of_module.ar）
+class Tag:
+    let s: int
+trait Pool[T]:
+    static mut all: list[T] = []
+    fn put(mut self, let x: T) -> int:
+        static mut n: list[T] = []
+        n.append(x)
+        self.all.append(x)
+        return len(n)
+class Mine(Pool[Tag]):
+    pass

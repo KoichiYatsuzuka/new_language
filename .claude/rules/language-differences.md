@@ -51,6 +51,11 @@
   defines itself still work.
 - **A trait's default implementation uses only members the trait declares** (open_bugs.md #97, decided 2026-12-26): `self.width` where the
   trait declares no `width` is a static `NoSuchMember`, whatever the implementing classes have. Declare it in the trait, or narrow (`if self is Square:`).
+- **A class may inherit a trait of another module** (open_bugs.md #38, decided 2026-12-26): `from m.tm import Named` / `class D(Named)` or
+  `class D(tm.Named)`. Its default methods and field types mean the names of the module that declares the trait, never those of the class's file.
+  Static errors: two bases with the same bare name (`a.Named`, `b.Named`), a file that redeclares a built-in name the inherited methods use, and a
+  trait whose default method freezes a variable of its module. A template constraint (`f[T: Named]`) means the template module's `Named`, so a class
+  that inherits another trait of the same name does not satisfy it.
 - **Through a trait's name you can call `class_method`s and methods with a body** (open_bugs.md #94, decided 2026-12-26): `Shape.describe()`
   (`cls` is the trait itself) and `Shape.label(s)` (the trait's implementation, like `s::Shape.label()`). A `static fn`, a method without a
   body and any method of a trait with type parameters are a static `TraitMethodThroughName`.

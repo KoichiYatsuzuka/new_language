@@ -1,0 +1,30 @@
+# shapes.ar — trait_from_module.ar / trait_from_module_error.ar が取り込むモジュール
+class Color:
+    let name: str
+
+let unit: str = "cm2"
+mut drawn: int = 0
+
+fn describe(let color: Color, let area: float) -> str:
+    return color.name + " " + str(area) + unit
+
+trait Shape:
+    let color: Color
+
+    fn area(self) -> float:
+        ...
+
+    # 既定の実装は、このモジュールの関数・変数・クラスを使う
+    fn label(self) -> str:
+        drawn += 1
+        return describe(self.color, self.area())
+
+    fn painted(self) -> Color:
+        return Color("light " + self.color.name)
+
+trait Stack[T]:
+    mut items: list[T]
+
+    fn push(mut self, let x: T) -> int:
+        self.items.append(x)
+        return len(self.items)
