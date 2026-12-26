@@ -101,6 +101,30 @@ check_eq([type(s(1)).__name__, type(t(1)).__name__], ["C", "D"], "static read as
 check_eq([type(x).__name__ for x in map(D.st, [1])], ["D"], "passed to map")
 check_eq(C.st == s, True, "the same function")
 
+# 型の中でだけ `Self` を書く `static fn` も、値として読むとクラスを覚えている（以前は、呼ぶと「expected `Self`, got `Typed`」）
+class Typed:
+    public:
+    let v: int
+
+    static fn asserted(let x: Any) -> Self:
+        return x mustbe Self
+
+    static fn in_block(let x: int) -> int:
+        let y = block ->Self:
+            block_return Typed(x)
+        return y.v
+
+    static fn nested(let x: Any) -> int:
+        fn inner(let z: Any) -> int:
+            let w = z mustbe Self
+            return w.v
+        return inner(x)
+
+let asserted = Typed.asserted
+let in_block = Typed.in_block
+let nested = Typed.nested
+check_eq([asserted(Typed(1)).v, in_block(2), nested(Typed(3))], [1, 2, 3], "Self only in types")
+
 # trait の既定の本体では、実装したクラス
 trait T:
     fn twin(self) -> Self:

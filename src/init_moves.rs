@@ -2,7 +2,8 @@
 //
 // 実行時（`interpreter/classes/init_moves.rs`）と、コンパイル済みコードを出すとき（`llvm_codegen/overwritten_args.rs`）の両方が使う。
 
-use crate::ast::{Expr, Param, SeqEntry, Stmt};
+use crate::ast::{Expr, Param, Resolution, SeqEntry, Stmt};
+use crate::token::Span;
 use crate::{expr_walk, stmt_walk};
 use expr_walk::SubPart;
 use stmt_walk::StmtPart;
@@ -97,6 +98,66 @@ impl InitMoves {
         }
         moves
     }
+}
+
+/// `__init__` の本体 `body` を、調べた結果（[`InitMoves`]）が同じになる短い形にする。単独で動くプログラムの写し（`program_image::runtime_tree`）は
+/// 本体を残さないので、代わりにこれを置く（走らせない・open_bugs.md の #165）。どの名前がふつうのフィールドかは実行時のクラスで決まるので、どう決まっても
+/// 同じ結果になる形にする。
+///
+/// 例: `self.v = v * 2` / `self.next = next` / `print(v)` は `self.v = None` / `self.next = next` / `None` / `pass`
+pub(crate) fn outline(params: &[Param], body: &[Stmt]) -> Vec<Stmt> {
+    let at = Span::unknown;
+    let ident = |name: &str| Expr::Ident {
+        name: name.to_string(),
+        node_id: 0,
+        konst: Default::default(),
+        res: Resolution::Unresolved,
+        span: at(),
+    };
+    let attr = |object: &str, attr: &str| Expr::Attr {
+        object: Box::new(ident(object)),
+        attr: attr.to_string(),
+        span: at(),
+        attr_span: at(),
+        cache: Default::default(),
+        node_id: 0,
+    };
+    // 本体が代入する `self` のフィールド
+    let fields = std::cell::RefCell::new(Vec::<String>::new());
+    let moves = InitMoves::of_init(params, body, &|f| {
+        let mut fields = fields.borrow_mut();
+        if !fields.iter().any(|x| x == f) {
+            fields.push(f.to_string());
+        }
+        true
+    });
+    if !moves.closed {
+        return vec![Stmt::Expr(ident("self"), at())];
+    }
+    let params = &params[1..];
+    let mut out: Vec<Stmt> = Vec::new();
+    let mut moved: Vec<&str> = Vec::new();
+    for st in body {
+        let Some(Expr::Ident { name, .. }) = field_store(st, &|_| true) else { continue };
+        let Stmt::AttrAssign { target: Expr::Attr { attr: field, .. }, .. } = st else { continue };
+        if params.iter().take(32).position(|p| &p.name == name).is_some_and(|i| moves.params & (1 << i) != 0) {
+            out.push(Stmt::AttrAssign { target: attr("self", field), value: ident(name), span: at() });
+            moved.push(field);
+        }
+    }
+    for field in fields.into_inner().iter().filter(|f| !moved.contains(&f.as_str())) {
+        out.push(Stmt::AttrAssign { target: attr("self", field), value: Expr::None, span: at() });
+    }
+    if !moves.reads.is_empty() {
+        let branches = moves.reads.iter().map(|(i, f)| (attr(&params[*i].name, f), Vec::new())).collect();
+        out.push(Stmt::If { branches, else_body: None, span: at() });
+    }
+    if !moves.quiet {
+        out.push(Stmt::Expr(Expr::None, at()));
+    }
+    // 格納だけの本体にすると、パーサが合成したものに見える（`ast::synthesized_init`）
+    out.push(Stmt::Pass);
+    out
 }
 
 /// `st` が `self.f = 値`（`f` はふつうのフィールド）なら、その値の式。

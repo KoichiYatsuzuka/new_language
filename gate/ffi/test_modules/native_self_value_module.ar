@@ -58,6 +58,28 @@ class C:
         else:
             block_return Self(n)
 
+    # 中の関数の、型の中の `Self` と、2 段の中の関数（open_bugs.md の #163）
+    fn nested_types(self, let a: Any) -> str:
+        fn t(let q: Any) -> str:
+            let w = q mustbe Self
+            return type(w).__name__ + Self.__name__
+        return t(a)
+    static fn nested_test(let a: Any) -> bool:
+        fn t(let q: Any) -> bool:
+            return isinstance(q, Self)
+        return t(a)
+    static fn deep(let n: int) -> list[str]:
+        gen it(let k: int) -> Self:
+            for i in range(k):
+                yield Self(i)
+        fn outer(let a: int) -> str:
+            fn inner(let b: int) -> str:
+                return Self.__name__ + str(b)
+            return inner(a)
+        return [outer(x.v) for x in it(n)]
+    static fn listed(let a: Any) -> list[Self]:
+        return a mustbe list[Self]
+
 new_type D: C
 
 fn direct() -> list[int]:
@@ -68,3 +90,6 @@ fn names(let c: C) -> list[str]:
 
 fn typed(let c: C) -> list[int]:
     return [c.first([C(5)]).v, c.first([], C(6)).v, c.choose(1).v, c.choose(2).v]
+
+fn nested_all() -> list[Any]:
+    return [C(1).nested_types(C(2)), D(1).nested_types(D(2)), C.nested_test(C(1)), D.nested_test(C(1)), C.deep(2), D.deep(2), len(C.listed([C(1)]))]

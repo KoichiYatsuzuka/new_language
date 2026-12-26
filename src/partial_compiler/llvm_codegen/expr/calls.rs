@@ -711,6 +711,9 @@ impl<'a> GenCtx<'a> {
         // 名前つき引数・既定値を省いた呼び出しは、宣言の順の位置引数にそろえる（2-12）
         let normalized = self.normalized_args(func, args);
         let args = normalized.as_deref().unwrap_or(args);
+        // クラスの名前で呼ぶ `static fn` / `class_method fn` は、記号の名前の直接呼び出しにする（open_bugs.md #159）
+        let class_call = self.class_fn_call(func, args);
+        let (func, args) = class_call.as_ref().map_or((func, args), |(f, a)| (f, a.as_slice()));
         let callee_first = self.begin_callee_first(func, args);
         let out = self.gen_call_paths(func, args, site);
         if callee_first {

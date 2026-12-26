@@ -114,6 +114,7 @@ pub(super) fn builtin_registry() -> TypeRegistry {
         py_class_rep: HashMap::new(),
         template_params: HashMap::new(),
         scopes: Default::default(),
+        passed_builtins: HashMap::new(),
         main_fn_names: HashSet::new(),
     }
 }

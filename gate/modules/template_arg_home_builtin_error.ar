@@ -1,7 +1,0 @@
-# template_arg_home_builtin_error.ar — 組み込みの型は、同じ名前の型を宣言したモジュールのテンプレートへ渡せない（open_bugs.md #160）
-#
-# 渡すと `shop` の `KeyError` を指してしまうので、展開のときに断る。対になる正常系: template_arg_home.ar
-# expect-file: expand TemplateError "TemplateError: the type argument `KeyError` cannot be passed"
-import template_arg_home_mods.shop as shop
-
-print(shop.isit[KeyError](KeyError("k")))

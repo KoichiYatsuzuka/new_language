@@ -162,9 +162,11 @@ pub const FORM_SEQ_EXTEND: i32 = 5;
 pub const FORM_SEQ_FINISH: i32 = 6;
 /// 辞書のリテラルの `**d`（値 = 作りかけの `dict`・展開元。結果は作りかけの `dict`）。
 pub const FORM_DICT_MERGE: i32 = 7;
-/// メソッドの本体の `Self`（値 = `self`）。
+/// クラスの関数の頭で、本体の `Self` のクラスを束縛する変数の名前（`llvm_codegen/self_class.rs`）。利用者の名前は `$` を含まない。
+pub const SELF_CLASS_LOCAL: &str = "Self$0";
+/// 本体の `Self`（値 = `self`。無ければ名前による呼び出しの文脈のクラス）。
 pub const FORM_SELF_CLASS: i32 = 8;
-/// `x is Self`（値 = `x`・`self`、数 = `is not` か）。
+/// `x is Self`（値 = `x`・`self` かクラス、数 = `is not` か、文字列 = `Self` を含む型）。
 pub const FORM_IS_SELF: i32 = 9;
 /// `is_OK()` / `is_ERR()` で確かめた `Result` の中の値（数 = `Ok` か）。
 pub const FORM_RESULT_INNER: i32 = 10;

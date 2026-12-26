@@ -1009,7 +1009,7 @@ pub struct ClassValue {
     pub method_access: crate::interpreter::NameMap<Accessibility>,
     /// `static fn` で定義されたスタティックメソッド名のセット。`self` を受け取らない。
     pub static_method_names: crate::interpreter::NameSet,
-    /// `static fn` のうち、本体が `Self` を値として読むもの。関数の値だけではどのクラスから読んだか分からないので、`C.m` を値として読むと
+    /// `static fn` のうち、本体が `Self` を読むもの（`crate::self_reads`）。関数の値だけではどのクラスから読んだか分からないので、`C.m` を値として読むと
     /// クラスを束縛した関数になる（[`BoundTarget::Class`]・open_bugs.md の #80）。
     pub self_static_names: crate::interpreter::NameSet,
     /// `class_method fn` で定義されたクラスメソッド名のセット。第1引数は `cls`（クラス自身）。

@@ -10,6 +10,8 @@
 // | 関数の本体の docstring | `f.__doc__`（`eval/attrs.rs`） |
 // | 関数の中の `fn` / `gen` の定義（同じ順・同じ入れ子） | 関数の値を作る `callbacks/closures.rs`（番号で引く・`crate::nested_defs`） |
 // | パーサが合成した `__init__` の本体 | 直接格納の計画（`ast::synthesized_init`） |
+// | 手で書いた `__init__` の、引数を入れるフィールドの名前（`init_moves::outline`） | 引数を写さずに入れてよいか（`ClassSlots::init_moves`） |
+// | `Self` を読む `static fn` の、`Self` の読み 1 つ（`self_mark`） | `C.m` を値として読むとき、クラスを束縛するか（`ClassSlots::self_static_names`） |
 // | 最上位の文の種類・位置・束縛する名前、`let x = y` の `y` | 初期化関数との照らし合わせ（`crate::toplevel_code`）・束縛（`declare_toplevel`） |
 // | import 文と、Arrow の import 先の本体（同じ形にしたもの） | `exec/modules.rs` |
 //
@@ -18,7 +20,7 @@
 // ⚠ 走らせるときに構文木の新しい部分を読むようにしたら、ここでも残す。
 
 use crate::ast::synthesized_init;
-use crate::ast::{Expr, Param, Stmt};
+use crate::ast::{Expr, FieldKind, Param, Stmt};
 use crate::expr_walk::{self, SubPart};
 use crate::stmt_walk::{self, StmtPart};
 use crate::vm::compiler::{let_bind, LetBind};
@@ -149,7 +151,11 @@ impl Trim {
                 template_params: template_params.clone(),
                 params: self.params(params),
                 return_type: return_type.clone(),
-                body: self.fn_body(params, body),
+                body: {
+                    let mut out = self.fn_body(name, params, body);
+                    out.extend(is_static.then(|| self_mark(body)).flatten());
+                    out
+                },
                 is_abstract: *is_abstract,
                 is_static: *is_static,
                 is_class_method: *is_class_method,
@@ -165,7 +171,7 @@ impl Trim {
                 template_params: template_params.clone(),
                 params: self.params(params),
                 yield_type: yield_type.clone(),
-                body: self.fn_body(params, body),
+                body: self.fn_body(name, params, body),
                 access: access.clone(),
                 src: src.clone(),
             },
@@ -214,12 +220,15 @@ impl Trim {
     /// 関数の本体: docstring と、中の定義。
     ///
     /// ⚠ 空にはしない: 仮引数の無い `__init__` の空の本体は、パーサが合成したものに見える（`synthesized_init`）。
-    fn fn_body(&mut self, params: &[Param], body: &[Stmt]) -> Vec<Stmt> {
+    fn fn_body(&mut self, name: &str, params: &[Param], body: &[Stmt]) -> Vec<Stmt> {
         if synthesized_init(params, body).is_some() {
             return body.to_vec();
         }
         let mut out: Vec<Stmt> = body.first().filter(|s| matches!(s, Stmt::Expr(Expr::Str(_), _))).cloned().into_iter().collect();
         out.extend(self.defs_in(body));
+        if name == "__init__" {
+            out.extend(crate::init_moves::outline(params, body));
+        }
         if out.is_empty() {
             out.push(Stmt::Pass);
         }
@@ -235,7 +244,11 @@ impl Trim {
                     name: name.clone(),
                     kind: kind.clone(),
                     type_ann: type_ann.clone(),
-                    default: default.as_ref().map(|e| self.placeholder(e)),
+                    // `const G = fixed` は、`fixed` が `let` なら値を共有する（`class_var_init`）ので、名前は残す
+                    default: default.as_ref().map(|e| match (kind, e) {
+                        (FieldKind::Const, Expr::Ident { .. }) => e.clone(),
+                        _ => self.placeholder(e),
+                    }),
                     access: access.clone(),
                     src: src.clone(),
                 }),
@@ -291,6 +304,21 @@ impl Trim {
             SubPart::ForTarget(_) => {}
         });
     }
+}
+
+/// 本体 `body` が `Self` を読むなら、代わりに残す文（走らせない）。
+fn self_mark(body: &[Stmt]) -> Option<Stmt> {
+    let span = crate::token::Span::unknown;
+    crate::self_reads::reads_self(body, false).then(|| {
+        let read = Expr::Ident {
+            name: "Self".to_string(),
+            node_id: 0,
+            konst: Default::default(),
+            res: crate::ast::Resolution::Unresolved,
+            span: span(),
+        };
+        Stmt::Expr(read, span())
+    })
 }
 
 #[cfg(test)]
@@ -436,6 +464,33 @@ block:
         };
         assert_eq!(init("Plain"), Some(vec!["a".to_string(), "b".to_string()]));
         assert_eq!(init("Point"), None);
+    }
+
+    /// `static fn` が `Self` を読むかの答えは、取り除いた後も同じ（`C.make` を値として読むとき、クラスを束縛するかが決まる）。
+    #[test]
+    fn a_static_function_that_reads_self_still_does() {
+        let source = "\
+class C:
+    public:
+    static fn make() -> Self:
+        return Self()
+    static fn nested() -> str:
+        fn inner() -> str:
+            return Self.__name__
+        return inner()
+    static fn plain() -> int:
+        return 1
+";
+        let reads = |stmts: &[Stmt]| -> Vec<bool> {
+            let Stmt::ClassDef { body, .. } = &stmts[0] else { panic!("a class") };
+            body.iter().filter_map(|m| match m {
+                Stmt::FnDef { body, is_static: true, .. } => Some(crate::self_reads::reads_self(body, false)),
+                _ => None,
+            }).collect()
+        };
+        let (after, _) = runtime_tree(&parse(source));
+        assert_eq!(reads(&after), [true, true, false]);
+        assert_eq!(reads(&runtime_tree(&after).0), [true, true, false]);
     }
 
     /// import 先の本体も同じ形になる。Python のモジュールの本体は空。

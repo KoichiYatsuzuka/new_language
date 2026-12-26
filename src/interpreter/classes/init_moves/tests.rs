@@ -1,4 +1,5 @@
 use super::*;
+use crate::ast::Stmt;
 use crate::interpreter::tests::run_interp;
 
 /// 仮引数 `params`（`self` を除く）と本体 `body` の `__init__` を持つクラス `C`（フィールドは `v` / `next` / `w`）の、その `__init__` を調べた結果。
@@ -10,7 +11,18 @@ fn moves_of(params: &str, body: &str) -> InitMoves {
     );
     let interp = run_interp(&src);
     match interp.get_val("C") {
-        Some(Value::Class(c)) => c.rc().slots().init_moves.last().expect("an analysed __init__").clone(),
+        Some(Value::Class(c)) => {
+            let found = c.rc().slots().init_moves.last().expect("an analysed __init__").clone();
+            // 単独で動くプログラムの写しに置く形（open_bugs.md の #165）も、同じ結果になる
+            let class = c.rc();
+            let init = class.methods["__init__"].last().expect("an __init__");
+            let plain = |f: &str| class.field_index.contains_key(f) && !class.static_vars.contains_key(f);
+            let short = crate::init_moves::outline(&init.params, &init.body);
+            let again = |body: &[Stmt]| InitMoves::of_inits(&[(&init.params[..], body)], &plain);
+            assert_eq!(again(&short), again(&init.body), "{short:?}");
+            assert!(crate::ast::synthesized_init(&init.params, &short).is_none());
+            found
+        }
         other => panic!("C is a class: {other:?}"),
     }
 }

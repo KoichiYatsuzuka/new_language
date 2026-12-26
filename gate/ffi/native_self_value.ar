@@ -29,3 +29,4 @@ check_eq(m.typed(c), [5, 6, 1, 2], "types that mention Self, from compiled code"
 check_eq([c.first([m.C(5)]).v, c.first([], m.C(6)).v], [5, 6], "list[Self] / Option[Self]")
 check_eq([c.pick(m.C(3)).v, type(d.pick(m.D(3))).__name__], [3, "D"], "mustbe Self")
 check_eq([type(d.choose(1)).__name__, type(d.choose(2)).__name__, c.choose(2).v], ["D", "D", 2], "a block expression")
+check_eq(m.nested_all(), ["CC", "DD", True, False, ["C0", "C1"], ["D0", "D1"], 1], "nested functions that mention Self in types")

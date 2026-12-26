@@ -58,6 +58,7 @@ pub(super) fn lower(stmts: &mut Vec<Stmt>, original: &[Stmt], annotations: &AstA
     let mut f = Forms {
         annotations,
         plain_fns: call_args::plain_functions(original),
+        class_fns: class_fns::plain_class_fns(original),
         declared,
         arrow_fns: owned_locals::arrow_fn_names(&[], original),
         c_names,
@@ -67,8 +68,17 @@ pub(super) fn lower(stmts: &mut Vec<Stmt>, original: &[Stmt], annotations: &AstA
         sites: Vec::new(),
         externs: extern_fns::ExternFns::new(original),
         extern_rows: Vec::new(),
+        late: late_defs::LateDefs::new(original),
+        at: 0,
     };
-    crate::ast_rewrite::in_stmts(&mut f, stmts);
+    let mut out = Vec::with_capacity(stmts.len());
+    for (i, s) in stmts.drain(..).enumerate() {
+        f.at = i;
+        let mut one = vec![s];
+        crate::ast_rewrite::in_stmts(&mut f, &mut one);
+        out.append(&mut one);
+    }
+    *stmts = out;
     (f.sites, f.extern_rows)
 }
 
@@ -94,6 +104,8 @@ fn replaced_by_writing(t: Option<&InferredType>) -> bool {
 struct Forms<'a> {
     annotations: &'a AstAnnotations,
     plain_fns: HashMap<String, &'a [Param]>,
+    /// クラスの名前で直接呼べる `static fn` / `class_method fn`（`class_fns.rs`）
+    class_fns: HashMap<String, class_fns::ClassFn>,
     /// モジュールの最上位の名前
     declared: HashSet<String>,
     /// 関数の外の名前のうち、デコレータの無い `fn` / `gen` の定義だけが束縛するもの（値が C の関数になることは無い）
@@ -110,6 +122,9 @@ struct Forms<'a> {
     /// import したモジュールの関数と、そのうち呼んだもの
     externs: extern_fns::ExternFns<'a>,
     extern_rows: Vec<extern_fns::ExternRow>,
+    /// 定義の文の位置（`late_defs.rs`）と、今いる最上位の文の番号
+    late: late_defs::LateDefs,
+    at: usize,
 }
 
 struct FnScope {
@@ -148,10 +163,32 @@ impl Forms<'_> {
     }
 
     /// 型の名前 `t` を実行時に引く形（キャスト・`mustbe`）。
+    ///
+    /// `Self` を含む型はクラスの文脈で引く。直接の呼び出しで走る関数は文脈を作らないので、クラスを表す値を足して渡す（open_bugs.md #163）。
     fn typed(&mut self, code: i32, t: &str, text: String, arg: Expr, node_id: u32) -> Expr {
-        // `Self` はクラスの文脈で引く。直接の呼び出しで走るメソッドは文脈を作らない
-        let vm = t.contains("Self").then(|| "it uses `Self`".to_string());
-        self.site(FormSite { code, text, vm, ..Default::default() }, vec![arg], node_id, Span::unknown())
+        let mut args = vec![arg];
+        let mut vm = None;
+        if crate::self_reads::names_self(t) {
+            match self.self_source() {
+                Some(of) => args.push(of),
+                None => vm = Some("it uses `Self`".to_string()),
+            }
+        }
+        self.site(FormSite { code, text, vm, ..Default::default() }, args, node_id, Span::unknown())
+    }
+
+    /// `Self` のクラスを表す値の式: メソッドの本体の直下なら `self`、ほかは頭で束縛したクラス（`self_class.rs`）。クラスの外なら `None`。
+    fn self_source(&self) -> Option<Expr> {
+        if self.in_method() {
+            return Some(plain_ident("self"));
+        }
+        let outer = *self.types.last()?;
+        self.fns[outer..].iter().any(|f| f.own.contains(self_class::LOCAL)).then(|| plain_ident(self_class::LOCAL))
+    }
+
+    /// 呼び先が静的に 1 つに決まるなら、その仮引数（`class_method` の `cls` を除く）。
+    fn known_params(&self, func: &Expr) -> Option<&[Param]> {
+        class_fns::known_params(&self.plain_fns, &self.class_fns, func, |n| self.is_own(n))
     }
 
     fn is_own(&self, name: &str) -> bool {
@@ -171,20 +208,27 @@ impl Forms<'_> {
         fns.next().is_some_and(|f| f.has_self) && fns.next().is_none()
     }
 
-    fn self_ident() -> Expr {
-        Expr::Ident { name: "self".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() }
-    }
-
     /// 式の形による書き直し。
     fn shape(&mut self, e: &mut Expr) {
         let new = match e {
-            Expr::Ident { name, node_id, .. } if name == "Self" && self.in_method() => {
+            Expr::Ident { name, node_id, .. } if name == "Self" => {
                 let id = *node_id;
-                self.value(code::FORM_SELF_CLASS, 0, String::new(), vec![Self::self_ident()], id)
+                if self.in_method() {
+                    self.value(code::FORM_SELF_CLASS, 0, String::new(), vec![plain_ident("self")], id)
+                } else {
+                    let Some(of) = self.self_source() else { return };
+                    of
+                }
             }
-            Expr::IsType { expr, negated, type_name, node_id, .. } if type_name.trim() == "Self" && self.in_method() => {
-                let args = vec![take(expr), Self::self_ident()];
-                self.value(code::FORM_IS_SELF, i32::from(*negated), String::new(), args, *node_id)
+            // 頭の束縛の右辺（`self_class.rs`）
+            Expr::Ident { name, .. } if name == self_class::SOURCE => {
+                let of = if self.in_method() { vec![plain_ident("self")] } else { Vec::new() };
+                self.value(code::FORM_SELF_CLASS, 0, String::new(), of, 0)
+            }
+            Expr::IsType { expr, negated, type_name, node_id, .. } if crate::self_reads::names_self(type_name) => {
+                let Some(of) = self.self_source() else { return };
+                let text = type_name.trim().to_string();
+                self.value(code::FORM_IS_SELF, i32::from(*negated), text, vec![take(expr), of], *node_id)
             }
             Expr::Cast { object, type_name, node_id, .. } => self.typed(code::FORM_CAST, type_name, type_name.clone(), take(object), *node_id),
             Expr::MustBe { expr, guard_type, span, node_id } => {
@@ -296,7 +340,9 @@ impl Forms<'_> {
         };
         let named = !args.iter().all(|a| matches!(a, CallArg::Positional(_)));
         let cast = self.may_cast(func, args);
-        if !template && !cast {
+        // 定義の文より前に走りうる呼び出しは、束縛を確かめるために名前で引く（open_bugs.md #172）
+        let late = root_name(func).is_some_and(|n| !self.is_own(n) && self.late.may_be_unbound(self.at, n));
+        if !template && !cast && !late {
             // import した Arrow の関数（C の関数と違って、変数へ書き戻す値は無い）
             if let Some((path, given)) = self.externs.resolve(func, args, |n| self.is_own(n)) {
                 let row = self.extern_rows.iter().position(|r| r.path() == path).unwrap_or_else(|| {
@@ -315,12 +361,9 @@ impl Forms<'_> {
             }
         }
         let written = self.written_vars(func, args);
-        if !template && !cast && written.is_empty() {
+        if !template && !cast && !late && written.is_empty() {
             // 位置引数だけか、位置引数にそろえられる（`GenCtx::normalized_args`）
-            let plain = ident_name(func)
-                .filter(|n| !self.is_own(n))
-                .and_then(|n| self.plain_fns.get(n))
-                .is_some_and(|params| call_args::positional_args(params, args).is_some());
+            let plain = self.known_params(func).is_some_and(|params| call_args::positional_args(params, args).is_some());
             if !named || plain {
                 return;
             }
@@ -418,17 +461,15 @@ impl Forms<'_> {
             }
             // 名前空間の関数だけ（インスタンスのフィールド・クラスの属性の関数は、VM も書き戻さない・open_bugs.md #169）
             Expr::Attr { object, .. } => {
-                let mut root = &**object;
-                while let Expr::Attr { object, .. } = root {
-                    root = object;
-                }
-                ident_name(root).is_some_and(|n| self.c_names.contains(n) && !self.is_own(n))
+                root_name(object).is_some_and(|n| self.c_names.contains(n) && !self.is_own(n))
             }
             Expr::TemplateInstantiate { .. } => false,
             _ => true,
         };
         let params = match self.annotations.resolved_type(func.node_id().unwrap_or(0)) {
             Some(InferredType::Function { params, .. }) => params.as_ref(),
+            // クラスの値（`type[C]`・`Self(x)`）は C の関数ではない
+            Some(InferredType::TypeValOf(_)) => return Vec::new(),
             _ => None,
         };
         // 型から分からなければ、書きうるとする
@@ -436,10 +477,8 @@ impl Forms<'_> {
         if !may_be_c || args.len() > 30 || !args.iter().all(|a| matches!(a, CallArg::Positional(_))) {
             return Vec::new();
         }
-        let is_mut = |n: &str| {
-            let of_fn = self.fns.iter().rev().find(|f| f.own.contains(n));
-            of_fn.map_or(&self.mutability, |f| &f.mutability).get(n) == Some(&true)
-        };
+        let of_fn = |n: &str| self.fns.iter().rev().find(|f| f.own.contains(n)).map_or(&self.mutability, |f| &f.mutability);
+        let is_mut = |n: &str| of_fn(n).get(n) == Some(&true);
         args.iter()
             .enumerate()
             .filter_map(|(i, a)| match a.expr() {
@@ -458,7 +497,7 @@ impl Forms<'_> {
         if callee.is_some_and(|n| crate::vm::compiler::VM_BUILTIN_NAMES.contains(&n) && !self.declared.contains(n)) {
             return false;
         }
-        let params = callee.and_then(|n| self.plain_fns.get(n));
+        let params = self.known_params(func);
         let casts = |p: Option<&Param>, e: &Expr| match annotatable_node_id(e).and_then(|id| self.annotations.resolved_type(id)) {
             Some(InferredType::NamedInstance(c)) if self.annotations.has_cast_methods(c) => {
                 !p.is_some_and(|p| p.mutable || p.type_ann.as_deref() == Some(c.as_str()))
@@ -510,6 +549,19 @@ fn store_written(call: Expr, written: Vec<(usize, String)>, span: Span) -> Expr 
     }
     stmts.push(Stmt::BlockReturn(part(0), span.clone()));
     Expr::Block { stmts, return_type: None }
+}
+
+/// `a.b.c` の `a`（名前から始まる読みでなければ `None`）。
+fn root_name(e: &Expr) -> Option<&str> {
+    match e {
+        Expr::Attr { object, .. } => root_name(object),
+        _ => ident_name(e),
+    }
+}
+
+/// 名前の読み。
+fn plain_ident(name: &str) -> Expr {
+    Expr::Ident { name: name.to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() }
 }
 
 /// 部分の式を取り出す（後に残すのは `None` のリテラル。すぐに外側ごと置き換える）。

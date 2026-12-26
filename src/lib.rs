@@ -84,6 +84,7 @@ mod partial_compiler;
 mod py_stubs;
 // 手で書いた `__init__` が写さずに受け取れる仮引数の解析（open_bugs.md の #58 / #105）。
 mod init_moves;
+mod self_reads;
 // 「読むだけの関数」の解析（copy_alloc_speed_plan.md 4-1）。
 mod readonly_fns;
 #[cfg(feature = "vm")]

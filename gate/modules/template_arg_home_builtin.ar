@@ -1,0 +1,54 @@
+# template_arg_home_builtin.ar — 組み込みの例外を、同じ名前の型を宣言したモジュールのテンプレートへ渡す（open_bugs.md の #160）
+#
+# `shop` は `class KeyError` を持つ。テンプレートの本体は `shop` に置くので、以前は `KeyError` と書くと `shop` のものを指してしまい、
+# `TemplateError` で断っていた。いまはどのモジュールからも組み込みの `KeyError` を指す。対になる禁止の形: template_arg_home_local_error.ar
+from ..lib.check import check_eq
+
+import template_arg_home_mods.shop as shop
+import template_arg_home_mods.errs as errs
+
+let e = KeyError("k")
+let own = shop.KeyError(1)
+
+check_eq([shop.isit[KeyError](e), shop.isit[KeyError](own), shop.isit[KeyError](ValueError("v"))], [True, False, False], "is T")
+check_eq([shop.isit[shop.KeyError](e), shop.isit[shop.KeyError](own)], [False, True], "the module's own type")
+check_eq([shop.isit[LookupError](e), shop.isit[Exception](e)], [True, True], "other built-in types")
+
+let back: KeyError = shop.must[KeyError](e)
+check_eq([back is KeyError, str(back)], [True, "'k'"], "mustbe T")
+mut failed = False
+try:
+    shop.must[KeyError](own)
+except TypeError:
+    failed = True
+check_eq(failed, True, "mustbe T of the module's own type")
+
+let xs: list[KeyError] = shop.wrap[KeyError](e)
+check_eq([xs[0] is KeyError, len(xs)], [True, 1], "list[T]")
+check_eq([str(x) for x in shop.each[KeyError](xs)], ["'k'"], "a generator")
+
+let b = shop.Box[KeyError](e)
+let c: shop.Box[KeyError] = b
+check_eq([str(c.get()), c.has(e), c.has(own)], ["'k'", True, False], "a template class")
+check_eq(b is shop.Box[KeyError], True, "the same instantiation")
+check_eq(type(b).__name__, "Box", "the name shown")
+check_eq(shop.own(), [True, True, True], "the module's own instantiations")
+
+# 例外の階層も、組み込みのものとして照らす
+class Mine(Error):
+    fn __init__(mut self, let m: str) -> None:
+        self.message = m
+
+check_eq([errs.isit[Exception](e), errs.isit[LookupError](e), errs.isit[LookupError](ValueError("v")), errs.isit[LookupError](errs.LookupError(1))],
+    [True, True, False, False], "a base of the hierarchy")
+let up: LookupError = errs.same[LookupError](e)
+check_eq([up.message, up is KeyError], ["'k'", True], "a derived exception where the base is declared")
+let any_error: Exception = errs.same[Exception](Mine("x"))
+let base: BaseException = errs.same[BaseException](Mine("y"))
+check_eq([str(any_error), str(base)], ["x", "y"], "the program's own exception as Exception")
+mut got = ""
+try:
+    raise errs.same[LookupError](e)
+except KeyError as k:
+    got = str(k)
+check_eq(got, "'k'", "raised and caught")

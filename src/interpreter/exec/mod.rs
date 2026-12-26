@@ -227,13 +227,6 @@ pub(crate) fn collect_referenced_names(stmts: &[Stmt], out: &mut HashSet<String>
     }
 }
 
-/// 関数の本体 `body`（入れ子の関数を含む）が `Self` を値として読むか（`Self(1)` / `Self.K`・open_bugs.md の #80）。
-pub(crate) fn reads_self_class(body: &[Stmt]) -> bool {
-    let mut names = HashSet::new();
-    collect_referenced_names(body, &mut names);
-    names.contains("Self")
-}
-
 /// 入れ子の関数 `fn` / `gen` が**捕捉する名前**（自由変数）: 本体が読む名前のうち自前の名前（[`fn_own_names`]）でないものと、
 /// 仮引数の既定値の式が読む名前（open_bugs.md #14）。
 ///

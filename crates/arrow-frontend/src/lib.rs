@@ -115,6 +115,8 @@ pub mod type_check;
 // 「読むだけの関数」の解析（copy_alloc_speed_plan.md 4-1）。インタープリタが結果の型を持つので要る
 #[path = "../../../src/init_moves.rs"]
 pub mod init_moves;
+#[path = "../../../src/self_reads.rs"]
+pub mod self_reads;
 #[path = "../../../src/readonly_fns.rs"]
 pub mod readonly_fns;
 #[path = "../../../src/vm/mod.rs"]

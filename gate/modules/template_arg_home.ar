@@ -74,7 +74,7 @@ check_eq([isit[Meter](Meter(1)), isit[Meter](shop.Meter(1.0)), isit[shop.Meter](
 let any_m: Any = shop.Meter(1.0)
 check_eq([any_m is shop.Meter, any_m is Meter], [True, False], "a new_type of the same name")
 check_eq([isit[shop.KeyError](shop.KeyError(1)), isit[shop.KeyError](KeyError("k"))], [True, False],
-    "a class with the name of a built-in exception (the built-in one: template_arg_home_builtin_error.ar)")
+    "a class with the name of a built-in exception (the built-in one: template_arg_home_builtin.ar)")
 
 # 非同期タスク（テンプレートの値が写される）
 fn in_task() -> list[Any]:

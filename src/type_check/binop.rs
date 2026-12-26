@@ -267,7 +267,7 @@ impl TypeChecker {
         // trait なら名前。型引数は名前が同じときに部分型の判定が見る（`Box[int]` と `Box[str]` は重ならない）。
         let trait_name = |t: &T| match t {
             T::NamedInstance(name) | T::GenericInstance { name, .. }
-                if self.registry.is_known_trait(name) || matches!(name.as_str(), "Exception" | "BaseException") =>
+                if self.registry.is_known_trait(name) || matches!(&*crate::module_path::shown_type(name), "Exception" | "BaseException") =>
             {
                 Some(name.clone())
             }

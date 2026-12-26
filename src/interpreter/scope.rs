@@ -110,6 +110,12 @@ impl Interpreter {
         scope.get(name).map(|v| v.get_value())
     }
 
+    /// 組み込みの名前 `name` の、どの大域の宣言にも隠されない値（`__mod__.__builtins__.KeyError`・open_bugs.md の #160）。
+    pub(crate) fn builtin_type_value(&self, name: &str) -> Option<Value> {
+        let builtins = self.builtin_scope.get_or_init(|| Self::builtin_global_scope(&self.event_loop_value));
+        builtins.get(name).map(|v| v.get_value())
+    }
+
     /// モジュールの本体を走らせる枠に入る（名前空間の分離・2026-09-26）。
     ///
     /// 新しい大域（組み込みだけ）を作って `scopes[0]` に据え、**呼び出し側のローカルを隠す**

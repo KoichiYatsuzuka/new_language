@@ -663,7 +663,7 @@ impl Interpreter {
                     };
                     if *is_static {
                         static_method_names.insert(storage_name.clone());
-                        if super::reads_self_class(mbody) {
+                        if crate::self_reads::reads_self(mbody, false) {
                             self_static_names.insert(storage_name.clone());
                         }
                     }

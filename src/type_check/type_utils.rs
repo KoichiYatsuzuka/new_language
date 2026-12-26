@@ -902,9 +902,11 @@ impl TypeChecker {
         if self.bases_reach(class_name, trait_name) {
             return true;
         }
-        matches!(trait_name, "Exception" | "BaseException")
-            && class_name != "BaseException"
-            && !self.bases_reach(class_name, "BaseException")
+        // ほかのモジュールへ渡した組み込みの例外は、登録した名前が違う（`__builtins__.Exception`・open_bugs.md の #160）
+        let shown = crate::module_path::shown_type(trait_name);
+        matches!(&*shown, "Exception" | "BaseException")
+            && crate::module_path::shown_type(class_name) != "BaseException"
+            && !self.bases_reach(class_name, self.registry.builtin_exception_name("BaseException"))
             && self.bases_reach(class_name, "Error")
     }
 

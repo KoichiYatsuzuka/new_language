@@ -56,6 +56,8 @@ Plan and decisions: `implementation_logs/IMPORT_RESOLUTION_PLAN.md`. The search 
   An entry-file type whose name some imported module also has is respelled `__mod__.__entry__.Tag` (`TypeNames::clashes`,
   `module_path::CLASHING_ENTRY_SEGMENT`, open_bugs.md #101): the registry finds that spelling in the instance names
   (`registry/entry_types.rs`) and registers only those entry types as `__entry__.Tag`, so the bare `Tag` inside `core` stays `core.Tag`.
+  A built-in exception that the template's module hides with its own type is respelled `__mod__.__builtins__.KeyError` the same way (#160);
+  other built-in types and function-local `enum`s are a `TemplateError` there (#173).
   A type of a foreign stub (C# / JS / C++ / Rust, bare names in the registry) the template's module cannot name is respelled
   `__mod__.cs_probe.Person` (`TypeNames::absolute_stub`, open_bugs.md #107; a C/C++ header's name is its stem, `module_path::type_module_name`).
   The registry finds it the same way (`passed_stubs`) and qualifies **every** type of that stub module, as for `import[py]`

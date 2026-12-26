@@ -273,6 +273,12 @@ pub(super) extern "C-unwind" fn ar_make_fn(row: *const ClosureRow, caps: *const 
             other => unreachable!("unknown capture kind {other}"),
         }
     }
+    // クラスの関数の中の関数は、VM で走るときも `Self` を引けるように、外の関数のクラスを覚える（`llvm_codegen/self_class.rs`）
+    let class = values.iter().find_map(|(n, v)| match v {
+        Value::Class(c) if n.as_ref() as &str == a::SELF_CLASS_LOCAL => Some(c.rc().clone()),
+        _ => None,
+    });
+    let prev = class.map(|c| interp.enter_class(Some(c)));
     let mut v = if t.is_gen {
         interp.make_nested_gen_value(&t.name, &t.params, &t.body, values, cells, t.qualname.clone(), t.native.clone())
     } else {
@@ -280,6 +286,9 @@ pub(super) extern "C-unwind" fn ar_make_fn(row: *const ClosureRow, caps: *const 
         let (body, chunk) = (t.body.clone(), Some(t.compiled.clone()));
         interp.make_nested_fn_value(&t.name, &t.params, body, t.return_type.as_deref(), values, cells, existing, chunk, t.qualname.clone(), t.native.clone())
     };
+    if let Some(prev) = prev {
+        interp.leave_class(prev);
+    }
     v.add_capture_markers(markers);
     push_handle(v)
 }

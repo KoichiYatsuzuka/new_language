@@ -39,12 +39,14 @@ pub(super) struct ModuleGlobals {
     index: HashMap<String, usize>,
     /// `mut` で宣言した名前と、宣言の型が数ならその型区分
     muts: HashMap<String, Option<Ty>>,
+    /// クラスの名前で直接呼べる `static fn` / `class_method fn`（`class_fns.rs`・open_bugs.md #159）
+    pub(super) class_fns: HashMap<String, class_fns::ClassFn>,
 }
 
 impl ModuleGlobals {
     pub(super) fn new(stmts: &[Stmt], annotations: &AstAnnotations) -> ModuleGlobals {
         use crate::decl_names::DeclOrigin as D;
-        let mut g = ModuleGlobals::default();
+        let mut g = ModuleGlobals { class_fns: class_fns::plain_class_fns(stmts), ..Default::default() };
         for s in stmts {
             crate::decl_names::each_declared_name(s, &mut |n, origin, _| {
                 if !matches!(origin, D::Let | D::Mut | D::TupleLet | D::TupleMut) || n == "_" {

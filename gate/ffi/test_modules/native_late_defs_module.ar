@@ -1,0 +1,96 @@
+# native_late_defs_module.ar — 定義の文より前に呼ばれる関数（../native_late_defs.ar）
+
+fn calls_fn() -> int:
+    return later(1)
+
+fn calls_class() -> int:
+    return Later(3).v
+
+fn calls_static() -> int:
+    return Later.one(1)
+
+fn calls_class_method() -> int:
+    return Later.made(1)
+
+fn try_all() -> list[str]:
+    mut got: list[str] = []
+    for f in [calls_fn, calls_class, calls_static, calls_class_method]:
+        try:
+            got.append(str(f()))
+        except NameError as e:
+            got.append(str(e))
+    return got
+
+let before: list[str] = try_all()
+
+# 定義の行で呼ぶデコレータ・trait の既定メソッド・関数を入れたリスト・`new_type` へのキャストを通っても、走りうると分かる
+mut seen: list[str] = []
+
+fn tries(let f: function[]->int) -> function[]->int:
+    try:
+        seen.append(str(f()))
+    except NameError as e:
+        seen.append(str(e))
+    return f
+
+@tries
+fn decorated() -> int:
+    return later(5)
+
+trait Runs:
+    public:
+    fn run(let self) -> int:
+        return later(6)
+
+class Runner(Runs):
+    public:
+    const V: int = 0
+
+    fn call(let self) -> int:
+        return self.run()
+
+class Base:
+    public:
+    let v: int
+
+    fn __init__(mut self, let v: int) -> None:
+        self.v = later(v)
+
+new_type Sub: Base
+
+fn in_list() -> int:
+    return later(7)
+
+let fns: list[function[]->int] = [in_list]
+tries(fns[0])
+
+fn by_trait() -> int:
+    return Runner().call()
+
+tries(by_trait)
+
+fn by_new_type() -> int:
+    return Sub(8).v
+
+tries(by_new_type)
+
+fn not_before() -> int:
+    return later(9)
+
+fn later(let i: int) -> int:
+    return i
+
+class Later:
+    public:
+    let v: int
+
+    fn __init__(mut self, let v: int) -> None:
+        self.v = v
+
+    static fn one(let i: int) -> int:
+        return i
+
+    class_method fn made(let cls: type[Self], let i: int) -> int:
+        return i
+
+let after: list[str] = try_all()

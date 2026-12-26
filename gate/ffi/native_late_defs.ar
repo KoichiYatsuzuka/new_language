@@ -1,0 +1,13 @@
+# native_late_defs.ar — 機械語の関数が、定義の文より前に関数・クラスを呼ぶと `NameError`（open_bugs.md の #172・VM と CPython と同じ）
+#
+# 以前は、機械語の関数だけが、まだ定義していない関数を呼べてしまった（直接の呼び出しは束縛を見ない）。
+from ..lib.check import check_eq, check_compiled
+
+import .test_modules.native_late_defs_module as m
+
+check_compiled(str(m.calls_fn), "<native function 'calls_fn'>", "the callers are compiled")
+check_eq(m.before, ["'later' is not defined", "'Later' is not defined", "'Later' is not defined", "'Later' is not defined"], "before the definitions")
+check_eq(m.after, ["1", "3", "1", "1"], "after the definitions")
+check_eq(m.try_all(), ["1", "3", "1", "1"], "from another module")
+check_eq(m.seen, ["'later' is not defined"] * 4, "through a decorator, a list, a trait and a new_type")
+check_eq([m.decorated(), m.in_list(), m.by_trait(), m.by_new_type(), m.not_before()], [5, 7, 6, 8, 9], "after the definitions, one by one")

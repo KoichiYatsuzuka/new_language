@@ -451,7 +451,7 @@ The statement and expression checks name every variant (no `_ =>` arm), so a new
 | A template itself (`template_params` non-empty) | No concrete types. Its instantiations are separate declarations (`Box[int]`) and are compiled |
 | A method body written in a trait | Reported as a template too: every class of the module that takes the body gets its own compiled copy |
 | Abstract function (`is_abstract = true`) | No body to compile |
-| A form listed in `llvm_codegen/vm_only.rs` (`VmReason`) | `Self` inside a nested function (the VM cannot run it either, open_bugs.md #131), an FFI-checked type that cannot be embedded. `VmOnly::check` returns the reason (printed like every other reason) |
+| A form listed in `llvm_codegen/vm_only.rs` (`VmReason`) | An FFI-checked type that cannot be embedded. `VmOnly::check` returns the reason (printed like every other reason) |
 
 Two kinds of functions are compiled but **not called directly** by generated code (`module_fns`): generators (the call makes a generator value)
 and functions named like a builtin (before the definition the name means the builtin, so it is looked up at each call).
@@ -1910,7 +1910,7 @@ else that uses the variables (top-level statements, `m.X`, functions left in the
 
 ### Rewriting before generation (`src/ast_rewrite.rs`, `forms.rs`, `distinct_names.rs`, full_compile_plan.md 5-6 / D-13)
 
-The generator works on a copy of the module's statements. Three passes rewrite that copy (`ast_rewrite::Rewriter` walks every statement and expression):
+The generator works on a copy of the module's statements. These passes rewrite that copy (`ast_rewrite::Rewriter` walks every statement and expression):
 
 - **`distinct_names`**: variables of one outermost function that share a name although they are different variables (nested functions, captured variables,
   `static mut`, function-local `enum`s) become `name$2`, `name$3`, …; all of them are renamed when the name is also a module variable or a builtin. ⚠ Everything
@@ -1923,7 +1923,18 @@ The generator works on a copy of the module's statements. Three passes rewrite t
   - To add one: a `FORM_*` code, the lowering in `forms.rs`, the arm in `callbacks/forms.rs`. The callback table does not change.
   - ⚠ Later passes see `$N(..)` as a call of an unknown function (its arguments escape), so a form costs a callback and the values are handles. Give a form
     a dedicated path when it shows up in a hot loop.
+- **`self_class`** (first; open_bugs.md #163): a class function without `self` that reads `Self` (as a value or inside a type), or with a nested function that
+  does, starts with `let Self$0 = <its class>`: `cls` in a `class_method`, the class of `self`, or for a `static fn` the class context
+  that the call by name sets. Nested functions capture it like any variable; `ar_make_fn` also takes it as the owner class of a body that the VM runs.
 - **`for_mut`**: `for mut` loops (below).
+
+**Calls through the class name** (`class_fns.rs`, open_bugs.md #159): `C.one(i)` / `C.make(i)` become direct calls of `C__one(i)` / `C__make(C, i)`, with the ABI of
+top-level functions, when the class and the function are declared once without decorators or overloads. By name: `D.one(..)` of a `new_type D: C` (`cls` and `Self` are
+`D`), `Self.one(..)`, and a `static fn` that reads `Self` (a direct call sets no class context).
+
+**Calls that may run before the definition** (`late_defs.rs`, #172): when a top-level statement before the callee's definition can run the caller, the call is a form
+that looks the name up, so it raises `NameError` like the VM. What a statement can run is found by following names: those it uses, then those used by the declarations
+they name (bodies, defaults, decorators, bases, `new_type` parents, cast targets). Direct calls do not check that the name is bound.
 
 **Evaluation order of calls** (`expr/callee_first.rs`): the call paths evaluate the arguments first and the callee (the receiver of a method call) last. When
 both contain a call, `gen_call_expr` evaluates the callee first and keeps the value in `callee_vals`; `gen_expr` returns it when a path asks for the same

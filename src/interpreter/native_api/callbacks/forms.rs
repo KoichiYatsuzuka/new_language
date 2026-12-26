@@ -72,25 +72,40 @@ fn exactly<const N: usize>(form: i32, vals: Vec<Value>) -> Result<[Value; N], St
     vals.try_into().map_err(|_| bad_form(form, n))
 }
 
-/// `Value::Instance` の、クラスの値（メソッドの本体の `Self`）。クラスメソッドの無い今は、`self` はいつもインスタンス。
+/// `Self` のクラス: メソッドの `self` ならそのクラス、クラスの値（`llvm_codegen/self_class.rs` の束縛）ならそれ。
 fn class_of(v: &Value) -> Result<std::rc::Rc<crate::interpreter::ClassValue>, String> {
     match v {
         Value::Instance(inst) => Ok(inst.borrow().class().clone()),
+        Value::Class(c) => Ok(c.rc().clone()),
         _ => Err("NameError: 'Self' is not defined".to_string()),
     }
+}
+
+/// 型の名前を引く形の値（1 つ目）と、`Self` のクラス（型が `Self` を含むときの 2 つ目）で `run` を走らせる。クラスがあれば、その文脈で引く。
+fn with_self_class(
+    interp: &mut Interpreter,
+    form: i32,
+    mut vals: Vec<Value>,
+    run: impl FnOnce(&mut Interpreter, Value) -> Result<Value, String>,
+) -> Result<Value, String> {
+    let class = if vals.len() == 2 { vals.pop().map(|c| class_of(&c)).transpose()? } else { None };
+    let [v] = exactly(form, vals)?;
+    let Some(class) = class else { return run(interp, v) };
+    let prev = interp.enter_class(Some(class));
+    let out = run(interp, v);
+    interp.leave_class(prev);
+    out
 }
 
 /// 値の形。`aux` と `text` の意味は `arc_format` の `FORM_*` のとおり。
 fn value_form(interp: &mut Interpreter, form: i32, aux: i32, text: &str, vals: Vec<Value>) -> Result<Value, String> {
     match form {
         code::FORM_CAST => {
-            let [v] = exactly(form, vals)?;
-            interp.call_from_compiled(|me| me.eval_cast_evaled(v, text))
+            with_self_class(interp, form, vals, |interp, v| interp.call_from_compiled(|me| me.eval_cast_evaled(v, text)))
         }
         code::FORM_MUSTBE => {
-            let [v] = exactly(form, vals)?;
             let (guard, at) = text.split_once(ITEM).ok_or_else(|| bad_form(form, 1))?;
-            interp.mustbe_check(v, guard, &at)
+            with_self_class(interp, form, vals, |interp, v| interp.mustbe_check(v, guard, &at))
         }
         code::FORM_UNDEFINED => Ok(Value::Undefined),
         code::FORM_IMAGINARY => match exactly(form, vals)? {
@@ -124,15 +139,17 @@ fn value_form(interp: &mut Interpreter, form: i32, aux: i32, text: &str, vals: V
             Ok(made)
         }
         code::FORM_SELF_CLASS => {
+            // `static fn` の本体は値を渡さない: 名前による呼び出しが作った文脈から読む（直接は呼ばない・`llvm_codegen/class_fns.rs`）
+            if vals.is_empty() {
+                return interp.class_context().map(Value::class).ok_or_else(|| "NameError: name 'Self' is not defined".to_string());
+            }
             let [this] = exactly(form, vals)?;
             class_of(&this).map(Value::class)
         }
         code::FORM_IS_SELF => {
-            let [v, this] = exactly(form, vals)?;
-            let prev = interp.enter_class(Some(class_of(&this)?));
-            let same = interp.value_is_type(&v, "Self");
-            interp.leave_class(prev);
-            Ok(Value::Bool(same != (aux != 0)))
+            // 文字列が空なのは、以前の版で作った `.arc`（型は `Self` だけだった）
+            let t = if text.is_empty() { "Self" } else { text };
+            with_self_class(interp, form, vals, |interp, v| Ok(Value::Bool(interp.value_is_type(&v, t) != (aux != 0))))
         }
         code::FORM_RESULT_INNER => {
             let [v] = exactly(form, vals)?;

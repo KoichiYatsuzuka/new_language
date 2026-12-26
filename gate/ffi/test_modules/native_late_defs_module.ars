@@ -1,0 +1,66 @@
+fn calls_fn() -> int:
+    ...
+
+fn calls_class() -> int:
+    ...
+
+fn calls_static() -> int:
+    ...
+
+fn calls_class_method() -> int:
+    ...
+
+fn try_all() -> list[str]:
+    ...
+
+fn tries(f: function[]->int) -> function[]->int:
+    ...
+
+fn decorated() -> int:
+    ...
+
+trait Runs:
+    fn run(self) -> int:
+        ...
+
+
+class Runner(Runs):
+    const V: int = ...
+    fn call(self) -> int:
+        ...
+    fn run(self) -> int:
+        ...
+
+
+class Base:
+    let v: int
+    fn __init__(mut self, v: int) -> None:
+        ...
+
+
+new_type Sub: Base
+
+fn in_list() -> int:
+    ...
+
+fn by_trait() -> int:
+    ...
+
+fn by_new_type() -> int:
+    ...
+
+fn not_before() -> int:
+    ...
+
+fn later(i: int) -> int:
+    ...
+
+class Later:
+    let v: int
+    fn __init__(mut self, v: int) -> None:
+        ...
+    static fn one(i: int) -> int:
+        ...
+    class_method fn made(cls: type[Self], i: int) -> int:
+        ...
+

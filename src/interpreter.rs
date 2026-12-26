@@ -661,6 +661,8 @@ pub struct Interpreter {
     pub(self) cur_globals: u32,
     /// 組み込みの `EventLoop`（単一の値）。モジュールの大域にも同じものを置く。
     pub(self) event_loop_value: Value,
+    /// 組み込みの名前だけの大域（[`Self::builtin_type_value`] が、要るときに作る）。
+    pub(self) builtin_scope: std::cell::OnceCell<ScopeMap>,
     /// 展開器のモジュールの枠（`meta_push_module_frame`）を閉じるときに戻す状態。
     pub(self) meta_module_frames: Vec<(u32, Vec<ScopeMap>, usize)>,
     /// 展開器の前口上（`gensym` など）の名前と値。モジュールの展開の枠の大域にも置く。
@@ -913,6 +915,7 @@ impl Interpreter {
             global_module_names: vec![None],
             cur_globals: 0,
             event_loop_value: Value::EventLoop(el_data.clone()),
+            builtin_scope: Default::default(),
             meta_module_frames: Vec::new(),
             meta_prelude: Vec::new(),
             module_globals_ids: HashMap::new(),

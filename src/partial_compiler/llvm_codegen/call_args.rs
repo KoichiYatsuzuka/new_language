@@ -123,6 +123,9 @@ impl<'a> GenCtx<'a> {
         let params = match func {
             Expr::Ident { name, .. } if !self.is_local(name) => *self.plain_fns.get(name)?,
             Expr::Attr { object, attr, .. } => {
+                if let Some((_, f)) = class_fns::class_fn(&self.globals.class_fns, func, |c| self.is_local(c)) {
+                    return positional_args(&f.params, args);
+                }
                 // 名前つきの引数のあるメソッドの呼び出しは適格でないので、ここで足すのは後ろの既定値だけ。名前による呼び出し
                 // （ガードが外れた・コンパイルしていないメソッド）には足した分を渡さない（`CallSite::written`）
                 let r = self.receiver_class(object)?;

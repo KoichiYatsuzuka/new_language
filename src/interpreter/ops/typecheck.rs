@@ -626,6 +626,9 @@ impl Interpreter {
         if let Some(name) = crate::module_path::entry_name(path) {
             return self.global_value_in(0, name);
         }
+        if let Some(name) = crate::module_path::builtin_name(path) {
+            return self.builtin_type_value(name);
+        }
         // いちばん長いモジュールの名前から
         for (at, _) in names.match_indices('.').collect::<Vec<_>>().into_iter().rev() {
             let (module, rest) = (&path[..at], &path[at + 1..]);

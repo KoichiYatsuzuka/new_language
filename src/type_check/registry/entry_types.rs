@@ -13,8 +13,9 @@
 use std::collections::{HashMap, HashSet};
 
 use super::builder::{is_arrow_source_lang, names_types_by_module, stub_names, TypeRegistryBuilder};
+use super::TypeRegistry;
 use crate::ast::Stmt;
-use crate::module_path::{clashing_entry_type, strip_absolute, type_module_name, ABSOLUTE_PREFIX, CLASHING_ENTRY_SEGMENT};
+use crate::module_path::{builtin_name, clashing_entry_type, strip_absolute, type_module_name, ABSOLUTE_PREFIX, CLASHING_ENTRY_SEGMENT};
 use crate::template_imports::{arrow_import, imports_holding_instances, instance_decl_name};
 use crate::template_subst::{subst_stmts, subst_type};
 
@@ -30,6 +31,11 @@ pub(in crate::type_check) fn collect_entry(builder: &mut TypeRegistryBuilder, st
                 }
             }
         }
+    }
+    let builtins = passed_builtins(stmts);
+    if !builtins.is_empty() {
+        let own: HashSet<&str> = stmts.iter().filter_map(declared_type_name).collect();
+        register_passed_builtins(&mut builder.reg, &builtins, &own);
     }
     let clashing = clashing_entry_types(stmts);
     if clashing.is_empty() {
@@ -57,6 +63,38 @@ fn clashing_entry_types(stmts: &[Stmt]) -> HashMap<String, String> {
         }
     });
     found
+}
+
+/// 同じ名前の型を宣言したモジュールのテンプレートへ渡した組み込みの例外の名前（open_bugs.md の #160）。展開器が、具体化の名前に
+/// `__mod__.__builtins__.KeyError` と書いたもの。
+fn passed_builtins(stmts: &[Stmt]) -> Vec<String> {
+    let mut found = std::collections::BTreeSet::new();
+    each_absolute_arg(stmts, &mut |path| found.extend(builtin_name(path).map(str::to_string)));
+    found.into_iter().collect()
+}
+
+/// 組み込みの例外 `names` を、`__builtins__.KeyError` の名前で登録し直す（open_bugs.md の #160）。組み込みの例外だけを
+/// 載せたレジストリで呼ぶ。`main_own` は、そのうち入口のファイルが同じ名前の型を宣言しているもの（そこでは素の名前がその宣言を指す）。
+fn register_passed_builtins(reg: &mut TypeRegistry, names: &[String], main_own: &HashSet<&str>) {
+    for n in names {
+        let q = format!("{}.{n}", crate::module_path::BUILTIN_SEGMENT);
+        reg.known_class_names.insert(q.clone());
+        if let Some(bases) = reg.class_bases.get(n).cloned() {
+            reg.class_bases.insert(q.clone(), bases);
+        }
+        if let Some(fields) = reg.class_field_details.get(n).cloned() {
+            reg.class_field_details.insert(q.clone(), fields);
+        }
+        if main_own.contains(n.as_str()) {
+            reg.scopes.table_mut(0).names.insert(n.clone(), n.clone());
+        }
+        reg.passed_builtins.insert(n.clone(), q);
+    }
+    for b in reg.class_bases.values_mut().flatten() {
+        if let Some(q) = reg.passed_builtins.get(b) {
+            *b = q.clone();
+        }
+    }
 }
 
 /// 型をモジュールの名前で修飾して登録する、外部言語のスタブのモジュール（open_bugs.md の #107）。展開器が、具体化の名前に

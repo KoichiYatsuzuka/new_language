@@ -1,0 +1,24 @@
+# native_class_fn_calls.ar — 機械語の関数が `static fn` / `class_method fn` をクラスの名前で呼ぶ（open_bugs.md の #159）
+#
+# 以前は毎回クラスから名前で引き、引数と戻り値をボックスに入れていた。いまは最上位の関数と同じ直接の呼び出し。答えは VM と同じ。
+# `Self` を読む `static fn` と、`new_type` の名前で呼ぶ形（`cls` / `Self` が新しい型）は、名前で呼ぶまま。
+from ..lib.check import check_eq, check_compiled
+
+import .test_modules.native_class_fn_calls_module as m
+
+check_compiled([str(m.ints), str(m.args), str(m.classes)], ["<native function 'ints'>", "<native function 'args'>", "<native function 'classes'>"], "the callers are compiled")
+
+check_eq(m.ints(5), 15, "int")
+check_eq(m.floats(8.0), 6.0, "float")
+check_eq(m.args(), [10400, 10300, 10203, 40600, 10307], "omitted and named arguments")
+check_eq(m.values(), ["<a>", 3, 6, 3628800], "str, instances, a list, recursion")
+check_eq(m.classes(), [10, 15, 3, "P", "Q", "Q", "P", "Q"], "class_method, static mut, new_type")
+check_eq(m.templates(), [[3, 3], ["s", "s"]], "a template class")
+check_eq([m.failed(1), m.failed(2)], ["1", "too big"], "an error in the function")
+
+mut line = 0
+try:
+    m.raises()
+except ValueError as e:
+    line = e.line
+check_eq(line, 44, "the line of the error")

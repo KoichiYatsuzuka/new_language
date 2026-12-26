@@ -1423,6 +1423,9 @@ impl<'s> EligScope<'s> {
 
     /// 名前つき引数を含む呼び出しが、位置引数の呼び出しに直せるか（生成側 `GenCtx::normalized_args` と同じ判定）。
     fn keyword_call_ok(&self, func: &Expr, args: &[CallArg]) -> bool {
+        if let Some((_, f)) = class_fns::class_fn(&self.globals.class_fns, func, |c| self.declared.contains(c)) {
+            return call_args::positional_args(&f.params, args).is_some();
+        }
         let Expr::Ident { name, .. } = func else { return false };
         !self.declared.contains(name.as_str())
             && self.fns.get(name).is_some_and(|params| call_args::positional_args(params, args).is_some())
@@ -2212,8 +2215,9 @@ fn generate_llvm_module_with(
     src_file: &str,
     report: &mut Vec<FnStatus>,
 ) -> Option<(String, Vec<FnExport>)> {
-    // 生成コードに専用の経路が無い形は、写しの上で先に書き直しておく（full_compile_plan.md 5-5・5-6・`tasks.rs`・`for_mut.rs`・`forms.rs`・`distinct_names.rs`）
+    // 生成コードに専用の経路が無い形は、写しの上で先に書き直しておく（full_compile_plan.md 5-5・5-6・`self_class.rs`・`tasks.rs`・`for_mut.rs`・`forms.rs`・`distinct_names.rs`）
     let mut lowered = stmts.to_vec();
+    self_class::bind(&mut lowered);
     tasks::lower(&mut lowered);
     for_mut::lower(&mut lowered);
     let (sites, externs) = forms::lower(&mut lowered, stmts, annotations);
@@ -2863,6 +2867,9 @@ mod blk;
 mod module_globals;
 mod module_init;
 mod class_descs;
+mod class_fns;
+mod late_defs;
+mod self_class;
 use blk::{blk_sig_of, merge_blk_reqs, BlkChildReq, BlkSig};
 mod call_args;
 mod context;

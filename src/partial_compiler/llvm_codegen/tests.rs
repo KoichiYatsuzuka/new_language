@@ -6588,7 +6588,7 @@ trait Named:
 }
 
 /// ソース `src` の生成 IR（無ければ `None`）と、関数・式ごとの結果。
-fn module_ir_and_report(src: &str) -> (Option<String>, Vec<(String, super::FnOutcome)>) {
+pub(super) fn module_ir_and_report(src: &str) -> (Option<String>, Vec<(String, super::FnOutcome)>) {
     let tokens = Lexer::new(src, "").tokenize();
     let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);

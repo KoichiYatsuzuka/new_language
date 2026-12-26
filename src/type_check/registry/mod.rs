@@ -127,6 +127,9 @@ pub(super) struct TypeRegistry {
     template_params: HashMap<String, Vec<String>>,
     /// 名前の解決の文脈（メインとモジュールごと・フェーズ10 10-8）。
     pub(super) scopes: ModuleScopes,
+    /// 同じ名前の型を宣言したモジュールのテンプレートへ渡した組み込みの例外 → 登録した名前（`KeyError` → `__builtins__.KeyError`・
+    /// open_bugs.md の #160）。どの文脈でも、同じ名前の宣言が無ければこの名前になる。
+    passed_builtins: HashMap<String, String>,
     /// メインのプログラムの最上位で宣言した `fn` / `gen` の名前（素の名前で `fn_sigs` に載る・open_bugs.md #10）。
     ///
     /// ⚠ モジュールの本体からは見えない（実行時もモジュールの大域は組み込みとそのモジュールの名前だけ）。
@@ -174,7 +177,7 @@ impl TypeRegistry {
             return crate::module_path::strip_absolute(name);
         }
         let Some(scope) = self.scopes.current() else {
-            return Cow::Borrowed(name);
+            return self.passed_builtin(name);
         };
         if let Some(q) = scope.names.get(name) {
             return self.chase_reexport(Cow::Borrowed(q.as_str()));
@@ -190,7 +193,17 @@ impl TypeRegistry {
             // 修飾名（モジュールのシグネチャの `wrapper.Label`）も、元の宣言の名前（`labels.Label`）へ（open_bugs.md の #103）
             return self.chase_reexport(Cow::Borrowed(name));
         }
-        Cow::Borrowed(name)
+        self.passed_builtin(name)
+    }
+
+    /// 今の文脈の宣言でない素の名前 `name` の、登録した名前（[`Self::passed_builtins`]）。
+    fn passed_builtin<'a>(&'a self, name: &'a str) -> Cow<'a, str> {
+        Cow::Borrowed(self.builtin_exception_name(name))
+    }
+
+    /// 組み込みの例外 `name` を登録した名前（ふつうは `name`・[`Self::passed_builtins`]）。
+    pub(super) fn builtin_exception_name<'a>(&'a self, name: &'a str) -> &'a str {
+        self.passed_builtins.get(name).map_or(name, String::as_str)
     }
 
     /// 修飾名 `m.x` の `x` がモジュール `m` の**再エクスポート**（`m` が `from core import x` した名前）なら、

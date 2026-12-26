@@ -1,0 +1,15 @@
+# template_arg_home_builtin.ar が使うモジュール: 組み込みの例外の、階層の上のほうと同じ名前の型を宣言する
+class Exception:
+    let n: int
+
+class LookupError:
+    let n: int
+
+class BaseException:
+    let n: int
+
+fn isit[T](let o: Any) -> bool:
+    return o is T
+
+fn same[T](let o: T) -> T:
+    return o

@@ -54,6 +54,10 @@ pub const ENTRY_SEGMENT: &str = "__main__";
 /// 引き直すので、`core` の本体の検査の中では `core.Tag` と書き分けられない。この綴りの型だけは `__entry__.Tag` の名前で登録する。
 pub const CLASHING_ENTRY_SEGMENT: &str = "__entry__";
 
+/// 組み込みの例外（`KeyError`）のうち、置くモジュールに同じ名前の型があるものの、[`ABSOLUTE_PREFIX`] の後のモジュール名
+/// （`__mod__.__builtins__.KeyError`・open_bugs.md の #160）。型レジストリも、その例外だけは `__builtins__.KeyError` の名前で持つ。
+pub const BUILTIN_SEGMENT: &str = "__builtins__";
+
 thread_local! {
     /// 入口のファイルを、型レジストリに 1 つのモジュール（[`ENTRY_SEGMENT`]）として登録しているか（[`with_entry_as_module`]）。
     static ENTRY_IS_MODULE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -89,13 +93,18 @@ pub fn entry_name(path: &str) -> Option<&str> {
     rest.strip_prefix('.')
 }
 
-/// 文字列の中の型の綴りを、利用者に見せる形にする（[`strip_absolute`] に加えて `__entry__.Tag` → `Tag`）。
+/// 組み込みの例外の綴り（`__mod__.__builtins__.KeyError` か、型レジストリでの `__builtins__.KeyError`）なら、その名前。
+pub fn builtin_name(name: &str) -> Option<&str> {
+    name.strip_prefix(ABSOLUTE_PREFIX).unwrap_or(name).strip_prefix(BUILTIN_SEGMENT)?.strip_prefix('.')
+}
+
+/// 文字列の中の型の綴りを、利用者に見せる形にする（[`strip_absolute`] に加えて `__entry__.Tag` → `Tag`・`__builtins__.KeyError` → `KeyError`）。
 pub fn shown_type(text: &str) -> std::borrow::Cow<'_, str> {
     let text = strip_absolute(text);
-    if !text.contains(CLASHING_ENTRY_SEGMENT) {
+    if !text.contains(CLASHING_ENTRY_SEGMENT) && !text.contains(BUILTIN_SEGMENT) {
         return text;
     }
-    std::borrow::Cow::Owned(text.replace(&format!("{CLASHING_ENTRY_SEGMENT}."), ""))
+    std::borrow::Cow::Owned(text.replace(&format!("{CLASHING_ENTRY_SEGMENT}."), "").replace(&format!("{BUILTIN_SEGMENT}."), ""))
 }
 
 /// モジュール `module`（入口のファイルは空文字列）の型 `name` の、どのモジュールから書いても同じ型を指す綴り。
@@ -358,6 +367,9 @@ mod tests {
             assert_eq!(entry_name(t.strip_prefix(ABSOLUTE_PREFIX).unwrap()), Some("Tag"));
             assert_eq!(shown_type(&format!("Box[{t}, list[{t}]]")), "Box[Tag, list[Tag]]");
         }
+        let builtin = absolute_type(BUILTIN_SEGMENT, "KeyError");
+        assert_eq!([builtin_name(&builtin), builtin_name(&strip_absolute(&builtin)), builtin_name("KeyError")], [Some("KeyError"), Some("KeyError"), None]);
+        assert_eq!(shown_type(&format!("Box[{builtin}]")), "Box[KeyError]");
         assert_eq!(shown_type(&absolute_type("a.b", "Tag")), "a.b.Tag");
         assert_eq!(entry_name("a.b.Tag"), None);
         assert_eq!(entry_name("__main__x.Tag"), None);

@@ -1,0 +1,108 @@
+# native_class_fn_calls_module.ar — `static fn` / `class_method fn` をクラスの名前で呼ぶ関数（../native_class_fn_calls.ar）
+
+const STEP: int = 3
+
+class P:
+    public:
+    let v: int
+    static mut made: int = 0
+
+    fn __init__(mut self, let v: int) -> None:
+        self.v = v
+
+    static fn one(let i: int) -> int:
+        return i + 1
+
+    static fn half(let x: float) -> float:
+        return x / 2.0
+
+    static fn add(let a: int, let b: int = STEP, let c: int = 100) -> int:
+        return a * 10000 + b * 100 + c
+
+    static fn name(let s: str) -> str:
+        return "<" + s + ">"
+
+    static fn both(let p: P, let q: P) -> P:
+        return P(p.v + q.v)
+
+    static fn total(let xs: list[int]) -> int:
+        mut t = 0
+        for x in xs:
+            t += x
+        return t
+
+    static fn push(mut xs: list[int], let x: int) -> None:
+        xs.append(x)
+
+    static fn fact(let n: int) -> int:
+        if n <= 1:
+            return 1
+        return n * P.fact(n - 1)
+
+    static fn fail(let i: int) -> int:
+        if i > 1:
+            raise ValueError("too big")
+        return i
+
+    static fn nothing() -> None:
+        P.made += 1
+
+    class_method fn make(let cls: type[Self], let v: int, let k: int = 2) -> P:
+        cls.made += 1
+        return cls(v * k)
+
+    class_method fn label(let cls: type[Self]) -> str:
+        return cls.__name__
+
+    static fn mine(let v: int) -> Self:
+        return Self(v)
+
+new_type Q: P
+
+class Box[T]:
+    public:
+    let v: T
+
+    fn __init__(mut self, let v: T) -> None:
+        self.v = v
+
+    static fn twice(let v: T) -> list[T]:
+        return [v, v]
+
+
+fn ints(let n: int) -> int:
+    mut t = 0
+    for i in range(n):
+        t += P.one(i)
+    return t
+
+fn floats(let x: float) -> float:
+    return P.half(x) + P.half(P.half(x))
+
+fn args() -> list[int]:
+    return [P.add(1), P.add(1, 2), P.add(1, 2, 3), P.add(b=5, a=4), P.add(1, c=7)]
+
+fn values() -> list[Any]:
+    let p = P.both(P(1), P(2))
+    mut xs = [1, 2]
+    P.push(xs, 3)
+    return [P.name("a"), p.v, P.total(xs), P.fact(10)]
+
+fn classes() -> list[Any]:
+    P.made = 0
+    P.nothing()
+    let a = P.make(5)
+    let b = P.make(5, k=3)
+    return [a.v, b.v, P.made, P.label(), Q.label(), type(Q.make(1)).__name__, type(P.mine(1)).__name__, type(Q.mine(1)).__name__]
+
+fn templates() -> list[Any]:
+    return [Box[int].twice(3), Box[str].twice("s")]
+
+fn failed(let i: int) -> str:
+    try:
+        return str(P.fail(i))
+    except ValueError as e:
+        return str(e)
+
+fn raises() -> int:
+    return P.fail(5)

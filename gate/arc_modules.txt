@@ -271,6 +271,8 @@ native gate/ffi/test_modules/native_param_hides_function_module.ar
 native gate/ffi/test_modules/native_import_names_module.ar
 native gate/ffi/test_modules/native_class_function_values_module.ar
 native gate/ffi/test_modules/native_self_value_module.ar
+native gate/ffi/test_modules/native_class_fn_calls_module.ar
+native gate/ffi/test_modules/native_late_defs_module.ar
 native gate/ffi/test_modules/native_let_args_module.ar
 native gate/ffi/test_modules/native_let_elements_module.ar
 native gate/ffi/test_modules/native_reassign_hand_init_module.ar

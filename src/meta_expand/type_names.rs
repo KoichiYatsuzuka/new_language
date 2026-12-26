@@ -227,7 +227,7 @@ impl TypeNames {
     /// 登録する。
     ///
     /// `Err`: その名前で書き分けられないとき。スタブのモジュールの名前が、ほかのモジュールと同じ（`import[cs-proc] probe` と `import probe`）か、
-    /// 組み込みの型・関数の中の `enum` と同じ名前の型が `to` にある（[`Self::unknown_word`]）。
+    /// 関数の中の `enum`・例外でない組み込みの型と同じ名前の型が `to` にある（[`Self::unknown_word`]）。
     pub(super) fn translate(&self, arg: &str, from: &str, to: &str) -> Result<String, String> {
         let mut failed = None;
         let out = map_words(arg, |word| {
@@ -244,6 +244,8 @@ impl TypeNames {
     /// 同じ型なのに `x is Box[Tag]` が偽だった（open_bugs.md の #103）。
     pub(super) fn identity(&self, arg: &str, module: &str) -> String {
         map_words(arg, |word| match self.resolve(module, word) {
+            // 組み込みの例外は素の名前（ほかの型はどれもモジュールの名前から書くので、混ざらない）
+            _ if crate::module_path::builtin_name(word).is_some() => crate::module_path::shown_type(word).into_owned(),
             Some(Target { home: Home::Module(m), name }) => match self.py_homes.get(&format!("{m}.{name}")) {
                 Some(home) => format!("{}{home}", crate::module_path::ABSOLUTE_PREFIX),
                 None => absolute_type(&m, &name),
@@ -254,6 +256,10 @@ impl TypeNames {
     }
 
     fn spell(&self, word: &str, from: &str, to: &str) -> Result<String, String> {
+        // テンプレートの本体がさらに別のモジュールのテンプレートへ渡す、組み込みの例外
+        if let Some(name) = crate::module_path::builtin_name(word) {
+            return self.unknown_word(name, to);
+        }
         let Some(target) = self.resolve(from, word) else { return self.unknown_word(word, to) };
         match &target.home {
             // 入口のファイルに置く具体化は、書いたままの名前で引ける
@@ -285,10 +291,14 @@ impl TypeNames {
     }
 
     /// 書いたファイルの最上位の型でない名前 `word`（組み込みの型・関数の中の `enum`）を、モジュール `to` の本体に置く綴り。`to` に同じ名前の
-    /// 型があると、そちらを指してしまうので `Err`（組み込みの型の分は open_bugs.md の #160）。
+    /// 型があると、そちらを指してしまうので、組み込みの例外は `__mod__.__builtins__.KeyError` と書く（open_bugs.md の #160）。関数の中の `enum` は
+    /// 呼び出しのたびに作る別の型で、最上位から指す綴りが無いので `Err`。例外でない組み込みの型（`Path` など）も `Err`（#173）。
     fn unknown_word(&self, word: &str, to: &str) -> Result<String, String> {
         if to.is_empty() || word.contains('.') || self.resolve(to, word).is_none() {
             return Ok(word.to_string());
+        }
+        if crate::builtin_names::is_builtin_exception(word) {
+            return Ok(absolute_type(crate::module_path::BUILTIN_SEGMENT, word));
         }
         let why = match crate::type_check::names::is_runtime_global_name(word) {
             true => format!("that module has its own type named `{word}`, which hides the built-in `{word}` there"),
