@@ -323,7 +323,7 @@ impl Parser {
                     self.pos = at;
                     return Err(format!("the type of `static mut {name}` cannot have value templates `<|..|>` (they are not checked)"));
                 }
-                Ok(Stmt::Static(name, type_ann, init, span))
+                Ok(Stmt::Static(name, type_ann, init, span, None))
             }
             // `freeze 変数名` — 変数をイミュータブルに凍結
             Token::Freeze => {

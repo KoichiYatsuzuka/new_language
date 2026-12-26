@@ -1,0 +1,7 @@
+# match_mixed_arms_error.ar — `is` のアームの後に置ける `case` は `case _:` だけ（open_bugs.md #155）
+let q: int = 1
+match q:
+    is int:
+        print("a")
+    case 1:                                 # expect: parse - "only a final 'case _:' may follow"
+        print("b")

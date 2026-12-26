@@ -702,6 +702,7 @@ impl TypeChecker {
             .set_arrow_classes(tc.registry.arrow_class_names().clone());
         tc.annotations.set_cpython_classes(tc.registry.cpython_class_names().clone());
         tc.annotations.set_cast_classes(tc.registry.cast_class_names());
+        tc.annotations.set_new_types(tc.registry.new_type_names());
         let annotations = std::mem::take(&mut tc.annotations).with_written_entry_names();
         let records = EditorRecords {
             bindings: tc.bindings.take().unwrap_or_default(),

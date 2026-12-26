@@ -83,6 +83,13 @@ pub enum OperationError {
         subject: InferredType,
         pattern: InferredType,
     },
+    /// `case` に型を書いた（`case int:`・`case Box[int]:`）。`case` は `==` の比較なので、型の値でない対象には当たらない。型のテストは
+    /// `is 型:`（open_bugs.md #155・2026-12-26 の利用者の決定）。対象の型が型の値（`type`）のときだけ書ける。
+    CaseTypePattern {
+        /// 書いた型の名前（型の値の変数なら `None`）。
+        pattern: Option<String>,
+        subject: InferredType,
+    },
     /// 単項演算子の被演算子が演算できない型（タスク 7.1・検体 `O6`）。
     ///
     /// ⚠ 実測: `-` は `int` / `float` / `complex` のみ（**`bool` も不可**）、
@@ -143,6 +150,7 @@ impl OperationError {
             Self::SubscriptTypeMismatch { .. } => "SubscriptTypeMismatch",
             Self::NotSubscriptable { .. } => "NotSubscriptable",
             Self::CasePatternNeverMatches { .. } => "CasePatternNeverMatches",
+            Self::CaseTypePattern { .. } => "CaseTypePattern",
             Self::IncompatibleUnaryOp { .. } => "IncompatibleUnaryOp",
             Self::NotIterable { .. } => "NotIterable",
             Self::CastCanNeverSucceed { .. } => "CastCanNeverSucceed",
@@ -194,6 +202,15 @@ impl OperationError {
                 "case pattern of type {} can never match a subject of type {}; the branch is dead",
                 hl_q(&pattern.to_string()), hl_q(&subject.to_string())
             ),
+            Self::CaseTypePattern { pattern, subject } => {
+                let hint = pattern.as_ref().map(|p| format!("; use {} to test the type", hl_bt(&format!("is {p}:")))).unwrap_or_default();
+                format!(
+                    "{} compares the subject with a type using {}, but the subject is {}{hint}",
+                    hl_bt("case"),
+                    hl_bt("=="),
+                    hl_q(&subject.to_string())
+                )
+            }
             Self::IncompatibleUnaryOp { op, operand } => format!(
                 "bad operand type for unary {}: {}",
                 hl_q(op), hl_q(&operand.to_string())

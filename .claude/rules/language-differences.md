@@ -40,6 +40,14 @@
     `new_type` as a whole (`list[Meter]` into `list[float]`), and not the other way (`let m: Meter = 1.0`).
   - ⚠ An unannotated binding, the `new_type`'s own type and `list[Any]` keep the `new_type` value. Built-in `new_type`s
     (`Path` / `Index` / `Size` / `pointer`) and roots that are template instances (`Box[int]`) are not covered.
+  - The same holds when the static type of the value is not known (`let f: float = dict({1: m})[1]`) or the parameter type is not
+    (`let g: function = half`, then `g(m)`; `map(half, ms)`): the value is converted at run time, and a `mut` parameter raises
+    `TypeError` (open_bugs.md #44, decided 2026-12-26).
+- **In `match`, `case` compares values and `is` tests types** (open_bugs.md #155, decided 2026-12-26). `case int:` is a static
+  `CaseTypePattern` unless the subject is itself a type value (`match type(x):`); write `is int:`. `is` arms may end with one
+  `case _:`; otherwise the two kinds of arms cannot be mixed.
+- **An `enum` cannot be called** (open_bugs.md #43, decided 2026-12-26): `Mode(1)` is a static `EnumCalled` (a run-time `TypeError`
+  when the callee's type is unknown), unlike CPython's lookup by value. Write the member (`Mode.Fast`).
 - **`int ** int` is `int` only when the exponent is a non-negative int literal** (`b ** 2`, `x **= 3`); otherwise its
   static type is `Union[int, float]` (known_bugs.md #44, decided 2026-11-26). The value follows CPython (`2 ** -1` is `0.5`),
   so storing it in an `int` needs narrowing (`if v is int:`) or an explicit downcast.
@@ -103,7 +111,7 @@
   `list[int]`, `dict[str, int]`, `tuple[int, str]`. Use `list[Any]` when the element type is
   deliberately unconstrained; unlike a bare container it is loud (operating on an `Any`
   element is a static error, so nothing passes silently).
-  - ⚠ Type-test position is unaffected: `x is list`, `x mustbe list` and `case list:` still
+  - ⚠ Type-test position is unaffected: `x is list`, `x mustbe list` and the `match` arm `is list:` still
     work — there the bare name asks "is it a list at all?", which is the correct use.
   - ⚠ The bare container *types* still exist internally, reserved for Python translation
     (Python's `list`/`dict`/`set` carry no element type). They are unreachable from Arrow
@@ -269,7 +277,9 @@
   - ⚠ Class members are not variables: inside methods and the class body write `self.x` / `C.K` (bare `x` is
     `BareClassMember`). A local may reuse a member's name.
 - No `nonlocal` keyword: declare the outer variable as `mut` to allow inner functions to modify it
-- `static mut` instead of a class-level attribute for shared closure state across calls
+- `static mut` instead of a class-level attribute for shared closure state across calls. In a template function or class it is one
+  variable per instantiation (`f[int]` and `f[str]` do not share it, like C++; open_bugs.md #75, decided 2026-12-26); in a default
+  method of a trait with type arguments, one per type arguments of the trait
 - `if` / `for` / `while` / `match` / `block` can be used as expressions with a `->Type` annotation
 - `block_return val` exits a block/if/match/for/while expression with a value (not a function return)
 - `loop_yield val` accumulates values in a `for`/`while` expression into a list (only valid inside `for`/`while` expressions)

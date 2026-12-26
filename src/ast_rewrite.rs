@@ -7,7 +7,7 @@
 //
 // `default_fns.rs`（仮引数の既定値を関数に出す・6-4）と `nested_decorators.rs`（関数の中のデコレータつきの `fn`）は、型検査の直後に、走らせる構文木そのものを書き直す。
 
-use crate::ast::{CallArg, CodePiece, DictEntry, Expr, MatchArm, MatchPattern, Param, SeqEntry, Stmt};
+use crate::ast::{CallArg, CodePiece, DepExpr, DictEntry, Expr, MatchArm, MatchPattern, Param, SeqEntry, Stmt};
 
 /// 書き直しのパス 1 つ。どのメソッドも、既定では何もしない。
 pub(crate) trait Rewriter {
@@ -109,7 +109,8 @@ fn in_fn(r: &mut impl Rewriter, params: &mut [Param], body: &mut Vec<Stmt>) {
     r.leave_fn();
 }
 
-fn in_stmt(r: &mut impl Rewriter, stmt: &mut Stmt) {
+/// 文 1 つの中を全部歩いて書き直す。
+pub(crate) fn in_stmt(r: &mut impl Rewriter, stmt: &mut Stmt) {
     if matches!(stmt, Stmt::ClassDef { .. } | Stmt::TraitDef { .. } | Stmt::ProtocolDef { .. }) {
         r.enter_type(stmt);
     }
@@ -118,7 +119,7 @@ fn in_stmt(r: &mut impl Rewriter, stmt: &mut Stmt) {
         | Stmt::Let(_, _, e, _)
         | Stmt::Const(_, _, e, _)
         | Stmt::Mut(_, _, e, _)
-        | Stmt::Static(_, _, e, _)
+        | Stmt::Static(_, _, e, ..)
         | Stmt::BlockReturn(e, _)
         | Stmt::LoopYield(e, _)
         | Stmt::Yield(e, _)
@@ -293,8 +294,14 @@ fn in_expr(r: &mut impl Rewriter, expr: &mut Expr) {
         | Expr::Ident { .. }
         | Expr::DebugVar(_)
         | Expr::LocalVar(_) => {}
-        // 型検査の入口が消す
-        Expr::Dep(_) => unreachable!("{}", crate::dep_syntax::not_lowered()),
+        // 依存型の式。型検査の入口が消すが、テンプレートの具体化（`mark_statics`）はその前に走る
+        Expr::Dep(d) => match &mut **d {
+            DepExpr::ValueArgs { base, values } => {
+                in_expr(r, base);
+                values.iter_mut().for_each(|v| in_expr(r, v));
+            }
+            DepExpr::Assume { value, .. } => in_expr(r, value),
+        },
     }
     r.expr(expr);
 }

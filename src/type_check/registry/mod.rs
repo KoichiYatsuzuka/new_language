@@ -361,7 +361,16 @@ impl TypeRegistry {
     /// 式の型は書いた綴りのままのことがある（⚠ 以前は修飾名だけで、`W` の値の変換を生成コードが見落とした・open_bugs.md #144）。
     pub(super) fn cast_class_names(&self) -> std::collections::HashSet<String> {
         let casts = |m: &HashMap<String, Vec<FnSig>>| m.keys().any(|k| k.starts_with("__cast__["));
-        let mut out: HashSet<String> = self.class_method_sigs.iter().filter(|(_, m)| casts(m)).map(|(c, _)| c.clone()).collect();
+        self.with_spellings(self.class_method_sigs.iter().filter(|(_, m)| casts(m)).map(|(c, _)| c.clone()).collect())
+    }
+
+    /// 利用者の `new_type` の名前（綴りは [`Self::cast_class_names`] と同じ）。
+    pub(super) fn new_type_names(&self) -> std::collections::HashSet<String> {
+        self.with_spellings(self.user_new_types().into_iter().map(str::to_string).collect())
+    }
+
+    /// クラスの名前 `out` に、今の文脈での綴り（`from m import W` の `W`・`import m as t` の `t.W`）を足す。
+    fn with_spellings(&self, mut out: HashSet<String>) -> HashSet<String> {
         let Some(scope) = self.scopes.current() else { return out };
         let imported = scope.names.keys().filter(|n| out.contains(&*self.resolve(n))).cloned();
         let through_alias = scope.modules.iter().flat_map(|(alias, m)| {
@@ -505,6 +514,14 @@ impl TypeRegistry {
     /// `new_type Name: Original` の元の型名。
     pub(super) fn new_type_original(&self, name: &str) -> Option<&str> {
         self.new_type_originals.get(&*self.resolve(name)).map(|s| s.as_str())
+    }
+
+    /// 利用者が書いた `new_type` の名前（名前の順）。組み込みのもの（`Path` / `Index` / `Size` / `pointer`）は除く。
+    pub(super) fn user_new_types(&self) -> Vec<&str> {
+        let mut names: Vec<&str> =
+            self.new_type_originals.keys().map(String::as_str).filter(|n| !crate::builtin_names::is_builtin_new_type(n)).collect();
+        names.sort_unstable();
+        names
     }
 
     /// クラスを元にした `new_type` があるか。

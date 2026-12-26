@@ -1,0 +1,9 @@
+# static_mut_template.ar — テンプレートの中の `static mut` は、具体化ごとに別の変数（C++ と同じ）
+fn remember[T](let x: T) -> int:
+    static mut seen: list[T] = []
+    seen.append(x)
+    return len(seen)
+
+print(remember[int](1))         # 1
+print(remember[int](2))         # 2（int の変数に 2 つ目）
+print(remember[str]("a"))       # 1（str は別の変数）

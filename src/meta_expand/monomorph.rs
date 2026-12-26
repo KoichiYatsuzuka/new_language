@@ -538,6 +538,7 @@ fn instantiate(
         params.iter().map(|p| p.name.clone()).zip(args.iter().cloned()).collect();
     // ⚠⚠ コピーには**新しい node-id**を振る（型検査の注釈が具体化どうしで衝突しないように）。
     let mut inst = crate::template_subst::subst_stmt_renumbered(&decl, &type_map, &m.counter);
+    crate::template_subst::mark_statics(&mut inst, args);
     match &mut inst {
         Stmt::ClassDef { name, template_params, .. }
         | Stmt::FnDef { name, template_params, .. }

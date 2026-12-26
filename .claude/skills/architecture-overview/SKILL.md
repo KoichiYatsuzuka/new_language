@@ -30,7 +30,7 @@ Details: the `importation` skill.
 - Declarations: `let` / `mut` / `const` / `static mut`; tuple unpack `let x, mut y = expr`
 - Assignments: `x = expr`, compound `x += expr`, attribute `obj.x = expr`
 - Expressions: full precedence chain (`or`→`and`→`not`→comparison→bitwise→arithmetic→unary→`**`→postfix); set `{a,b}` disambiguated from dict `{k:v}` by lookahead; slice `a[i:j:k]`; `is` / `is not` type guards; `in` / `not in` membership
-- Control flow: `if/elif/else`, `for`, `while`, `match` (value-case and type-pattern arms, not mixed), `try/except/finally`, `raise`
+- Control flow: `if/elif/else`, `for`, `while`, `match` (value-case and type-pattern arms, not mixed except a final `case _:` after `is` arms), `try/except/finally`, `raise`
 - `if` / `for` / `while` / `match` / `block` can appear as expressions with optional `->Type` annotation; `parse_opt_return_type()` handles the `->` before `:`
 - Functions: `fn` / `gen`; template params `[T: Trait]`; `let`/`mut` param qualifiers; default params (non-default after default is a parse error); abstract body `...`
 - Classes / traits: inheritance, access-control sections (`public:` / `private:` / `protected:`), `Self`, `new_type`

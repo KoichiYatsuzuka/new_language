@@ -1,0 +1,57 @@
+# template_static_mut.ar — テンプレートの中の `static mut` は、具体化ごとに別の変数（open_bugs.md #75）
+# 以前は宣言の位置だけで引いたので、`remember[int]` と `remember[str]` が 1 つのリストを使った。
+from ...lib.check import check_eq
+
+fn remember[T](let x: T) -> list[T]:
+    static mut seen: list[T] = []
+    seen.append(x)
+    return seen
+
+check_eq(remember[int](1), [1], "remember[int]")
+check_eq(remember[str]("a"), ["a"], "remember[str] has its own list")
+check_eq(remember[int](2), [1, 2], "remember[int] keeps its list")
+check_eq(remember[str]("b"), ["a", "b"], "remember[str] keeps its list")
+
+# 型に T が出てこない変数も別
+fn count[T]() -> int:
+    static mut n: int = 0
+    n += 1
+    return n
+
+check_eq([count[int](), count[int](), count[str](), count[list[int]](), count[list[int]]()], [1, 2, 1, 1, 2], "a counter for each type")
+
+# 型引数が 2 つ
+fn pair[K, V]() -> int:
+    static mut n: int = 0
+    n += 1
+    return n
+
+check_eq([pair[int, str](), pair[str, int](), pair[int, str]()], [1, 1, 2], "the order of type arguments matters")
+
+# テンプレートのジェネレータ
+gen serial[T](let x: T) -> tuple[int, T]:
+    static mut n: int = 0
+    n += 1
+    yield (n, x)
+
+check_eq(list(serial[int](7)) + list(serial[int](8)), [(1, 7), (2, 8)], "a template generator")
+check_eq(list(serial[str]("a")), [(1, "a")], "a template generator of another type")
+
+# テンプレートの中の入れ子の関数
+fn outer[T]() -> int:
+    fn inner() -> int:
+        static mut n: int = 0
+        n += 1
+        return n
+    inner()
+    return inner()
+
+check_eq([outer[int](), outer[str](), outer[int]()], [2, 2, 4], "a function inside a template")
+
+# テンプレートでない関数は、これまでどおり 1 つ
+fn plain(let x: int) -> int:
+    static mut total: int = 0
+    total += x
+    return total
+
+check_eq([plain(1), plain(2)], [1, 3], "an ordinary function")

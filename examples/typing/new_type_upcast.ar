@@ -1,0 +1,20 @@
+# new_type_upcast.ar — `new_type` の値は、元の型の変数に入れると元の型の値になる
+new_type Celsius: float
+
+let temp = Celsius(36.5)
+let a: float = temp
+print(a + 0.5)                      # 37.0
+
+# 値の型が静的に分からない式でも同じ（dict() の結果の要素の型は分からない）
+let table = dict({"room": temp})
+let b: float = table["room"]
+print(type(b), b * 2.0)             # <class 'float'> 73.0
+
+# 仮引数の型が分からない関数の値へ渡しても同じ
+fn half(let x: float) -> float:
+    return x / 2.0
+let f: function = half
+print(f(temp), list(map(half, [temp, Celsius(10.0)])))      # 18.25 [18.25, 5.0]
+
+let c = table["room"]               # 注釈が無ければ Celsius のまま
+print(type(c))                      # <class 'Celsius'>

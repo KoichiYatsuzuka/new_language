@@ -170,3 +170,15 @@ pub(crate) fn is_lowercase_type_name(name: &str) -> bool {
 #[cfg(test)]
 #[path = "builtin_names/tests.rs"]
 mod tests;
+
+/// 組み込みの `new_type`（`Path` / `Index` / `Size` / `pointer`）と、元の型。親の型の値への変換の対象外（組み込み関数は包まずに
+/// 返すことがある・object_memory_plan.md D-17）。
+///
+/// ⚠ 実行時の登録（`interpreter/built_in_types.rs`）と揃えること。`pointer` は実行時に「`new_type pointer: uint` 相当のラッパークラス」
+///   として登録されているのに、ここに無かったので `let p: pointer = id(x)` や `p is pointer` が「知らない型」になっていた。
+pub(crate) const BUILTIN_NEW_TYPES: [(&str, &str); 4] = [("Path", "str"), ("Index", "int"), ("Size", "int"), ("pointer", "uint")];
+
+/// `name` は組み込みの `new_type` か。
+pub(crate) fn is_builtin_new_type(name: &str) -> bool {
+    BUILTIN_NEW_TYPES.iter().any(|(n, _)| *n == name)
+}

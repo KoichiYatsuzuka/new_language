@@ -1062,6 +1062,9 @@ pub struct ClassValue {
     /// ⚠ 等値（`values_eq_at`）とハッシュ（`hash_into`）は**同じ判定**を使うこと。
     ///   ずれると「入れたのに引けない辞書」になる。
     pub enum_of: Option<String>,
+    /// `enum` のクラスか（メンバーを `const` のクラス変数に持つ `Mode` そのもの。メンバーのクラスは [`Self::enum_of`]）。
+    /// どちらも呼べない（`Mode(1)`・open_bugs.md #43）。
+    pub is_enum: bool,
     /// インスタンスをオブジェクトとして扱う組み込みのクラスか（[`BuiltinClass`]・タスク 6-10）。普通のクラスは `Ordinary`。
     pub builtin: BuiltinClass,
     /// `__copy__` / `__freeze__` / 演算子のメソッドを持つかの覚え（[`Self::has_copy_method`] / [`Self::has_freeze_method`] /
@@ -1210,6 +1213,7 @@ impl ClassValue {
             instance_name: None,
             module_name: None,
             enum_of: None,
+            is_enum: false,
             builtin: BuiltinClass::Ordinary,
             hook_bits: std::cell::Cell::new(0),
             slot_cache: std::cell::OnceCell::new(),
@@ -1327,6 +1331,11 @@ impl ClassValue {
     /// `__cast__[T]` をどれか 1 つでも持つか（`Interpreter::may_cast_on_bind`）。
     pub(crate) fn has_cast_method(&self) -> bool {
         self.hooks() & Self::HOOK_CAST != 0
+    }
+
+    /// 利用者の `new_type` か（組み込みの `Path` などは偽）。親の型を期待する所へ入れると、親の型の値に替わる。
+    pub(crate) fn is_user_new_type(&self) -> bool {
+        (self.new_type_base.is_some() || self.new_type_parent.is_some()) && !crate::builtin_names::is_builtin_new_type(&self.name)
     }
 
     /// `__freeze__` を持つか（`Interpreter::apply_freeze_to_value`）。
@@ -1481,6 +1490,7 @@ impl ClassValue {
             // ⚠ `Rc` をスレッドへ持ち出さない（#15）。
             module_name: self.module_name.as_deref().map(Rc::from),
             enum_of: self.enum_of.clone(),
+            is_enum: self.is_enum,
             builtin: self.builtin,
             // コピーのスレッドで求め直す（`methods` は同じなので写してもよいが、0 なら誰が作っても正しい）
             hook_bits: std::cell::Cell::new(0),

@@ -22,6 +22,13 @@ impl Compiler {
                 return Some(());
             }
         }
+        // 親の型を期待する所の、`new_type` の値かもしれない式（型検査の `maybe_base` のフラグ・open_bugs.md #44）
+        if let Some(list) = expr.node_id().and_then(|id| self.annotations.maybe_base(id)).map(str::to_string) {
+            self.compile_read(expr)?;
+            let ni = self.out.add_name(&list);
+            self.out.emit(Op::NewTypeAsBase(ni));
+            return Some(());
+        }
         // `int` を期待する所に置いた `uint` の式・算術の `uint` の被演算子（型検査の `uint_to_int` のフラグ・open_bugs.md #1）
         if expr.node_id().is_some_and(|id| self.annotations.is_uint_to_int(id)) {
             self.compile_read(expr)?;

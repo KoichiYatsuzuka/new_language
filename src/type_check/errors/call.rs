@@ -80,6 +80,11 @@ pub enum CallError {
     ProtocolInstantiation {
         protocol_name: String,
     },
+    /// `enum` を呼んだ（`Mode(1)`）。メンバーは名前で書く（open_bugs.md #43・2026-12-26 の利用者の決定。CPython の `Mode(1)` は
+    /// 値からメンバーを引く）。値になった `enum` の呼び出しで静的に分からないものは、実行時の `TypeError`。
+    EnumCalled {
+        enum_name: String,
+    },
     /// テンプレート（クラス／関数）を**型引数なしで**呼んだ。
     ///
     /// ⚠ Arrow に暗黙実体化は無い（`add_all(3, 4)` は通らない）。実行時は
@@ -152,6 +157,7 @@ impl CallError {
             Self::StaticMethodOnInstance { .. } => "StaticMethodOnInstance",
             Self::DirectFreezeCall => "DirectFreezeCall",
             Self::ProtocolInstantiation { .. } => "ProtocolInstantiation",
+            Self::EnumCalled { .. } => "EnumCalled",
             Self::TemplateMissingTypeArgs { .. } => "TemplateMissingTypeArgs",
             Self::FfiUnsupported { .. } => "FfiUnsupported",
             Self::ObjectCallInArrow => "ObjectCallInArrow",
@@ -248,6 +254,11 @@ impl CallError {
             Self::ProtocolInstantiation { protocol_name } => format!(
                 "cannot instantiate protocol {}; protocols are for type-checking only",
                 hl_q(protocol_name)
+            ),
+            Self::EnumCalled { enum_name } => format!(
+                "enum {} cannot be called; name a member instead (e.g. {})",
+                hl_q(enum_name),
+                hl_q(&format!("{enum_name}.Member"))
             ),
             Self::TemplateMissingTypeArgs { name } => format!(
                 "template {} must be called with explicit type arguments (e.g. {})",

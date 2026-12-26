@@ -1,0 +1,42 @@
+# native_template_static.ar の補助（コンパイル済み）: テンプレートの中の `static mut`
+class Tag:
+    let name: str
+
+trait Log[T]:
+    fn log(self, let x: T) -> int:
+        static mut xs: list[T] = []
+        xs.append(x)
+        return len(xs)
+
+class Names(Log[Tag]):
+    let a: int
+
+class Numbers(Log[int]):
+    let a: int
+
+class Box[T]:
+    let v: T
+    fn seen(self) -> list[T]:
+        static mut xs: list[T] = []
+        xs.append(self.v)
+        return xs
+
+fn remember[T](let x: T) -> list[T]:
+    static mut seen: list[T] = []
+    seen.append(x)
+    return seen
+
+fn count[T]() -> int:
+    static mut n: int = 0
+    n += 1
+    return n
+
+fn use_all() -> list[Any]:
+    let i1 = remember[int](1)
+    let s1 = remember[str]("a")
+    let i2 = remember[int](2)
+    let s2 = remember[str]("b")
+    let first: list[Any] = [i1, s1, i2, s2]
+    let second: list[Any] = [count[int](), count[float](), count[int](), Box[int](1).seen(), Box[str]("b").seen()]
+    let third: list[Any] = [Names(1).log(Tag("t")), Numbers(1).log(1), Numbers(1).log(2)]
+    return [first, second, third]

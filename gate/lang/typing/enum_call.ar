@@ -1,0 +1,33 @@
+# enum_call.ar — `enum` を値で呼ぶと、型が静的に分からない呼び出しでも TypeError（open_bugs.md #43・2026-12-26 の利用者の決定）
+#
+# 静的に分かる呼び出しは静的なエラー（enum_call_error.ar）。メンバーは呼ばずに名前で書く。
+from ...lib.check import check_eq
+
+enum Mode:
+    Fast = 1
+    Slow = 2
+
+# 呼ぶものの型は、辞書の値からは静的に分からない
+let table = dict({"user": Mode, "built-in": Encoding, "member": type(Mode.Fast)})
+
+fn why(let key: str) -> str:
+    try:
+        table[key](1)
+    except TypeError as e:
+        return str(e)
+    return "no error"
+check_eq(why("user"), "enum 'Mode' cannot be called; name a member instead", "a user enum")
+check_eq(why("built-in"), "enum 'Encoding' cannot be called; name a member instead", "a built-in enum")
+check_eq(why("member"), "enum 'Mode' cannot be called; name a member instead", "the type of a member")
+
+fn mapped() -> str:
+    try:
+        return str(list(map(Mode, [1])))
+    except TypeError as e:
+        return str(e)
+check_eq(mapped(), "enum 'Mode' cannot be called; name a member instead", "through map")
+
+# メンバーは今までどおり
+check_eq([Mode.Fast.value, Mode.Slow.value], [1, 2], "values")
+check_eq([Mode.Fast == Mode.Fast, Mode.Fast == Mode.Slow, Mode.Fast is Mode], [True, False, True], "comparison")
+check_eq({Mode.Fast: "f", Mode.Slow: "s"}[Mode.Slow], "s", "a member as a key")

@@ -1,0 +1,89 @@
+# match_type_arms.ar — `is 型:` のアームの後の `case _:` と、型の値を対象にした `case 型:`（open_bugs.md #155・2026-12-26 の利用者の決定）
+#
+# 型のテストは `is 型:`、値の比較は `case 式:`。`case` に型の名前を書けるのは、対象が型の値のときだけ（値の対象は静的なエラー
+# CaseTypePattern・match_type_arms_error.ar）。`is` のアームの最後には `case _:` を 1 つ置ける。
+# コンパイル済みの側は gate/ffi/native_match_type_arms.ar。
+from ...lib.check import check_eq
+
+class Box[T]:
+    let v: T
+
+fn kind(let q: Any) -> str:
+    match q:
+        is int:
+            return "int"
+        is Box[int]:
+            return "box"
+        case _:
+            return "other"
+check_eq([kind(1), kind(Box[int](1)), kind("s"), kind(None)], ["int", "box", "other", "other"], "is arms and case _")
+
+# `case _:` の中では、上の `is` のアームの型を除いた型
+fn size(let q: Union[int, str]) -> int:
+    match q:
+        is int:
+            return q + 1
+        case _:
+            return len(q)
+check_eq([size(1), size("abc")], [2, 3], "narrowing in case _")
+
+fn first(let q: Option[list[int]]) -> int:
+    match q:
+        is list:
+            return q[0]
+        case _:
+            return -1
+check_eq([first(None), first([7])], [-1, 7], "narrowing Option")
+
+# 式の `match`。`case _:` があれば、必ず値を渡す
+fn shown(let q: Any) -> str:
+    return match q ->str:
+        is int:
+            block_return "int"
+        case _:
+            block_return "other"
+check_eq([shown(1), shown("s")], ["int", "other"], "match expression")
+
+# 合ったアームだけが動く（`case _:` は最後の 1 つ）
+mut seen: list[str] = []
+for v in [1, "a", 2.0]:
+    match v:
+        is int:
+            seen.append("int")
+        is str:
+            seen.append("str")
+        case _:
+            seen.append("rest")
+check_eq(seen, ["int", "str", "rest"], "one arm")
+
+# 対象が型の値なら、`case` に型の名前を書ける（値の比較）
+fn type_name(let t: type) -> str:
+    match t:
+        case int:
+            return "int"
+        case list:
+            return "list"
+        case Box[int]:
+            return "box"
+        case _:
+            return "other"
+check_eq([type_name(int), type_name(list), type_name(Box[int]), type_name(str)], ["int", "list", "box", "other"], "type values")
+mut hit = False
+match type(3):
+    case int:
+        hit = True
+check_eq(hit, True, "type(x)")
+let ot: Option[type] = int
+match ot:
+    case int:
+        hit = False
+check_eq(hit, False, "Option[type]")
+
+# 型と同じ名前の変数は、ふつうの値
+fn same(let list: int, let q: Any) -> bool:
+    match q:
+        case list:
+            return True
+        case _:
+            return False
+check_eq([same(3, 3), same(3, 4)], [True, False], "a variable named list")

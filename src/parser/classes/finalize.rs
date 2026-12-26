@@ -310,7 +310,13 @@ pub(crate) fn inject_trait_default_methods(
             let (Stmt::FnDef { name: mname, .. } | Stmt::GenDef { name: mname, .. }) = m else {
                 continue;
             };
-            let copy = || crate::template_subst::subst_stmt_renumbered(m, &type_map, node_counter);
+            // 総称の trait の `static mut` は、型引数ごとに別の変数（総称でない trait なら、継ぐクラスの全部で 1 つ・open_bugs.md #75）
+            // ⚠ 型引数の綴りは trait と同じファイルのもの（別のモジュールの trait は継げない・open_bugs.md #38）
+            let copy = || {
+                let mut copy = crate::template_subst::subst_stmt_renumbered(m, &type_map, node_counter);
+                crate::template_subst::mark_statics(&mut copy, args);
+                copy
+            };
             // trait の既定の実装は、上書きしても同名が 2 つの trait にあっても `Trait::name` の名前でも入れる（`obj::Trait.name()`
             // で呼ぶ・open_bugs.md #40・2026-12-13 の利用者の決定「①」）。trait のフィールドの `Trait::name` の鍵と同じ綴りで、
             // 生成コードの `obj::Trait.m()` も `Trait::m` のメソッドを呼ぶ。⚠ 名前に `::` を含むので、ソースから `obj.name` では引けない

@@ -277,11 +277,13 @@ impl GenCtx<'_> {
     }
 
     /// `static mut name = value`: 宣言の位置のセルを借りる。まだ無ければ、初期値の式を評価して作る（VM の `Op::StaticLoad` / `StaticStore` と同じ）。
-    pub(super) fn gen_static(&mut self, stmt: &Stmt, name: &str, ann: Option<&str>, value: &Expr, span: &crate::token::Span) {
+    pub(super) fn gen_static(&mut self, stmt: &Stmt, name: &str, ann: Option<&str>, value: &Expr) {
         let al = format!("%_stat{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{al} = alloca ptr, align 8"));
-        let (file, len) = self.src_file_const(&span.file);
+        let Stmt::Static(.., span, args) = stmt else { unreachable!("gen_static is called with a `static mut` declaration") };
+        let key = crate::ast::static_key(span, args.as_deref(), |file| src_names::baked_name(&self.src_file, file));
+        let (file, len) = self.baked_file_const(&key.file, &span.file);
         let site = [file, format!("i32 {len}"), format!("i32 {}", span.line), format!("i32 {}", span.col)];
         let found = self.call_cb(CB_STATIC_CELL, &site);
         self.ec(&format!("store ptr {found}, ptr {al}, align 8"));

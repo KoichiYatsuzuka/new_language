@@ -164,6 +164,17 @@ pub(super) extern "C-unwind" fn ar_call_fn_checked(
     call_fn_masked(fn_h, args_ptr, n_args, mut_mask, Some(info).filter(|i| !i.is_empty()), fresh)
 }
 
+/// 引数のハンドルに、束縛で値を変えうるもの（`__cast__[T]` を持つクラスのインスタンス・利用者の `new_type` の値）がありうるか。
+/// そういうクラスを 1 つも定義していなければ、引数は見ない。
+fn may_convert_args(args_ptr: *const i64, n_args: i32) -> bool {
+    crate::interpreter::functions::has_cast_methods()
+        && with_state(|s| {
+            let st = s.borrow();
+            // SAFETY: 生成コードが渡す、`n_args` 個のハンドルの配列
+            (0..n_args as usize).any(|i| matches!(st.arena.get(unsafe { *args_ptr.add(i) } as usize), Some(Value::Instance(_))))
+        })
+}
+
 /// 引数 `i` が `mut` の値か（印は 31 個まで。入りきらない引数は `mut` とみなして写す）。
 pub(super) fn arg_is_mut(mut_mask: u32, i: usize) -> bool {
     i >= 31 || mut_mask >> (i + 1) & 1 != 0
@@ -235,10 +246,11 @@ pub(super) fn call_value_masked(
 
     // Fast path: NativeFunction (native DLL).
     // Arg handles are already live in the arena — pass them straight through.
-    // ⚠ `.arc` の関数で個数が合わない（既定値を省いた）呼び出しは下の低速パスで宣言どおりに束縛する（1-11）。
+    // ⚠ `.arc` の関数で個数が合わない（既定値を省いた）呼び出しと、束縛で値を変えうる引数（`__cast__`・利用者の `new_type`・
+    //   open_bugs.md #44）は、下の低速パスで宣言どおりに束縛する（1-11）。
     //   生成した `_tl` は渡された個数を見ずに仮引数の数だけ読むので、ここで素通しすると引数の配列の外を読む。
     if let Value::NativeFunction(ref fn_ref) = fn_val {
-        if !interp_ptr.is_null() && (fn_ref.globals.is_none() || n_args as usize == fn_ref.n_params) {
+        if !interp_ptr.is_null() && (fn_ref.globals.is_none() || (n_args as usize == fn_ref.n_params && !may_convert_args(args_ptr, n_args))) {
             let is_outermost = enter_native_call(interp_ptr);
 
             // DLL: use cached_fn_ptr; resolve on first call.

@@ -61,7 +61,7 @@ impl Trim {
             Stmt::LetTuple { targets, value, span } => {
                 Stmt::LetTuple { targets: targets.clone(), value: self.bound(value), span: span.clone() }
             }
-            Stmt::Static(name, ty, e, at) => Stmt::Static(name.clone(), ty.clone(), self.placeholder(e), at.clone()),
+            Stmt::Static(name, ty, e, at, of) => Stmt::Static(name.clone(), ty.clone(), self.placeholder(e), at.clone(), of.clone()),
             Stmt::Import { lang, module, source_module, alias, body, origin, bind } => Stmt::Import {
                 lang: lang.clone(),
                 module: module.clone(),

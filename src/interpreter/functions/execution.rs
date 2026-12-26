@@ -16,15 +16,15 @@ use {
 /// 呼び出し名のスタックで、生成コードの呼び出しを表す名前（[`Interpreter::call_from_compiled`]）。識別子にならない名前なので利用者の関数と重ならない。
 pub(crate) const COMPILED_CALLER: &str = "<compiled>";
 
-/// `__cast__[T]` を持つクラスを 1 つでも定義したか。コンパイル済みの関数へ渡す引数を、変換しうるときだけ束縛し直すために見る（下げない）。
+/// `__cast__[T]` を持つクラスか、利用者の `new_type` を 1 つでも定義したか。コンパイル済みの関数へ渡す引数を、変換しうるときだけ束縛し直すために見る（下げない）。
 static CAST_METHODS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// `__cast__[T]` を持つクラスを定義した。
+/// `__cast__[T]` を持つクラスか、利用者の `new_type` を定義した。
 pub(crate) fn note_cast_method() {
     CAST_METHODS.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// `__cast__[T]` を持つクラスが 1 つでもあるか。
+/// 束縛で変換しうるクラス（`__cast__[T]` を持つクラス・利用者の `new_type`）が 1 つでもあるか。
 pub(crate) fn has_cast_methods() -> bool {
     CAST_METHODS.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -2060,18 +2060,19 @@ impl Interpreter {
         Ok(crate::interpreter::exec::vars::coerce_binding(p.type_ann.as_deref(), v))
     }
 
-    /// 束縛で `__cast__` が起きうるか（`let` 仮引数の型注釈とクラス名の違う、`__cast__[T]` を持つクラスのインスタンス）。起きうるなら一般経路
+    /// 束縛で値を変えうるか（`let` 仮引数の型注釈とクラス名の違う、`__cast__[T]` を持つクラスのインスタンスと、利用者の `new_type` の値）。起きうるなら一般経路
     /// （`bind_args` の後の自動キャスト）へ回す（`try_fast_bind` と 10-3 が共有する判定）。
     /// ⚠ 以前は `__cast__` を持つかを見ず、`Option[C]`・トレイトの注釈の仮引数はいつも一般経路だった（`let next: Option[Node]` の
     ///   `head = Node(i, head)` が、合成した `__init__` を呼んで連なりを写していた・open_bugs.md の #6・2026-12-23）。
     pub(crate) fn may_cast_on_bind(p: &crate::ast::Param, v: &Value) -> bool {
-        let (false, Some(ta), Value::Instance(rc)) = (p.mutable, &p.type_ann, v) else { return false };
+        let (Some(ta), Value::Instance(rc)) = (&p.type_ann, v) else { return false };
         let inst = rc.borrow();
         let class = inst.class();
-        &class.name != ta && class.has_cast_method()
+        &class.name != ta && ((!p.mutable && class.has_cast_method()) || class.is_user_new_type())
     }
 
-    /// `let` 仮引数 `p` へ束縛する値。型注釈とクラスの違うインスタンスが `__cast__[型]` を持てば、それを呼んだ結果（`mut` の仮引数は変換しない）。
+    /// 仮引数 `p` へ束縛する値。`new_type` の値は、型注釈が親の型なら親の型の値（open_bugs.md #44。`mut` の仮引数は呼び出し元と値を
+    /// 共有するのでエラー）。型注釈とクラスの違うインスタンスが `__cast__[型]` を持てば、それを呼んだ結果（`mut` の仮引数は変換しない）。
     /// VM の束縛（`exec_fn_bound`）とコンパイル済みの関数・メソッドの束縛（[`Self::bind_native_args`]）の唯一の規則。
     /// ⚠ 静的に決まる引数は、型検査が呼ぶ前に変えるフラグを付ける（`AstAnnotations::arg_cast`）。ここで変えるのは型の分からない引数だけ。
     /// `globals`: 仮引数を宣言した関数の大域（型注釈の名前を引く）。
@@ -2081,6 +2082,19 @@ impl Interpreter {
         }
         let (Value::Instance(rc), Some(ann)) = (&v, p.type_ann.as_deref()) else { return Ok(v) };
         let class = rc.borrow().class().clone();
+        if class.is_user_new_type() {
+            let prev = self.switch_globals(globals);
+            let steps = if self.overload_param_matches(&v, ann) { None } else { self.new_type_steps_into(rc, ann) };
+            self.switch_globals(prev);
+            match steps {
+                Some(_) if p.mutable => return Err(Self::new_type_to_mut_param(&class)),
+                Some(steps) => return self.new_type_value(v, steps),
+                None => {}
+            }
+        }
+        if p.mutable {
+            return Ok(v);
+        }
         match self.cast_method(&class, ann, globals) {
             Some(ov) => self.call_cast(ov, v),
             None => Ok(v),
@@ -2593,8 +2607,8 @@ impl Interpreter {
         // かつ型が異なる場合、__cast__[TypeName] メソッドが定義されていれば自動的にキャストする。
         // `mut` パラメータは自動キャストしない。
         if has_cast_methods() {
-            for (name, val, mutable, _) in &mut bindings {
-                if *mutable || name == "self" {
+            for (name, val, _, _) in &mut bindings {
+                if name == "self" {
                     continue;
                 }
                 if let Some(p) = fn_val.params.iter().find(|p| &p.name == name) {

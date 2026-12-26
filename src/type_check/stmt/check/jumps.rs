@@ -64,6 +64,7 @@ impl TypeChecker {
                     got = ret.clone();
                 }
                 // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
+                self.note_maybe_base(e, &got, &ret, false);
                 if !self.types_compatible(&got, &ret, crate::type_check::type_utils::Site::Other) {
                     if self.accept_as_base(e, &got, &ret) {
                         got = ret.clone();

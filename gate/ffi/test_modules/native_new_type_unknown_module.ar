@@ -1,0 +1,125 @@
+# native_new_type_unknown.ar の補助（コンパイル済み）: 型が静的に分からない式の `new_type` の値を、親の型の所へ入れる
+new_type Meter: float
+new_type Km: Meter
+
+class Vec:
+    let x: float
+
+new_type Pos: Vec
+
+class Box:
+    let w: float
+    mut z: float
+    mut p: Vec
+
+    fn put(mut self, let v: float) -> str:
+        self.z = v
+        return kind(self.z) + kind(v)
+
+fn kind(let v: Any) -> str:
+    return type(v).__name__
+
+let e = dict({1: Meter(2.5), 2: Km(3.0)})
+let ps = dict({1: Pos(1.5)})
+
+fn param(let q: float) -> str:
+    return kind(q)
+
+fn as_meter(let q: Meter) -> str:
+    return kind(q)
+
+fn as_vec(let v: Vec) -> str:
+    return kind(v)
+
+fn ret() -> float:
+    return e[1]
+
+gen items() -> float:
+    yield e[1]
+
+fn in_body() -> list[str]:
+    let la: float = e[1]
+    mut lb: float = 0.0
+    lb = e[1]
+    static mut s: float = e[1]
+    let first = kind(s)
+    s = e[2]
+    mut lc: float = 0.0
+    fn inner() -> None:
+        lc = e[1]
+    inner()
+    return [kind(la), kind(lb), first, kind(s), kind(lc)]
+
+fn grow(mut x: float) -> None:
+    x += 1.0
+
+fn refused(let how: int) -> str:
+    mut mm = Meter(1.0)
+    let g: function = grow
+    try:
+        if how == 0:
+            g(mm)
+        else:
+            mut w = e[1]
+            grow(w)
+    except TypeError as err:
+        return str(err)
+    return "no error"
+
+fn value_block() -> float:
+    let bl: float = block ->float:
+        block_return e[1]
+    return bl
+
+fn value_loop() -> float:
+    let lo = for i in range(1) ->list[float]:
+        loop_yield e[1]
+    return lo[0]
+
+fn run() -> list[list[str]]:
+    mut out: list[list[str]] = []
+    let a: float = e[1]
+    out.append([kind(a), str(a + 0.5)])
+    mut b: float = 1.0
+    b = e[2]
+    out.append([str(kind(b))])
+    let o: Option[float] = e[1]
+    let u: Union[float, str] = e[1]
+    let same: Union[float, Meter] = e[1]
+    out.append([kind(o), kind(u), kind(same)])
+    out.append([param(e[1]), param(q=e[2]), kind(ret()), kind(list(items())[0])])
+    out.append([as_meter(e[2]), as_meter(e[1])])
+    let v: Vec = ps[1]
+    out.append([kind(v), as_vec(ps[1])])
+    out.append([str(v.x)])
+    mut bx = Box(e[1], 0.0, Vec(0.0))
+    bx.z = e[1]
+    bx.p = ps[1]
+    out.append([kind(bx.w), kind(bx.z), kind(bx.p), bx.put(e[2])])
+    mut xs: list[float] = [0.0]
+    xs[0] = e[1]
+    xs.append(e[2])
+    let lit: list[float] = [e[1], 1.0]
+    let comp: list[float] = [e[i] for i in range(1, 3)]
+    let tu: tuple[float, int] = (e[1], 2)
+    let di: dict[str, float] = {"k": e[1]}
+    let se: set[float] = {e[1]}
+    out.append([kind(x) for x in xs + lit + comp + list(se)])
+    out.append([kind(tu[0]), kind(di["k"])])
+    out.append([kind(value_block()), kind(value_loop())])
+    out.append(in_body())
+    let keep = e[1]
+    let own: Meter = e[1]
+    out.append([kind(keep), kind(own)])
+    let m = Meter(2.5)
+    let f: function = param
+    let fm: function = as_meter
+    let fv: function = as_vec
+    out.append([str(f(m)), str(f(Km(1.0))), str(f(1.0)), str(fm(Km(1.0))), str(fm(m)), str(fv(Pos(1.0)))])
+    out.append([str(x) for x in map(param, [m, m])])
+    out.append([str(getattr(bx, "put")(m))])
+    setattr(bx, "z", m)
+    setattr(bx, "p", Pos(4.0))
+    out.append([kind(bx.z), kind(bx.p)])
+    out.append([refused(0), refused(1)])
+    return out

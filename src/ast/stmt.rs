@@ -98,8 +98,9 @@ pub enum Stmt {
         span: Span,
     },
     /// 静的可変変数宣言: `static mut x [: Type] = expr`。外側関数の全呼び出しでセルを共有する。
-    /// `span` はセルの一意キー（初回評価判定）として使用する。
-    Static(String, Option<String>, Expr, Span),
+    /// `span` はセルの一意キー（初回評価判定）として使用する。5 つ目は、テンプレートの具体化の写しなら型引数の綴り
+    /// （`remember[int]` の写しなら `["int"]`）で、キーに足す（[`static_key`]）。写しでなければ `None`。
+    Static(String, Option<String>, Expr, Span, Option<Vec<String>>),
     /// 変数への代入: `x = expr`。`span` は型検査・エラー報告に使用する位置情報。
     /// `slot` はグローバル可変変数への直接アクセス用スロットキャッシュ（初回解決時に焼き込み）。
     Assign {
@@ -145,7 +146,7 @@ pub enum Stmt {
     ///
     /// `case` アームは `==` で値を比較し、`is` アームは型を検査する。
     /// `case _:` はワイルドカード（常にマッチ）として扱われる。
-    /// 1つの `match` 文内で `case` と `is` を混在させるとパースエラー。
+    /// 1つの `match` 文内で `case` と `is` を混在させるとパースエラー（`is` のアームの最後の `case _:` だけは書ける）。
     Match {
         /// 検査対象の式（`match (x):` の `x`）。
         subject: Expr,
@@ -532,7 +533,7 @@ impl Stmt {
             | Stmt::Yield(_, span)
             | Stmt::BlockReturn(_, span)
             | Stmt::Freeze(_, span)
-            | Stmt::Static(.., span)
+            | Stmt::Static(.., span, _)
             | Stmt::LetTuple { span, .. }
             | Stmt::Assign { span, .. }
             | Stmt::CompoundAssign { span, .. }
@@ -662,4 +663,19 @@ pub enum FieldKind {
     /// 静的可変クラス変数 (`static mut name: Type [= default]`)。
     /// すべてのインスタンスで共有される可変セル。インスタンス経由・クラス名経由どちらでもアクセス・代入可能。
     StaticMut,
+}
+
+/// 位置 `span` に書いた `static mut` のセルのキー。`args` はテンプレートの具体化の写しの型引数（[`Stmt::Static`] の 5 つ目）、`file` は
+/// ファイルの表し方（生成コードは、読み込む側が直す名前を書く・`llvm_codegen::src_names`）。
+///
+/// 具体化は同じ宣言の写しなので、位置だけでは `f[int]` と `f[str]` が 1 つのセルを使い、`list[str]` の変数に `int` が入った
+/// （open_bugs.md #75・2026-12-26 の利用者の決定: C++ と同じく、具体化ごとに別の変数）。
+///
+/// 例: `a.ar` の 2 行目の `static mut` は、`remember[int]` の写しでは `a.ar[int]` の 2 行目
+pub fn static_key(span: &Span, args: Option<&[String]>, file: impl Fn(&str) -> String) -> Span {
+    let mut key = file(&span.file);
+    if let Some(args) = args.filter(|a| !a.is_empty()) {
+        key = format!("{key}[{}]", args.join(", "));
+    }
+    Span { file: key.into(), ..span.clone() }
 }

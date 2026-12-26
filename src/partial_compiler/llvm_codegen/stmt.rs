@@ -106,7 +106,7 @@ impl<'a> GenCtx<'a> {
             // モジュールの最上位の変数（full_compile_plan.md 5-2・`module_globals.rs`）
             Stmt::Assign { name, value, .. } if self.place_of(name).is_some() => self.gen_global_assign(name, value),
             Stmt::CompoundAssign { name, op, value, .. } if self.place_of(name).is_some() => self.gen_global_augassign(name, op, value),
-            Stmt::Static(name, ann, value, span) => self.gen_static(stmt, name, ann.as_deref(), value, span),
+            Stmt::Static(name, ann, value, ..) => self.gen_static(stmt, name, ann.as_deref(), value),
             // 値として持つ入れ子の関数（`cells.rs`・5-5）。直接呼ぶだけの関数は何も出さない
             Stmt::FnDef { .. } | Stmt::GenDef { .. } => self.gen_nested_def(stmt),
             Stmt::AsyncAssign { target, .. } => self.gen_async_submit(stmt, target),

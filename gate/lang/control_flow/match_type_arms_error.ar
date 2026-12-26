@@ -1,0 +1,48 @@
+# match_type_arms_error.ar — 値の対象に `case 型:` を書いた（open_bugs.md #155・2026-12-26 の利用者の決定）
+#
+# `case 式:` は `==` の比較なので、型の名前を書くと、対象がその型の値でも合わない。以前は黙って通り、`case int:` に `1` を渡しても
+# 合わなかった。型のテストは `is 型:` と書く。正常系は match_type_arms.ar。
+class Box[T]:
+    let v: T
+
+class C:
+    let v: int
+
+trait Tr:
+    fn m(self) -> int:
+        ...
+
+enum Mode:
+    Fast = 1
+
+fn f(let q: Any) -> str:
+    match q:
+        case Box[int]:                      # expect: static CaseTypePattern "use `is Box[int]:`"
+            return "box"
+        case int:                           # expect: static CaseTypePattern "use `is int:`"
+            return "int"
+        case list:                          # expect: static CaseTypePattern
+            return "list"
+        case C:                             # expect: static CaseTypePattern
+            return "c"
+        case Tr:                            # expect: static CaseTypePattern
+            return "tr"
+        case Mode:                          # expect: static CaseTypePattern
+            return "mode"
+        case ValueError:                    # expect: static CaseTypePattern
+            return "error"
+        case _:
+            return "other"
+
+let c = C(1)
+match c:
+    case C:                                 # expect: static CaseTypePattern
+        print("c")
+match 1:
+    case int:                               # expect: static CaseTypePattern
+        print("int")
+# 定義の無い名前は、名前のエラーだけ
+match c:
+    case missing:                           # expect: static UndefinedName
+        print("missing")
+print(f(1))

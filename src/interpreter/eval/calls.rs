@@ -48,6 +48,49 @@ impl Interpreter {
         }
     }
 
+    /// 型が静的に分からなかった値 `v` が、型検査の `maybe_base` の一覧 `list`（`annotations::base_steps_text`）の `new_type` なら、親の型の値に
+    /// する（open_bugs.md #44）。ほかの値はそのまま。`mut` 仮引数へ渡す所では `TypeError`（呼び出し元と共有する値を替えられない）。
+    ///
+    /// 例: `new_type_as_base(Meter(1.5), "Meter=0")` は `Value::Float(1.5)`、`new_type_as_base(1.5, "Meter=0")` は `1.5` のまま。
+    pub(crate) fn new_type_as_base(&self, v: Value, list: &str) -> Result<Value, String> {
+        let Value::Instance(inst) = &v else { return Ok(v) };
+        let class = inst.borrow().class().clone();
+        if !class.is_user_new_type() {
+            return Ok(v);
+        }
+        match crate::type_check::annotations::base_steps_in(list, |name| self.class_has_checked_name(&class, name)) {
+            None => Ok(v),
+            Some(Some(steps)) => self.new_type_value(v, steps),
+            Some(None) => Err(Self::new_type_to_mut_param(&class)),
+        }
+    }
+
+    /// 型検査が書いた型の名前 `name` が `class` を指すか。型検査の名前は、検査した単位で綴りが違う: 検査した最上位のファイル（コンパイルした
+    /// モジュールなら、そのモジュール自身）の型は素の名前、ほかは最上位のファイルから見たモジュールの名前（`other.Meter`）。
+    /// コンパイルしたモジュールは別のディレクトリの入口からも読まれるので、モジュールの名前は末尾の一致で照らす。
+    ///
+    /// 例: `pkg/m.ar` を `--compile` すると、同じディレクトリの `other.ar` の型は `other.Meter`。実行時の名前は `pkg.other.Meter`。
+    fn class_has_checked_name(&self, class: &crate::interpreter::ClassValue, name: &str) -> bool {
+        use crate::module_path::{CLASHING_ENTRY_SEGMENT, ENTRY_SEGMENT, PARENT_SEGMENT};
+        let Some((module, last)) = name.rsplit_once('.') else {
+            return class.name == name && (class.module_name.is_none() || self.defined_here(class));
+        };
+        if module == ENTRY_SEGMENT || module == CLASHING_ENTRY_SEGMENT {
+            return class.name == last && class.module_name.is_none();
+        }
+        let written: Vec<&str> = module.split('.').skip_while(|s| *s == PARENT_SEGMENT).collect();
+        let actual: Vec<&str> = class.module_name.as_deref().map(|m| m.split('.').collect()).unwrap_or_default();
+        class.name == last && actual.ends_with(&written)
+    }
+
+    /// `new_type` の値を、親の型の `mut` 仮引数へ渡したときのエラー。
+    pub(crate) fn new_type_to_mut_param(class: &crate::interpreter::ClassValue) -> String {
+        format!(
+            "TypeError: cannot pass a value of new_type '{}' to a `mut` parameter of its parent type; bind it to a variable of the parent type first",
+            class.name
+        )
+    }
+
     /// `new_type` の値を、`steps` 段上の親の型の値として入れる値にする（型検査の `as_base` のフラグ・object_memory_plan.md D-17・2-9。
     /// VM の `Op::NewTypeValue` とツリーウォークが呼ぶ）。`new_type` は値の部分の配列が基の型と同じサブクラスなので:
     /// - `steps == 0`: 根の組み込みの型の値（包みの `value`・`Meter(1.5)` は `1.5`）

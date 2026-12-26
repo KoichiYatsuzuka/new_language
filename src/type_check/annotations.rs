@@ -175,6 +175,13 @@ pub struct AstAnnotations {
     /// 同じ処理を値の形のコールバックで呼ぶ（`llvm_codegen/forms.rs`）。
     #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     as_base: HashMap<u32, u8>,
+    /// **型が静的に分からず、実行時に `new_type` の値かもしれない式**（open_bugs.md #44・2026-12-26 の利用者の決定「元の型の変数に代入した
+    /// 場合、自動でアップキャストする」）: 親の型を期待する所に置いた式 → そこへ入れると親の型の値に替わる `new_type` の一覧
+    /// （[`base_steps_text`]）。`as_base` と違い、値が一覧の `new_type` でなければそのまま通す。
+    /// VM は `Op::NewTypeAsBase`、ツリーウォークと生成コード（`FORM_MAYBE_BASE`）は
+    /// [`crate::interpreter::Interpreter::new_type_as_base`] を呼ぶ。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
+    maybe_base: HashMap<u32, String>,
     /// **`uint` の値を `int` にしてから使う式**（open_bugs.md #1・2026-12-13 の利用者の決定「uint は暗黙に int へキャストでき、
     /// キャストを AST に焼き入れる」）: `int` を期待する所（変数・仮引数・戻り値・フィールド・容器の要素）に置いた `uint` の式と、
     /// 算術・順序比較・`in` の `uint` の被演算子。実行時は評価した後で `Value::UInt` を `Value::Int` にする（`i64` に収まらなければ
@@ -185,6 +192,9 @@ pub struct AstAnnotations {
     /// `__cast__[T]` を持つクラスの名前（基の trait のものを含む）。
     #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     cast_classes: std::collections::HashSet<String>,
+    /// 利用者の `new_type` の名前（[`Self::may_be_new_type`]・open_bugs.md #44）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
+    new_types: std::collections::HashSet<String>,
     /// **`__cast__[T]` で変えてから渡す引数の式**（open_bugs.md #65 / #66・2026-12-23）: `T` の `let` 仮引数へ渡す、`T` でなく `__cast__[T]` を
     /// 持つクラスのインスタンスの式 → 呼ぶメソッドの名前（`__cast__[int]`・クラスの宣言に書いた綴り）。評価した後でそのメソッドを呼ぶので、
     /// 呼び先が受けるのはもう `T` の値（オーバーロードの選択・コンパイル済みの関数の束縛も普通の引数と同じ）。生成コードは、この式を
@@ -204,6 +214,22 @@ pub struct AstAnnotations {
     /// （[`crate::ast::Expr::result_inner`]）の代わりにここを見る。依存型を使うプログラムのときだけ `Some`。
     #[cfg_attr(feature = "native", serde(skip))]
     result_reads: Option<HashMap<u32, bool>>,
+}
+
+/// `maybe_base` の一覧の、`new_type` ごとの区切り。
+const BASE_SEP: char = '\u{1f}';
+
+/// `new_type` の名前（`geo.Km` のように型検査が使う名前）と、祖先までの段数（`None` は `mut` 仮引数: 呼び出し元と共有する値を替えられない
+/// ので実行時のエラー）の組を、1 つの文字列にする。例: `[("Meter", Some(0)), ("Km", None)]` は `Meter=0` と `Km=!` をつないだもの。
+pub fn base_steps_text(steps: &[(&str, Option<u8>)]) -> String {
+    let item = |(name, s): &(&str, Option<u8>)| s.map_or_else(|| format!("{name}=!"), |s| format!("{name}={s}"));
+    steps.iter().map(item).collect::<Vec<_>>().join(&BASE_SEP.to_string())
+}
+
+/// [`base_steps_text`] の一覧に、名前が `is_it` に合う `new_type` があれば、その段数（内側の `None` は `mut` 仮引数）。
+pub fn base_steps_in(text: &str, is_it: impl Fn(&str) -> bool) -> Option<Option<u8>> {
+    let steps = text.split(BASE_SEP).find_map(|item| item.rsplit_once('=').filter(|(n, _)| is_it(n)))?.1;
+    Some(steps.parse().ok())
 }
 
 /// `binop_kind` が付かなかった二項演算の理由別件数（診断用）。
@@ -269,8 +295,10 @@ impl AstAnnotations {
             baked_defaults,
             trivial_binds,
             as_base,
+            maybe_base,
             uint_to_int,
             cast_classes: _,
+            new_types: _,
             arg_casts,
             arg_orders,
             conforming: _,
@@ -287,6 +315,7 @@ impl AstAnnotations {
         baked_defaults.retain(|id, _| nodes.contains(id));
         trivial_binds.retain(|id| nodes.contains(id));
         as_base.retain(|id, _| nodes.contains(id));
+        maybe_base.retain(|id, _| nodes.contains(id));
         uint_to_int.retain(|id| nodes.contains(id));
         arg_casts.retain(|id, _| nodes.contains(id));
         arg_orders.retain(|id, _| nodes.contains(id));
@@ -458,9 +487,42 @@ impl AstAnnotations {
         !self.as_base.is_empty()
     }
 
+    /// 実行時に `new_type` の値かもしれない式を記録する（[`Self::maybe_base`]・node_id==0 は無視）。`text` は [`base_steps_text`]。
+    pub fn set_maybe_base(&mut self, node_id: u32, text: String) {
+        if node_id != 0 {
+            self.maybe_base.insert(node_id, text);
+        }
+    }
+
+    /// 親の型を期待する所に置いた、実行時に `new_type` の値かもしれない式なら、替える `new_type` の一覧（`maybe_base`・open_bugs.md #44）。
+    pub fn maybe_base(&self, node_id: u32) -> Option<&str> {
+        if node_id == 0 || self.maybe_base.is_empty() {
+            return None;
+        }
+        self.maybe_base.get(&node_id).map(String::as_str)
+    }
+
     /// `__cast__[T]` を持つクラスの名前を記録する（[`Self::has_cast_methods`]）。
     pub fn set_cast_classes(&mut self, classes: std::collections::HashSet<String>) {
         self.cast_classes = classes;
+    }
+
+    /// 利用者の `new_type` の名前を記録する（[`Self::may_be_new_type`]）。
+    pub fn set_new_types(&mut self, names: std::collections::HashSet<String>) {
+        self.new_types = names;
+    }
+
+    /// 型検査の型が `t`（`None` は分からない）の値が、利用者の `new_type` の値でありうるか。仮引数の型が静的に分からない関数の値へ渡すと、
+    /// 束縛が親の型の値に替えうる（`Interpreter::cast_for_param`）。`new_type` の無いプログラムではいつも偽。
+    pub fn may_be_new_type(&self, t: Option<&InferredType>) -> bool {
+        !self.new_types.is_empty()
+            && match t {
+                None | Some(InferredType::Any | InferredType::Unresolved) => true,
+                Some(InferredType::NamedInstance(c)) => self.new_types.contains(c),
+                Some(InferredType::Union(ts)) => ts.iter().any(|t| self.may_be_new_type(Some(t))),
+                // ほかの型の値は `new_type` の値ではない
+                Some(_) => false,
+            }
     }
 
     /// クラス `class` が `__cast__[T]` を持つか。`let` の仮引数へ渡すと変換が起きうるので、生成コードの判定（`llvm_codegen/vm_only.rs`）が使う
@@ -497,9 +559,9 @@ impl AstAnnotations {
     }
 
     /// 読んだ値をそのまま使わない式か（`new_type` の値の部分を取り出す `as_base`・`uint` を `int` にする `uint_to_int`・`__cast__` を呼ぶ
-    /// `arg_casts`）。VM のコンパイラは、こういう式をスロットを直接読む近道に載せず `compile_expr` を通す。
+    /// `arg_casts`・`new_type` かもしれない値を見る `maybe_base`）。VM のコンパイラは、こういう式をスロットを直接読む近道に載せず `compile_expr` を通す。
     pub fn converts_value(&self, node_id: u32) -> bool {
-        self.is_as_base(node_id) || self.is_uint_to_int(node_id) || self.arg_cast(node_id).is_some()
+        self.is_as_base(node_id) || self.is_uint_to_int(node_id) || self.arg_cast(node_id).is_some() || self.maybe_base(node_id).is_some()
     }
 
     /// 呼び出しで省いた既定値を焼き入れる値（[`Self::set_baked_defaults`]）。載っていなければ `None`。

@@ -439,7 +439,7 @@ impl Expr {
 
 /// `match` 文の1アームのパターン部分。
 ///
-/// `case` と `is` の2種類があり、1つの `match` 文内での混在はパースエラー。
+/// `case` と `is` の2種類があり、1つの `match` 文内での混在はパースエラー（`is` のアームの最後の `case _:` だけは書ける）。
 #[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub enum MatchPattern {

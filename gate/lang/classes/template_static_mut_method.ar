@@ -1,0 +1,46 @@
+# template_static_mut_method.ar — テンプレートのクラスのメソッドと、trait の既定のメソッドの `static mut`（open_bugs.md #75）
+# 具体化ごとに別の変数。総称でない trait の既定のメソッドは、継ぐクラスの全部で 1 つ、総称の trait なら trait の型引数ごとに 1 つ。
+from ...lib.check import check_eq
+
+trait Log[T]:
+    fn log(self, let x: T) -> list[T]:
+        static mut xs: list[T] = []
+        xs.append(x)
+        return xs
+
+class Box[T]:
+    let v: T
+    fn seen(self) -> list[T]:
+        static mut xs: list[T] = []
+        xs.append(self.v)
+        return xs
+
+check_eq(Box[int](1).seen(), [1], "Box[int]")
+check_eq(Box[str]("a").seen(), ["a"], "Box[str] has its own list")
+check_eq(Box[int](2).seen(), [1, 2], "Box[int] keeps its list")
+
+trait Counted:
+    fn count(self) -> int:
+        static mut n: int = 0
+        n += 1
+        return n
+
+class A(Counted, Log[int]):
+    let a: int
+
+class B(Counted, Log[str]):
+    let a: int
+
+class C(Log[int]):
+    let a: int
+
+class Pack[T](Counted, Log[T]):
+    let v: T
+
+check_eq([A(1).count(), B(1).count(), Pack[int](1).count(), Pack[str]("a").count()], [1, 2, 3, 4], "one variable for a plain trait")
+
+check_eq(A(1).log(1), [1], "Log[int] of A")
+check_eq(B(1).log("x"), ["x"], "Log[str] of B")
+check_eq(C(1).log(2), [1, 2], "C shares the variable of Log[int]")
+check_eq(Pack[int](1).log(3), [1, 2, 3], "Pack[int] too")
+check_eq(Pack[str]("a").log("y"), ["x", "y"], "Pack[str] shares the variable of Log[str]")

@@ -1,0 +1,9 @@
+# native_match_type_arms.ar — `is` のアームの後の `case _:`・型の値の `case 型:`・`enum` の呼び出し: コンパイル済みの側（open_bugs.md #155・#43）
+# VM の側は gate/lang/control_flow/match_type_arms.ar と gate/lang/typing/enum_call.ar。
+import test_modules.native_match_type_arms_module as m
+from ..lib.check import check_compiled, check_eq
+
+check_compiled(repr(m.kinds), "<native function 'kinds'>", "kinds")
+check_eq(m.kinds(), ["int", "box", "other", "int", "other", "int", "box", "other"], "arms")
+check_eq([m.size(1), m.size("abc")], [2, 3], "narrowing in case _")
+check_eq(m.call_enum(), "enum 'Mode' cannot be called; name a member instead", "calling an enum")

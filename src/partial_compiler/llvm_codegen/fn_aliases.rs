@@ -8,6 +8,7 @@
 //   メソッド）: `m(..)` は `p.<メソッドの名前>(..)`。Arrow のクラスはクラスを継承せず、メソッドは変えられないので、バインドメソッドの呼び出しと同じ
 // 関数とクラスは束縛し直せない（静的なエラー）ので、名前が指すものは関数の間ずっと同じ。当てはまる名前（[`GenCtx::fn_alias_candidates`]）は、
 // 関数の中で宣言が 1 つだけの `let` で、ほかに現れるのが全部呼び出しの呼び先（入れ子の関数・`gen`・`async` の本体の外）のもの。束縛は何も出さない。
+// ⚠ `new_type` の値でありうる引数を渡す名前は外す（open_bugs.md #44）。
 // ⚠ 名前がこのモジュールの関数・クラスと同じものは外す（名前で呼び先を決める所が、ローカルの無い名前をモジュールのものと読む）。
 //
 // ほかの関数の値（呼び出しの結果・リストの要素など）を束縛した、関数の本体の直下（ループ・分岐の外）の `let` は、`let` の関数の仮引数
@@ -31,6 +32,8 @@ struct FScan {
     top_lets: HashSet<String>,
     /// 呼び先のほかに現れた名前
     bad: HashSet<String>,
+    /// 名前で呼ぶ呼び出しの、名前と引数の式
+    calls: Vec<(String, Vec<*const Expr>)>,
 }
 
 fn fscan_stmts(body: &[Stmt], nested: bool, top: bool, s: &mut FScan) {
@@ -64,7 +67,8 @@ fn fscan_stmts(body: &[Stmt], nested: bool, top: bool, s: &mut FScan) {
 
 fn fscan_expr(expr: &Expr, nested: bool, s: &mut FScan) {
     if let (false, Expr::Call { func, args, .. }) = (nested, expr) {
-        if ident_name(func).is_some() {
+        if let Some(n) = ident_name(func) {
+            s.calls.push((n.to_string(), args.iter().map(|a| a.expr() as *const Expr).collect()));
             for a in args {
                 fscan_expr(a.expr(), nested, s);
             }
@@ -91,6 +95,15 @@ impl GenCtx<'_> {
             *s.decls.entry(p.name.clone()).or_default() += 1;
         }
         fscan_stmts(body, false, true, &mut s);
+        // `new_type` の値でありうる引数は、束縛で親の型の値に替わりうる（呼ぶ値の型は `function` だけのことがあり、型検査は替えるフラグを
+        // 付けられない・open_bugs.md #44）ので、宣言どおりに束縛する呼び出し（`CB_CALL_FN`）を使う
+        // SAFETY: 走査が覚えた式は `body` の中（この関数の間は動かない）
+        let converts = |e: &*const Expr| {
+            let e = unsafe { &**e };
+            self.num_expr_ty(e).is_none() && self.annotations.may_be_new_type(self.value_ty(e).as_ref())
+        };
+        let converting: Vec<String> = s.calls.iter().filter(|(_, args)| args.iter().any(converts)).map(|(n, _)| n.clone()).collect();
+        s.bad.extend(converting);
         let module_name = |n: &str| self.module_fns.contains(n) || self.all_class_fields.contains_key(n) || self.fn_sigs.contains_key(n);
         // 宣言が 1 つで束縛し直さない名前（ローカルか仮引数）
         let fixed = |n: &str| s.decls.get(n) == Some(&1) && !s.assigned.contains(n);

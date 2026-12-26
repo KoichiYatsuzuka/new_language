@@ -355,6 +355,9 @@ impl Interpreter {
         };
         // どのモジュールの型か（`o is nt.Meter` を、同じ名前の別の `new_type` と区別する・`type_target`）
         let module_name = self.global_module_names.get(self.cur_globals as usize).cloned().flatten();
+        if !crate::builtin_names::is_builtin_new_type(name) {
+            crate::interpreter::functions::note_cast_method();
+        }
         match orig_val {
             Value::Class(orig_cls) => {
                 let new_cls = Rc::new(crate::interpreter::ClassValue {
@@ -465,28 +468,9 @@ impl Interpreter {
         name: &str,
         variants: Vec<(&str, Option<Value>)>,
     ) -> Result<Rc<crate::interpreter::ClassValue>, String> {
-        // メンバーのクラス（`value: int` を持つだけ）。`is tags.Name` のためにモジュール名も付ける。
-        let module_name = self.global_module_names.get(self.cur_globals as usize).cloned().flatten();
-        let mut item_methods: NameMap<_> = Default::default();
-        item_methods.insert("__init__".to_string(), vec![crate::interpreter::built_in_types::value_init("int", self.cur_globals)]);
-        let item_cls_desc = crate::interpreter::value::ClassPtr::new_user(name);
-        // ⚠⚠ **`value` は不変**。メンバーは値なので中身を書き換えられない（`Color.BLUE.value = 5` は
-        //    `TypeError`）。以前は可変で、**共有のメンバーそのものが書き換わっていた**。
-        //    `__init__` の中の最初の代入（`self.value = value`）は `let` フィールドと同じく通る。
-        let item_cls = Rc::new(crate::interpreter::ClassValue {
-            methods: item_methods,
-            field_mutability: NameMap::from_iter([("value".to_string(), false)]),
-            field_index: NameMap::from_iter([("value".to_string(), 0usize)]),
-            field_count: 1,
-            field_mutability_vec: vec![false],
-            module_name: module_name.clone(),
-            enum_of: Some(name.to_string()),
-            ..crate::interpreter::ClassValue::synthetic(name.to_string(), item_cls_desc)
-        });
         // ⚠ ここで `declare_var` はしない（#68）。記憶域は呼び出し元が決める。
-
-        // 各バリアントの値を計算し、enum クラスの const クラス変数として登録する
-        let mut class_vars: crate::interpreter::NameIndexMap<Value> = Default::default();
+        // 各バリアントの値を計算する（クラスは `built_in_types::enum_class` が作る）
+        let mut values: Vec<(&str, i64)> = Vec::with_capacity(variants.len());
         let mut next_value: i64 = 0;
         for (variant_name, value) in variants {
             let int_val = match value {
@@ -501,16 +485,12 @@ impl Interpreter {
                 }
             };
             next_value = int_val + 1;
-            let inst =
-                self.instantiate_evaled(item_cls.clone(), vec![(None, Value::Int(int_val), true)])?;
-            class_vars.insert(variant_name.to_string(), inst);
+            values.push((variant_name, int_val));
         }
 
-        Ok(Rc::new(crate::interpreter::ClassValue {
-            class_vars,
-            module_name,
-            ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::new_user(name))
-        }))
+        let module_name = self.global_module_names.get(self.cur_globals as usize).cloned().flatten();
+        let desc = || crate::interpreter::value::ClassPtr::new_user(name);
+        Ok(crate::interpreter::built_in_types::enum_class(name, (desc(), desc()), module_name, values.into_iter()))
     }
 
     /// クラスのメソッドの `__qualname__`（`C.m`・python_builtins_plan.md のタスク 1-14）。

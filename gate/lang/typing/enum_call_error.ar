@@ -1,0 +1,18 @@
+# enum_call_error.ar — `enum` を値で呼んだ（open_bugs.md #43・2026-12-26 の利用者の決定）
+#
+# 以前は `Mode(1)` が型検査を通り、メンバーでない壊れたインスタンスができた（`Mode(1) == Mode.Fast` は偽・`.value` は AttributeError）。
+# メンバーは名前で書く（`Mode.Fast`）。型が静的に分からない呼び出しは実行時の TypeError（enum_call.ar）。
+enum Mode:
+    Fast = 1
+
+let m = Mode(1)                             # expect: static EnumCalled "name a member instead (e.g. 'Mode.Member')"
+let e = Encoding(1)                         # expect: static EnumCalled
+let g = Mode
+let n = g(1)                                # expect: static EnumCalled
+
+fn inner() -> int:
+    enum Level:
+        Low
+    let z = Level(0)                        # expect: static EnumCalled
+    return 1
+print(m, e, n, inner())

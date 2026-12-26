@@ -60,7 +60,7 @@ fn again() -> list[Any]:
 fn members_stay() -> str:
     mut side: Any = Side.LEFT
     try:
-        getattr(side, "__init__")(9)
+        setattr(side, "value", 9)
     except TypeError as e:
         return str(e)
     return "written"

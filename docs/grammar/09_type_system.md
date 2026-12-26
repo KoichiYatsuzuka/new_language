@@ -20,7 +20,7 @@ fn add(a: int, b: int) -> int:
   `3.0` と書くか、`float(n)` で変えます。
 - **容器の注釈には要素の型が要ります**: `list[int]` / `dict[str, int]` / `tuple[int, str]`。素の `list` / `dict` / `set` /
   `tuple` は注釈に書けません（`BareContainerAnnotation`）。要素の型を問わないときは `list[Any]` と明示します。
-  型テストの位置（`x is list` / `x mustbe list` / `case list:`）では素の名前を書けます（「リストかどうか」を問う）。
+  型テストの位置（`x is list` / `x mustbe list` / `match` の `is list:`）では素の名前を書けます（「リストかどうか」を問う）。
 - 存在しない型の名前は `UnknownTypeName`、型引数を取らない型に `[...]` を付けると `TypeTakesNoTypeArgs` です（`str[int]`）。
 - import したモジュールの型は、モジュールの名前で呼びます（`import tags as t` → `let x: t.Tag`）。import していないモジュールの型は
   書けません（`UnimportedModuleType`・[10_imports.md](10_imports.md)）。
@@ -532,6 +532,8 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `ResultSameTypes` | `Result[T, E]` の `T` と `E` が同じ型 |
 | `IntersectionMemberConflict` | 交差型の構成型どうしでメンバーの型・シグネチャがぶつかる |
 | `EnumVariantNotInt` | `enum` のメンバーの値が `int` でない |
+| `EnumCalled` | `enum` を呼んだ（`Color(1)`。メンバーは `Color.Red` と書く） |
+| `CaseTypePattern` | 値の対象に `case 型:` と書いた（型のテストは `is 型:`・[04_control_flow.md](04_control_flow.md)） |
 | `ObjectCallInArrow` | Arrow のソースで `object()` を呼んだ |
 
 ### 名前・注釈・モジュール

@@ -1,0 +1,9 @@
+# match_arm_after_default_error.ar — `is` のアームの後の `case _:` は最後の 1 つだけ（open_bugs.md #155）
+let q: int = 1
+match q:
+    is int:
+        print("a")
+    case _:
+        print("b")
+    is str:                                 # expect: parse - "only a final 'case _:' may follow"
+        print("c")

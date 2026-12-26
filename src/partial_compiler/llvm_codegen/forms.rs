@@ -522,9 +522,10 @@ impl Forms<'_> {
             let inner = std::mem::replace(e, Expr::None);
             *e = self.value(code::FORM_RESULT_INNER, i32::from(ok), String::new(), vec![inner], id);
         }
-        if let Some(steps) = self.annotations.as_base_steps(id) {
+        let as_base = self.annotations.as_base_steps(id).map(|steps| (code::FORM_AS_BASE, i32::from(steps), String::new()));
+        if let Some((form, n, text)) = as_base.or_else(|| Some((code::FORM_MAYBE_BASE, 0, self.annotations.maybe_base(id)?.to_string()))) {
             let inner = std::mem::replace(e, Expr::None);
-            *e = self.value(code::FORM_AS_BASE, i32::from(steps), String::new(), vec![inner], 0);
+            *e = self.value(form, n, text, vec![inner], 0);
         } else if self.annotations.is_uint_to_int(id) {
             let inner = std::mem::replace(e, Expr::None);
             *e = self.value(code::FORM_UINT_TO_INT, 0, String::new(), vec![inner], 0);

@@ -1,0 +1,57 @@
+new_type Meter: float
+
+new_type Km: Meter
+
+class Vec:
+    let x: float
+    fn __init__(mut self, x: float) -> None:
+        ...
+
+
+new_type Pos: Vec
+
+class Box:
+    let w: float
+    mut z: float
+    mut p: Vec
+    fn put(mut self, v: float) -> str:
+        ...
+    fn __init__(mut self, w: float, mut z: float, mut p: Vec) -> None:
+        ...
+
+
+fn kind(v: Any) -> str:
+    ...
+
+fn param(q: float) -> str:
+    ...
+
+fn as_meter(q: Meter) -> str:
+    ...
+
+fn as_vec(v: Vec) -> str:
+    ...
+
+fn ret() -> float:
+    ...
+
+gen items() -> float:
+    ...
+
+fn in_body() -> list[str]:
+    ...
+
+fn grow(mut x: float) -> None:
+    ...
+
+fn refused(how: int) -> str:
+    ...
+
+fn value_block() -> float:
+    ...
+
+fn value_loop() -> float:
+    ...
+
+fn run() -> list[list[str]]:
+    ...

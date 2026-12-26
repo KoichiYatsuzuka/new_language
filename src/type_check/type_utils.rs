@@ -476,6 +476,9 @@ impl TypeChecker {
     ///
     /// 例: `fn f(let n: int)` と `fn __cast__[int]` を持つ `A` で、`f(a)` の `a` に `__cast__[int]` を付ける。
     pub(super) fn mark_arg_cast(&mut self, at: Option<&crate::ast::Expr>, got: &InferredType, expected: &InferredType, mutable: bool) {
+        if let Some(e) = at {
+            self.note_maybe_base(e, got, expected, mutable);
+        }
         // ほとんどの引数はクラスのインスタンスでないか、そのまま入る
         let (false, InferredType::NamedInstance(_), Some(id)) = (mutable, got, at.and_then(|e| e.node_id())) else { return };
         if self.types_compatible(got, expected, Site::Other) {

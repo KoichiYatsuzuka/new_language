@@ -15,6 +15,8 @@ pub(crate) struct ForHead {
     pub(crate) return_type: Option<String>,
 }
 
+const MIXED_ARMS: &str = "match statement cannot mix 'case' and 'is' arms (only a final 'case _:' may follow the 'is' arms)";
+
 impl Parser {
     /// `for` の見出しを、`for` の後から `:` まで読む（文と式で共通）。
     pub(crate) fn parse_for_head(&mut self) -> Result<ForHead, String> {
@@ -105,7 +107,8 @@ impl Parser {
 
     /// match アームリストをパースする共有ヘルパー（`match subject:` の後、INDENT済みの状態で呼ぶ）。
     ///
-    /// `case` アームと `is` アームを混在させるとパースエラー。
+    /// `case` アームと `is` アームを混在させるとパースエラー。ただし `is` のアームの最後には `case _:` を 1 つ書ける
+    /// （open_bugs.md #155・2026-12-26 の利用者の決定）。
     /// `case _:` はワイルドカードアームとして解釈される。
     ///
     /// # エラー
@@ -114,6 +117,8 @@ impl Parser {
     pub(crate) fn parse_match_arms(&mut self) -> Result<Vec<MatchArm>, String> {
         let mut arms: Vec<MatchArm> = Vec::new();
         let mut is_case_kind: Option<bool> = None;
+        // `is` のアームの後の `case _:` を読んだか（最後のアーム）
+        let mut closed = false;
         loop {
             while *self.current() == Token::Newline {
                 self.advance();
@@ -121,14 +126,20 @@ impl Parser {
             if matches!(self.current(), Token::Dedent | Token::Eof) {
                 break;
             }
+            if closed {
+                return Err(MIXED_ARMS.to_string());
+            }
             match self.current().clone() {
                 Token::Case => {
-                    if is_case_kind == Some(false) {
-                        return Err("match statement cannot mix 'case' and 'is' arms".to_string());
-                    }
-                    is_case_kind = Some(true);
                     self.advance();
                     let pattern_expr = self.parse_expr()?;
+                    if is_case_kind == Some(false) {
+                        if !matches!(&pattern_expr, Expr::Ident { name, .. } if name == "_") {
+                            return Err(MIXED_ARMS.to_string());
+                        }
+                        closed = true;
+                    }
+                    is_case_kind = Some(true);
                     self.eat(&Token::Colon)?;
                     arms.push(MatchArm {
                         pattern: MatchPattern::Case(pattern_expr),
@@ -137,7 +148,7 @@ impl Parser {
                 }
                 Token::Is => {
                     if is_case_kind == Some(true) {
-                        return Err("match statement cannot mix 'case' and 'is' arms".to_string());
+                        return Err(MIXED_ARMS.to_string());
                     }
                     is_case_kind = Some(false);
                     self.advance();

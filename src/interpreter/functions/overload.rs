@@ -246,7 +246,7 @@ impl Interpreter {
 
     /// `new_type` の値 `inst` の連鎖を上って、注釈 `ann` に合う祖先までの段数（型検査の `new_type_steps_to` の実行時の形・`0` は根の
     /// 組み込みの型の値）。`new_type` でない・どの祖先も合わないなら `None`。
-    fn new_type_steps_into(&self, inst: &crate::interpreter::InstRef, ann: &str) -> Option<u8> {
+    pub(crate) fn new_type_steps_into(&self, inst: &crate::interpreter::InstRef, ann: &str) -> Option<u8> {
         let val = Value::Instance(inst.clone());
         let mut class = inst.borrow().class().clone();
         let fits = |steps: u8| self.new_type_value(val.clone(), steps).is_ok_and(|v| self.overload_param_matches(&v, ann));

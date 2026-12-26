@@ -1,0 +1,12 @@
+# native_template_static.ar — コンパイル済みのテンプレートの `static mut` は、具体化ごとに別の変数（open_bugs.md #75）
+# VM の側は gate/lang/functions/template_static_mut.ar と gate/lang/classes/template_static_mut_method.ar。
+import test_modules.native_template_static_module as m
+from ..lib.check import check_compiled, check_eq
+
+check_compiled(repr(m.use_all), "<native function 'use_all'>", "use_all")
+check_eq(m.use_all(), [[[1], ["a"], [1, 2], ["a", "b"]], [1, 1, 2, [1], ["b"]], [1, 1, 2]], "the first call")
+check_eq(m.use_all(), [[[1, 2, 1], ["a", "b", "a"], [1, 2, 1, 2], ["a", "b", "a", "b"]], [3, 2, 4, [1, 1], ["b", "b"]], [2, 3, 4]], "the variables are kept")
+
+# 具体化をここで作っても、同じ変数（モジュールの本体は 1 つ）
+check_eq(m.count[int](), 5, "count[int] from here")
+check_eq(m.count[bool](), 1, "a new instantiation")

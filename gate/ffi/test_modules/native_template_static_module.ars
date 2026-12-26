@@ -1,0 +1,71 @@
+class Tag:
+    let name: str
+    fn __init__(mut self, name: str) -> None:
+        ...
+
+
+trait Log[T]:
+    fn log(self, x: T) -> int:
+        ...
+
+
+class Names(Log[Tag]):
+    let a: int
+    fn log(self, x: Tag) -> int:
+        ...
+    fn __init__(mut self, a: int) -> None:
+        ...
+
+
+class Numbers(Log[int]):
+    let a: int
+    fn log(self, x: int) -> int:
+        ...
+    fn __init__(mut self, a: int) -> None:
+        ...
+
+
+class Box[T]:
+    let v: T
+    fn seen(self) -> list[T]:
+        ...
+    fn __init__(mut self, v: T) -> None:
+        ...
+
+
+fn remember[T](x: T) -> list[T]:
+    ...
+
+fn count[T]() -> int:
+    ...
+
+fn remember[int](x: int) -> list[int]:
+    ...
+
+fn remember[str](x: str) -> list[str]:
+    ...
+
+fn count[int]() -> int:
+    ...
+
+fn count[float]() -> int:
+    ...
+
+class Box[int]:
+    let v: int
+    fn seen(self) -> list[int]:
+        ...
+    fn __init__(mut self, v: int) -> None:
+        ...
+
+
+class Box[str]:
+    let v: str
+    fn seen(self) -> list[str]:
+        ...
+    fn __init__(mut self, v: str) -> None:
+        ...
+
+
+fn use_all() -> list[Any]:
+    ...

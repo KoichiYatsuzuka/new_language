@@ -1,0 +1,22 @@
+# native_new_type_unknown.ar — 型が静的に分からない式の `new_type` の値を親の型の所へ入れる: コンパイル済みの側（open_bugs.md #44）
+# VM の側は gate/lang/typing/new_type_unknown_source.ar（入れる所の説明もそちら）。
+import test_modules.native_new_type_unknown_module as m
+from ..lib.check import check_compiled, check_eq
+
+check_compiled(repr(m.run), "<native function 'run'>", "run")
+let f = "float"
+let why = "cannot pass a value of new_type 'Meter' to a `mut` parameter of its parent type; bind it to a variable of the parent type first"
+let expected: list[list[str]] = [
+    [f, "3.0"], [f], [f, f, "Meter"], [f, f, f, f], ["Meter", "Meter"], ["Vec", "Vec"], ["1.5"], [f, f, "Vec", "floatfloat"],
+    [f, f, f, f, f, f, f], [f, f], [f, f], [f, f, f, f, f], ["Meter", "Meter"], [f, f, f, "Meter", "Meter", "Vec"], [f, f],
+    ["floatfloat"], [f, "Vec"], [why, why],
+]
+let got = m.run()
+for i, want in enumerate(expected):
+    check_eq(got[i], want, f"part {i}")
+check_eq(len(got), len(expected), "the number of parts")
+
+# 呼ぶ側だけが型を知らない: インタープリターから、コンパイル済みの関数へ
+let e = dict({1: m.Meter(2.5)})
+let p: function = m.param
+check_eq([m.param(e[1]), p(m.Meter(1.0)), list(map(m.param, [m.Meter(1.0)]))[0]], [f, f, f], "into a compiled function")

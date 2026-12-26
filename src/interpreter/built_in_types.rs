@@ -250,28 +250,48 @@ pub(super) fn make_primitive_wrapper_class(name: &str, prim_type: &str) -> Rc<Cl
 /// `value` フィールドを 1 つ・`enum_of` が `Some(Name)`）。名前では宣言しない
 /// （`enum_item_Name` は廃止した名前・`implementation_plans/enum_member_type_plan.md` 1-2）。
 pub(super) fn make_builtin_enum_class(name: &str, variants: &[(&str, i64)]) -> Rc<ClassValue> {
-    // メンバーのクラス: value フィールドを持つだけ。⚠ `value` は不変（メンバーは値・`build_enum_classes`）
     // ⚠ クラスの型記述子は名前ごとに 1 つ（known_bugs.md #30・`ClassPtr::builtin`）。メンバーのクラスは enum と同じ名前なので鍵を分ける
-    let item_cls_desc = crate::interpreter::value::ClassPtr::builtin(format!("{name}.<member>").as_str());
+    let builtin = crate::interpreter::value::ClassPtr::builtin;
+    let descs = (builtin(format!("{name}.<member>").as_str()), builtin(name));
+    enum_class(name, descs, None, variants.iter().copied())
+}
+
+/// メンバーのクラスと enum のクラスを作って、enum のクラスを返す（組み込みの enum と利用者の `enum` が共有する）。
+///
+/// 引数:
+/// - `name`: enum の名前（例: `"Color"`）。メンバーのクラスも同じ名前
+/// - `descs`: `(メンバーのクラスの型記述子, enum のクラスの型記述子)`
+/// - `module_name`: 宣言したモジュールの名前（`is tags.Name` のため）。無ければ `None`
+/// - `variants`: `(メンバーの名前, 値)` を宣言の順に
+pub(super) fn enum_class<'a>(
+    name: &str,
+    descs: (crate::interpreter::value::ClassPtr, crate::interpreter::value::ClassPtr),
+    module_name: Option<Rc<str>>,
+    variants: impl Iterator<Item = (&'a str, i64)>,
+) -> Rc<ClassValue> {
+    // メンバーのクラス: value フィールドを持つだけ。⚠ `value` は不変（メンバーは値なので中身を書き換えられない）
     let item_cls = Rc::new(ClassValue {
         field_mutability: NameMap::from_iter([("value".to_string(), false)]),
         field_index: NameMap::from_iter([("value".to_string(), 0usize)]),
         field_count: 1,
         field_mutability_vec: vec![false],
+        module_name: module_name.clone(),
         enum_of: Some(name.to_string()),
-        ..ClassValue::synthetic(name.to_string(), item_cls_desc)
+        ..ClassValue::synthetic(name.to_string(), descs.0)
     });
     // 各バリアントをインスタンスとして生成し class_vars に登録
     let mut class_vars: crate::interpreter::NameIndexMap<Value> = Default::default();
     for (variant_name, int_val) in variants {
         let mut data = InstanceData::new_empty(item_cls.clone(), 0);
-        data.store_field(0, Value::Int(*int_val), false);
+        data.store_field(0, Value::Int(int_val), false);
         class_vars.insert(variant_name.to_string(), Value::Instance(InstRef::new(data)));
     }
     // enum クラス本体（バリアントのみ保持、インスタンス化不可）
     Rc::new(ClassValue {
         class_vars,
-        ..ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::builtin(name))
+        module_name,
+        is_enum: true,
+        ..ClassValue::synthetic(name.to_string(), descs.1)
     })
 }
 

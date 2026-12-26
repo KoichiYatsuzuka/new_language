@@ -56,7 +56,7 @@ impl Compiler {
             // `const` の束縛は `let` と同じ（open_bugs.md の #74）
             Stmt::Let(name, ty, e, _) | Stmt::Const(name, ty, e, _) => self.compile_let(name, ty, e)?,
             Stmt::Mut(name, ty, e, _) => self.compile_mut(name, ty, e)?,
-            Stmt::Static(name, ty, expr, span) => self.compile_static(name, ty, expr, span)?,
+            Stmt::Static(name, ty, expr, span, _) => self.compile_static(name, ty, expr, span)?,
             Stmt::LetTuple { targets, value, .. } => self.compile_let_tuple(stmt, targets, value)?,
             Stmt::Freeze(name, span) => self.compile_freeze(name, span),
             Stmt::EnumDef { src: _, name, variants, .. } => self.compile_enum_def(name, variants)?,

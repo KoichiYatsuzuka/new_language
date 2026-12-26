@@ -148,6 +148,10 @@ impl Interpreter {
                 Verdict::Coerce(v) => return Some(v),
                 Verdict::Mismatch { .. } | Verdict::Overflow { .. } => false,
             },
+            // `new_type` の値は、元の組み込みの型の値にして入れる
+            (tag, _, Value::Instance(i)) if i.borrow().class().is_user_new_type() => {
+                return self.new_type_value(val.clone(), 0).ok().filter(|v| tag.matches(v));
+            }
             (tag, _, v) => tag.matches(v),
         };
         fits.then_some(val)

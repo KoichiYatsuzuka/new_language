@@ -201,6 +201,22 @@ pub(crate) fn subst_stmt_renumbered(
     out
 }
 
+/// 具体化で作った写し `st` の中の `static mut` に、どの具体化のものか（型引数 `args`）を持たせる（[`crate::ast::static_key`]）。もう
+/// 持っているもの（テンプレートのクラスに入れた trait の既定のメソッド）は変えない。
+///
+/// 例: `fn remember[T]` の具体化 `remember[int]` の写しなら `["int"]`
+pub(crate) fn mark_statics(st: &mut Stmt, args: &[String]) {
+    struct Mark<'a>(&'a [String]);
+    impl crate::ast_rewrite::Rewriter for Mark<'_> {
+        fn stmt(&mut self, st: &mut Stmt) {
+            if let Stmt::Static(.., slot) = st {
+                slot.get_or_insert_with(|| self.0.to_vec());
+            }
+        }
+    }
+    crate::ast_rewrite::in_stmt(&mut Mark(args), st);
+}
+
 /// 仮引数リストの型アノテーションを置換した新しいリストを返す。
 pub(crate) fn subst_params(params: &[Param], type_map: &HashMap<String, String>) -> Vec<Param> {
     params
@@ -605,8 +621,10 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
         Stmt::Yield(e, sp) => Stmt::Yield(subst_expr(e, type_map), sp.clone()),
         Stmt::Quote(e) => Stmt::Quote(subst_expr(e, type_map)),
         Stmt::Freeze(name, span) => Stmt::Freeze(name.clone(), span.clone()),
-        Stmt::Static(name, ann, e, span) => {
-            Stmt::Static(name.clone(), subst_opt_type(ann, type_map), subst_expr(e, type_map), span.clone())
+        Stmt::Static(name, ann, e, span, args) => {
+            // trait の既定のメソッドを入れたテンプレートの写し（`class Box[T](G[T])`）では、型引数の中の `T` を置き換える
+            let args = args.as_ref().map(|args| args.iter().map(|a| subst_type(a, type_map)).collect());
+            Stmt::Static(name.clone(), subst_opt_type(ann, type_map), subst_expr(e, type_map), span.clone(), args)
         }
         Stmt::Try {
             body,

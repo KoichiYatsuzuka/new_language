@@ -1,0 +1,27 @@
+# match_type_arms.ar — `match` で型を調べる（`is 型:`）・それ以外をまとめて受ける（`case _:`）
+#
+# `case 式:` は値の比較、`is 型:` は型のテスト。`is` のアームの最後には `case _:` を 1 つ置ける。
+fn describe(let v: Union[int, str, list[int]]) -> str:
+    match v:
+        is int:
+            return f"int {v + 1}"          # ここでは v は int
+        is str:
+            return f"str {v.upper()}"
+        case _:
+            return f"list of {len(v)}"     # 残りの型
+
+print(describe(1))              # int 2
+print(describe("abc"))          # str ABC
+print(describe([1, 2, 3]))      # list of 3
+
+# 対象が型の値なら、`case` に型の名前を書ける
+fn zero_of(let t: type) -> str:
+    match t:
+        case int:
+            return "0"
+        case str:
+            return "''"
+        case _:
+            return "?"
+
+print(zero_of(int), zero_of(type("x")), zero_of(bool))    # 0 '' ?

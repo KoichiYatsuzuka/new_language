@@ -87,7 +87,7 @@ impl TypeChecker {
     ///   **報告したときの文の位置**（`Diagnostics::errors_with_stmt`）で比べる（2-3）。同じ文を 2 回検査しても
     ///   1 件のまま。⚠ 横に別の表を持たないのは、型だけが欲しい推論がエラーを捨てる（`Diagnostics::rollback`）と
     ///   表だけが残り、本物のエラーを「もう出した」と取り違えるため。
-    pub(super) fn already_reported_undefined(&self, name: &str) -> bool {
+    pub(in crate::type_check) fn already_reported_undefined(&self, name: &str) -> bool {
         let Some(pos) = self.stmt_pos.as_ref() else { return false };
         self.diags.errors_with_stmt().any(|(e, at)| {
             let same_name = match &e.kind {

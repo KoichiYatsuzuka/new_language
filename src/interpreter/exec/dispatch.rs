@@ -4,7 +4,7 @@
 // このファイルは**もう import 関連の型を一切知らない**（`PathBuf` / `ModuleState` /
 // `Value` / `use super::*` はそこでだけ要るものだった）。**ディスパッチ表に必要なオブジェクトだけ**を残す。
 use {
-    crate::ast::Stmt,
+    crate::ast::{static_key, Stmt},
     crate::interpreter::{
         debugger::DbgMode, ExecResult,
         Interpreter, Var,
@@ -94,7 +94,9 @@ impl Interpreter {
                 Ok(ExecResult::Normal)
             }
             Stmt::LetTuple { targets, value, .. } => self.exec_let_tuple(targets, value),
-            Stmt::Static(name, ty, expr, span) => self.exec_static_var(name, ty.as_deref(), expr, span),
+            Stmt::Static(name, ty, expr, span, args) => {
+                self.exec_static_var(name, ty.as_deref(), expr, &static_key(span, args.as_deref(), str::to_string))
+            }
             Stmt::Assign { name, value, slot, .. } => {
                 // スロットキャッシュ命中: スコープ検索なしの直接セル書き込み
                 if let Some(idx) = slot.get(self.slot_epoch) {

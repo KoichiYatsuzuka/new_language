@@ -1,0 +1,143 @@
+# new_type_unknown_source.ar — 型が静的に分からない式の `new_type` の値も、親の型の所へ入れると親の型の値になる
+# （open_bugs.md #44・2026-12-26 の利用者の決定「元の型の変数に代入した場合、自動でアップキャストする」）
+#
+# 型が分かる式は new_type_subclass.ar。`dict(..)` の結果の要素は型が静的に分からないので、以前は `let f: float = e[1]` の `f` が
+# `Meter` のままだった（フィールドへの代入だけが実行時の `TypeError`）。値を入れる所ごとに、入った値の型を照らす。
+# コンパイル済みの側は gate/ffi/native_new_type_unknown.ar。
+from ...lib.check import check_eq
+
+new_type Meter: float
+new_type Km: Meter
+
+class Vec:
+    let x: float
+
+new_type Pos: Vec
+
+class Box:
+    let w: float
+    mut z: float
+    mut p: Vec
+
+    fn put(mut self, let v: float) -> str:
+        self.z = v
+        return kind(self.z) + kind(v)
+
+fn kind(let v: Any) -> str:
+    return type(v).__name__
+
+let e = dict({1: Meter(2.5), 2: Km(3.0)})
+let ps = dict({1: Pos(1.5)})
+
+fn param(let q: float) -> str:
+    return kind(q)
+
+fn as_meter(let q: Meter) -> str:
+    return kind(q)
+
+fn as_vec(let v: Vec) -> str:
+    return kind(v)
+
+fn ret() -> float:
+    return e[1]
+
+gen items() -> float:
+    yield e[1]
+
+# 変数
+let a: float = e[1]
+check_eq([kind(a), str(a + 0.5)], ["float", "3.0"], "let")
+mut b: float = 1.0
+b = e[2]
+check_eq(kind(b), "float", "reassignment")
+let o: Option[float] = e[1]
+let u: Union[float, str] = e[1]
+let same: Union[float, Meter] = e[1]
+check_eq([kind(o), kind(u), kind(same)], ["float", "float", "Meter"], "Option / Union")
+
+# 引数・戻り値・`yield`
+check_eq([param(e[1]), param(q=e[2]), kind(ret()), kind(list(items())[0])], ["float", "float", "float", "float"], "function")
+
+# 連鎖: 途中の `new_type` の所へは、その `new_type` の値
+check_eq([as_meter(e[2]), as_meter(e[1])], ["Meter", "Meter"], "chain")
+
+# クラスの `new_type`
+let v: Vec = ps[1]
+check_eq([kind(v), as_vec(ps[1])], ["Vec", "Vec"], "class")
+check_eq(v.x, 1.5, "class value")
+
+# フィールド・コンストラクタ・メソッド
+mut bx = Box(e[1], 0.0, Vec(0.0))
+bx.z = e[1]
+bx.p = ps[1]
+check_eq([kind(bx.w), kind(bx.z), kind(bx.p), bx.put(e[2])], ["float", "float", "Vec", "floatfloat"], "field")
+
+# 容器の要素
+mut xs: list[float] = [0.0]
+xs[0] = e[1]
+xs.append(e[2])
+let lit: list[float] = [e[1], 1.0]
+let comp: list[float] = [e[i] for i in range(1, 3)]
+let tu: tuple[float, int] = (e[1], 2)
+let di: dict[str, float] = {"k": e[1]}
+let se: set[float] = {e[1]}
+check_eq([kind(x) for x in xs + lit + comp + list(se)], ["float"] * 7, "list / set")
+check_eq([kind(tu[0]), kind(di["k"])], ["float", "float"], "tuple / dict")
+
+# 式の値
+let bl: float = block ->float:
+    block_return e[1]
+let lo = for i in range(1) ->list[float]:
+    loop_yield e[1]
+check_eq([kind(bl), kind(lo[0])], ["float", "float"], "block / loop")
+
+# 関数の本体の中・入れ子の関数・`static mut`
+fn in_body() -> list[str]:
+    let la: float = e[1]
+    mut lb: float = 0.0
+    lb = e[1]
+    static mut s: float = e[1]
+    let first = kind(s)
+    s = e[2]
+    mut lc: float = 0.0
+    fn inner() -> None:
+        lc = e[1]
+    inner()
+    return [kind(la), kind(lb), first, kind(s), kind(lc)]
+check_eq(in_body(), ["float"] * 5, "function body")
+
+# 注釈の無い束縛・`new_type` 自身の所では、`new_type` のまま
+let keep = e[1]
+let own: Meter = e[1]
+check_eq([kind(keep), kind(own)], ["Meter", "Meter"], "no parent type")
+
+# 呼び先の仮引数の型が静的に分からない呼び出し
+let m = Meter(2.5)
+let f: function = param
+let fm: function = as_meter
+let fv: function = as_vec
+check_eq([f(m), f(Km(1.0)), f(1.0), fm(Km(1.0)), fm(m), fv(Pos(1.0))], ["float", "float", "float", "Meter", "Meter", "Vec"], "function value")
+check_eq(list(map(param, [m, m])), ["float", "float"], "map")
+check_eq(getattr(bx, "put")(m), "floatfloat", "getattr")
+setattr(bx, "z", m)
+setattr(bx, "p", Pos(4.0))
+check_eq([kind(bx.z), kind(bx.p)], ["float", "Vec"], "setattr")
+
+# `mut` 仮引数は呼び出し元と値を共有するので、親の型の値に替えられない: 実行時のエラー（型が分かれば静的なエラー）
+fn grow(mut x: float) -> None:
+    x += 1.0
+
+fn refused(let how: int) -> str:
+    mut mm = Meter(1.0)
+    let g: function = grow
+    try:
+        if how == 0:
+            g(mm)
+        else:
+            mut w = e[1]
+            grow(w)
+    except TypeError as err:
+        return str(err)
+    return "no error"
+let why = "cannot pass a value of new_type 'Meter' to a `mut` parameter of its parent type; bind it to a variable of the parent type first"
+check_eq([refused(0), refused(1)], [why, why], "mut parameter")

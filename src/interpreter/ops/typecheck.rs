@@ -531,7 +531,7 @@ impl Interpreter {
     /// `class` が今の大域のモジュールで定義した（組み込みでない）クラスか。
     /// ⚠ 組み込みのクラス（`module_name` は本体と同じ `None`）は含めない（本体の `class KeyError` と、モジュールの中で出た組み込みの
     ///   `KeyError` を取り違える）。
-    fn defined_here(&self, class: &ClassValue) -> bool {
+    pub(crate) fn defined_here(&self, class: &ClassValue) -> bool {
         let here = self.global_module_names.get(self.cur_globals as usize).and_then(|n| n.as_deref());
         class.module_name.as_deref() == here && !class.desc.is_builtin()
     }

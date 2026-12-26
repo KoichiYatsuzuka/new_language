@@ -102,6 +102,9 @@ impl TypeChecker {
             return;
         }
         let [(None, got)] = arg_data else { return };
+        if let Some(e) = Self::arg_expr(args, 0) {
+            self.note_maybe_base(e, got, &expected, false);
+        }
         if matches!(got, InferredType::Unresolved | InferredType::Any) {
             return;
         }

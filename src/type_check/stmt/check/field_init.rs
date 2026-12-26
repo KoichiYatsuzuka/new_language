@@ -153,7 +153,7 @@ impl InitWalk<'_> {
             | Stmt::Const(_, _, e, _)
             | Stmt::Mut(_, _, e, _)
             | Stmt::LetTuple { value: e, .. }
-            | Stmt::Static(_, _, e, _)
+            | Stmt::Static(_, _, e, ..)
             | Stmt::Assign { value: e, .. }
             | Stmt::CompoundAssign { value: e, .. }
             | Stmt::AttrCompoundAssign { value: e, .. }

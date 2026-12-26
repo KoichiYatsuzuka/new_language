@@ -1,0 +1,7 @@
+# enum_call_error.ar — `enum` は呼べない（CPython の「値からメンバーを引く」呼び出しは無い）
+enum Mode:
+    Fast = 1
+    Slow = 2
+
+print(Mode.Fast.value)      # 1
+let m = Mode(1)             # StaticTypeError: enum 'Mode' cannot be called（Mode.Fast と書く）

@@ -4,15 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::TypeRegistry;
 use crate::ast::FieldKind;
+use crate::builtin_names::BUILTIN_NEW_TYPES;
 use crate::type_check::types::InferredType;
-
-/// 組み込みで登録される new_type（型名 → 元のプリミティブ型名）。
-///
-/// ⚠ 実行時の登録（`interpreter/built_in_types.rs`）と揃えること。`pointer` は実行時に
-///   「`new_type pointer: uint` 相当のラッパークラス」として登録されているのに、ここに無かったので
-///   `let p: pointer = id(x)` や `p is pointer` が「知らない型」になっていた（`id` の戻り値の型）。
-const BUILTIN_NEW_TYPES: [(&str, &str); 4] =
-    [("Path", "str"), ("Index", "int"), ("Size", "int"), ("pointer", "uint")];
 
 /// 組み込みクラス（例外クラス・`path`/`Index`/`Size`・`slice`）を登録したレジストリを作る。
 pub(super) fn builtin_registry() -> TypeRegistry {

@@ -222,6 +222,11 @@ impl Interpreter {
                 return self.new_type_value(v, steps);
             }
         }
+        // 親の型を期待する所の、`new_type` の値かもしれない式（型検査の `maybe_base` のフラグ・VM の `NewTypeAsBase` と同じ・open_bugs.md #44）
+        if let Some(list) = expr.node_id().and_then(|id| self.annotations.maybe_base(id)).map(str::to_string) {
+            let v = self.eval_read(expr)?;
+            return self.new_type_as_base(v, &list);
+        }
         // `int` を期待する所に置いた `uint` の式・算術の `uint` の被演算子は `int` にする（型検査の `uint_to_int` のフラグ・VM の
         // `UIntToInt` と同じ・open_bugs.md #1）
         if expr.node_id().is_some_and(|id| self.annotations.is_uint_to_int(id)) {

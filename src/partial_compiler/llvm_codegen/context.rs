@@ -1590,6 +1590,11 @@ impl<'a> GenCtx<'a> {
     /// 書くのは `<compiled:名前>`（[`src_names::baked_name`]）で、読み込む側がこのポインタを表示名に結び付ける（`ar_src_names`）。
     pub(super) fn src_file_const(&mut self, file: &str) -> (String, usize) {
         let text = src_names::baked_name(&self.src_file, file);
+        self.baked_file_const(&text, file)
+    }
+
+    /// ファイル `file` を表す文字列 `text` の定数。`file` のままでなければ、読み込む側が直すように `ar_src_names` へ載せる。
+    pub(super) fn baked_file_const(&mut self, text: &str, file: &str) -> (String, usize) {
         let ptr = self.str_const(text.as_bytes());
         if text != file && !self.src_names.iter().any(|(p, _)| *p == ptr) {
             self.src_names.push((ptr.clone(), text.len()));

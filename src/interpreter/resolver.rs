@@ -202,7 +202,7 @@ fn collect_shadowing_binders(stmts: &[Stmt], out: &mut HashSet<String>) {
             Stmt::Let(_, _, e, _) | Stmt::Const(_, _, e, _) | Stmt::Mut(_, _, e, _) => {
                 collect_bound_in_expr(e, out);
             }
-            Stmt::Static(_, _, e, _) => collect_bound_in_expr(e, out),
+            Stmt::Static(_, _, e, ..) => collect_bound_in_expr(e, out),
             Stmt::LetTuple { value, .. } => collect_bound_in_expr(value, out),
             // 入れ子定義の本体は**別フレーム**なので最上位のスコープを覆わない
             // （`rewrite_stmts` もこれらには踏み込まない）。
@@ -496,7 +496,7 @@ fn rewrite_stmt(stmt: &mut Stmt, base: &HashMap<String, u32>,
         | Stmt::Let(_, _, e, _)
         | Stmt::Const(_, _, e, _)
         | Stmt::Mut(_, _, e, _)
-        | Stmt::Static(_, _, e, _)
+        | Stmt::Static(_, _, e, ..)
         | Stmt::LoopYield(e, _)
         | Stmt::Yield(e, _)
         | Stmt::BlockReturn(e, _) => rewrite_expr(e, base, globals),

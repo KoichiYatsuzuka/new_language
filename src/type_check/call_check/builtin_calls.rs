@@ -280,6 +280,11 @@ impl TypeChecker {
             (_, [(None, got)]) => (0, got),
             _ => return,
         };
+        // `new_type` の値を元の型の値として入れる所（下の `accept_as_base` と同じ）
+        let stores = matches!((recv_ty, method), (T::ListOf(_), "append" | "insert" | "remove") | (T::SetOf(_), "add" | "discard" | "remove"));
+        if let (true, Some(arg)) = (stores, Self::arg_expr(args, at)) {
+            self.note_maybe_base(arg, got, elem, false);
+        }
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("argument of `{method}`");
         if self.check_expected(got, elem, false, &ctx) {
@@ -287,7 +292,7 @@ impl TypeChecker {
         }
         // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9・Arrow の `list` の `append` / `insert` / `remove` と `set` の `add` /
         // `discard` / `remove`）
-        if matches!((recv_ty, method), (T::ListOf(_), "append" | "insert" | "remove") | (T::SetOf(_), "add" | "discard" | "remove")) {
+        if stores {
             if let Some(arg) = Self::arg_expr(args, at) {
                 if self.accept_as_base(arg, got, elem) {
                     return;

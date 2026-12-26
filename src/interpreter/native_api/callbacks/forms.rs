@@ -159,6 +159,10 @@ fn value_form(interp: &mut Interpreter, form: i32, aux: i32, text: &str, vals: V
             let [v] = exactly(form, vals)?;
             interp.new_type_value(v, u8::try_from(aux).map_err(|_| bad_form(form, 1))?)
         }
+        code::FORM_MAYBE_BASE => {
+            let [v] = exactly(form, vals)?;
+            interp.new_type_as_base(v, text)
+        }
         code::FORM_UINT_TO_INT => {
             let [v] = exactly(form, vals)?;
             interp.uint_to_int(v)

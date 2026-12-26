@@ -117,6 +117,9 @@ impl TypeChecker {
         };
         let ctx = format!("variable `{name}`");
         // `new_type` の値は値の部分を入れる（D-17・2-9）。Python のモジュールの変数へは入れない
+        if matches!(recv, InferredType::Namespace(..)) {
+            self.note_maybe_base(value, &value_ty, &target_ty, false);
+        }
         let fits = self.check_expected(&value_ty, &target_ty, false, &ctx)
             || (matches!(recv, InferredType::Namespace(..)) && self.accept_as_base(value, &value_ty, &target_ty));
         if !fits {
@@ -296,6 +299,7 @@ impl TypeChecker {
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("field `{attr}` of class `{class_name}`");
         // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
+        self.note_maybe_base(value, &value_ty, &expected, false);
         if self.negative_into_uint(value, &expected)
             || self.check_expected(&value_ty, &expected, false, &ctx)
             || self.accept_as_base(value, &value_ty, &expected)
@@ -414,6 +418,7 @@ impl TypeChecker {
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("element of {container}");
         // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
+        self.note_maybe_base(value, value_ty, expected, false);
         if self.negative_into_uint(value, expected)
             || self.check_expected(value_ty, expected, false, &ctx)
             || self.accept_as_base(value, value_ty, expected)
@@ -506,6 +511,7 @@ impl TypeChecker {
                 // 右辺がリストのリテラル・内包なら、作る配列の種類を変数の型で決める（`xs = []`・2-4 の ②）
                 crate::type_check::infer::note_list_kind(value, &declared);
                 // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
+                self.note_maybe_base(value, &rhs_ty, &declared, false);
                 if !self.negative_into_uint(value, &declared)
                     && !self.with_anchor_at(value, |c| c.check_expected(&rhs_ty, &declared, false, &ctx))
                     && !self.accept_as_base(value, &rhs_ty, &declared)

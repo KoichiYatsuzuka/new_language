@@ -40,7 +40,7 @@ impl TypeChecker {
     /// 例: `new_type Km: Meter`・`new_type Meter: float` なら、`Km` → `float` は `Some(0)`、`Km` → `Meter` は `Some(1)`。
     fn new_type_steps_to(&self, got: &InferredType, expected: &InferredType) -> Option<u8> {
         let InferredType::NamedInstance(name) = got else { return None };
-        if matches!(name.as_str(), "Path" | "Index" | "Size" | "pointer") {
+        if crate::builtin_names::is_builtin_new_type(name) {
             return None;
         }
         let mut seen = std::collections::HashSet::new();
@@ -133,6 +133,80 @@ impl TypeChecker {
                 self.annotations.set_as_base(id, steps);
                 true
             }
+        }
+    }
+
+    /// 型 `expected` を期待する所に置く式 `expr` の型 `got` が静的に分からなければ、実行時に `new_type` の値だったら親の型の値に替える
+    /// フラグ（`AstAnnotations::set_maybe_base`）を付ける（open_bugs.md #44・2026-12-26 の利用者の決定）。リテラルは要素ごとに見る。
+    /// 型が分かる式は照合と [`Self::accept_as_base`] が決めるので、何もしない。`mutable`（`mut` 仮引数）は、親の型の値に替えると
+    /// 呼び出し元と別の値になるので、実行時のエラーにする。
+    ///
+    /// 例: `let e = dict({1: Meter(2.5)})`（`e[1]` の型は静的に分からない）の `let f: float = e[1]` は `e[1]` に付け、`f` は `2.5`。
+    pub(super) fn note_maybe_base(&mut self, expr: &Expr, got: &InferredType, expected: &InferredType, mutable: bool) {
+        if matches!(expected, InferredType::Unresolved | InferredType::Any) || self.registry.user_new_types().is_empty() || self.mentions_type_param(expected) {
+            return;
+        }
+        let expected = self.resolve_protocols(expected);
+        self.note_maybe_base_in(expr, got, &expected, mutable);
+    }
+
+    fn note_maybe_base_in(&mut self, expr: &Expr, got: &InferredType, expected: &InferredType, mutable: bool) {
+        use crate::ast::{DictEntry, SeqEntry};
+        use InferredType as T;
+        // 要素のどれかの型が分からないリテラルだけ、要素を推論し直す
+        if !has_unknown_part(got) {
+            return;
+        }
+        let mut elem = |e: &Expr, want: &T| {
+            let t = self.infer_quietly(e);
+            self.note_maybe_base_in(e, &t, want, mutable);
+        };
+        match (expr, expected) {
+            (Expr::List(items, _), T::ListOf(want)) | (Expr::Set(items), T::SetOf(want)) => {
+                items.iter().for_each(|it| if let SeqEntry::Item(e) = it { elem(e, want) });
+            }
+            (Expr::Tuple(items), T::Tuple(wants)) if items.len() == wants.len() => {
+                items.iter().zip(wants).for_each(|(it, want)| if let SeqEntry::Item(e) = it { elem(e, want) });
+            }
+            (Expr::Dict(entries, _), T::DictOf(k, v)) => {
+                for en in entries {
+                    if let DictEntry::Pair(ke, ve) = en {
+                        elem(ke, k);
+                        elem(ve, v);
+                    }
+                }
+            }
+            (Expr::ForExpr { comprehension: true, body, .. }, T::ListOf(want)) => {
+                if let (T::ListOf(t), Some(elt)) = (got, comprehension_element(body)) {
+                    // ⚠ 要素の式はループの変数が今のスコープに無いので、推論し直さない（[`Self::accept_as_base`]）
+                    self.mark_maybe_base(elt, t, want, mutable);
+                }
+            }
+            _ => self.mark_maybe_base(expr, got, expected, mutable),
+        }
+    }
+
+    /// [`Self::note_maybe_base`] の、式 1 つの分。
+    fn mark_maybe_base(&mut self, expr: &Expr, got: &InferredType, expected: &InferredType, mutable: bool) {
+        let unknown = |t: &InferredType| *t == InferredType::Unresolved;
+        if !(unknown(got) || matches!(got, InferredType::Union(ms) if ms.iter().any(unknown))) {
+            return;
+        }
+        let Some(id) = expr.node_id().filter(|&id| id != 0) else { return };
+        let site = super::type_utils::Site::Other;
+        let names = self.registry.user_new_types();
+        let steps: Vec<(&str, Option<u8>)> = names
+            .into_iter()
+            .filter_map(|n| {
+                let t = InferredType::NamedInstance(n.to_string());
+                // そのまま入る `new_type`（`Union[float, Meter]` の `Meter`）は替えない
+                let steps = self.new_type_steps_to(&t, expected).filter(|_| !self.types_compatible(&t, expected, site))?;
+                Some((n, (!mutable).then_some(steps)))
+            })
+            .collect();
+        if !steps.is_empty() {
+            let text = super::annotations::base_steps_text(&steps);
+            self.annotations.set_maybe_base(id, text);
         }
     }
 
@@ -488,5 +562,18 @@ fn negative_int_literal(expr: &Expr) -> Option<i64> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// 型 `t`（リテラルなら要素の型も）に、静的に分からない部分（`Unresolved`）があるか。
+fn has_unknown_part(t: &InferredType) -> bool {
+    use InferredType as T;
+    match t {
+        T::Unresolved => true,
+        T::ListOf(e) | T::SetOf(e) => has_unknown_part(e),
+        T::DictOf(k, v) => has_unknown_part(k) || has_unknown_part(v),
+        T::Tuple(ts) | T::Union(ts) => ts.iter().any(has_unknown_part),
+        // 容器のリテラルにならない型
+        _ => false,
     }
 }

@@ -186,6 +186,7 @@ impl TypeChecker {
                 crate::type_check::infer::note_list_kind(expr, &ty);
                 // 不一致は既定値の式を指す（3-3）。
                 // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
+                self.note_maybe_base(expr, &got, &ty, false);
                 if !self.with_anchor_at(expr, |c| c.check_expected(&got, &ty, false, &ctx))
                     && !self.accept_as_base(expr, &got, &ty)
                 {

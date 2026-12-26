@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::ast::{Expr, Param, Stmt};
+use crate::ast::{Expr, static_key, Param, Stmt};
 use crate::interpreter::tw_stats;
 use crate::type_check::AstAnnotations;
 use crate::vm::chunk::Chunk;
@@ -122,8 +122,8 @@ fn fn_names(params: &[Param], body: &[Stmt], captures: &[String], mut_captures: 
             // `Stmt::Static` にも `push_base` するので、ここで飛ばすと**以降の base slot が
             // 全部 1 つずれ**、`Resolution::Local(k)` が別の変数（または範囲外）を指す。
             // 実際に `LoadLocal` の添字 out-of-bounds で落ちた。**採番はリゾルバと同順・同数**が契約。
-            Stmt::Static(name, .., span) => {
-                names.statics.insert(name.clone(), span.clone());
+            Stmt::Static(name, .., span, args) => {
+                names.statics.insert(name.clone(), static_key(span, args.as_deref(), str::to_string));
                 if name != "_" {
                     names.slots.add_hole(None, true)?; // 穴を空けるだけ（名前は付けない）
                 }

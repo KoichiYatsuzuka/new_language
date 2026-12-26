@@ -180,6 +180,8 @@ pub const FORM_SUBSCRIBE: i32 = 13;
 pub const FORM_UNSUBSCRIBE: i32 = 14;
 /// 関数の中の `enum` の定義: 引数は明示の値、文字列は `名前` と、メンバーごとの `名前`（明示の値があれば `=` を付ける）を `\x1f` でつないだもの
 pub const FORM_ENUM: i32 = 15;
+/// `new_type` の値かもしれない値を、親の型を期待する所へ入れる（文字列 = `annotations::base_steps_text` の一覧・open_bugs.md #44）。
+pub const FORM_MAYBE_BASE: i32 = 16;
 /// これ以上は呼び出しの形。文字列は「引数の名前の並び `\x1e` 外部言語の戻り値の照合の情報 `\x1e` 付け足し」。
 ///
 /// 関数の値とメソッドの呼び出しの数は、C の関数が書いた値を変数へ戻す引数の印（bit i = 引数 i）。0 でなければ、結果は

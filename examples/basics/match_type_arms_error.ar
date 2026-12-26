@@ -1,0 +1,11 @@
+# match_type_arms_error.ar — 型を調べるつもりで `case 型:` と書いた
+#
+# `case int:` は「値が型 int そのものと等しいか」なので、1 には合わない。静的なエラーになる。
+fn describe(let v: Union[int, str]) -> str:
+    match v:
+        case int:       # StaticTypeError: use `is int:` to test the type
+            return "int"
+        case _:
+            return "other"
+
+print(describe(1))

@@ -264,6 +264,15 @@ impl TypeChecker {
                 ) {
                     return Some((**inner).clone());
                 }
+                if let InferredType::NamedInstance(name) = &**inner {
+                    if self.enum_members(name).is_some() {
+                        self.report_error(StaticTypeError {
+                            kind: TypeErrorKind::Call(CallError::EnumCalled { enum_name: name.clone() }),
+                            span: None,
+                        });
+                        return Some((**inner).clone());
+                    }
+                }
                 return self.call_class_value(inner, func_name, args, arg_data);
             }
             _ => {}

@@ -110,6 +110,7 @@ impl TypeChecker {
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("value of `{keyword}`");
         // `new_type` の値（`Meter`）は値の部分を渡す（D-17・2-9）
+        self.note_maybe_base(value, got, &expected, false);
         if self.negative_into_uint(value, &expected)
             || self.check_expected(got, &expected, false, &ctx)
             || self.accept_as_base(value, got, &expected)

@@ -164,8 +164,10 @@ impl Interpreter {
         let prev = self.switch_globals(globals);
         let fits = self.python_names_fit(&value, declared);
         // `new_type` の値は、親の型の値にして入れる（書いた呼び出しと同じ・object_memory_plan.md D-17）
-        let as_parent = match (fits, self.type_target(&declared.to_string())) {
-            (false, Some(Value::Class(c))) => self.new_type_as_parent(&value, &|p| p.desc == c.desc),
+        let as_parent = match &value {
+            Value::Instance(inst) if !fits && inst.borrow().class().is_user_new_type() => {
+                self.new_type_steps_into(inst, &declared.to_string()).and_then(|steps| self.new_type_value(value.clone(), steps).ok())
+            }
             _ => None,
         };
         self.switch_globals(prev);

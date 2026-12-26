@@ -151,13 +151,25 @@ impl TypeChecker {
         } else {
             None
         };
+        // 前の `is` のアームのどれにも合わなかったことから分かる対象の型（最後の `case _:` の本体から見える・open_bugs.md #155）
+        let mut rest: Option<InferredType> = None;
         for arm in arms {
+            self.push_scope();
+            if let (Some(name), Some(ty)) = (&subject_name, &rest) {
+                self.declare_narrowed(name.clone(), ty.clone());
+            }
+            if let (Some(name), MatchPattern::IsType(t)) = (&subject_name, &arm.pattern) {
+                let guard = (name.clone(), t.clone(), false, Span::unknown());
+                rest = self.guard_false_side(Some(&guard)).map(|(_, ty)| ty).or(rest);
+            }
             self.push_scope();
             match &arm.pattern {
                 MatchPattern::Case(expr) => {
                     // ⚠ パターンの型が subject と決して一致しない＝**アームが死ぬ**（タスク 5.4・検体 X5）。
                     let pat_ty = self.infer(expr);
-                    self.check_case_pattern_type(&subject_ty, &pat_ty);
+                    if !self.check_case_type_pattern(&subject_ty, &pat_ty, expr) {
+                        self.check_case_pattern_type(&subject_ty, &pat_ty);
+                    }
                 }
                 MatchPattern::IsType(type_name) => {
                     self.check_guard_type_exists(type_name);
@@ -169,7 +181,44 @@ impl TypeChecker {
             }
             self.check_stmts(&arm.body);
             self.pop_scope();
+            self.pop_scope();
         }
+    }
+
+    /// `case` のパターン `pattern`（型は `pat_ty`）が型なのに、対象が型の値でなければ報告して `true` を返す（open_bugs.md #155）。
+    ///
+    /// 例: 対象が `Any` の `case list:` は、対象が型 `list` そのもののときにしか当たらない。`is list:` と書く。対象が `type` か、項に
+    /// `type` を持つ `Union`（`Option[type]`）なら、型どうしの比較として書ける。
+    fn check_case_type_pattern(&mut self, subject_ty: &InferredType, pat_ty: &InferredType, pattern: &Expr) -> bool {
+        let is_type = |t: &InferredType| matches!(t, InferredType::TypeVal | InferredType::TypeValOf(_));
+        let subject_may_be_type = match subject_ty {
+            InferredType::Union(ts) => ts.iter().any(is_type),
+            // 読めていない import 先の型（エディタ）は、エラーと言えない
+            InferredType::Unresolved => self.registry_incomplete,
+            t => is_type(t) || *t == InferredType::Never,
+        };
+        let path = pattern.dotted_path();
+        // 組み込みの型の名前（`list` / `range` …）の読みは型の値の型を持たない（`Unresolved`）ので、名前で見る
+        let builtin = |n: &str| {
+            crate::type_check::BUILTIN_TYPE_NAMES.iter().any(|t| t.name == n) || matches!(n, "slice" | "range") || self.type_name_exists(n)
+        };
+        // `case generator:` など、注釈にしか書けない型の名前は `UndefinedName` になっているので重ねない
+        let free = |n: &str| self.lookup(n).is_none() && self.visible_fn_sigs(n).is_none() && !self.already_reported_undefined(n);
+        let named = path.as_deref().is_some_and(|n| free(n) && builtin(n));
+        if !(is_type(pat_ty) || named) || subject_may_be_type {
+            return false;
+        }
+        let written = match pat_ty {
+            // 型の値を入れた変数（`let t: type = int`）は、`is` に書ける名前が無い
+            InferredType::TypeVal => None,
+            InferredType::TypeValOf(t) => path.or_else(|| Some(t.to_string())),
+            _ => path,
+        };
+        let kind = OperationError::CaseTypePattern { pattern: written, subject: subject_ty.clone() };
+        self.with_anchor(pattern.anchor_span().cloned(), |c| {
+            c.report_error(StaticTypeError { kind: TypeErrorKind::Operation(kind), span: None })
+        });
+        true
     }
 
     /// `except T:` の `T` が例外クラスかを検査する（タスク 7.1・検体 `E2`）。

@@ -665,8 +665,18 @@ new_type Pos: Vec2
 let v: Vec2 = Pos(3.0, 4.0)         # 同じフィールドの Vec2（v is Pos は False）
 ```
 
+- 値の型が静的に分からない式（`dict(..)` の結果の要素など）でも同じです。実行時に `new_type` の値だと分かれば、親の型の値にして入れます。
+  仮引数の型が静的に分からない関数の値へ渡すとき（`let f: function = half` の `f(temp)`・`map(half, xs)`）も同じです
+  （open_bugs.md の #44）。
+
+  ```ar
+  let table = dict({"room": temp})   # table["room"] の型は静的に分からない
+  let r: float = table["room"]       # 36.5（float）
+  let t = table["room"]              # 注釈が無いので Celsius のまま
+  ```
 - 子の型の所へ親の値は入れられません（`let c: Celsius = 1.0` は静的なエラー）。基の型が違う所（`let i: int = temp`）もエラー。
-- 呼び出し元と値を共有する `mut` 仮引数へは渡せません（値の部分を渡すと、呼ばれた側の書き換えが元の値に届かないため）。
+- 呼び出し元と値を共有する `mut` 仮引数へは渡せません（値の部分を渡すと、呼ばれた側の書き換えが元の値に届かないため。型が静的に分からない
+  ときは実行時の `TypeError`）。
 - `new_type` の容器（`list[Celsius]`）は `list[float]` の所へは入れられません（入れるのは要素の値ごと）。
 - 注釈の無い束縛（`let t = temp`）・`new_type` 自身の所・`list[Any]` では `new_type` のままです。
 - 組み込みの `new_type`（`Path` / `Index` / `Size` / `pointer`）と、根が具体化したテンプレート（`new_type B: Box[int]`）は対象外です。
@@ -702,6 +712,8 @@ enum Status:
     Done    = 2
 ```
 
+- `enum` は呼べません。`Color(1)` は静的なエラー `EnumCalled`（型が静的に分からない呼び出しは実行時の `TypeError`）です。CPython の
+  「値からメンバーを引く」呼び出しは無いので、メンバーは名前（`Color.Green`）で書きます（open_bugs.md の #43）。
 - 値（`value`）は `0` から順に振ります。`= 整数` で明示できます（`int` でなければ `EnumVariantNotInt`）。
 - `enum` は関数の中でも宣言できます（`class` と違う）。値の式は、その関数の変数を読めます。
 - 関数・ブロックの中の `enum` は、そのブロックの中だけの名前です。別々のブロックで同じ名前の `enum` を宣言でき、それぞれのメンバーを持ちます。

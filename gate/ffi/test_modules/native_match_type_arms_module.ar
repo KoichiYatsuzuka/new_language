@@ -1,0 +1,49 @@
+# native_match_type_arms.ar の補助（コンパイル済み）: `is` のアームと `case _:`・型の値の `case 型:`・`enum` の呼び出し
+class Box[T]:
+    let v: T
+
+enum Mode:
+    Fast = 1
+
+fn kind(let q: Any) -> str:
+    match q:
+        is int:
+            return "int"
+        is Box[int]:
+            return "box"
+        case _:
+            return "other"
+
+fn size(let q: Union[int, str]) -> int:
+    match q:
+        is int:
+            return q + 1
+        case _:
+            return len(q)
+
+fn shown(let q: Any) -> str:
+    return match q ->str:
+        is int:
+            block_return "int"
+        case _:
+            block_return "other"
+
+fn type_name(let t: type) -> str:
+    match t:
+        case int:
+            return "int"
+        case Box[int]:
+            return "box"
+        case _:
+            return "other"
+
+fn kinds() -> list[str]:
+    return [kind(1), kind(Box[int](1)), kind("s"), shown(1), shown("s"), type_name(int), type_name(Box[int]), type_name(str)]
+
+fn call_enum() -> str:
+    let table = dict({1: Mode})
+    try:
+        table[1](1)
+    except TypeError as e:
+        return str(e)
+    return "no error"

@@ -183,6 +183,8 @@ pub(super) fn operands(op: &mut Op) -> OpOperands<'_> {
         | Op::PackElems(_)
         | Op::BuildEmptyListOf(_)
         | Op::NewTypeValue(_)
+        // `NewTypeAsBase` の `u32` は `Chunk::names` の番号
+        | Op::NewTypeAsBase(_)
         // `ResultInner` の `bool` は取り出す側（`Ok` / `Err`）＝ slot でも cell でもない
         | Op::ResultInner(_)
         | Op::UIntToInt

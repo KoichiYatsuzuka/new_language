@@ -63,6 +63,16 @@ fn new_type_value_top(interp: &Interpreter, buf: &mut [Value], steps: u8) -> Res
     Ok(())
 }
 
+/// `Op::NewTypeAsBase` の本体（呼ぶ所に展開しない・open_bugs.md #44）: 頂上の値が一覧 `list` の `new_type` なら、親の型の値に替える
+/// （[`Interpreter::new_type_as_base`]）。
+#[inline(never)]
+fn new_type_as_base_top(interp: &Interpreter, buf: &mut [Value], list: &str) -> Result<(), String> {
+    let top = buf.last_mut().expect("NewTypeAsBase: 値がスタックに無い");
+    let v = std::mem::replace(top, Value::None);
+    *top = interp.new_type_as_base(v, list)?;
+    Ok(())
+}
+
 /// `Op::ResultInner` の本体（呼ぶ所に展開しない・open_bugs.md #31）: 頂上の `Ok(..)` / `Err(..)` を中の値に替える
 /// （[`Interpreter::result_inner`]）。
 #[inline(never)]
@@ -883,6 +893,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
         }
         Op::PackElems(kind) => pack_elems_top(buf, *kind),
         Op::NewTypeValue(steps) => new_type_value_top(interp, buf, *steps)?,
+        Op::NewTypeAsBase(i) => new_type_as_base_top(interp, buf, &chunk.names[*i as usize])?,
         Op::ResultInner(ok) => result_inner_top(interp, buf, *ok)?,
         Op::UIntToInt => uint_to_int_top(interp, buf)?,
         // [.., 新しい値, 代入先の今の値] → [.., 新しい値（写したもの）]（#75）

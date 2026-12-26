@@ -46,6 +46,10 @@ pub(super) fn baked_name(src_file: &str, file: &str) -> String {
 ///
 /// 例: `shown_name("<compiled:lib/m>", "a/run.ar")` → `a/lib/m.ar`
 pub(crate) fn shown_name(baked: &str, module_file: &str) -> Option<String> {
+    // テンプレートの具体化の `static mut` のセルのキー（`<compiled:m>[int]`・`ast::static_key`）
+    if let Some((file, args)) = baked.split_once(">[") {
+        return shown_name(&format!("{file}>"), module_file).map(|file| format!("{file}[{args}"));
+    }
     let rel = baked.strip_prefix(HEAD)?.strip_suffix('>')?;
     let module = Path::new(module_file);
     if module.file_stem().is_some_and(|s| s.to_string_lossy() == rel) {

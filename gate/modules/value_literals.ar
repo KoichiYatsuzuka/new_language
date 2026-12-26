@@ -21,4 +21,9 @@ check_eq(dict[Key, int]({Key(5): 1})[Key(5)], 1, "`dict[K, V]({..})` of this fil
 check_eq([Meters(value=2).value, Meters(**{"value": 7}).value], [2, 7], "keyword arguments in this file")
 check_eq(Path(value="e").value, "e", "a built-in type")
 let member: Any = Side.LEFT
-check_eq(getattr(type(member)(5), "value"), 5, "the class of an enum member")
+mut called = ""
+try:
+    type(member)(5)
+except TypeError as e:
+    called = str(e)
+check_eq(called, "enum 'Side' cannot be called; name a member instead", "the class of an enum member")

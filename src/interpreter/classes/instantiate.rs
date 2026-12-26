@@ -98,6 +98,11 @@ impl Interpreter {
             return r.map(|()| Value::Instance(InstRef::new(inst)));
         }
         match class.builtin {
+            // `enum`（とそのメンバーのクラス）は呼べない（open_bugs.md #43）。型の分かる呼び出しは静的な `EnumCalled` で、ここに
+            // 来るのは値になった `enum` の呼び出し（`fn mk(let c: Any): c(1)`・`map(Mode, xs)`）
+            crate::interpreter::BuiltinClass::Ordinary if class.is_enum || class.enum_of.is_some() => {
+                return Err(format!("TypeError: enum '{}' cannot be called; name a member instead", class.name))
+            }
             crate::interpreter::BuiltinClass::Ordinary => {}
             // `object()` は Arrow のコードからは作れない（タスク 6-10 の決定・Python のコードの `object()` は CPython が作る）。
             // ここに来るのはクラスの値を呼ぶ Arrow のコード（`let c = object; c()`）。

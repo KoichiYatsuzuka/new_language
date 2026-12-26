@@ -118,7 +118,8 @@ match code:
 - 対象の式は括弧で囲んでも囲まなくてもかまいません（`match (code):` / `match code:`）。
 - アームを上から順に試し、**最初に合ったアームだけ**を実行します。どのアームにも合わなければ何もしません。
 
-アームには 2 種類あり、**1 つの `match` の中で混ぜることはできません**（`ParseError`）。
+アームには 2 種類あり、**1 つの `match` の中で混ぜることはできません**（`ParseError`）。`is` のアームの最後に `case _:` を 1 つ置くのだけは
+できます。
 
 | アーム | 合う条件 |
 |---|---|
@@ -126,7 +127,26 @@ match code:
 | `case _:` | 常に合う（ワイルドカード） |
 | `is 型:` | 対象がその型（`x is 型` と同じ照合。`is Stack[int]:`・`is m.Tag:` も書ける） |
 
-`is` のアームの中では、対象が変数ならその型に絞り込まれます。
+`case` は値の比較なので、**型の名前を書けるのは対象が型の値のときだけ**です。値の対象に `case int:` と書いても `1` には合わないので、
+静的なエラー `CaseTypePattern` になります（`is int:` と書く・open_bugs.md の #155）。
+
+```ar
+fn kind(let v: Any) -> str:
+    match v:
+        is int:                 # case int: は静的なエラー
+            return "int"
+        case _:
+            return "other"
+
+fn type_name(let t: type) -> str:
+    match t:                    # 対象が型の値なら、case に型の名前を書ける
+        case int:
+            return "int"
+        case _:
+            return "other"
+```
+
+`is` のアームの中では、対象が変数ならその型に絞り込まれます。後ろのアームと `case _:` の中では、上の `is` のアームの型を除いた型です。
 
 ```ar
 let v: Union[int, str] = "s"
@@ -319,7 +339,8 @@ let firsts = while n < 5 ->list[int]:
 |---|---|
 | `bool` でない条件（`if xs:` / `while 1:`） | 静的 `the condition of 'if' must be 'bool'` |
 | 大小を比べられない型の比較を条件に書く（`name < age`） | 静的 `IncompatibleComparison` |
-| `match` で `case` と `is` のアームを混ぜる | `ParseError` |
+| `match` で `case` と `is` のアームを混ぜる（`is` のアームの最後の `case _:` は書ける） | `ParseError` |
+| 値の対象に `case 型:` と書く | 静的 `CaseTypePattern` |
 | `case x if ..`・`for .. else:`・`while .. else:`・辞書の内包表記 | `ParseError` |
 | ブロックの外・ループの後でブロックの中の名前を読む | 静的 `UndefinedName` |
 | ループ変数への代入、`let` の要素の書き換え | 静的（不変への代入） |
