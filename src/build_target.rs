@@ -17,14 +17,15 @@ pub struct Target {
 }
 
 /// 名前で指定できる相手: (OS, CPU, clang の `--target`, 部品を作る Rust のターゲット)。
+/// macOS の版は、できたプログラムの動くいちばん古い版。部品に入る Rust の標準ライブラリと揃える（`rustc --print deployment-target`）。
 const KNOWN: &[(TargetOs, &str, &str, &str)] = &[
     (TargetOs::Windows, "x86_64", "x86_64-pc-windows-msvc", "x86_64-pc-windows-msvc"),
     (TargetOs::Windows, "aarch64", "aarch64-pc-windows-msvc", "aarch64-pc-windows-msvc"),
     (TargetOs::Linux, "x86_64", "x86_64-linux-gnu", "x86_64-unknown-linux-gnu"),
     (TargetOs::Linux, "aarch64", "aarch64-linux-gnu", "aarch64-unknown-linux-gnu"),
     (TargetOs::Linux, "riscv64", "riscv64-linux-gnu", "riscv64gc-unknown-linux-gnu"),
-    (TargetOs::MacOs, "x86_64", "x86_64-apple-macos", "x86_64-apple-darwin"),
-    (TargetOs::MacOs, "aarch64", "arm64-apple-macos", "aarch64-apple-darwin"),
+    (TargetOs::MacOs, "x86_64", "x86_64-apple-macos10.12", "x86_64-apple-darwin"),
+    (TargetOs::MacOs, "aarch64", "arm64-apple-macos11.0", "aarch64-apple-darwin"),
 ];
 
 impl Target {

@@ -2073,8 +2073,8 @@ program image, and the widths of C types while headers are read (`cpp_header::bu
 for the running arrow itself (loading libraries, temporary files, the name of `clang`).
 Check after changing any of this: `scripts/platforms/target_ir.py` (the IR made here for a target must equal the IR arrow makes on that machine).
 
-`--compile`, `--standalone` and `--standalone-exe` take `--target` (Linux x86-64 / AArch64 / RISC-V 64 and Windows from any machine; macOS is an error until
-8-7). `--bundle` reads the target from the folder (`standalone.json`'s `runtime` holds the build id of the parts, which differs per target:
+`--compile`, `--standalone` and `--standalone-exe` take `--target` (Linux x86-64 / AArch64 / RISC-V 64, Windows and macOS from any
+machine). `--bundle` reads the target from the folder (`standalone.json`'s `runtime` holds the build id of the parts, which differs per target:
 `build_id::target_of_runtime`); a `--target` that disagrees is an error (8-5).
 For another machine clang gets `--target=.. -fuse-ld=lld` and links with the parts' `lib/` only (`TargetParts::module_link_args` / `program_link_args`, `-nostdlib`), so the build
 machine needs clang and lld, no C library or SDK of the target. A module that cannot be compiled is then an error, not a source-only `.arc`.
@@ -2083,8 +2083,8 @@ Test: `scripts/platforms/platform_gate.py --make <dir> --target <os>-<cpu>` here
 ### The parts a program is built from (`src/target_parts.rs`, `src/build_id.rs`, full_compile_plan.md 8-3)
 
 The auxiliary DLL, the launcher, the static library and the `--bundle` exe are looked for next to `arrow` (this machine) or in
-`<arrow's folder>/targets/<os>-<cpu>/` (another target), which `scripts/platforms/cross_build.py <target> --parts <arrow's folder>` fills (not
-macOS until 8-7). `TargetParts::find(target)` gives an error naming the missing file and how to get it.
+`<arrow's folder>/targets/<os>-<cpu>/` (another target), which `scripts/platforms/cross_build.py <target> --parts <arrow's folder>` fills.
+`TargetParts::find(target)` gives an error naming the missing file and how to get it.
 
 - **Same build**: every part holds the text `arrow-build-id:<id>:<version>;` (`build_id::MARK`), read from the file without loading or running it.
   The id is FNV-1a over the sources (line endings and path separators normalised, so any checkout gives the same id), features, profile and —
@@ -2104,13 +2104,21 @@ macOS until 8-7). `TargetParts::find(target)` gives an error naming the missing 
   may call new ones: add the flag that turns them off). ⇒ Do not put `lib/` next to an arrow from plain `cargo build`. ⚠ A new `undefined symbol` when linking: add the SDK library to `SDK_LIBS` (and to `linker.rs`'s `SYSTEM_LIBS_WINDOWS`).
   An arrow with this `lib/` next to it links programs for its own machine without the SDK too, always with lld (clang's default on Windows is VC++'s
   `link.exe`); one from plain `cargo build` links with the SDK. The shims for `import[cpp-dll]` / `import[cpp-lib]` still need VC++ (`cpp_bridge/compiler.rs`).
+- **`lib/` for macOS** (8-7, `macos_parts.py`) replaces the macOS SDK with two text stubs (`.tbd`: names and the library they are in): `libSystem.tbd` and
+  `python_data.tbd` (the CPython data names the static library uses, weakly linked to a library that exists nowhere; 7-10). There is no `start.o`: dyld calls
+  `main`. The OS versions in `build_target.rs`'s `KNOWN` (`macos11.0` / `macos10.12`) are the oldest systems a program runs on; keep them equal to
+  `rustc --print deployment-target`. AArch64 macOS starts only signed files: `ld64.lld` adds an ad-hoc signature, and nothing may change the file afterwards
+  (`cross_build.py` passes `-Cstrip=none`; `macos_parts.check_signature` compares the page hashes). `cross_build.py` takes libSystem's names and the C headers
+  mimalloc needs from Zig's source archive, and CPython's names from python-build-standalone. A packaged macOS `arrow` has no `lib/`: Apple's command line
+  tools, where its clang comes from, hold the SDK and Apple's linker, not lld.
 - **`third_party/`**: the notices of everything linked into the parts; people who distribute programs built from them ship it too.
 
 ## clang Invocation (`module_compiler.rs` — `invoke_clang`)
 
 ```
 clang -O3 -shared -o <output.dll> <input.ll>   [+ -Wno-dll-attribute-on-redeclaration on Windows]
-                                               [+ -fPIC -lm on Linux/macOS, + -Wl,-z,defs on Linux: a missing symbol fails here]
+                                               [+ -fPIC on Linux/macOS, + -lm -Wl,-z,defs on Linux: a missing symbol fails here,
+                                                + -Wl,-install_name,.. on macOS: else the temp path is written into the file]
 ```
 
 On RISC-V 64 the IR is first rewritten by `llvm_codegen/int_ext.rs` (7-6): its C ABI passes and returns a 32-bit integer sign-extended, so the callbacks'

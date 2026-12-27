@@ -14,7 +14,7 @@ use super::module_compiler::{private_temp_dir, run_clang, ModuleObject};
 use crate::build_target::Target;
 use crate::cpp_header::TargetOs;
 use crate::linked::main_symbol;
-use crate::target_parts::TargetParts;
+use crate::target_parts::{weak_library, TargetParts};
 use std::path::Path;
 
 /// 静的ライブラリが使う OS のライブラリ（Windows は import ライブラリ）。依存を足してリンクが `undefined symbol` で落ちるようになったら、ここに足す。一覧は
@@ -84,14 +84,12 @@ pub fn link(objects: &[&ModuleObject], lib: &Path, target: Target) -> Result<Vec
 }
 
 fn link_in(dir: &Path, objects: &[&ModuleObject], lib: &Path, target: Target) -> Result<Vec<u8>, String> {
-    let here = target == Target::HOST;
-    if !here && target.os == TargetOs::MacOs {
-        // `PYTHON_DATA` に当たる、相手の静的ライブラリのものが要る（8-7）
-        return Err("Error: a macOS program can be linked only on that kind of Mac yet".to_string());
-    }
-    let (python, python_data) = if here { (PYTHON.unwrap_or_default(), PYTHON_DATA) } else { ("", None) };
+    let python = PYTHON.filter(|_| target == Target::HOST).unwrap_or_default();
     let (system_libs, link_options) = options(target.os);
-    let c_libs = TargetParts::find(target)?.program_link_args().unwrap_or_else(|| {
+    let own_libs = TargetParts::find(target)?.program_link_args();
+    // 部品の `lib/` には、CPython のデータの名前の表もある（8-7）
+    let python_data = PYTHON_DATA.filter(|_| own_libs.is_none());
+    let c_libs = own_libs.unwrap_or_else(|| {
         let runtime = C_RUNTIME_WINDOWS.iter().filter(|_| target.os.is_windows()).map(|o| (*o).into());
         system_libs.iter().map(|l| format!("-l{l}").into()).chain(runtime).collect()
     });
@@ -113,7 +111,7 @@ fn link_in(dir: &Path, objects: &[&ModuleObject], lib: &Path, target: Target) ->
         clang.current_dir(dir).args(target.clang_flags()).args(["-O2", "-Wno-override-module", "-o", PROGRAM]).args(&inputs).arg(lib);
         clang.args(&c_libs).args(link_options);
         clang.args(python.split_whitespace());
-        clang.args(python_data.map(|_| "-Wl,-weak_library,python_data.tbd"));
+        clang.args(python_data.map(|_| weak_library("python_data.tbd".into())).into_iter().flatten());
     })
     .map_err(|e| link_error(&e, lib, &main_symbol(target)))?;
     std::fs::read(dir.join(PROGRAM)).map_err(|e| format!("Error: cannot read the linked program: {e}"))

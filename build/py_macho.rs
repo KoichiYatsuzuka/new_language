@@ -34,15 +34,18 @@ pub(super) fn version(lib: &Path) -> String {
 }
 
 /// libpython が公開する CPython の名前（関数とデータ）。`nm -m` は名前ごとに `<番地> (__TEXT,__text) external _PyObject_Call` の形で節を出す。
+/// 別の機械で作るときは、`ARROW_NM` の道具（`llvm-nm`）を使う（`scripts/platforms/cross_build.py`・8-7）。
 pub(super) fn read_libpython(arch: &str, lib: &Path) -> Vec<Import> {
     let arch = if arch == "aarch64" { "arm64" } else { arch };
-    let out = Command::new("nm")
+    println!("cargo:rerun-if-env-changed=ARROW_NM");
+    let nm = std::env::var("ARROW_NM").unwrap_or_else(|_| "nm".to_string());
+    let out = Command::new(&nm)
         .args(["-gUm", "-arch", arch])
         .arg(lib)
         .output()
-        .unwrap_or_else(|e| panic!("build.rs: cannot run 'nm' (part of the Xcode command line tools): {e}"));
+        .unwrap_or_else(|e| panic!("build.rs: cannot run '{nm}' (part of the Xcode command line tools): {e}"));
     if !out.status.success() {
-        panic!("build.rs: 'nm' cannot read '{}': {}", lib.display(), String::from_utf8_lossy(&out.stderr));
+        panic!("build.rs: '{nm}' cannot read '{}': {}", lib.display(), String::from_utf8_lossy(&out.stderr));
     }
     let imports = parse_nm(&String::from_utf8_lossy(&out.stdout));
     if !imports.iter().any(|i| i.data) || !imports.iter().any(|i| !i.data) {

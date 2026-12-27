@@ -115,16 +115,20 @@ target/release/arrow examples/basics/variable.ar
   With a packaged Windows `arrow` (one with a `lib/` folder next to it), `--compile`, `--standalone` and `--standalone-exe` need only clang and lld (LLVM). An `arrow`
   compiled from source also needs Visual Studio's C++ build tools and the Windows SDK, and so does either `arrow` for programs that import C / C++.
 - 別の OS・CPU 向けのプログラムは `--target` で作れます（例: `arrow --standalone-exe run.ar -o out --target windows-aarch64`）。要るのは clang・lld と、`arrow` のフォルダの
-  `targets/<OS>-<CPU>/` に展開した相手向けの部品（`arrow-<版>-target-<OS>-<CPU>.tar.gz`）だけです。Windows 向けに Windows SDK と Visual Studio は要りません。macOS 向けは、まだ作れません。/
+  `targets/<OS>-<CPU>/` に展開した相手向けの部品（`arrow-<版>-target-<OS>-<CPU>.tar.gz`）だけです。Windows 向けに Windows SDK と Visual Studio は要らず、macOS 向けに Mac と Xcode は要りません。/
   `--target` builds a program for another system. It needs clang, lld and the parts for that system unpacked in `arrow`'s folder; no Windows SDK or Visual Studio is
-  needed for Windows. macOS is not possible yet.
+  needed for Windows, and no Mac or Xcode for macOS.
+  macOS で動く版は、AArch64 が 11.0 以降、x86-64 が 10.12 以降です。プログラムの署名は、配る人を示さない形（ad-hoc）だけなので、ブラウザーなどで受け取った
+  macOS は、はじめは開くのを止めます。広く配るときは、Mac の上で自分の証明書で署名し直してください。/ Programs for macOS run on 11.0 or newer (AArch64) and
+  10.12 or newer (x86-64). They carry only an ad-hoc signature, so macOS blocks them at first when they were downloaded with a browser; sign them again with
+  your own certificate on a Mac before distributing them widely.
 - `.arc` とプログラムは、作った OS と CPU だけで動きます。別の OS・CPU で作った `.arc` は、理由を書いた警告を出してソースから読み直します（ソースが無ければエラー）。/
   `.arc` files and programs run only on the OS and CPU they were built on.
 - macOS では Xcode のコマンドライン ツールと Python 3.12（python.org のもの）を入れ、`PYO3_PYTHON=python3.12` を付けて同じ `cargo build` を走らせます。
   作ったプログラムは OS のライブラリだけに頼り、Python を使うものだけが Python 3.12 を要します。/ On macOS, install the Xcode command line tools and Python 3.12
   (from python.org) and run the same `cargo build` with `PYO3_PYTHON=python3.12`. Programs built there need only the system's libraries; Python 3.12 is
   needed only by programs that use Python.
-- Windows の上で Linux と Windows AArch64 向けにビルドする手順は [scripts/platforms/cross_build.py](scripts/platforms/cross_build.py)、試験は
+- Windows の上で Linux・Windows AArch64・macOS 向けにビルドする手順は [scripts/platforms/cross_build.py](scripts/platforms/cross_build.py)、試験は
   [scripts/platforms/platform_gate.py](scripts/platforms/platform_gate.py)。/ Cross builds and the tests of these platforms are in `scripts/platforms/`.
 
 ### ビルド後の実行ファイルの実行方法

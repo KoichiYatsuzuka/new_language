@@ -619,11 +619,14 @@ fn invoke_clang(ll_path: &Path, out_path: &Path, purpose: Purpose, target: Targe
     }
     // `pow`・`exp` などは libm にある。`arrow` が読んでいるものに頼ると、それを読んでいない exe（`--standalone`）で名前が見つからない。
     // `-z defs`: 足りない名前があれば、読み込むときではなくここで止める
-    if purpose != Purpose::Linked && !target.os.is_windows() {
-        args.push("-lm".as_ref());
-        if target.os == TargetOs::Linux {
-            args.push("-Wl,-z,defs".as_ref());
-        }
+    if purpose != Purpose::Linked {
+        let options: &[&str] = match target.os {
+            TargetOs::Linux => &["-lm", "-Wl,-z,defs"],
+            // libm は、いつもリンクする libSystem の中にある。ライブラリに書かれる自分の名前は、指定しないと出力のパス（一時フォルダ）になる
+            TargetOs::MacOs => &["-Wl,-install_name,@rpath/module.dylib"],
+            TargetOs::Windows => &[],
+        };
+        args.extend(options.iter().map(std::ffi::OsStr::new));
     }
     // 部品の `lib/` があれば、それとリンクする（作る側の OS のライブラリを使わない）。無いのは、この機械向けだけ
     let libs = if purpose == Purpose::Linked { None } else { TargetParts::find(target)?.module_link_args() };

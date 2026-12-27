@@ -1,6 +1,6 @@
-"""cross_build.py — Windows（x86-64）の上で、Linux と Windows AArch64 向けの arrow 一式をビルドする（full_compile_plan.md 7-2・7-6・7-8）。
+"""cross_build.py — Windows（x86-64）の上で、Linux・Windows AArch64・macOS 向けの arrow 一式をビルドする（full_compile_plan.md 7-2・7-6・7-8・8-7）。
 
-    python scripts/platforms/cross_build.py linux-x86_64 [linux-aarch64 linux-riscv64 windows-aarch64 windows-x86_64] [--check] [--parts <arrow のフォルダ>] [--package <フォルダ>]
+    python scripts/platforms/cross_build.py linux-x86_64 [linux-aarch64 linux-riscv64 windows-aarch64 windows-x86_64 macos-aarch64 macos-x86_64] [--check] [--parts <arrow のフォルダ>] [--package <フォルダ>]
 
 出力: target/<rust の target>/release/ の arrow・libarrow_runtime.so・arrow_launcher・arrow_standalone・libarrow_standalone_rt.a
 （Windows では arrow.exe・arrow_runtime.dll など）。--package は、それを <フォルダ>/arrow-<版>-<OS>-<CPU>.tar.gz に入れる（配るときの形）
@@ -12,7 +12,9 @@
 - windows-aarch64 に要るもの: Visual Studio の ARM64 のビルド ツール（`MSVC v143 - VS 2022 C++ ARM64/ARM64EC ビルド ツール`）と rustup の target。
   Python の import ライブラリは、python.org が NuGet に置いた ARM64 の Python（pythonarm64）から取る。できた部品を使う人には、どれも要らない（8-6）。
 - windows-x86_64 は、別の機械から Windows x86-64 向けに作るための部品（この機械の arrow は、ふつうの `cargo build` で作る）。
-- Linux・Windows AArch64 の上でビルドするときには要らない（`cargo build --release -p arrow ...` でよい・README.md）。
+- macos-*: macOS SDK も Mac も要らない（8-7）。C のヘッダと OS のライブラリの名前は Zig のソースから、CPython の名前は python-build-standalone の
+  libpython から読む（初めの 1 回だけ取る。ハッシュは下に書いてある）。clang と一緒に入る llvm-nm・llvm-objdump も使う。
+- Linux・Windows AArch64・macOS の上でビルドするときには要らない（`cargo build --release -p arrow ...` でよい・README.md）。
 - ⚠ .cargo/config.toml の Windows の指定（[target.x86_64-pc-windows-msvc]）は、別の target のビルドには効かない。
 """
 import argparse
@@ -27,6 +29,7 @@ import tarfile
 import urllib.request
 import zipfile
 
+import macos_parts
 import target_parts
 import windows_parts
 
@@ -101,13 +104,9 @@ class Windows:
         if os.path.exists(out):
             return
         package, sha = self.python
-        pkg = fetch(f"https://api.nuget.org/v3-flatcontainer/{package}/{self.PYTHON}/{package}.{self.PYTHON}.nupkg")
-        if hashlib.sha256(pkg).hexdigest() != sha:
-            raise SystemExit(f"hash mismatch: {package}")
+        pkg = fetch(f"https://api.nuget.org/v3-flatcontainer/{package}/{self.PYTHON}/{package}.{self.PYTHON}.nupkg", sha)
         body = zipfile.ZipFile(io.BytesIO(pkg)).read("tools/libs/python312.lib")
-        os.makedirs(self.libs, exist_ok=True)
-        with open(out, "wb") as f:
-            f.write(body)
+        write_file(out, body)
 
     def env(self):
         env = dict(os.environ)
@@ -127,18 +126,101 @@ class Windows:
         return env
 
 
+class MacOs:
+    built = ["arrow_launcher", "libarrow_runtime.dylib", "libarrow_standalone_rt.a", "arrow_standalone"]
+    arrow = "arrow"
+    PYTHON = ("20261215", "3.12.16")
+    ZIG = ("0.16.0", "43186959edc87d5c7a1be7b7d2a25efffd22ce5807c7af99067f86f99641bfdf")
+
+    def __init__(self, cpu, python_sha):
+        self.cpu = cpu
+        self.triple = cpu + "-apple-darwin"
+        # src/build_target.rs の KNOWN と同じ
+        self.clang = {"x86_64": "x86_64-apple-macos10.12", "aarch64": "arm64-apple-macos11.0"}[cpu]
+        self.python_sha = python_sha
+        # macOS SDK の代わり: usr/include（C のヘッダ）だけがある
+        self.sysroot = os.path.join(WORK, "sysroot", "macos").replace("\\", "/")
+        self.system_tbd = os.path.join(self.sysroot, "libSystem.tbd")
+        self.python = os.path.join(WORK, "python-macos-" + cpu, "libpython3.12.dylib")
+        # rustc が部品をリンクするときだけ使うライブラリ。部品の lib/ は `make_lib` が作る
+        self.link_libs = os.path.join(WORK, "link", "macos-" + cpu).replace("\\", "/")
+
+    def check_built(self, path):
+        macos_parts.check_built(path, self.cpu)
+
+    def make_lib(self, out):
+        macos_parts.macos_libs(self.cpu, self.system_tbd, os.path.join(REPO, "target", self.triple, "release", "libarrow_standalone_rt.a"), out)
+
+    def prepare(self):
+        self.prepare_sysroot()
+        if not os.path.exists(self.python):
+            date, version = self.PYTHON
+            name = f"cpython-{version}+{date}-{self.triple}-install_only_stripped.tar.gz"
+            data = fetch(f"https://github.com/astral-sh/python-build-standalone/releases/download/{date}/{name}", self.python_sha)
+            with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+                write_file(self.python, tar.extractfile("python/lib/libpython3.12.dylib").read())
+        macos_parts.build_libs(self.cpu, self.system_tbd, self.link_libs)
+
+    def prepare_sysroot(self):
+        version, sha = self.ZIG
+        done = os.path.join(self.sysroot, ".done")
+        if os.path.exists(done) and open(done).read() == version:
+            return
+        print(f"making {self.sysroot} from the sources of Zig {version}")
+        head = f"zig-{version}/lib/libc/"
+        places = {head + "include/any-darwin-any/": "usr/include/", head + "darwin/libSystem.tbd": "libSystem.tbd"}
+        with tarfile.open(fileobj=io.BytesIO(fetch(f"https://ziglang.org/download/{version}/zig-{version}.tar.xz", sha))) as tar:
+            for m in tar:
+                for inside, out in places.items():
+                    if m.isfile() and m.name.startswith(inside):
+                        write_file(os.path.join(self.sysroot, out + m.name[len(inside):]), tar.extractfile(m).read())
+        write_file(done, version.encode())
+
+    def env(self):
+        env = dict(os.environ)
+        key = self.triple.replace("-", "_")
+        # `-S` は、リンクのときにデバッグ情報を捨てる。rustc に後から捨てさせない（`strip=none`）: AArch64 の署名はファイルの中身と合わなければならない
+        args = [f"--target={self.clang}", "-fuse-ld=lld", f"-L{self.link_libs}", "-Wl,-S", "-Wl,-dead_strip_dylibs"]
+        env.update({
+            f"CC_{key}": "clang",
+            f"AR_{key}": "llvm-ar",
+            # cc クレート・rustc・clang が、SDK の場所として読む（無いと xcrun を探す）
+            "SDKROOT": self.sysroot,
+            f"CARGO_TARGET_{key.upper()}_LINKER": "clang",
+            f"CARGO_TARGET_{key.upper()}_RUSTFLAGS": " ".join(["-Cstrip=none"] + ["-Clink-arg=" + a for a in args]),
+            "PYO3_CROSS_PYTHON_VERSION": "3.12",
+            # build/py_macho.rs が CPython の名前を読む共有ライブラリと、読む道具
+            "ARROW_PY_LIB": self.python,
+            "ARROW_NM": "llvm-nm",
+        })
+        for name in ("PYO3_PYTHON", "RUSTFLAGS", "MACOSX_DEPLOYMENT_TARGET"):
+            env.pop(name, None)
+        return env
+
+
 TARGETS = {
     "linux-x86_64": Target("amd64", "x86_64-unknown-linux-gnu", "https://archive.ubuntu.com/ubuntu/"),
     "linux-aarch64": Target("arm64", "aarch64-unknown-linux-gnu", "https://ports.ubuntu.com/ubuntu-ports/"),
     "linux-riscv64": Target("riscv64", "riscv64gc-unknown-linux-gnu", "https://ports.ubuntu.com/ubuntu-ports/"),
     "windows-aarch64": Windows("aarch64", "pythonarm64", "e397423b13b1f1db294cd822b13a695b9f95193f2dc4572ff30dd5cd83b99c37"),
     "windows-x86_64": Windows("x86_64", "python", "0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8", "-Cllvm-args=-align-loops=32"),
+    "macos-aarch64": MacOs("aarch64", "608715a9847420a9928bdf8d2fb8138b85fdd688880a5f957c25513160597255"),
+    "macos-x86_64": MacOs("x86_64", "c6383b7e07bfda82bde259e716b1a66b57e794601bc883c4a60a14d5685fa995"),
 }
 
 
-def fetch(url):
+def fetch(url, sha=None):
     with urllib.request.urlopen(url, timeout=120) as r:
-        return r.read()
+        data = r.read()
+    if sha is not None and hashlib.sha256(data).hexdigest() != sha:
+        raise SystemExit(f"hash mismatch: {url}")
+    return data
+
+
+def write_file(path, body):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(body)
 
 
 def package_index(t):
@@ -179,9 +261,7 @@ def make_sysroot(t):
     files, links = {}, {}
     for p in PACKAGES:
         name, sha = index[p]
-        deb = fetch(t.mirror + name)
-        if hashlib.sha256(deb).hexdigest() != sha:
-            raise SystemExit(f"hash mismatch: {name}")
+        deb = fetch(t.mirror + name, sha)
         with deb_data(deb) as tar:
             for m in tar:
                 path = "/" + m.name.lstrip("./")
@@ -203,10 +283,7 @@ def make_sysroot(t):
         rel = re.sub(r"^/(lib|lib64)/", r"/usr/\1/", path)
         if not re.match(r"^/usr/(include|lib|lib64)/", rel):
             continue
-        out = t.sysroot + rel
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        with open(out, "wb") as f:
-            f.write(body)
+        write_file(t.sysroot + rel, body)
     # glibc のリンカースクリプト（libc.so・libm.so）は /lib/… と /usr/lib/… の絶対パスを書く。sysroot の中を指すが、/lib が無いので直す
     for n in ("libc.so", "libm.so"):
         p = f"{t.libdir}/{n}"
@@ -253,7 +330,7 @@ def archive(path, files):
             info = tar.gettarinfo(src, arc)
             info.uid = info.gid = 0
             info.uname = info.gname = ""
-            info.mode = 0o644 if arc.endswith((".a", ".lib", ".o", ".cjs", ".txt", ".html")) else 0o755
+            info.mode = 0o644 if arc.endswith((".a", ".lib", ".o", ".tbd", ".cjs", ".txt", ".html")) else 0o755
             with open(src, "rb") as f:
                 tar.addfile(info, f)
     print(f"{path} ({os.path.getsize(path) / 1e6:.0f} MB)")
@@ -264,9 +341,10 @@ def package(name, t, out):
     root = f"arrow-{version()}-{name}"
     files = {f"{root}/{f}": os.path.join(REPO, "target", t.triple, "release", f) for f in [t.arrow, *t.built]}
     # `lib/` があれば、その機械の上で作るプログラムもそれとリンクする: Linux では古い glibc で動き、Windows では SDK も VC++ も要らない
-    # （8-5・D-30・src/target_parts.rs）
-    t.make_lib(t.link_libs)
-    files.update({f"{root}/lib/{f}": os.path.join(t.link_libs, f) for f in sorted(os.listdir(t.link_libs))})
+    # （8-5・D-30・src/target_parts.rs）。macOS には置かない: clang の入っているコマンドライン ツールに、SDK も Apple のリンカーもあり、lld が無い
+    if not isinstance(t, MacOs):
+        t.make_lib(t.link_libs)
+        files.update({f"{root}/lib/{f}": os.path.join(t.link_libs, f) for f in sorted(os.listdir(t.link_libs))})
     files[f"{root}/bridge/js_bridge.cjs"] = os.path.join(REPO, "bridge", "js_bridge.cjs")
     notices = os.path.join(WORK, "third_party", name)
     target_parts.write_third_party(t.triple, notices)
