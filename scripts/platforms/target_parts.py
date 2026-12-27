@@ -7,7 +7,8 @@
     lib/libc.so・libm.so・libgcc_s.so・libld.so   名前だけのライブラリ
     third_party/                      入っているほかの人のソフトウェアのライセンス（部品で作ったプログラムを配る人も添える）
 
-Windows 向けは arrow_launcher.exe などで、`lib/` は start.o と windows.lib（windows_parts.py・8-6）。ここから下は Linux の `lib/`。
+Windows 向けは arrow_launcher.exe などで、`lib/` は start.o と windows.lib（windows_parts.py・8-6）。macOS 向けは libarrow_runtime.dylib などで、`lib/` は
+libSystem.tbd と python_data.tbd（macos_parts.py・8-7）。ここから下は Linux の `lib/`。
 
 - 名前だけのライブラリ: リンカーが読むのは、OS のライブラリが持つ関数の名前・版（`GLIBC_2.34`）・種類・大きさだけ。それだけを書いたアセンブリから、
   中身の無い共有ライブラリを作る。glibc（LGPL）と libgcc（GPL + 例外）のコードは 1 つも入らないので、ソースを添えずに配れる。動かすときに

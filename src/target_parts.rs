@@ -6,10 +6,11 @@
 // ```
 //
 // 別の相手の部品は、`scripts/platforms/cross_build.py <相手> --parts` が作る。中身は相手だけで決まり、どの機械で使うときも同じ（D-28）。
-// `lib/` は、リンクに要る名前だけのライブラリと、プログラムの始まり（`scripts/platforms/target_parts.py`・Windows は `windows_parts.py`）。Windows 向けに、
-// Windows SDK と VC++ は要らない（8-6）。
+// `lib/` は、リンクに要る名前だけのライブラリと、プログラムの始まり（`scripts/platforms/target_parts.py`・Windows は `windows_parts.py`・macOS は
+// `macos_parts.py`）。Windows 向けに Windows SDK と VC++ は要らず（8-6）、macOS 向けに macOS SDK と Mac は要らない（8-7）。
 // 配る `arrow`（Linux・Windows）の隣にも `lib/` を置く（8-5・D-30）。この機械向けに作るときも、`lib/` があれば使う。無ければ、この機械にある OS のものと
-// リンクする（ソースから `cargo build` しただけの arrow。Windows では Windows SDK と VC++ が要る）。
+// リンクする（ソースから `cargo build` しただけの arrow。Windows では Windows SDK と VC++ が要る）。macOS の `arrow` の隣には、配るときも置かない:
+// clang の入っているコマンドライン ツールに、SDK も Apple のリンカーも入っている。
 // Linux では、`lib/` を使うと、作ったプログラムが、作った機械より古い glibc（2.34 まで）でも動く。無ければ、その機械の glibc か、より新しいものを要る。
 //
 // ⚠ 部品は、この arrow と同じソース・設定から作ったものでなければならない（生成コードと部品の約束はソースで決まる）。`crate::build_id` の印で照らす。
@@ -35,8 +36,8 @@ fn link_files(os: TargetOs) -> &'static [&'static str] {
     match os {
         TargetOs::Linux => &["start.o", "libc.so", "libm.so", "libgcc_s.so", "libld.so"],
         TargetOs::Windows => &["start.o", "windows.lib"],
-        // 8-7 で決める（`scripts/platforms/cross_build.py --parts` もまだ作らない）
-        TargetOs::MacOs => &[],
+        // プログラムの始まりは要らない: OS のローダーが `main` を呼ぶ
+        TargetOs::MacOs => &["libSystem.tbd", "python_data.tbd"],
     }
 }
 
@@ -67,10 +68,6 @@ impl TargetParts {
 
     fn under(home: &Path, target: Target) -> Result<Self, String> {
         let here = target == Target::HOST;
-        if !here && link_files(target.os).is_empty() {
-            let can: Vec<_> = Target::all().filter(|t| !link_files(t.os).is_empty()).map(Target::name).collect();
-            return Err(format!("Error: arrow cannot build for {} on another system yet (it can for {})", target.name(), can.join(", ")));
-        }
         let dir = if here { home.to_path_buf() } else { home.join(TARGETS_DIR).join(target.name()) };
         let mut parts = TargetParts { home: home.to_path_buf(), dir, target, lib: None };
         if !here && !parts.dir.is_dir() {
@@ -110,8 +107,7 @@ impl TargetParts {
             TargetOs::Windows => {
                 Some(vec!["-fuse-ld=lld".into(), "-nostdlib".into(), "-Wl,/NODEFAULTLIB".into(), lib.join("windows.lib").into()])
             }
-            // `link_files` が空なので、`lib` は `None`
-            TargetOs::MacOs => None,
+            TargetOs::MacOs => Some(vec!["-nostdlib".into(), lib.join("libSystem.tbd").into()]),
         }
     }
 
@@ -125,10 +121,15 @@ impl TargetParts {
         Some(args)
     }
 
-    /// 実行ファイルのリンクの指定: 始まり（OS の `Scrt1.o` や VC++ の `libcmt` の代わり）を足したもの。
+    /// 実行ファイルのリンクの指定: 始まり（OS の `Scrt1.o` や VC++ の `libcmt` の代わり）を足したもの。macOS では、CPython のデータの名前の表を足す。
     pub fn program_link_args(&self) -> Option<Vec<OsString>> {
         let mut args = self.c_libs()?;
-        args.insert(0, self.lib.as_ref()?.join("start.o").into());
+        let lib = self.lib.as_ref()?;
+        if self.target.os == TargetOs::MacOs {
+            args.extend(weak_library(lib.join("python_data.tbd").into()));
+        } else {
+            args.insert(0, lib.join("start.o").into());
+        }
         Some(args)
     }
 
@@ -202,6 +203,12 @@ impl TargetParts {
     }
 }
 
+/// macOS のリンカーへの、起動のときに無くてもよいライブラリの指定（CPython のデータ・7-10）。
+/// ⚠ `-Wl,` は使わない: パスの中の `,` で切れる。
+pub fn weak_library(path: OsString) -> [OsString; 4] {
+    ["-Xlinker".into(), "-weak_library".into(), "-Xlinker".into(), path]
+}
+
 fn read(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("Error: cannot read '{}': {e}", path.display()))
 }
@@ -234,11 +241,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         let target = Target::parse(if Target::HOST.name() == "linux-riscv64" { "linux-aarch64" } else { "linux-riscv64" }).unwrap();
         let name = target.name();
-
-        // まだ作れない相手
-        let mac = Target::parse(if Target::HOST.name() == "macos-aarch64" { "macos-x86_64" } else { "macos-aarch64" }).unwrap();
-        let e = TargetParts::under(&home, mac).err().unwrap();
-        assert!(e.contains(&format!("cannot build for {} on another system yet", mac.name())) && e.contains(&name), "{e}");
 
         // フォルダが無い
         let e = TargetParts::under(&home, target).err().unwrap();
@@ -290,6 +292,25 @@ mod tests {
         }
         assert!(module.contains(&"-Wl,/NOENTRY".into()) && !program.contains(&"-Wl,/NOENTRY".into()));
         assert_eq!(program[0], lib.join("start.o"));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_macos_program_needs_no_sdk() {
+        let home = std::env::temp_dir().join(format!("ar_macos_parts_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let target = Target::parse(if Target::HOST.name() == "macos-aarch64" { "macos-x86_64" } else { "macos-aarch64" }).unwrap();
+        let lib = home.join("targets").join(target.name()).join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        for f in link_files(TargetOs::MacOs) {
+            std::fs::write(lib.join(f), "").unwrap();
+        }
+        let parts = TargetParts::under(&home, target).unwrap();
+        let (module, program) = (parts.module_link_args().unwrap(), parts.program_link_args().unwrap());
+        assert_eq!(module, ["-nostdlib".into(), lib.join("libSystem.tbd").into_os_string()]);
+        // CPython のデータの名前は、プログラムだけが使う
+        assert_eq!(program[..2], module);
+        assert_eq!(program[2..], weak_library(lib.join("python_data.tbd").into()));
         std::fs::remove_dir_all(&home).unwrap();
     }
 

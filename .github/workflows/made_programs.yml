@@ -1,4 +1,4 @@
-# made_programs.yml — 別の OS・CPU 向けに Windows x86-64 で作ったプログラム（`--target`）を、相手の機械で走らせる（full_compile_plan.md の目標 5・8-6）。
+# made_programs.yml — 別の OS・CPU 向けに Windows x86-64 で作ったプログラム（`--target`）を、相手の機械で走らせる（full_compile_plan.md の目標 5・8-6・8-7）。
 #
 # 走らせ方: `made-` で始まるタグを push したときだけ走る。例: git push <remote> HEAD:refs/tags/made-1
 #   make: Windows x86-64 の機械が、相手向けの arrow 一式と部品（scripts/platforms/cross_build.py）と、目標 1・2 のプログラムを作る（platform_gate.py --make）
@@ -18,9 +18,16 @@ permissions:
 
 jobs:
   make:
-    name: make on windows-x86_64 for windows-aarch64
+    name: make on windows-x86_64 for ${{ matrix.target }}
     runs-on: windows-2022
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: windows-aarch64, rust: aarch64-pc-windows-msvc }
+          - { target: macos-aarch64, rust: aarch64-apple-darwin }
+          - { target: macos-x86_64, rust: x86_64-apple-darwin }
     defaults:
       run:
         shell: bash
@@ -48,16 +55,16 @@ jobs:
       - name: Build arrow for this machine, and arrow and the parts for the target
         run: |
           mkdir -p target/ci
-          rustup target add aarch64-pc-windows-msvc
+          rustup target add ${{ matrix.rust }}
           rustc -vV
           clang --version
           cargo build --release -p arrow 2>&1 | tee target/ci/build.log
-          python -X utf8 scripts/platforms/cross_build.py windows-aarch64 --parts target/release --package target/ci/package 2>&1 | tee -a target/ci/build.log
+          python -X utf8 scripts/platforms/cross_build.py ${{ matrix.target }} --parts target/release --package target/ci/package 2>&1 | tee -a target/ci/build.log
 
-      # Windows SDK と VC++ のライブラリを使っていないこと（8-6）は、`-nostdlib` と `/NODEFAULTLIB` で決まる（src/target_parts.rs）
+      # 相手の OS の SDK を使っていないこと（8-6・8-7）は、`-nostdlib` と `/NODEFAULTLIB` で決まる（src/target_parts.rs）
       - name: Make the programs of goals 1 and 2
         run: |
-          python -X utf8 scripts/platforms/platform_gate.py --bin target/release --make target/ci/made --target windows-aarch64 --parts goal1,goal2 2>&1 | tee target/ci/gate.log
+          python -X utf8 scripts/platforms/platform_gate.py --bin target/release --make target/ci/made --target ${{ matrix.target }} --parts goal1,goal2 2>&1 | tee target/ci/gate.log
 
       - name: Failures as annotations
         if: always()
@@ -68,7 +75,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: made-windows-aarch64
+          name: made-${{ matrix.target }}
           path: |
             target/ci/made
             target/ci/package
@@ -76,11 +83,18 @@ jobs:
           retention-days: 1
 
   run:
-    name: run on windows-aarch64
+    name: run on ${{ matrix.target }}
     needs: make
     if: always()
-    runs-on: windows-11-arm
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: windows-aarch64, os: windows-11-arm }
+          - { target: macos-aarch64, os: macos-15 }
+          - { target: macos-x86_64, os: macos-15-intel }
     defaults:
       run:
         shell: bash
@@ -94,7 +108,7 @@ jobs:
       - name: numpy, pandas, clang
         run: |
           python -m pip install --only-binary=:all: numpy pandas
-          if ! command -v clang; then
+          if [ "$RUNNER_OS" = Windows ] && ! command -v clang; then
             curl -fsSLo llvm.exe https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.8/LLVM-20.1.8-woa64.exe
             ./llvm.exe //S
             echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
@@ -103,24 +117,26 @@ jobs:
       - name: Settings of this machine
         shell: python
         run: |
-          import os, sys, winreg
-          # python.org のインストーラーと同じ登録（PEP 514）。目標 1・2 は PATH を絞って走らせ、登録された Python を使う
-          key = r"Software\Python\PythonCore\%d.%d\InstallPath" % sys.version_info[:2]
-          with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
-              winreg.SetValueEx(k, "", 0, winreg.REG_SZ, sys.base_prefix)
+          import os, sys
+          if os.name == "nt":
+              # python.org のインストーラーと同じ登録（PEP 514）。目標 1・2 は PATH を絞って走らせ、登録された Python を使う
+              import winreg
+              key = r"Software\Python\PythonCore\%d.%d\InstallPath" % sys.version_info[:2]
+              with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
+                  winreg.SetValueEx(k, "", 0, winreg.REG_SZ, sys.base_prefix)
           os.remove("ar_config.json")
 
       - uses: actions/download-artifact@v4
         with:
-          name: made-windows-aarch64
+          name: made-${{ matrix.target }}
           path: target/ci
 
       # `.arc` は、比べる相手（`arrow <テスト>.ar`）が使うので、この機械で先に作る
       - name: Run the programs
         run: |
           mkdir -p target/ci/arrow
-          # arrow-<版>-target-windows-aarch64.tar.gz（部品）ではないほう
-          tar -xzf target/ci/package/arrow-[0-9]*[0-9]-windows-aarch64.tar.gz --strip-components=1 -C target/ci/arrow
+          # arrow-<版>-target-<相手>.tar.gz（部品）ではないほう
+          tar -xzf target/ci/package/arrow-[0-9]*[0-9]-${{ matrix.target }}.tar.gz --strip-components=1 -C target/ci/arrow
           ls -la target/ci/arrow target/ci/package
           python -X utf8 scripts/platforms/platform_gate.py --bin target/ci/arrow --made target/ci/made --parts arcs,goal1,goal2 --list-failed 60 2>&1 | tee target/ci/gate.log
 
@@ -132,6 +148,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: reports-made-windows-aarch64
+          name: reports-made-${{ matrix.target }}
           path: target/platform_gate/report_*.txt
           if-no-files-found: ignore
