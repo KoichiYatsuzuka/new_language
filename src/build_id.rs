@@ -36,6 +36,11 @@ pub fn runtime_version_of(target: Target) -> String {
     version_text(env!("ARROW_VERSION"), &of_target(target))
 }
 
+/// `runtime_version_of` の逆: 版 `text` の部品の相手。この arrow と違うソース・設定のものなら `None`。
+pub fn target_of_runtime(text: &str) -> Option<Target> {
+    std::iter::once(Target::HOST).chain(Target::all()).find(|t| runtime_version_of(*t) == text)
+}
+
 /// この arrow の部品の版。⚠ 印を通して作る: 印がコンパイラに消されず、文字列のまま部品に残る。
 pub fn runtime_version_here() -> String {
     let (id, version) = read_mark(std::hint::black_box(MARK).as_bytes()).expect("the mark has the form `read_mark` reads");
@@ -94,5 +99,9 @@ mod tests {
         assert_eq!(format!("{:016x}", fnv::feed(seed, triple.as_bytes())), HERE);
         let other = Target::parse(if Target::HOST.name() == "linux-riscv64" { "linux-aarch64" } else { "linux-riscv64" }).unwrap();
         assert_ne!(of_target(other), HERE);
+        for t in [Target::HOST, other] {
+            assert_eq!(target_of_runtime(&runtime_version_of(t)), Some(t));
+        }
+        assert_eq!(target_of_runtime("0.1.0 layout 1 build 0123456789abcdef"), None);
     }
 }

@@ -131,17 +131,17 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (624 files, 237938 lines)
+src/  (624 files, 238044 lines)
   alloc.rs (112)
   ar_config.rs (301)
   arc_format.rs (372)
   ast_rewrite.rs (300)
-  build_id.rs (98)
+  build_id.rs (107)
   build_target.rs (157)
   builtin_names.rs (162)
   bundle.rs (171)
   cb_count.rs (123)
-  cli.rs (591)
+  cli.rs (597)
   decl_names.rs (264)
   default_fns.rs (207)
   dep_syntax.rs (279)
@@ -171,7 +171,7 @@ src/  (624 files, 237938 lines)
   stack_overflow.rs (156)
   stmt_walk.rs (392)
   syntax_cov.rs (383)
-  target_parts.rs (232)
+  target_parts.rs (279)
   template_subst.rs (852)
   token.rs (590)
   toplevel_code.rs (168)
@@ -191,7 +191,7 @@ src/  (624 files, 237938 lines)
   builtin_names/
     tests.rs (31)
   cli/
-    build_args.rs (133)
+    build_args.rs (135)
   cpp_header/
     config.rs (369)
     mod.rs (19)
@@ -566,10 +566,10 @@ src/  (624 files, 237938 lines)
       metafn.rs (352)
       mod.rs (37)
   partial_compiler/
-    linker.rs (182)
+    linker.rs (185)
     mod.rs (27)
-    module_compiler.rs (717)
-    standalone.rs (878)
+    module_compiler.rs (718)
+    standalone.rs (901)
     stub_gen.rs (361)
     llvm_codegen/
       blk.rs (968)
@@ -657,7 +657,7 @@ src/  (624 files, 237938 lines)
       codegen/
         tests.rs (27)
     standalone/
-      tests.rs (265)
+      tests.rs (280)
   program_image/
     runtime_tree.rs (461)
   readonly_fns/
@@ -1018,7 +1018,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   enum_member_type_plan.md (224)
   eval_core_extraction_plan.md (186)
   ffi_value_exchange_plan.md (1851)
-  full_compile_log.md (1682)
+  full_compile_log.md (1718)
   FUTURE_FEATURE.md (558)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
@@ -1056,7 +1056,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
 (repo root)
   ar_config.json (38)
   CLAUDE.md (247)
-  README.md (376)
+  README.md (378)
 ```
 _Generated 2026-12-27 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

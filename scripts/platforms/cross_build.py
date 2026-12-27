@@ -230,12 +230,15 @@ def archive(path, files):
 
 
 def package(name, t, out):
-    """配るもの 1 組（arrow と、--standalone・--standalone-exe・--bundle が使うもの・JS の中継・ライセンス）"""
+    """配るもの 1 組（arrow と、--standalone・--standalone-exe・--bundle が使うもの・リンクに使う lib/・JS の中継・ライセンス）"""
     windows = name.startswith("windows")
     built = ["arrow.exe", "arrow_runtime.dll", "arrow_launcher.exe", "arrow_standalone.exe", "arrow_standalone_rt.lib"] if windows else [
         "arrow", "libarrow_runtime.so", "arrow_launcher", "arrow_standalone", "libarrow_standalone_rt.a"]
     root = f"arrow-{version()}-{name}"
     files = {f"{root}/{f}": os.path.join(REPO, "target", t.triple, "release", f) for f in built}
+    if not windows:
+        # Linux の上で作るプログラムも、名前だけのライブラリとリンクして古い glibc で動かす（8-5・src/target_parts.rs）
+        files.update({f"{root}/lib/{f}": os.path.join(t.link_libs, f) for f in sorted(os.listdir(t.link_libs))})
     files[f"{root}/bridge/js_bridge.cjs"] = os.path.join(REPO, "bridge", "js_bridge.cjs")
     notices = os.path.join(WORK, "third_party", name)
     target_parts.write_third_party(t.triple, notices)

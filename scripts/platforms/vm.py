@@ -171,6 +171,10 @@ def push(name, m, only):
             for f in ("arrow", "libarrow_runtime.so", "arrow_launcher", "arrow_standalone", "libarrow_standalone_rt.a"):
                 if os.path.exists(os.path.join(rel, f)):
                     add(os.path.join(rel, f), f"arrow/bin/{f}", 0o755)
+            # プログラムのリンクに使う名前だけのライブラリ（cross_build.py が作る。配るもの --package と同じ置き場）
+            link = os.path.join(WORK, "link", m.img)
+            for f in sorted(os.listdir(link)) if os.path.isdir(link) else []:
+                add(os.path.join(link, f), f"arrow/bin/lib/{f}")
         if only in ("all", "gate"):
             tracked = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "gate", "bridge"], cwd=REPO,
                                      capture_output=True, check=True).stdout.decode("utf-8").split("\0")

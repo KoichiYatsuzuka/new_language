@@ -65,20 +65,20 @@ impl Target {
         format!("{}-{}", self.os.name(), self.cpu)
     }
 
-    /// clang に渡す、相手の指定。この機械なら、clang の既定のまま（何も渡さない）。
+    /// clang に渡す、相手の指定。この機械なら、OS と CPU は clang の既定のまま。
     pub fn clang_flags(self) -> Vec<String> {
-        if self == Self::HOST {
-            return Vec::new();
-        }
-        let triple = self.known().expect("`parse` gives only the known targets").2;
-        // リンカーは、どの相手の形も作れる lld（`-c` では使わないので、その警告は止める）
-        let mut flags = vec![format!("--target={triple}"), "-fuse-ld=lld".to_string(), "-Wno-unused-command-line-argument".to_string()];
-        if self.cpu == "riscv64" {
-            // 命令と浮動小数の渡し方を、Rust の target（riscv64gc）と揃える
-            flags.extend(["-march=rv64gc".to_string(), "-mabi=lp64d".to_string()]);
+        let mut flags = Vec::new();
+        if self != Self::HOST {
+            let triple = self.known().expect("`parse` gives only the known targets").2;
+            // リンカーは、どの相手の形も作れる lld（`-c` では使わないので、その警告は止める）
+            flags.extend([format!("--target={triple}"), "-fuse-ld=lld".to_string(), "-Wno-unused-command-line-argument".to_string()]);
+            if self.cpu == "riscv64" {
+                // 命令と浮動小数の渡し方を、Rust の target（riscv64gc）と揃える
+                flags.extend(["-march=rv64gc".to_string(), "-mabi=lp64d".to_string()]);
+            }
         }
         if self.cpu == "aarch64" && self.os == TargetOs::Linux {
-            // 不可分な操作を命令にする。作る側に gcc があると、clang は gcc の静的ライブラリの関数の呼び出しにし、部品の `lib/` には無い
+            // 不可分な操作を命令にする。gcc のある機械では、clang は gcc の静的ライブラリの関数の呼び出しにし、部品の `lib/` には無い
             flags.push("-mno-outline-atomics".to_string());
         }
         flags
@@ -138,7 +138,7 @@ mod tests {
     #[test]
     fn the_host_matches_what_rust_says() {
         let host = Target::HOST;
-        assert!(host.clang_flags().is_empty());
+        assert!(!host.clang_flags().iter().any(|f| f.starts_with("--target") || f.starts_with("-fuse-ld")));
         assert_eq!(host.lib_file("a"), format!("{}a{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX));
         assert_eq!(host.exe_file("a"), format!("a{}", std::env::consts::EXE_SUFFIX));
         let path = Path::new("lib").join("util.ar");

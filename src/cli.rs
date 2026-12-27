@@ -486,13 +486,19 @@ fn build(command: &Command, args: &BuildArgs) -> Result<(), String> {
     use partial_compiler::standalone;
     let input = Path::new(&args.input);
     let out = || Path::new(args.out.as_deref().expect("`build_args` needs `-o` for this command"));
-    let parts = || TargetParts::find(args.target);
+    let target = args.target.unwrap_or(Target::HOST);
+    let parts = || TargetParts::find(target);
     match command.flag {
-        "--compile" => compile_module(&args.input, args.target),
+        "--compile" => compile_module(&args.input, target),
         // 部品（起動用 exe と付属 DLL・静的ライブラリ・出来合いの exe）は、コンパイルする前に確かめる（無い・古いならすぐ止める）
-        "--standalone" => standalone::build(input, out(), Some(&parts()?.runtime_files()?), args.target),
-        "--standalone-exe" => standalone::build_exe(input, out(), &parts()?.static_lib()?, args.target),
-        "--bundle" => standalone::bundle_folder(input, &parts()?.base_exe()?, out()),
+        "--standalone" => standalone::build(input, out(), Some(&parts()?.runtime_files()?), target),
+        "--standalone-exe" => standalone::build_exe(input, out(), &parts()?.static_lib()?, target),
+        "--bundle" => {
+            let target = standalone::folder_target(input, args.target)?;
+            standalone::bundle_folder(input, &TargetParts::find(target)?.base_exe()?, out())?;
+            standalone::report_program(out(), target);
+            Ok(())
+        }
         "--gen-cs-exports" => gen_cs_exports(input, args.out.as_deref().map(Path::new)),
         "--compile-cs" => compile_cs_stub(input),
         other => unreachable!("`build_args` has the command {other}, but nothing runs it"),

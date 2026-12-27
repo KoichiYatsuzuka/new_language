@@ -1,12 +1,14 @@
 // target_parts.rs — プログラムを作るための部品の置き場（full_compile_plan.md 3-4・8-3）: TargetParts。
 //
 // ```text
-// <arrow のフォルダ>/                        この機械の部品: 付属 DLL・起動用 exe・静的ライブラリ・出来合いの exe
+// <arrow のフォルダ>/                        この機械の部品: 付属 DLL・起動用 exe・静的ライブラリ・出来合いの exe（配った Linux 版には lib/ も）
 // <arrow のフォルダ>/targets/linux-aarch64/  別の OS・CPU 向けの部品（同じ 4 つと lib/・third_party/）
 // ```
 //
 // 別の相手の部品は、`scripts/platforms/cross_build.py <相手> --parts` が作る。中身は相手だけで決まり、どの機械で使うときも同じ（D-28）。
-// `lib/` は、リンクに要る名前だけのライブラリと、プログラムの始まり（`scripts/platforms/target_parts.py`）。この機械向けのリンクは OS のものを使うので無い。
+// `lib/` は、リンクに要る名前だけのライブラリと、プログラムの始まり（`scripts/platforms/target_parts.py`）。
+// Linux で Linux 向けに作るときも、`lib/` があれば使う（8-5）: 作ったプログラムが、作った機械より古い glibc（2.34 まで）でも動く。無ければ OS のものと
+// リンクする（ソースから `cargo build` しただけの arrow。作ったプログラムは、その機械の glibc か、より新しいものを要る）。
 //
 // ⚠ 部品は、この arrow と同じソース・設定から作ったものでなければならない（生成コードと部品の約束はソースで決まる）。`crate::build_id` の印で照らす。
 
@@ -26,7 +28,7 @@ const RUNTIME_LIB: &str = "arrow_standalone_rt";
 /// `--bundle` が束を付ける元の exe（VM の無い出来合いの exe・`crates/arrow-standalone`・4-1）の名前。
 const BASE_EXE: &str = "arrow_standalone";
 
-/// 別の相手向けのリンクに要る、部品の `lib/` の中のファイル。
+/// リンクに要る、部品の `lib/` の中のファイル。
 fn link_files(os: TargetOs) -> &'static [&'static str] {
     match os {
         TargetOs::Linux => &["start.o", "libc.so", "libm.so", "libgcc_s.so", "libld.so"],
@@ -49,6 +51,8 @@ pub struct TargetParts {
     /// 部品のフォルダ
     dir: PathBuf,
     target: Target,
+    /// `lib/`。`None` は、この機械の OS のライブラリとリンクする
+    lib: Option<PathBuf>,
 }
 
 impl TargetParts {
@@ -65,7 +69,7 @@ impl TargetParts {
             return Err(format!("Error: arrow cannot build for {} on another system yet (it can for {})", target.name(), can.join(", ")));
         }
         let dir = if here { home.to_path_buf() } else { home.join(TARGETS_DIR).join(target.name()) };
-        let parts = TargetParts { home: home.to_path_buf(), dir, target };
+        let mut parts = TargetParts { home: home.to_path_buf(), dir, target, lib: None };
         if !here && !parts.dir.is_dir() {
             return Err(format!(
                 "Error: arrow has no parts for {}: '{}' does not exist (installed: {}); {}",
@@ -75,22 +79,32 @@ impl TargetParts {
                 parts.how()
             ));
         }
-        if !here {
-            for f in link_files(target.os) {
+        let (lib, files) = (parts.dir.join("lib"), link_files(target.os));
+        // この機械向けなら、1 つも無いときだけ OS のものを使う
+        if !here || files.iter().any(|f| lib.join(f).is_file()) {
+            for f in files {
                 parts.file(&format!("lib/{f}"))?;
             }
+            parts.lib = Some(lib);
         }
         Ok(parts)
     }
 
-    /// clang への、C のライブラリの指定: 作る側の OS のものを探させず、`lib/` のものだけを使う。
-    pub fn link_args(&self) -> Vec<OsString> {
+    /// clang への、C のライブラリの指定: 作る側の OS のものを探させず、`lib/` のものだけを使う。`None` は、この機械の OS のものを使う。
+    pub fn link_args(&self) -> Option<Vec<OsString>> {
         let mut dir = OsString::from("-L");
-        dir.push(self.dir.join("lib"));
+        dir.push(self.lib.as_ref()?);
         let mut args = vec!["-nostdlib".into(), dir, "-Wl,--as-needed".into()];
         // `ld` は動的ローダー（スレッドごとの変数の `__tls_get_addr`）
         args.extend(["gcc_s", "m", "c", "ld"].map(|l| OsString::from(format!("-l{l}"))));
-        args
+        Some(args)
+    }
+
+    /// [`Self::link_args`] に、実行ファイルの始まり（OS の `Scrt1.o` などの代わり）を足したもの。
+    pub fn program_link_args(&self) -> Option<Vec<OsString>> {
+        let mut args = self.link_args()?;
+        args.insert(0, self.lib.as_ref()?.join("start.o").into());
+        Some(args)
     }
 
     /// 起動用 exe と付属 DLL（`--standalone`）。
@@ -116,6 +130,15 @@ impl TargetParts {
         let path = name.split('/').fold(self.dir.clone(), |p, part| p.join(part));
         if path.is_file() {
             return Ok(path);
+        }
+        if self.target == Target::HOST && name.starts_with("lib/") {
+            return Err(format!(
+                "Error: '{}' does not exist, but other files of that folder do; unpack arrow-{}-{}.tar.gz again, or remove the folder to link \
+                 with this system's own C library",
+                path.display(),
+                env!("ARROW_VERSION"),
+                self.target.name()
+            ));
         }
         Err(format!("Error: '{}' does not exist; {}", path.display(), self.how()))
     }
@@ -228,5 +251,29 @@ mod tests {
         let parts = TargetParts::under(Path::new("bin"), Target::HOST).unwrap();
         assert_eq!(parts.dir, Path::new("bin"));
         assert!(parts.base_exe().unwrap_err().contains("cargo build --release"));
+        // `lib/` が無ければ、OS のライブラリとリンクする
+        assert_eq!((parts.link_args(), parts.program_link_args()), (None, None));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_lib_folder_beside_arrow_is_used() {
+        let home = std::env::temp_dir().join(format!("ar_host_lib_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let lib = home.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        // 関係の無い `lib/` は見ない
+        std::fs::write(lib.join("other.so"), "").unwrap();
+        assert_eq!(TargetParts::under(&home, Target::HOST).unwrap().link_args(), None);
+        // 一部だけならエラー
+        std::fs::write(lib.join("libc.so"), "").unwrap();
+        let e = TargetParts::under(&home, Target::HOST).err().unwrap();
+        assert!(e.contains("start.o' does not exist") && e.contains("remove the folder"), "{e}");
+        for f in link_files(TargetOs::Linux) {
+            std::fs::write(lib.join(f), "").unwrap();
+        }
+        let args = TargetParts::under(&home, Target::HOST).unwrap().program_link_args().unwrap();
+        assert!(args.contains(&"-nostdlib".into()) && args.contains(&lib.join("start.o").into()), "{args:?}");
+        std::fs::remove_dir_all(&home).unwrap();
     }
 }

@@ -105,9 +105,11 @@ target/release/arrow examples/basics/variable.ar
 - リポジトリの `ar_config.json` は Windows の開発機の設定です（`"os": "windows"` と Windows のパス）。C / C++ の import を使うときは、`"os"` を消すか
   自分の OS（`"linux"` / `"macos"`）に書き換えてください。/ The repository's `ar_config.json` is for a Windows machine; when you import C / C++, remove
   `"os"` or set it to your system.
-- Linux で作ったプログラムは、OS の glibc（作った機械と同じか新しい版）と `libgcc_s` だけに頼ります。Python を使うプログラムだけが Python 3.12 の共有ライブラリを要します。/
-  A program built on Linux needs only the system's glibc (the version it was built with, or newer) and `libgcc_s`; Python 3.12's shared library is needed only by
-  programs that use Python.
+- Linux のプログラムは、OS の glibc と `libgcc_s` だけに頼ります。Python を使うプログラムだけが Python 3.12 の共有ライブラリを要します。要る glibc の版は、配布された
+  `arrow`（隣に `lib/` があるもの）で作れば 2.34 以降、上のようにソースからビルドした `arrow` で作れば、作った機械と同じかより新しい版です。/
+  A Linux program needs only the system's glibc and `libgcc_s`; Python 3.12's shared library is needed only by programs that use Python. Programs built by a
+  packaged `arrow` (one with a `lib/` folder next to it) run on glibc 2.34 or newer; those built by an `arrow` compiled from source as above need the glibc of the
+  machine that built them, or a newer one.
 - `.arc` とプログラムは、作った OS と CPU だけで動きます。別の OS・CPU で作った `.arc` は、理由を書いた警告を出してソースから読み直します（ソースが無ければエラー）。/
   `.arc` files and programs run only on the OS and CPU they were built on.
 - macOS では Xcode のコマンドライン ツールと Python 3.12（python.org のもの）を入れ、`PYO3_PYTHON=python3.12` を付けて同じ `cargo build` を走らせます。
