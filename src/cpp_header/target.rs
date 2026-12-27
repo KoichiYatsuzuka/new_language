@@ -109,8 +109,10 @@ pub fn apply_config_os(cfg: &super::CppBuildConfig, check_host: bool) -> Result<
             if host != os {
                 let runs = if TargetOs::running() == Some(host) { "Arrow runs on" } else { "the program is built for" };
                 return Err(format!(
-                    "ar_config.json says \"os\": \"{}\", but {runs} {}; a C library built for another OS cannot be loaded",
+                    "ar_config.json says \"os\": \"{}\", but {runs} {}; a C library built for another OS cannot be loaded. \
+                     Write \"{}\", or remove \"os\" to always use the system the program is for",
                     os.name(),
+                    host.name(),
                     host.name()
                 ));
             }
