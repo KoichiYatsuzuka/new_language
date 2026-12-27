@@ -52,8 +52,12 @@ KNOWN = {
     ("goal1", "lang/functions/recursion_limit.ar"): "a compiled program has no recursion limit (full_compile_log.md 3-6)",
     ("goal2", "lang/functions/recursion_limit.ar"): "a compiled program has no recursion limit (full_compile_log.md 3-6)",
 }
+# Windows 以外の OS のプログラムだけ（作る所で断る）
+KNOWN_NO_SUFFIX = {
+    ("goal1", "lang/dependent/modules.ar"): "an exe has no suffix there, so a program named 'modules' cannot be next to its folder modules/ (an error says so)",
+}
 if not WINDOWS:
-    KNOWN["goal1", "lang/dependent/modules.ar"] = "an exe has no suffix here, so a program named 'modules' cannot be next to its folder modules/ (an error says so)"
+    KNOWN.update(KNOWN_NO_SUFFIX)
 # この OS では確かめられないもの（sys.platform, テスト）→ 理由
 NOT_HERE = {
     ("linux", "ffi/cpp_os_mismatch_error.ar"): "the test names linux as the other OS",
@@ -466,8 +470,13 @@ class Gate:
         finally:
             shutil.rmtree(base, ignore_errors=True)
         writer.close()
-        self.failed |= not all(made)
-        self.summary.append(f"{part} {sum(made)}/{len(made)}")
+        to_windows = self.a.target.startswith("windows-") if self.a.target else WINDOWS
+        bad = [r for r, ok in zip(chosen, made) if not ok]
+        known = [r for r in bad if not to_windows and (part, r) in KNOWN_NO_SUFFIX]
+        for r in [r for r in bad if r not in known][: self.a.list_failed]:
+            print(f"NOT MADE  {part}  {r}  {one_line(writer.programs[r]['err'].strip()[-300:])}")
+        self.failed |= len(bad) > len(known)
+        self.summary.append(f"{part} {sum(made)}/{len(made)}" + (f" ({len(known)} known)" if known else ""))
         print(f"  {self.summary[-1]}  [{self.lap():.0f} s]", flush=True)
 
     def goal(self, n):
