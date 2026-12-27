@@ -87,12 +87,14 @@ class Windows:
         self.python = (package, sha)
         self.libs = os.path.join(WORK, "python-windows-" + windows_parts.CPUS[cpu][1])
         self.rustflags = rustflags
+        self.link_libs = os.path.join(WORK, "link", "windows-" + windows_parts.CPUS[cpu][1])
 
     def check_built(self, path):
         pass  # 要るものは OS の DLL だけ（`cross_build.py` の rustflags・`platform_gate.py` が DEPS で見る）
 
     def make_lib(self, out):
         windows_parts.windows_libs(self.cpu, out)
+        windows_parts.check_static_lib(os.path.join(REPO, "target", self.triple, "release", "arrow_standalone_rt.lib"), out)
 
     def prepare(self):
         out = os.path.join(self.libs, "python312.lib")
@@ -112,12 +114,9 @@ class Windows:
         # .cargo/config_template.toml の [target.<CPU>-pc-windows-msvc] と同じ（C ランタイム・D-2）
         flags = f"{self.rustflags} -Ctarget-feature=+crt-static -Clink-arg=/NODEFAULTLIB:libucrt.lib -Clink-arg=/DEFAULTLIB:ucrt.lib".strip()
         key = self.triple.replace("-", "_")
-        # 静的ライブラリの中の C と C++（mimalloc だけ）に、VC++ の静的ライブラリの関数を呼ばせない: スタックの上書きの検査（/GS）と、別のファイルの
-        # スレッドごとの変数の初期化の確かめ（C++ の動的な初期化があるときだけ要る。mimalloc には無い）。部品の `lib/` には、どちらも無い（windows_start.c）
-        c_flags = "/GS- /Zc:tlsGuards-"
         env.update({
-            f"CFLAGS_{key}": c_flags,
-            f"CXXFLAGS_{key}": c_flags,
+            f"CFLAGS_{key}": windows_parts.C_FLAGS[self.cpu],
+            f"CXXFLAGS_{key}": windows_parts.C_FLAGS[self.cpu],
             f"CARGO_TARGET_{key.upper()}_RUSTFLAGS": flags,
             "PYO3_CROSS_PYTHON_VERSION": "3.12",
             "PYO3_CROSS_LIB_DIR": self.libs,
@@ -264,9 +263,10 @@ def package(name, t, out):
     """配るもの 1 組（arrow と、--standalone・--standalone-exe・--bundle が使うもの・リンクに使う lib/・JS の中継・ライセンス）"""
     root = f"arrow-{version()}-{name}"
     files = {f"{root}/{f}": os.path.join(REPO, "target", t.triple, "release", f) for f in [t.arrow, *t.built]}
-    if isinstance(t, Target):
-        # Linux の上で作るプログラムも、名前だけのライブラリとリンクして古い glibc で動かす（8-5・src/target_parts.rs）
-        files.update({f"{root}/lib/{f}": os.path.join(t.link_libs, f) for f in sorted(os.listdir(t.link_libs))})
+    # `lib/` があれば、その機械の上で作るプログラムもそれとリンクする: Linux では古い glibc で動き、Windows では SDK も VC++ も要らない
+    # （8-5・D-30・src/target_parts.rs）
+    t.make_lib(t.link_libs)
+    files.update({f"{root}/lib/{f}": os.path.join(t.link_libs, f) for f in sorted(os.listdir(t.link_libs))})
     files[f"{root}/bridge/js_bridge.cjs"] = os.path.join(REPO, "bridge", "js_bridge.cjs")
     notices = os.path.join(WORK, "third_party", name)
     target_parts.write_third_party(t.triple, notices)

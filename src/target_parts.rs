@@ -1,15 +1,16 @@
 // target_parts.rs — プログラムを作るための部品の置き場（full_compile_plan.md 3-4・8-3）: TargetParts。
 //
 // ```text
-// <arrow のフォルダ>/                        この機械の部品: 付属 DLL・起動用 exe・静的ライブラリ・出来合いの exe（配った Linux 版には lib/ も）
+// <arrow のフォルダ>/                        この機械の部品: 付属 DLL・起動用 exe・静的ライブラリ・出来合いの exe（配ったものには lib/ も）
 // <arrow のフォルダ>/targets/linux-aarch64/  別の OS・CPU 向けの部品（同じ 4 つと lib/・third_party/）
 // ```
 //
 // 別の相手の部品は、`scripts/platforms/cross_build.py <相手> --parts` が作る。中身は相手だけで決まり、どの機械で使うときも同じ（D-28）。
 // `lib/` は、リンクに要る名前だけのライブラリと、プログラムの始まり（`scripts/platforms/target_parts.py`・Windows は `windows_parts.py`）。Windows 向けに、
 // Windows SDK と VC++ は要らない（8-6）。
-// Linux で Linux 向けに作るときも、`lib/` があれば使う（8-5）: 作ったプログラムが、作った機械より古い glibc（2.34 まで）でも動く。無ければ OS のものと
-// リンクする（ソースから `cargo build` しただけの arrow。作ったプログラムは、その機械の glibc か、より新しいものを要る）。
+// 配る `arrow`（Linux・Windows）の隣にも `lib/` を置く（8-5・D-30）。この機械向けに作るときも、`lib/` があれば使う。無ければ、この機械にある OS のものと
+// リンクする（ソースから `cargo build` しただけの arrow。Windows では Windows SDK と VC++ が要る）。
+// Linux では、`lib/` を使うと、作ったプログラムが、作った機械より古い glibc（2.34 まで）でも動く。無ければ、その機械の glibc か、より新しいものを要る。
 //
 // ⚠ 部品は、この arrow と同じソース・設定から作ったものでなければならない（生成コードと部品の約束はソースで決まる）。`crate::build_id` の印で照らす。
 
@@ -104,8 +105,11 @@ impl TargetParts {
                 args.extend(["gcc_s", "m", "c", "ld"].map(|l| OsString::from(format!("-l{l}"))));
                 Some(args)
             }
+            // lld は、この機械向けでも名指しする: 指定が無いと clang は VC++ の `link.exe` を呼ぶ。
             // `/NODEFAULTLIB`: 静的ライブラリのオブジェクトの中にも、VC++ のライブラリを使う指定が書かれている
-            TargetOs::Windows => Some(vec!["-nostdlib".into(), "-Wl,/NODEFAULTLIB".into(), lib.join("windows.lib").into()]),
+            TargetOs::Windows => {
+                Some(vec!["-fuse-ld=lld".into(), "-nostdlib".into(), "-Wl,/NODEFAULTLIB".into(), lib.join("windows.lib").into()])
+            }
             // `link_files` が空なので、`lib` は `None`
             TargetOs::MacOs => None,
         }
@@ -281,6 +285,8 @@ mod tests {
         let (module, program) = (parts.module_link_args().unwrap(), parts.program_link_args().unwrap());
         for args in [&module, &program] {
             assert!(args.contains(&"-Wl,/NODEFAULTLIB".into()) && args.contains(&lib.join("windows.lib").into()), "{args:?}");
+            // VC++ の `link.exe` を呼ばない
+            assert!(args.contains(&"-fuse-ld=lld".into()), "{args:?}");
         }
         assert!(module.contains(&"-Wl,/NOENTRY".into()) && !program.contains(&"-Wl,/NOENTRY".into()));
         assert_eq!(program[0], lib.join("start.o"));

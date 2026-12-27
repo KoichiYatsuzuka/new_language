@@ -2096,12 +2096,14 @@ macOS until 8-7). `TargetParts::find(target)` gives an error naming the missing 
   arrow and the parts with them too, so they start on any glibc from 2.34. ⚠ Raise the floor only on purpose; `lay_out` fails when a part needs more.
   On Linux, building for Linux itself uses `<arrow's folder>/lib/` when it is there (`cross_build.py --package` and `vm.py push` put it there) with clang's
   default linker; without it (an arrow from plain `cargo build`) the system's C library is linked, and the program needs that glibc or a newer one.
-- **`lib/` for Windows** (8-6) replaces the Windows SDK and VC++: `start.o` (`windows_start.c`: `mainCRTStartup`, the TLS directory) and `windows.lib`
+- **`lib/` for Windows** (8-6; also next to a packaged Windows `arrow`, D-30) replaces the Windows SDK and VC++: `start.o` (`windows_start.c`: `mainCRTStartup`, the TLS directory) and `windows.lib`
   (`windows_parts.py`: import entries, i.e. function name -> DLL name, plus `windows_rt.c`: `__chkstk`, `atexit` and a few markers). The C runtime is the
   system's UCRT, also for what VC++ links statically (`memcpy`, `__CxxFrameHandler3`: `api-ms-win-crt-private-l1-1-0.dll`), so programs need no VC++
-  redistributable. ⚠ `cross_build.py` compiles mimalloc with `/GS- /Zc:tlsGuards-`; without them the static library needs VC++'s own helper functions,
-  which `lib/` does not have. ⚠ A new `undefined symbol` when linking: add the SDK library to `SDK_LIBS` (and to `linker.rs`'s `SYSTEM_LIBS_WINDOWS`).
-  An arrow with this `lib/` next to it links programs for its own machine without the SDK too (how the form is tested on x86-64).
+  redistributable. ⚠ mimalloc must be compiled with `windows_parts.C_FLAGS` (`/GS- /Zc:tlsGuards-` ..; set by `cross_build.py` and `release.ps1`); without them the
+  static library needs VC++'s own helper functions, which `lib/` does not have. `windows_parts.check_static_lib` stops the build and names them (a newer VC++
+  may call new ones: add the flag that turns them off). ⇒ Do not put `lib/` next to an arrow from plain `cargo build`. ⚠ A new `undefined symbol` when linking: add the SDK library to `SDK_LIBS` (and to `linker.rs`'s `SYSTEM_LIBS_WINDOWS`).
+  An arrow with this `lib/` next to it links programs for its own machine without the SDK too, always with lld (clang's default on Windows is VC++'s
+  `link.exe`); one from plain `cargo build` links with the SDK. The shims for `import[cpp-dll]` / `import[cpp-lib]` still need VC++ (`cpp_bridge/compiler.rs`).
 - **`third_party/`**: the notices of everything linked into the parts; people who distribute programs built from them ship it too.
 
 ## clang Invocation (`module_compiler.rs` — `invoke_clang`)

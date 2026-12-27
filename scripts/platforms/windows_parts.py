@@ -9,12 +9,19 @@
   `api-ms-win-crt-private-l1-1-0.dll` の名前で公開しているので、それを使う（mingw-w64 と同じ）。⇒ プログラムは VC++ の再頒布可能パッケージに頼らない。
 """
 import os
-import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# `lib/` とリンクする静的ライブラリの中の C と C++（mimalloc だけ）のコンパイルの指定。VC++ の静的ライブラリの関数を呼ばせない: スタックの上書きの検査（/GS）と、
+# 別のファイルのスレッドごとの変数の初期化の確かめ（C++ の動的な初期化があるときだけ要る。mimalloc には無い）。`lib/` には、どちらも無い
+C_FLAGS = {
+    "x86_64": "/GS- /Zc:tlsGuards-",
+    # 新しい VC++ は、不可分な操作を VC++ のライブラリの関数の呼び出しにする（古い VC++ はこの指定を知らず、警告だけを出す）
+    "aarch64": "/GS- /Zc:tlsGuards- /forceInterlockedFunctions-",
+}
 # CPU → (PE の番号, SDK のフォルダ)
 CPUS = {"x86_64": (0x8664, "x64"), "aarch64": (0xAA64, "arm64")}
 # 名前を読む SDK のライブラリ。同じ名前が 2 つにあれば、前のものを使う（ntdll は C ランタイムや kernel32 と同じ名前を持つので、最後）。
@@ -27,12 +34,12 @@ PRIVATE = {
 }
 
 
-def newest_sdk():
-    """Windows SDK の Lib のフォルダ（いちばん新しい版）"""
+def newest_sdk(folder):
+    """Windows SDK の Lib のフォルダ（CPU のフォルダ `folder` のある、いちばん新しい版）"""
     root = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Windows Kits", "10", "Lib")
-    versions = [v for v in (os.listdir(root) if os.path.isdir(root) else []) if os.path.isfile(os.path.join(root, v, "um", "arm64", "kernel32.lib"))]
+    versions = [v for v in (os.listdir(root) if os.path.isdir(root) else []) if os.path.isfile(os.path.join(root, v, "um", folder, "kernel32.lib"))]
     if not versions:
-        raise SystemExit(f"no Windows SDK with ARM64 libraries in {root}")
+        raise SystemExit(f"no Windows SDK with {folder} libraries in {root}")
     return os.path.join(root, max(versions, key=lambda v: [int(n) for n in v.split(".")]))
 
 
@@ -88,6 +95,23 @@ def run(cmd):
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
         raise SystemExit(f"failed: {' '.join(cmd)}\n{r.stdout}{r.stderr}")
+    return r.stdout
+
+
+def check_static_lib(static_lib, lib):
+    """静的ライブラリの中の C のオブジェクトが要る名前が、静的ライブラリか `lib`（部品の lib/）にあるか。
+    無ければ、VC++ のライブラリの関数を呼ぶコードになっている（C_FLAGS の指定が足りない）"""
+    files = [static_lib, os.path.join(lib, "windows.lib"), os.path.join(lib, "start.o")]
+    # リンカーが作る名前
+    have = {"__ImageBase"}.union(*(run(["llvm-nm", "--defined-only", "--format=just-symbols", f]).split() for f in files))
+    missing = {}
+    for row in run(["llvm-nm", "--undefined-only", "--format=just-symbols", "--print-file-name", static_lib]).splitlines():
+        # `<ライブラリ>:<オブジェクト>: <名前>`。Rust のオブジェクト（.rcgu.o）には、使わなければ捨てられるものがある
+        member, _, name = row.rpartition(": ")
+        if not member.endswith(".rcgu.o") and name not in have:
+            missing.setdefault(name, member.replace("\\", "/").rsplit("/", 1)[-1])
+    if missing:
+        raise SystemExit(f"{static_lib}: {len(missing)} name(s) of its C code are neither in it nor in {lib}: {missing}")
 
 
 def compile_c(cpu, name, out):
@@ -96,15 +120,13 @@ def compile_c(cpu, name, out):
 
 
 def windows_libs(cpu, out):
-    """`out`（部品の lib/）に、リンクに要るものを作る"""
+    """`out`（部品の lib/）に、リンクに要るもの（start.o と windows.lib）を作る。ほかのファイルには触れない"""
     machine, folder = CPUS[cpu]
-    want = names(cpu, newest_sdk())
+    want = names(cpu, newest_sdk(folder))
     by_dll = {}
     for dll, row in want.values():
         by_dll.setdefault(dll, []).append(row)
-    if os.path.isdir(out):
-        shutil.rmtree(out)
-    os.makedirs(out)
+    os.makedirs(out, exist_ok=True)
     compile_c(cpu, "windows_start.c", os.path.join(out, "start.o"))
     made = os.path.join(out, "windows.lib")
     with tempfile.TemporaryDirectory(prefix="ar_windows_lib_") as work:
@@ -121,3 +143,14 @@ def windows_libs(cpu, out):
     if got != want:
         wrong = sorted(set(want.items()) ^ set(got.items()))
         raise SystemExit(f"{made}: {len(wrong)} name(s) differ from the SDK, for example {wrong[:4]}")
+
+
+if __name__ == "__main__":
+    # release.ps1 が使う（配る Windows 版の `arrow` の隣の `lib/`・D-30）
+    if len(sys.argv) == 3 and sys.argv[1] == "c-flags" and sys.argv[2] in CPUS:
+        print(C_FLAGS[sys.argv[2]])
+    elif len(sys.argv) == 5 and sys.argv[1] == "libs" and sys.argv[2] in CPUS:
+        windows_libs(sys.argv[2], sys.argv[3])
+        check_static_lib(sys.argv[4], sys.argv[3])
+    else:
+        raise SystemExit(f"usage: windows_parts.py c-flags <cpu> | libs <cpu> <folder> <arrow_standalone_rt.lib> (<cpu>: {', '.join(CPUS)})")
