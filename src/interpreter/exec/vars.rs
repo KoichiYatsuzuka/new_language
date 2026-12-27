@@ -557,12 +557,18 @@ impl Interpreter {
         // `uint` の変数への複合代入（`u += 1`）は読んだ値を `int` にしてから演算する（型検査の `uint_to_int` のフラグ・VM の
         // `compile_compound_assign` と同じ・open_bugs.md #1）
         let to_int = self.annotations.is_uint_to_int(node_id);
+        // 絞り込んだ変数の値が `new_type` かもしれないとき（`if x is float: x += 1.0`・open_bugs.md #91）は、値の部分にする
+        let as_base = self.annotations.maybe_base(node_id).map(str::to_string);
+        let read = |this: &Self, lhs: Value| match &as_base {
+            Some(list) => this.new_type_as_base(lhs, list),
+            None if to_int => this.uint_to_int(lhs),
+            None => Ok(lhs),
+        };
         // スロットキャッシュ命中: 読み・書きともスコープ検索なしの直接セルアクセス
         if let Some(idx) = slot.get(self.slot_epoch) {
             let rhs = self.eval(value)?;
             let cell = self.global_slot_cells[idx].clone();
-            let lhs = cell.get();
-            let lhs = if to_int { self.uint_to_int(lhs)? } else { lhs };
+            let lhs = read(self, cell.get())?;
             let result = self.apply_binop_dyn(op, lhs, rhs)?;
             let result = self.assign_copy_cell(&cell, result)?;
             cell.set(result);
@@ -578,7 +584,7 @@ impl Interpreter {
             Some(v) => v.get_value(),
             None => return Err(format!("NameError: '{name}' is not defined")),
         };
-        let lhs = if to_int { self.uint_to_int(lhs)? } else { lhs };
+        let lhs = read(self, lhs)?;
         let value = self.apply_binop_dyn(op, lhs, rhs)?;
         let value = self.assign_copy_var(name, value)?;
         self.assign_var(name, value)?;

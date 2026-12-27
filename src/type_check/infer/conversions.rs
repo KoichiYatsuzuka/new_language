@@ -268,6 +268,9 @@ impl TypeChecker {
         let src_ty = self.infer(expr);
         let resolved = InferredType::from_ann(guard_type).map_or(InferredType::Unresolved, |t| self.resolve_self_type(t));
         self.check_mustbe_possible(&src_ty, &resolved, span);
+        // 元のクラスを求めた `new_type` の値（`p mustbe Vec2`・`p: Pos`）は、そのまま返る（open_bugs.md の #91）
+        let of_class = matches!(resolved, InferredType::NamedInstance(_) | InferredType::GenericInstance { .. });
+        let resolved = if of_class { self.guard_true_type(&src_ty, resolved) } else { resolved };
         // ── AST 型解決層（#16・段階(a)）──
         // `mustbe` は実行時に対象型で動的検査する（不一致で raise）。よって:
         //   解決型テーブル = 確定後の型（guard_type）／ 検査指示 = CheckBefore(その型)。

@@ -43,6 +43,10 @@
   - The same holds when the static type of the value is not known (`let f: float = dict({1: m})[1]`) or the parameter type is not
     (`let g: function = half`, then `g(m)`; `map(half, ms)`): the value is converted at run time, and a `mut` parameter raises
     `TypeError` (open_bugs.md #44, decided 2026-12-26).
+  - Type tests of a `new_type` value are true for its original type and the `new_type`s in between (open_bugs.md #91, decided
+    2026-12-27): `m is float`, `isinstance(p, Vec2)`, `issubclass(Km, Meter)`, `except Base`, `match`'s `is T:`, `mustbe T`; not the other
+    way, and not for the built-in ones (`Path("a") is str` is false). After narrowing to a built-in type the value part is read
+    (`x + 1.0`), after narrowing to a class the value itself. `type(x)` / `===` compare the exact type.
 - **In `match`, `case` compares values and `is` tests types** (open_bugs.md #155, decided 2026-12-26). `case int:` is a static
   `CaseTypePattern` unless the subject is itself a type value (`match type(x):`); write `is int:`. `is` arms may end with one
   `case _:`; otherwise the two kinds of arms cannot be mixed.

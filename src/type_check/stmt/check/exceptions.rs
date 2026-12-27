@@ -33,7 +33,12 @@ impl TypeChecker {
                     self.require_mut_for_python_object(name, "except", &exc_ty);
                 }
                 self.note_binding(name, &exc_ty);
+                let hidden = !self.new_types_under(&exc_ty).is_empty();
                 self.declare(name.clone(), exc_ty, true);
+                // 捕まえた型から作った `new_type` の例外かもしれない（open_bugs.md の #91）
+                if hidden {
+                    self.state.set_may_be_new_type(name);
+                }
             }
             // ⚠ 例外クラスでない型は**アームが永久に死ぬ**（タスク 7.1・検体 `E2`）。
             //    `name` の有無に関係なく検査する。

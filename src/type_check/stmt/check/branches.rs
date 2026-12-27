@@ -175,6 +175,10 @@ impl TypeChecker {
                     self.check_guard_type_exists(type_name);
                     if let Some(ref var_name) = subject_name {
                         let narrowed = Self::type_from_guard_name(type_name);
+                        let narrowed = match self.lookup(var_name).map(|v| v.ty.clone()) {
+                            Some(t) => self.guard_true_type(&t, narrowed),
+                            None => narrowed,
+                        };
                         self.declare_narrowed(var_name.clone(), narrowed);
                     }
                 }
@@ -529,9 +533,11 @@ impl TypeChecker {
         }
         let guard_ty = Self::type_from_guard_name(type_name);
         if *negated {
-            return types.contains(&guard_ty).then(|| (var_name.clone(), guard_ty));
+            let hit = types.iter().any(|t| *t == guard_ty || self.is_new_type_under(t, &guard_ty));
+            return hit.then(|| (var_name.clone(), self.guard_true_type(&self.lookup(var_name).expect("looked up above").ty, guard_ty)));
         }
-        let remaining: Vec<InferredType> = types.iter().filter(|t| **t != guard_ty).cloned().collect();
+        let remaining: Vec<InferredType> =
+            types.iter().filter(|t| **t != guard_ty && !self.is_new_type_under(t, &guard_ty)).cloned().collect();
         if remaining.len() == types.len() {
             return None;
         }
@@ -685,7 +691,7 @@ impl TypeChecker {
             match &var_ty {
                 InferredType::Union(types) => {
                     let remaining: Vec<InferredType> =
-                        types.iter().filter(|t| **t != guard_ty).cloned().collect();
+                        types.iter().filter(|t| **t != guard_ty && !self.is_new_type_under(t, &guard_ty)).cloned().collect();
                     let narrowed_ty = match remaining.len() {
                         0 => InferredType::Unresolved,
                         1 => remaining.into_iter().next().unwrap(),
@@ -705,6 +711,7 @@ impl TypeChecker {
                 let isect_cloned = isect_types.clone();
                 self.check_intersection_guard_type(&type_name, &isect_cloned, Some(span));
             }
+            let guard_ty = self.guard_true_type(&var_ty, guard_ty);
             (Some((var_name, guard_ty, is_mut)), None)
         }
     }

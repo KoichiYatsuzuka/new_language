@@ -884,6 +884,10 @@ pub(crate) struct VarInfo {
     /// 型ガードで絞り込んだ変数の、絞り込む前の型（`declare_narrowed`・open_bugs.md #33）。代入はこの型で照らし、照らした値の型が
     /// 絞り込んだ型と違えば絞り込みを外す（`CheckState::widen_narrowed`）。絞り込んでいない変数は `None`。
     pub(crate) narrowed_from: Option<InferredType>,
+    /// 型は `ty` だが、値は `ty` から作った利用者の `new_type` かもしれない変数か（open_bugs.md の #91）。型の分からない値を `x is T` で
+    /// 絞り込んだ変数・それを注釈なしで受けた変数・`except T as e` の `e`。`T` を期待する所へ入れるときに値の部分にする
+    /// （`TypeChecker::note_maybe_base`）。`T` が組み込みの型なら、読むたびに値の部分にする（`TypeChecker::infer_ident`）。
+    pub(crate) may_be_new_type: bool,
 }
 
 #[cfg(test)]

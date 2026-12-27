@@ -1,0 +1,135 @@
+# native_new_type_test_module.ar — `new_type` の値の型テスト（open_bugs.md #91）を、コンパイルした関数の中で行う（`gate/ffi/native_new_type_test.ar`）
+
+class Vec2:
+    mut x: float
+    mut y: float
+
+    fn total(self) -> float:
+        return self.x + self.y
+
+class Other:
+    let n: int
+
+new_type Pos: Vec2
+new_type Pos3: Pos
+new_type Meter: float
+new_type Km: Meter
+new_type Ids: list[int]
+new_type Name: str
+
+class Lost(Error):
+    fn __init__(mut self, let message: str) -> None:
+        self.message = message
+
+new_type LostKey: Lost
+
+class Holder:
+    mut v: Any
+
+fn kinds(let x: Any) -> str:
+    mut out = ""
+    if x is float:
+        out += "f"
+    if x is int:
+        out += "i"
+    if x is str:
+        out += "s"
+    if x is list:
+        out += "l"
+    if x is Meter:
+        out += "M"
+    if x is Vec2:
+        out += "V"
+    if x is Pos:
+        out += "P"
+    if x is Other:
+        out += "O"
+    return out
+
+# 組み込みの型に絞り込んだ変数は、値の部分を読む
+fn half(let x: Any) -> float:
+    if x is float:
+        return x / 2.0
+    return -1.0
+
+fn half_field(let h: Holder) -> float:
+    let v = h.v
+    if v is float:
+        return v / 2.0
+    return -1.0
+
+fn grow(let x: Any) -> float:
+    mut y: Any = x
+    if y is float:
+        y += 1.0
+        return y
+    return -1.0
+
+fn size(let x: Any) -> int:
+    match x:
+        is list:
+            return len(x)
+        is str:
+            return len(x) * 100
+        case _:
+            return -1
+
+fn still_meter(let x: Any) -> bool:
+    if x is float:
+        return x is Meter
+    return False
+
+# クラスに絞り込んだ変数は、値そのもの
+fn sum_of(let v: Vec2) -> float:
+    return v.x + v.y
+
+fn total(let x: Any) -> float:
+    if x is Vec2:
+        return x.total() + sum_of(x)
+    return -1.0
+
+fn stored(let x: Any) -> str:
+    if x is Vec2:
+        let v: Vec2 = x
+        let same = x
+        let w: Vec2 = same
+        return str(v is Pos) + str(same is Pos) + str(w is Pos) + str(x is Pos)
+    return ""
+
+fn known(let p: Pos3) -> str:
+    return str(p is Vec2) + str(p is Pos) + str(p is Other)
+
+fn move_it(mut x: Any) -> None:
+    if x is Vec2:
+        x.x = 10.0
+
+fn exact(let v: Vec2) -> str:
+    return str(v is Vec2) + str(v is Pos)
+
+fn caught(let key: bool) -> str:
+    try:
+        if key:
+            raise LostKey("k")
+        raise Lost("l")
+    except LostKey as e:
+        return "key " + e.message
+    except Lost as e:
+        return "lost " + e.message
+
+fn caught_as_base() -> str:
+    try:
+        raise LostKey("k")
+    except Lost as e:
+        let base: Lost = e
+        return e.message + str(e is LostKey) + str(base is LostKey)
+
+fn must(let x: Any) -> float:
+    let f: float = x mustbe float
+    return f * 2.0
+
+fn must_vec(let x: Any) -> str:
+    let v: Vec2 = x mustbe Vec2
+    return str(v is Pos) + str((x mustbe Vec2).total())
+
+fn tests(let x: Any) -> str:
+    return str(isinstance(x, float)) + str(isinstance(x, Vec2)) + str(isinstance(x, (int, str, Pos)))

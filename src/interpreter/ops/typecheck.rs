@@ -299,7 +299,8 @@ impl Interpreter {
         runtime_type_name(val)
     }
 
-    /// ランタイム値が型アノテーション文字列に一致するかを判定する（`mustbe` / block_return / loop_yield / オーバーロードの選択）。
+    /// ランタイム値が、**変えずに**型アノテーション文字列の型の値として使えるかを判定する（`mustbe` / block_return / loop_yield /
+    /// オーバーロードの選択）。`new_type` の値は元の型に合わない（元の型を期待する所へは値の部分を入れる・D-17。型テスト `is` は真・#91）。
     ///
     /// - `Any` は常に true。`list[T]`, `dict[K,V]` 等はアウター型のみチェック（`list` として扱う）。
     /// - `Optional[T]` / `Option[T]` は None またはインナー型、`Union[T,U,...]` は各候補のいずれか、`Intersection[T,U,...]` は全部、
@@ -325,7 +326,7 @@ impl Interpreter {
         }
         // protocol の型引数は確かめようが無い（メンバーがあるかだけを見る）ので、名前だけで照らす（`Iterable[int]`・open_bugs.md の #106）
         let outer = ann.find('[').map(|i| &ann[..i]).filter(|o| matches!(self.type_target(o), Some(Value::Protocol(_))));
-        self.value_is_type(val, outer.unwrap_or(ann))
+        self.own_type_answer(val, outer.unwrap_or(ann)).answer()
     }
 
     /// `block_return` の値の型をアノテーション文字列に対してチェックする。不一致の場合は `Err(TypeError: ...)` を返す。
@@ -387,7 +388,43 @@ impl Interpreter {
         self.type_answer(val, type_name).answer()
     }
 
-    /// `val` が `type_name` かの答えと、その決まり方（`is` / `mustbe` / `match` の `is T:` / キャストの**唯一の規則**）。
+    /// `val` が `type_name` かの答えと、その決まり方（`is` / `match` の `is T:` の規則）。`new_type` の値は、元のクラス・元の組み込みの
+    /// 型と、連鎖の途中の `new_type` にも真（open_bugs.md の #91・2026-12-27 の利用者の決定）。ほかは [`Self::own_type_answer`]。
+    pub(crate) fn type_answer(&self, val: &Value, type_name: &str) -> TypeAnswer {
+        let own = self.own_type_answer(val, type_name);
+        let Value::Instance(inst) = val else { return own };
+        if own.answer() {
+            return own;
+        }
+        let inst = inst.borrow();
+        let class = inst.class();
+        if !class.is_user_new_type() {
+            return own;
+        }
+        if class.is_new_type_of_builtin(type_name) {
+            return TypeAnswer::Fixed(true);
+        }
+        match self.type_target(type_name) {
+            Some(Value::Class(t)) if class.is_new_type_of(t.desc) => TypeAnswer::Bound(true),
+            Some(Value::TemplateClass(t)) if self.new_type_of_instantiation(&class, &t) => TypeAnswer::Bound(true),
+            _ => own,
+        }
+    }
+
+    /// `class` が、テンプレート `tmpl` の具体化から作った `new_type` か（`new_type B: Box[int]` の `B` は `Box` に真）。
+    fn new_type_of_instantiation(&self, class: &ClassValue, tmpl: &crate::interpreter::TemplateClassValue) -> bool {
+        let mut parent = class.new_type_parent.as_ref().and_then(|p| self.new_type_parent_class(p));
+        while let Some(c) = parent {
+            if self.is_instantiation_of(&c, tmpl) {
+                return true;
+            }
+            parent = c.new_type_parent.as_ref().and_then(|p| self.new_type_parent_class(p));
+        }
+        false
+    }
+
+    /// `val` が、変えずに `type_name` の値として使えるかの答えと、その決まり方（[`Self::type_answer`] と [`Self::value_matches_type_ann`] の
+    /// **唯一の規則**）。
     ///
     /// 1. 組み込みの型の名前（`int` / `object` / `function` …）は表 `primitive_ann_matches` が答える
     /// 2. ほかの名前は、今の大域で指すもの（[`Self::type_target`]）を引き、**型記述子**で照らす: クラスは同じクラスかその派生、
@@ -397,7 +434,7 @@ impl Interpreter {
     /// ⚠ 以前は 2 を引かずに名前だけで照らしていたので、`from tags import Tag as T` した `T`・モジュールの trait と protocol
     ///   （`x is m.Shape`）がいつも偽、別のモジュールの同じ名前の trait・protocol が真、非同期タスクの中の利用者の protocol が偽だった
     ///   （open_bugs.md の #89・2026-12-23）。
-    pub(crate) fn type_answer(&self, val: &Value, type_name: &str) -> TypeAnswer {
+    fn own_type_answer(&self, val: &Value, type_name: &str) -> TypeAnswer {
         use TypeAnswer::{Bound, Fixed};
         // ⚠⚠ 組み込み型名は**唯一の表**で判定する（タスク 6.1）。以前はここに 2 本目のコピーがあり、`uint`（`Value::UInt` だけを要求）・
         //    `function`（`JsProcFn` を含まない）・`fixed_list` / `list_like` の扱いが `value_matches_type_ann` と食い違っていた。

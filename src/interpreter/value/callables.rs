@@ -797,12 +797,14 @@ pub enum BuiltinClass {
 /// メンバー:
 /// - `globals`（`u32`）: 名前を引く大域（`new_type` を定義したモジュールの大域の番号・`Interpreter::global_value_in`）
 /// - `name`（`String`）: 親の型の名前（書いたとおり: `Vec2` / `geo.Vec2`）
+/// - `descs`（`Vec<ClassPtr>`）: 親の連鎖のクラスの型記述子（近い順）。`x is 親` はこれで照らす（[`ClassValue::is_new_type_of`]）
 ///
-/// 例: `new_type Pos: Vec2` の `Pos` は `NewTypeParent { globals: 0, name: "Vec2".into() }`。
+/// 例: `new_type Pos: Vec2` の `Pos` は `NewTypeParent { globals: 0, name: "Vec2".into(), descs: vec![Vec2 の型記述子] }`。
 #[derive(Clone, Debug)]
 pub struct NewTypeParent {
     pub globals: u32,
     pub name: String,
+    pub descs: Vec<super::ClassPtr>,
 }
 
 /// 1 回のディープコピー（[`class_copy_session`]）の間に作ったクラスのコピー（型記述子のポインタ → コピー）と、作った順の配列。
@@ -1349,6 +1351,23 @@ impl ClassValue {
     /// `__cast__[T]` をどれか 1 つでも持つか（`Interpreter::may_cast_on_bind`）。
     pub(crate) fn has_cast_method(&self) -> bool {
         self.hooks() & Self::HOOK_CAST != 0
+    }
+
+    /// このクラスが、クラス `base` から（途中に別の `new_type` をはさんでも）作った `new_type` か（open_bugs.md #91）。
+    ///
+    /// 例: `new_type Pos: Vec2`・`new_type P3: Pos` の `P3` は、`Pos` と `Vec2` のどちらにも真。
+    pub(crate) fn is_new_type_of(&self, base: super::ClassPtr) -> bool {
+        self.new_type_parent.as_ref().is_some_and(|p| p.descs.contains(&base))
+    }
+
+    /// このクラスが、組み込みの型 `t`（`is` / `isinstance` に書いた名前）から作った利用者の `new_type` か（open_bugs.md #91）。
+    ///
+    /// ⚠ 組み込みの `new_type`（`Path` など）と、それから作ったものは偽（`Path` は `str` とは別の型のまま）。
+    /// 例: `new_type Meter: float` の `Meter` は `float` に真。`new_type Ids: list[int]` は `list` に真。
+    pub(crate) fn is_new_type_of_builtin(&self, t: &str) -> bool {
+        let Some(base) = self.new_type_base.as_deref().filter(|_| self.is_user_new_type()) else { return false };
+        !self.new_type_parent.as_ref().is_some_and(|p| p.descs.iter().any(|d| d.is_builtin()))
+            && crate::builtin_names::builtin_type_covers(t, base)
     }
 
     /// 利用者の `new_type` か（組み込みの `Path` などは偽）。親の型を期待する所へ入れると、親の型の値に替わる。

@@ -380,6 +380,9 @@ impl Interpreter {
                     new_type_parent: Some(crate::interpreter::value::NewTypeParent {
                         globals: self.cur_globals,
                         name: original.to_string(),
+                        descs: std::iter::once(orig_cls.desc)
+                            .chain(orig_cls.new_type_parent.iter().flat_map(|p| p.descs.iter().copied()))
+                            .collect(),
                     }),
                     is_exception: orig_cls.is_exception,
                     raw_layout: orig_cls.raw_layout.clone(),

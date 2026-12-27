@@ -621,10 +621,16 @@ impl crate::ast_rewrite::Rewriter for Forms<'_> {
                     p.type_ann = None;
                 }
             }
-            // `uint` の変数への複合代入: 読んだ値を `int` にしてから演算する
-            Stmt::CompoundAssign { name, op, value, span, slot, node_id } if self.annotations.is_uint_to_int(*node_id) => {
+            // `uint` の変数への複合代入: 読んだ値を `int` にしてから演算する。絞り込んだ変数の値が `new_type` かもしれないとき（#91）は、
+            // 値の部分にしてから演算する
+            Stmt::CompoundAssign { name, op, value, span, slot, node_id }
+                if self.annotations.is_uint_to_int(*node_id) || self.annotations.maybe_base(*node_id).is_some() =>
+            {
                 let old = Expr::Ident { name: name.clone(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: span.clone() };
-                let old = self.value(code::FORM_UINT_TO_INT, 0, String::new(), vec![old], 0);
+                let old = match self.annotations.maybe_base(*node_id).map(str::to_string) {
+                    Some(list) => self.value(code::FORM_MAYBE_BASE, 0, list, vec![old], 0),
+                    None => self.value(code::FORM_UINT_TO_INT, 0, String::new(), vec![old], 0),
+                };
                 let sum = Expr::BinOp { op: op.clone(), left: Box::new(old), right: Box::new(take(value)), span: span.clone(), node_id: 0 };
                 *s = Stmt::Assign { name: std::mem::take(name), value: sum, span: span.clone(), slot: slot.clone() };
             }

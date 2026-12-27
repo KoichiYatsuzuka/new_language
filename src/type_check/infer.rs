@@ -65,6 +65,109 @@ impl TypeChecker {
         None
     }
 
+    /// 型 `t` が、型 `base` から（途中に別の `new_type` をはさんでも）作った利用者の `new_type` か。`x is base` が必ず真になる型
+    /// （open_bugs.md の #91・実行時は `ClassValue::is_new_type_of` / `is_new_type_of_builtin`）。
+    ///
+    /// 例: `new_type Km: Meter`・`new_type Meter: float` の `Km` は、`Meter` と `float` のどちらにも真。
+    pub(super) fn is_new_type_under(&self, t: &InferredType, base: &InferredType) -> bool {
+        let InferredType::NamedInstance(name) = t else { return false };
+        if crate::builtin_names::is_builtin_new_type(name) {
+            return false;
+        }
+        let base = self.canon_type(base);
+        let class = |n: &str| self.registry.is_known_class(n) || self.registry.new_type_original(n).is_some();
+        let base_class = matches!(&base, InferredType::NamedInstance(n) if class(n)) || matches!(base, InferredType::GenericInstance { .. });
+        let mut seen = std::collections::HashSet::new();
+        let mut cur = name.clone();
+        let mut through_builtin = false;
+        while let Some(parent) = self.registry.new_type_original(&cur).map(str::to_string) {
+            if !seen.insert(parent.clone()) {
+                return false;
+            }
+            let Some(parent_ty) = InferredType::from_ann(&parent).map(|p| self.canon_type(&p)) else { return false };
+            let parent_class = matches!(&parent_ty, InferredType::NamedInstance(n) if class(n)) || matches!(parent_ty, InferredType::GenericInstance { .. });
+            if parent_ty == base {
+                return true;
+            }
+            if !parent_class && !base_class {
+                return !through_builtin && crate::builtin_names::builtin_type_covers(&base.to_string(), &parent);
+            }
+            through_builtin |= crate::builtin_names::is_builtin_new_type(&parent);
+            cur = parent;
+        }
+        false
+    }
+
+    /// 型ガード `x is T`（`T` は `guard`）が真のときの `x` の型。`var_ty` は今の `x` の型。
+    ///
+    /// ふつうは `T`。`x` が `T` から作った `new_type` だと分かっていれば、その型のまま（`Union` ならそういう項だけ・open_bugs.md の #91）。
+    /// 例: `new_type Pos: Vec2` の `p: Pos` を `if p is Vec2:` で絞り込んでも `Pos`。`Union[int, Pos]` なら `Pos`。
+    pub(super) fn guard_true_type(&self, var_ty: &InferredType, guard: InferredType) -> InferredType {
+        if self.registry.user_new_types().is_empty() {
+            return guard;
+        }
+        match var_ty {
+            InferredType::Union(ts) if !ts.contains(&guard) => {
+                let mut under: Vec<InferredType> = ts.iter().filter(|t| self.is_new_type_under(t, &guard)).cloned().collect();
+                let known = ts.iter().all(|t| !matches!(t, InferredType::Unresolved | InferredType::Any));
+                match under.len() {
+                    0 => guard,
+                    _ if !known => guard,
+                    1 => under.remove(0),
+                    _ => InferredType::Union(under),
+                }
+            }
+            t if self.is_new_type_under(t, &guard) => t.clone(),
+            _ => guard,
+        }
+    }
+
+    /// 変数 `var` を型 `ty` に絞り込んだとき、値が `ty` から作った `new_type` かもしれないか（[`super::types::VarInfo::may_be_new_type`]）。
+    pub(super) fn may_hide_new_type(&self, var: &super::types::VarInfo, ty: &InferredType) -> bool {
+        use InferredType as T;
+        if matches!(ty, T::Union(_) | T::Unresolved | T::Any) || self.new_types_under(ty).is_empty() {
+            return false;
+        }
+        let open = |t: &T| match t {
+            T::Unresolved | T::Any | T::Protocol(..) | T::Intersection(_) => true,
+            T::NamedInstance(n) => n == "object" || self.registry.is_known_trait(n) || self.registry.is_protocol(n),
+            t => self.is_new_type_under(t, ty),
+        };
+        match &var.ty {
+            t if t == ty => var.may_be_new_type,
+            T::Union(ts) => ts.iter().any(open),
+            t => open(t),
+        }
+    }
+
+    /// 型 `base` から作った利用者の `new_type`（名前の順）。
+    pub(super) fn new_types_under(&self, base: &InferredType) -> Vec<String> {
+        let names = self.registry.user_new_types();
+        names.into_iter().filter(|n| self.is_new_type_under(&InferredType::NamedInstance(n.to_string()), base)).map(str::to_string).collect()
+    }
+
+    /// 型は `T` と分かるが、値は `T` から作った `new_type` かもしれない式か: そういう変数（[`super::types::VarInfo::may_be_new_type`]）の読みと、
+    /// 型の分からない値の `v mustbe T`（クラスの値はそのまま返る）。リテラルは、そういう要素があるか。
+    pub(super) fn hides_new_type(&mut self, expr: &Expr) -> bool {
+        use crate::ast::{DictEntry, SeqEntry};
+        match expr {
+            Expr::List(items, _) | Expr::Set(items) | Expr::Tuple(items) => {
+                items.iter().any(|it| matches!(it, SeqEntry::Item(e) if self.hides_new_type(e)))
+            }
+            Expr::Dict(entries, _) => {
+                entries.iter().any(|en| matches!(en, DictEntry::Pair(k, v) if self.hides_new_type(k) || self.hides_new_type(v)))
+            }
+            Expr::Ident { name, .. } => self.lookup(name).is_some_and(|v| v.may_be_new_type),
+            // `Self` は、値をメソッドのクラスちょうどにして返す
+            Expr::MustBe { expr: inner, guard_type, .. } if guard_type != "Self" && !self.registry.user_new_types().is_empty() => {
+                let t = self.infer_quietly(inner);
+                self.hides_new_type(inner) || matches!(t, InferredType::Unresolved | InferredType::Any | InferredType::Union(_) | InferredType::Protocol(..) | InferredType::Intersection(_))
+                    || matches!(&t, InferredType::NamedInstance(n) if self.registry.is_known_trait(n) || self.registry.is_protocol(n))
+            }
+            _ => false,
+        }
+    }
+
     /// 型 `expected` を期待する所（共有しない所: 束縛・`let` 仮引数・戻り値・フィールド・容器の要素）に置く式 `expr`（型 `got`）が、
     /// `expected` に入る祖先を持つ利用者の `new_type` なら、値の部分を入れるフラグ（`AstAnnotations::set_as_base`）を付けて真
     /// （object_memory_plan.md D-17・2-9）。リスト・set・タプル・辞書のリテラルは要素ごとに見る（要素はそのまま入るか、
@@ -154,7 +257,8 @@ impl TypeChecker {
         use crate::ast::{DictEntry, SeqEntry};
         use InferredType as T;
         // 要素のどれかの型が分からないリテラルだけ、要素を推論し直す
-        if !has_unknown_part(got) {
+        let hides = self.hides_new_type(expr);
+        if !has_unknown_part(got) && !hides {
             return;
         }
         let mut elem = |e: &Expr, want: &T| {
@@ -182,7 +286,7 @@ impl TypeChecker {
                     self.mark_maybe_base(elt, t, want, mutable);
                 }
             }
-            _ => self.mark_maybe_base(expr, got, expected, mutable),
+            _ => self.mark_maybe_base(expr, if hides { &T::Unresolved } else { got }, expected, mutable),
         }
     }
 
@@ -462,6 +566,10 @@ impl TypeChecker {
             //    妥当性検査の担当（タスク 3.4・検体 X6）。
             Expr::IsType { expr, type_name, node_id, .. } => {
                 self.walk(expr);
+                // 型テストは値の部分ではなく、変数の値そのものを見る（`x is float` の中の `x is Meter`・open_bugs.md の #91）
+                if let Expr::Ident { node_id, .. } = &**expr {
+                    self.annotations.clear_maybe_base(*node_id);
+                }
                 // 型名の妥当性（存在するか・`is` で判定できる型か）。⚠ 以前は `match` のアームでしか
                 // 見ておらず、`if x is NoSuch:` が黙って通っていた（フェーズ10 10-10）。
                 self.check_guard_type_exists(type_name);

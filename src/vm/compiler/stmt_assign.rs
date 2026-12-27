@@ -94,8 +94,10 @@ impl Compiler {
         node_id: u32,
     ) -> Option<()> {
         // `uint` の変数への複合代入（`u += 1`・型検査が文に `uint_to_int` のフラグを付けた・open_bugs.md #1）: 読んだ値を `int` にしてから
-        // 演算する。融合・型特化は使わない（`読み; UIntToInt; <右辺>; Bin; 書き`）
-        if self.annotations.is_uint_to_int(node_id) {
+        // 演算する。融合・型特化は使わない（`読み; UIntToInt; <右辺>; Bin; 書き`）。組み込みの型に絞り込んだ変数の値が `new_type` かも
+        // しれないとき（`if x is float: x += 1.0`・open_bugs.md #91）は、読んだ値を値の部分にする
+        let as_base = self.annotations.maybe_base(node_id).map(str::to_string);
+        if self.annotations.is_uint_to_int(node_id) || as_base.is_some() {
             let store = match self.store_target(name)? {
                 StoreTarget::Local(slot) => {
                     self.out.emit(Op::LoadLocal(slot));
@@ -118,7 +120,15 @@ impl Compiler {
                     Op::StoreCell(i)
                 }
             };
-            self.out.emit(Op::UIntToInt);
+            match as_base {
+                Some(list) => {
+                    let i = self.out.add_name(&list);
+                    self.out.emit(Op::NewTypeAsBase(i));
+                }
+                None => {
+                    self.out.emit(Op::UIntToInt);
+                }
+            }
             self.compile_expr(value)?;
             self.out.emit(Op::Bin(op.clone()));
             self.out.emit(store);

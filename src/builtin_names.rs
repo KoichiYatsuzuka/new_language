@@ -167,6 +167,23 @@ pub(crate) fn is_lowercase_type_name(name: &str) -> bool {
     LOWERCASE_TYPE_NAMES.contains(&name) || crate::ast::c_abi_base_type(name).is_some()
 }
 
+/// 組み込みの型の名前 `t`（`is` / `isinstance` に書いた名前）が、型の書き方 `base`（`new_type Ids: list[int]` の `list[int]`）の値を受けるか。
+/// 実行時の表 `primitive_ann_matches` と同じく、容器は外側だけ見て、`int` と `uint` は互いに受ける。
+///
+/// 例: `("list", "list[int]")`・`("int", "int32")`・`("function", "function[int]->str")` は真、`("int", "float")`・`("list", "Option[list[int]]")` は偽
+pub(crate) fn builtin_type_covers(t: &str, base: &str) -> bool {
+    fn outer(s: &str) -> &str {
+        let s = s.trim();
+        let s = crate::ast::c_abi_base_type(s).unwrap_or(s);
+        match fn_type_rest(s) {
+            Some(_) => "function",
+            None => s[..s.find('[').unwrap_or(s.len())].trim_end(),
+        }
+    }
+    let (t, base) = (outer(t), outer(base));
+    t == base || matches!((t, base), ("int", "uint") | ("uint", "int") | ("list_like", "list" | "fixed_list"))
+}
+
 #[cfg(test)]
 #[path = "builtin_names/tests.rs"]
 mod tests;

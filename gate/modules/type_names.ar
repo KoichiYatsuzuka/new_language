@@ -40,7 +40,7 @@ fn arm_of(let v: Any) -> str:
             return "Sh"
     return "none"
 
-check_eq([arm_of(sq), arm_of(red), arm_of(bx), arm_of(tile), arm_of(tri)], ["S", "Col", "B[int]", "Sh", "none"], "match arms")
+check_eq([arm_of(sq), arm_of(red), arm_of(bx), arm_of(tile), arm_of(tri)], ["S", "Col", "B[int]", "S", "none"], "match arms")
 
 let must = sq mustbe S
 check_eq(must.area(), 9, "mustbe with a renamed class")
@@ -90,7 +90,7 @@ check_eq([issubclass(Square, Shape), issubclass(other.Tri, Shape), issubclass(ot
 let mixed: list[Any] = [sq, tri, 1, "s", red, bx, tile, sq, tri, 1]
 check_eq([v is Sh for v in mixed], [True, False, False, False, False, False, True, True, False, False], "a trait test in a loop")
 check_eq([v is HA for v in mixed], [True, False, False, False, False, False, True, True, False, False], "a protocol test in a loop")
-check_eq([v is S for v in mixed], [True, False, False, False, False, False, False, True, False, False], "a class test in a loop")
+check_eq([v is S for v in mixed], [True, False, False, False, False, False, True, True, False, False], "a class test in a loop")
 check_eq([v is Sized for v in [[1], "a", 1, sq, [2]]], [True, True, False, False, True], "a built-in protocol in a loop")
 
 # ④ 非同期タスクの中

@@ -25,11 +25,14 @@ impl Interpreter {
             // すべての値は `object` の派生（タスク 6-10・`int` / `None` / 関数なども）。
             Value::Class(c) if Self::is_object_class(c) => Ok(true),
             Value::Class(c) => Ok(match x {
-                Value::Instance(inst) => Self::class_is_subclass(&inst.borrow().class(), c),
+                Value::Instance(inst) => Self::class_is_a(inst.borrow().class(), c),
                 _ => false,
             }),
             Value::Type(name) if !super::is_builtin_function_name(name) => Ok(match name.as_str() {
-                "int" => matches!(x, Value::Int(_) | Value::Bool(_)),
+                "int" => match x {
+                    Value::Instance(inst) => inst.borrow().class().is_new_type_of_builtin("int"),
+                    _ => matches!(x, Value::Int(_) | Value::Bool(_)),
+                },
                 "NoneType" => matches!(x, Value::None),
                 "type" => matches!(x, Value::Class(_) | Value::Type(_)),
                 _ => self.value_is_type(x, name),
@@ -102,9 +105,13 @@ impl Interpreter {
             }
             // すべてのクラス・組み込みの型は `object` の派生（タスク 6-10）。
             Value::Class(base) if Self::is_object_class(base) => Ok(true),
-            Value::Class(base) => Ok(matches!(c, Value::Class(cc) if Self::class_is_subclass(cc, base))),
+            Value::Class(base) => Ok(matches!(c, Value::Class(cc) if Self::class_is_a(cc, base))),
             Value::Type(name) if !super::is_builtin_function_name(name) => {
-                Ok(matches!(c, Value::Type(cn) if cn == name || (cn == "bool" && name == "int")))
+                Ok(match c {
+                    Value::Type(cn) => cn == name || (cn == "bool" && name == "int"),
+                    Value::Class(cc) => cc.is_new_type_of_builtin(name),
+                    _ => false,
+                })
             }
             Value::Trait(t) => Ok(matches!(c, Value::Class(cc) if cc.desc.is_or_descends(*t))),
             Value::Protocol(p) => self.class_is_of_protocol(c, p),
@@ -692,8 +699,15 @@ impl Interpreter {
     ///
     /// ⚠ 別のクラスの**自分の名前**では一致させない（known_bugs.md #30）。実行時のクラスの名前はモジュールで修飾しない
     ///   ので、以前は本体の `V` を渡した `isinstance(x, V)` がモジュールの同じ名前の `V` のインスタンスを真にしていた。
+    /// ⚠ `new_type` は元のクラスの値として変えずに渡せないので、ここでは偽。型テストは [`Self::class_is_a`]。
     pub(crate) fn class_is_subclass(c: &ClassValue, base: &ClassValue) -> bool {
         Self::same_class(c, base) || c.desc.is_or_descends(base.desc)
+    }
+
+    /// 型テスト（`isinstance` / `issubclass`）で `c` が `base` か: [`Self::class_is_subclass`] に、`base` から作った `new_type` を足したもの
+    /// （open_bugs.md の #91）。
+    fn class_is_a(c: &ClassValue, base: &ClassValue) -> bool {
+        Self::class_is_subclass(c, base) || c.is_new_type_of(base.desc)
     }
 }
 

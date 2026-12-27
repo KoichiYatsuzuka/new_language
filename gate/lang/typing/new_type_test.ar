@@ -1,0 +1,198 @@
+# new_type_test.ar — `new_type` の値は、元の型の型テストに当たる（open_bugs.md #91・2026-12-27 の利用者の決定）
+#
+# `is` / `isinstance` / `issubclass` / `match` の `is T:` / `except T` / `mustbe T` が、元の型（クラス・組み込みの型）と、連鎖の途中の
+# `new_type` に真。絞り込んだ後は、組み込みの型なら値の部分を読み、クラスなら値そのもの（親の型の所へ入れると値の部分）。
+import ...ffi.test_modules.native_new_type_test_module as m
+from ...lib.check import check_eq
+
+class W:
+    mut n: int
+
+    fn twice(self) -> int:
+        return self.n * 2
+
+trait Shape:
+    fn area(self) -> float:
+        ...
+
+class Sq(Shape):
+    let a: float
+    fn area(self) -> float:
+        return self.a * self.a
+
+class Box[T]:
+    let v: T
+
+new_type W2: W
+new_type W3: W2
+new_type Sq2: Sq
+new_type I: int
+new_type B: Box[int]
+new_type Far: m.Vec2
+new_type P2: Path
+new_type Fn: function[int]->int
+
+class Bad(Error):
+    fn __init__(mut self, let message: str) -> None:
+        self.message = message
+
+new_type Worse: Bad
+new_type Gone: KeyError
+
+# ① クラス
+let w = W2(1)
+check_eq([w is W, W3(1) is W, W3(1) is W2, W(1) is W2, w is W3, w is Sq], [True, True, True, False, False, False], "is")
+check_eq([w is not W, w is not Sq], [False, True], "is not")
+check_eq([isinstance(w, W), isinstance(w, (int, W)), isinstance(W(1), W2)], [True, True, False], "isinstance")
+check_eq([issubclass(W2, W), issubclass(W3, W), issubclass(W, W2), issubclass(I, int), issubclass(I, str)], [True, True, False, True, False], "issubclass")
+check_eq([Sq2(2.0) is Sq, Sq2(2.0) is Shape], [True, True], "a base class with a trait")
+check_eq([Far(1.0, 2.0) is m.Vec2, m.Pos3(1.0, 2.0) is m.Vec2, Far(1.0, 2.0) is m.Pos], [True, True, False], "a class of another module")
+check_eq([B(1) is Box[int], B(1) is Box, B(1) is Box[str]], [True, True, False], "a template instance")
+
+# ② 組み込みの型
+check_eq([I(3) is int, I(3) is float, I(3) is str, I(3) is object], [True, False, False, True], "an int new_type")
+check_eq([isinstance(I(3), int), isinstance(I(3), bool)], [True, False], "isinstance of an int new_type")
+check_eq([Path("a") is str, P2("a") is Path, P2("a") is str], [False, True, False], "built-in new_types stay apart")
+fn inc(let n: int) -> int:
+    return n + 1
+check_eq([Fn(inc) is function, Fn(inc) is int], [True, False], "a function new_type")
+
+# ③ 絞り込み
+fn read(let x: Any) -> Any:
+    if x is int:
+        return x + 1
+    elif x is W:
+        return x.twice()
+    return None
+check_eq([read(I(3)), read(4), read(W2(5)), read(W(6)), read("a")], [4, 5, 10, 12, None], "narrowing from Any")
+
+fn union(let x: Union[int, W2, str]) -> int:
+    if x is W:
+        return x.twice()            # `W2`
+    elif x is int:
+        return x + 1
+    return len(x)
+check_eq([union(W2(4)), union(4), union("abc")], [8, 5, 3], "a Union that has only the new_type")
+
+fn rest(let x: Union[W, W2, str]) -> int:
+    if x is not W:
+        return len(x)
+    return x.n
+check_eq([rest(W(1)), rest(W2(2)), rest("abc")], [1, 2, 3], "is not removes the new_type too")
+
+fn as_base(let x: Any) -> str:
+    if x is W:
+        let a: W = x
+        let b = x
+        let c: W = b
+        let ds: list[W] = [x]
+        return str([a is W2, b is W2, c is W2, ds[0] is W2])
+    return ""
+check_eq([as_base(W2(1)), as_base(W(1))], ["[False, True, False, False]", "[False, False, False, False]"], "storing as the base class")
+
+fn loop(let first: Any) -> list[str]:
+    mut x: Any = first
+    mut out: list[str] = []
+    while x is int:
+        out.append(str(x + 1))
+        if x > 3:
+            x = "end"
+        else:
+            x = W(1)
+    out.append(str(x is str))
+    return out
+check_eq([loop(I(3)), loop(5)], [["4", "False"], ["6", "True"]], "a narrowed loop condition")
+
+fn set_n(mut x: W) -> None:
+    x.n = 9
+fn pass_mut(mut x: Any) -> None:
+    if x is W:
+        set_n(x)
+mut plain = W(1)
+pass_mut(plain)
+check_eq(plain.n, 9, "a mut parameter shares the base class")
+mut message = ""
+try:
+    pass_mut(W2(1))
+except TypeError as e:
+    message = str(e)
+check_eq("cannot pass a value of new_type 'W2' to a `mut` parameter" in message, True, "a mut parameter cannot take the new_type")
+
+# ④ match・except・mustbe
+fn arm(let x: Any) -> str:
+    match x:
+        is W2:
+            return "W2"
+        is W:
+            return "W " + str(x.n)
+        is int:
+            return "int " + str(x + 1)
+        case _:
+            return "?"
+check_eq([arm(W2(1)), arm(W3(1)), arm(W(2)), arm(I(3)), arm(4), arm("a")], ["W2", "W2", "W 2", "int 4", "int 5", "?"], "match")
+
+fn catch(let which: int) -> str:
+    try:
+        if which == 0:
+            raise Worse("a")
+        elif which == 1:
+            raise Bad("b")
+        raise Gone("c")
+    except Bad as e:
+        return "Bad " + e.message + " " + str(e is Worse)
+    except LookupError as e:
+        return "Lookup " + str(e is KeyError)
+check_eq([catch(0), catch(1), catch(2)], ["Bad a True", "Bad b False", "Lookup True"], "except")
+
+let any_i: Any = I(3)
+let any_w: Any = W2(4)
+check_eq([(any_i mustbe int) + 1, (any_w mustbe W).twice()], [4, 8], "mustbe")
+message = ""
+try:
+    any_w mustbe Sq
+except TypeError as e:
+    message = str(e)
+check_eq("mustbe assertion failed" in message, True, "mustbe another class")
+
+# ⑤ 値の渡し方は変わらない（オーバーロードは、そのまま合う候補が先。無ければ書いた順に、変えれば合う候補・`type(x)` は自分の型）
+fn which(let x: W) -> str:
+    return "W"
+fn which(let x: W2) -> str:
+    return "W2"
+check_eq([which(W(1)), which(W2(1)), which(W3(1))], ["W", "W2", "W"], "overloads")
+check_eq([type(w) === W, type(w) === W2], [False, True], "type() is exact")
+
+# ⑥ 非同期タスク: タスクが作った値も、呼び出し元のクラスで照らす
+fn in_task() -> list[Any]:
+    let mng = AsyncManager()
+    let given = W3(1)
+    mng <- async->list[Any]:
+        let made = W3(2)
+        let out: list[Any] = [made is W, given is W, given is W2, isinstance(made, W), made]
+        block_return out
+    mng.wait_for_finish()
+    return mng.results[0]
+
+let got = in_task()
+check_eq([got[0], got[1], got[2], got[3], got[4] is W, got[4] is W2, got[4] is Sq], [True, True, True, True, True, True, False], "in a task")
+
+# ⑦ `mustbe Self` はメソッドのクラスちょうどにする（`new_type` に写したメソッドでは新しい型・元のクラスのメソッドでは値の部分）
+class SelfPick:
+    let v: int
+    fn pick(let self, let a: Any) -> Self:
+        return a mustbe Self
+    fn mine(let self, let a: Any) -> bool:
+        return isinstance(a, Self)
+new_type SelfPick2: SelfPick
+new_type SelfPick3: SelfPick2
+let sp = SelfPick(1)
+let sp2 = SelfPick2(1)
+check_eq([type(sp.pick(x)).__name__ for x in [SelfPick(1), SelfPick2(1), SelfPick3(1)]], ["SelfPick"] * 3, "mustbe Self in the base class")
+check_eq([type(sp2.pick(x)).__name__ for x in [SelfPick2(1), SelfPick3(1)]], ["SelfPick2"] * 2, "mustbe Self in the new_type")
+check_eq([sp.mine(SelfPick3(1)), sp2.mine(SelfPick3(1)), sp2.mine(sp)], [True, True, False], "isinstance Self")
+mut refused_self = False
+try:
+    sp.pick(W2(1))
+except TypeError:
+    refused_self = True
+check_eq(refused_self, True, "mustbe Self with a new_type of another class")

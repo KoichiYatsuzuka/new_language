@@ -219,11 +219,14 @@ impl Interpreter {
             return crate::interpreter::py_interop::py_exception_is(h, type_name);
         }
         if let Value::Instance(inst_rc) = exc {
+            let inst = inst_rc.borrow();
+            // 捕まえる型から作った `new_type` の例外も捕まえる（open_bugs.md の #91）
+            let catches = |target| inst.class_desc().is_or_descends(target) || inst.class().is_new_type_of(target);
             // 修飾名（`except m.Err:`）も、引いた値がクラス・trait・protocol なら型記述子で照らす。⚠ 以前は `x is m.Err` と同じ名前の経路で、
             // モジュールの trait（`except m.Retryable:`）はどの例外も捕まえなかった
             if type_name.contains('.') {
                 return match self.qualified_except_target(type_name) {
-                    Some(target) => inst_rc.borrow().class_desc().is_or_descends(target),
+                    Some(target) => catches(target),
                     None => self.value_is_type(exc, type_name),
                 };
             }
@@ -231,9 +234,8 @@ impl Interpreter {
             // 3-20 の ⅳ・D-22）。⚠ 以前は名前で照らし（`ClassValue::is_a`）、自分の名前で一致したときだけ今の場所で引いたクラスと
             // 同じか見ていた（known_bugs.md #30）。基は名前のままだったので、モジュールが組み込みと同じ名前のクラス
             // （`class LookupError(Error)`）を定義すると、その `except LookupError:` が組み込みの `KeyError` を捕まえていた。
-            let desc = inst_rc.borrow().class_desc();
             if let Some(target) = self.except_target(type_name) {
-                return desc.is_or_descends(target);
+                return catches(target);
             }
             // 名前がクラス・trait・protocol に束縛されていない（テンプレート・Python のクラスの名前など）: `x is E` と同じ規則
             self.value_is_type(exc, type_name)

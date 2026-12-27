@@ -732,7 +732,9 @@ print((temp => float) + 1.0)   # 37.5（元の型へアップキャストして�
   フィールド・メソッド・`const`・`static` / `class_method`・アクセス制御と、実装した trait を写した別のクラスになります（`except` も
   元のクラスと同じ trait・`Exception` で捕まります）。元の型には、モジュールの名前を付けたクラス（`new_type E: m.Counter`）と、
   テンプレートの具体化（`new_type B: m.Box[int]`）も書けます。
-- 実行時の型テストは `new_type` 自身と trait・protocol に当たり、元のクラスには当たりません（`Pos(..) is Vec2` は偽・open_bugs.md の #91）。
+- 型テスト（`is` / `isinstance` / `issubclass` / `match` の `is T:` / `except T` / `mustbe T`）は、`new_type` 自身と trait・protocol のほか、
+  **元の型と連鎖の途中の `new_type`** にも真です（`temp is float`・`AdminId(7) is UserId`・`Pos(..) is Vec2`。逆の `Vec2(..) is Pos` は偽。
+  open_bugs.md の #91・利用者の決定 2026-12-27）。次の「型テスト」を見てください。
 - 元の型とは別の型（元の型の**サブクラス**）です。子の値は親の型の所へ入れられますが（次の「親の型の所へ入れる」）、逆はできません。
 - `new_type` の値のままでは計算できません。元の型の演算子（`+`・`<`・`in`・単項の `-` など）を使うと静的なエラー `NewTypeOperand` で、
   先に元の型へアップキャストします（`(temp => float) + 1.0`・`let f: float = temp`。open_bugs.md の #181・利用者の決定 2026-12-26）。
@@ -771,6 +773,26 @@ let v: Vec2 = Pos(3.0, 4.0)         # 同じフィールドの Vec2（v is Pos �
 - `new_type` の容器（`list[Celsius]`）は `list[float]` の所へは入れられません（入れるのは要素の値ごと）。
 - 注釈の無い束縛（`let t = temp`）・`new_type` 自身の所・`list[Any]` では `new_type` のままです。
 - 組み込みの `new_type`（`Path` / `Index` / `Size` / `pointer`）と、根が具体化したテンプレート（`new_type B: Box[int]`）は対象外です。
+
+**型テスト**: 元の型を尋ねるテストは真になります。`Any` などから元の型へ絞り込んだ所では、`new_type` の値が入っているかもしれないので、
+次のように読みます。
+
+```ar
+fn read(let x: Any) -> Any:
+    if x is float:          # float と、float から作った new_type（Celsius）
+        return x + 1.0      # 値の部分（float）を読む
+    elif x is Vec2:         # Vec2 と Pos
+        return x.x          # 値そのもの（Pos のまま）。Vec2 の所へ入れれば値の部分が入る
+    return None
+
+print(read(temp))           # 37.5
+print(type(temp) === float) # False（`type(..)` と `===` は型そのものを比べる）
+```
+
+- 静的な型がもう `new_type` のとき（`let p: Pos` の `if p is Vec2`）は、絞り込んでも `Pos` のままです。`is not Vec2` の側では、`Vec2` と
+  `Vec2` から作った `new_type` の両方が外れます。
+- 種類の違いを見分けるときは、`new_type` の側を先に尋ねます（`if x is Celsius: .. elif x is float: ..`）。
+- 組み込みの `new_type` は別の型のままです（`Path("a") is str` は偽）。
 
 **`Self` 型との組み合わせ**: 写したメソッドの `Self` は、新しい型を指します。
 

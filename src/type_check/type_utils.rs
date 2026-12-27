@@ -895,6 +895,8 @@ impl TypeChecker {
             if !seen.insert(cur.clone()) {
                 continue;
             }
+            // `new_type` は、元のクラスの基底を持つ（`new_type Gone: KeyError` は `raise` できる）。元のクラス自身は基底に数えない
+            stack.extend(self.registry.new_type_original(&cur).map(str::to_string));
             let Some(bases) = self.registry.class_bases(cur.as_str()) else {
                 continue;
             };

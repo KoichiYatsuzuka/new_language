@@ -249,7 +249,9 @@ impl Interpreter {
     pub(crate) fn new_type_steps_into(&self, inst: &crate::interpreter::InstRef, ann: &str) -> Option<u8> {
         let val = Value::Instance(inst.clone());
         let mut class = inst.borrow().class().clone();
-        let fits = |steps: u8| self.new_type_value(val.clone(), steps).is_ok_and(|v| self.overload_param_matches(&v, ann));
+        // `Self` は、いま動いているメソッドのクラスで照らす（`overload_param_matches` は、どのインスタンスも通す）
+        let matches = |v: Value| if ann == "Self" { self.value_matches_type_ann(&v, ann) } else { self.overload_param_matches(&v, ann) };
+        let fits = |steps: u8| self.new_type_value(val.clone(), steps).is_ok_and(matches);
         if class.new_type_base.is_some() && fits(0) {
             return Some(0);
         }

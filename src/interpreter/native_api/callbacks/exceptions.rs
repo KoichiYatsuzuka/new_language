@@ -125,7 +125,15 @@ pub(super) extern "C-unwind" fn ar_handled_is(entry: u64) -> i32 {
         return 2;
     }
     crate::interpreter::handling::with_handled(|r| match r.map(|r| &r.exception) {
-        Some(Value::Instance(inst)) => i32::from(inst.borrow().class_desc().is_or_descends_entry(entry)),
+        Some(Value::Instance(inst)) => {
+            let inst = inst.borrow();
+            match inst.class_desc().is_or_descends_entry(entry) {
+                true => 1,
+                // `new_type` の例外は、元のクラスの `except` でも捕まる（先祖の配列に無い・open_bugs.md の #91）ので、名前で照らす
+                false if inst.class().new_type_parent.is_some() => 2,
+                false => 0,
+            }
+        }
         _ => 2,
     })
 }

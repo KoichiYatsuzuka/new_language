@@ -257,7 +257,7 @@ impl CheckState {
         self.scope_stack
             .last_mut()
             .unwrap()
-            .insert(name, VarInfo { ty, mutable, contents_mutable, binding: None, konst: None, result_inner: None, narrowed_from: None });
+            .insert(name, VarInfo { ty, mutable, contents_mutable, binding: None, konst: None, result_inner: None, narrowed_from: None, may_be_new_type: false });
     }
 
     /// 今のスコープの変数 `name` に `const` の値を付ける（[`VarInfo::konst`]）。
@@ -281,6 +281,13 @@ impl CheckState {
         }
     }
 
+    /// 今のスコープの変数 `name` の値が、その型から作った `new_type` かもしれない（[`VarInfo::may_be_new_type`]）。
+    pub(super) fn set_may_be_new_type(&mut self, name: &str) {
+        if let Some(v) = self.scope_stack.last_mut().and_then(|s| s.get_mut(name)) {
+            v.may_be_new_type = true;
+        }
+    }
+
     /// 変数 `name` の型ガードの絞り込みを外す（代入で絞り込んだ型と違う値が入ったとき・open_bugs.md #33）。内側のスコープから、
     /// 絞り込んだスロットを全部（外側で絞り込み、内側でまた絞り込んだものも）絞り込む前の型へ戻し、宣言のスロットで止まる。
     /// ⚠ `Result` の中の値に絞り込んだスロット（`result_inner`）は付け替えられないので触らずに先へ進む。
@@ -292,6 +299,7 @@ impl CheckState {
             }
             let Some(from) = v.narrowed_from.take() else { break };
             v.ty = from;
+            v.may_be_new_type = false;
             self.widen_log.push(depth);
         }
     }

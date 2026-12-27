@@ -494,6 +494,11 @@ impl AstAnnotations {
         }
     }
 
+    /// [`Self::set_maybe_base`] の記録を消す（型テスト `x is T` の `x`・絞り込みを外してループの本体を検査し直すとき）。
+    pub fn clear_maybe_base(&mut self, node_id: u32) {
+        self.maybe_base.remove(&node_id);
+    }
+
     /// 親の型を期待する所に置いた、実行時に `new_type` の値かもしれない式なら、替える `new_type` の一覧（`maybe_base`・open_bugs.md #44）。
     pub fn maybe_base(&self, node_id: u32) -> Option<&str> {
         if node_id == 0 || self.maybe_base.is_empty() {

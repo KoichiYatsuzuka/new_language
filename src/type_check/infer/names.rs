@@ -151,6 +151,8 @@ impl TypeChecker {
                 self.annotations.note_result_read(node_id, ok);
             }
         }
+        // 組み込みの型に絞り込んだ変数（`if x is float:`）の値が `new_type`（`Meter`）かもしれなければ、値の部分を読む（open_bugs.md の #91）
+        self.note_new_type_read(name, node_id);
         let in_scope = self.lookup(name).map(|v| match (&v.narrowed_from, keep_result) {
             (Some(from), true) => from.clone(),
             _ => v.ty.clone(),
@@ -191,6 +193,21 @@ impl TypeChecker {
         // 参照位置によって `lookup` の答えが変わる。
         self.annotations.set_resolved(node_id, result.clone());
         result
+    }
+
+    /// 組み込みの型に絞り込んだ変数 `name` の値が `new_type` かもしれないなら、読み `node_id` に、値の部分にするフラグ（`maybe_base`）を付ける。
+    ///
+    /// 例: `x: Any` の `if x is float:` の中の `x` は、値が `Meter(1.5)` なら `1.5` として読む。
+    pub(in crate::type_check) fn note_new_type_read(&mut self, name: &str, node_id: u32) {
+        let of_class = |t: &InferredType| match t {
+            InferredType::NamedInstance(n) => !crate::builtin_names::is_lowercase_type_name(n),
+            t => matches!(t, InferredType::GenericInstance { .. }),
+        };
+        let Some(ty) = self.lookup(name).filter(|v| v.may_be_new_type && !of_class(&v.ty)).map(|v| v.ty.clone()) else { return };
+        let names = self.new_types_under(&ty);
+        let steps: Vec<(&str, Option<u8>)> = names.iter().map(|n| (n.as_str(), Some(0))).collect();
+        self.annotations.set_maybe_base(node_id, crate::type_check::annotations::base_steps_text(&steps));
+        self.new_type_reads.push(node_id);
     }
 
     /// メソッドの本体の値 `Self`（いまのクラス）の型 `type[C]`。trait の既定の本体では、どのクラスで動くかが決まらないので `None`。

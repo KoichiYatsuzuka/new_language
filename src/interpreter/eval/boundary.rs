@@ -205,7 +205,7 @@ impl Interpreter {
                     // CPython のクラス: Arrow の値に写して届くもの（`str` の派生など）は、元のクラスが分からない
                     (Value::PyObject(class), Value::PyObject(v)) => crate::interpreter::py_interop::py_isinstance(v, class) != Some(false),
                     (Value::PyObject(_), _) => true,
-                    _ => self.value_is_type(value, name),
+                    _ => self.value_matches_type_ann(value, name),
                 }
             }
             _ => true,

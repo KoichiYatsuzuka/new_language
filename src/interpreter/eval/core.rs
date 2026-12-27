@@ -32,6 +32,18 @@ impl Interpreter {
         if self.value_matches_type_ann(&val, guard_type) {
             return Ok(val);
         }
+        // `new_type` の値は元の型でもある（open_bugs.md の #91）。元が組み込みの型なら値の部分を、クラスならそのまま返す
+        // （クラスの値は呼び出し元と共有しているので写さない。親の型の所へ入れるときは型検査のフラグが値の部分にする）。`Self` はメソッドの
+        // クラスちょうどを指す（`new_type` に写したメソッドでは新しい型）ので、値の部分にする
+        if let Value::Instance(inst) = &val {
+            if inst.borrow().class().is_user_new_type() {
+                match self.new_type_steps_into(inst, guard_type) {
+                    Some(n) if n == 0 || guard_type == "Self" => return self.new_type_value(val, n),
+                    Some(_) => return Ok(val),
+                    None => {}
+                }
+            }
+        }
         let actual = self.type_name_of(&val);
         let guard_type = &*crate::module_path::shown_type(guard_type);
         // 名前が同じ別のクラス（モジュールの `V` と本体の `V`・known_bugs.md #30）。クラスの名前は修飾しない（利用者の決定）

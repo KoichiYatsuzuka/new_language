@@ -39,10 +39,10 @@ pub(super) fn tag_answer(tag: u64, t: &str) -> Option<bool> {
     crate::interpreter::ops::typecheck::primitive_ann_matches(t.trim(), &sample)
 }
 
-/// インスタンスについての `x is t` の答えが、実行時の判定が最初に引く表（`primitive_ann_matches`）で決まるなら（`None` / `int` などは偽、
+/// インスタンスについての `x is t` の答えが、実行時の判定が最初に引く表（`primitive_ann_matches`）で決まるなら（`None` は偽、
 /// `object` / `Any` は真）。`function` は `__call__` を持つかで決まるので `None`（IC で答える）。
 ///
-/// 例: `inst_answer("None")` は `Some(false)`、`inst_answer("object")` は `Some(true)`、`inst_answer("Node")` は `None`
+/// 例: `inst_answer("None")` は `Some(false)`、`inst_answer("object")` は `Some(true)`、`inst_answer("int")`・`inst_answer("Node")` は `None`
 pub(super) fn inst_answer(t: &str) -> Option<bool> {
     let t = t.trim();
     if crate::builtin_names::fn_type_rest(t).is_some() {
@@ -51,8 +51,10 @@ pub(super) fn inst_answer(t: &str) -> Option<bool> {
     if t == "Undefined" {
         return Some(false);
     }
-    // 見本は組み込みの値でもポインタでもない値（表の名前のうち、インスタンスと同じ答えになるのは `Any` / `object` だけ）
-    crate::interpreter::ops::typecheck::primitive_ann_matches(t, &crate::interpreter::Value::Undefined)
+    // 見本は組み込みの値でもポインタでもない値（表の名前のうち、インスタンスがいつも真なのは `Any` / `object`、いつも偽なのは `None`）。
+    // ほかの組み込みの型は、それから作った `new_type` の値なら真なので IC で答える（open_bugs.md の #91）
+    let known = crate::interpreter::ops::typecheck::primitive_ann_matches(t, &crate::interpreter::Value::Undefined)?;
+    (known || t == "None").then_some(known)
 }
 
 impl<'a> GenCtx<'a> {

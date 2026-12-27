@@ -142,6 +142,8 @@ impl TypeChecker {
                 span: None,
             });
         }
+        // 注釈なしで受けた変数も、値は元のクラスから作った `new_type` かもしれない（open_bugs.md の #91）
+        let hidden = type_ann.is_none() && matches!(rhs_ty, InferredType::NamedInstance(_) | InferredType::GenericInstance { .. }) && self.hides_new_type(expr);
         let ty = self.resolve_declared_type(type_ann, rhs_ty, name, stmt, expr);
         if !mutable {
             let binding = if matches!(stmt, Stmt::Const(..)) { "const" } else { "let" };
@@ -161,6 +163,9 @@ impl TypeChecker {
                 )
             });
         self.declare(name.to_string(), ty, mutable);
+        if hidden {
+            self.state.set_may_be_new_type(name);
+        }
         if let Some(lit) = konst {
             self.state.set_konst(name, lit);
         }

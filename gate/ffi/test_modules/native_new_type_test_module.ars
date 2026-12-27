@@ -1,0 +1,90 @@
+class Vec2:
+    mut x: float
+    mut y: float
+    fn total(self) -> float:
+        ...
+    fn __init__(mut self, mut x: float, mut y: float) -> None:
+        ...
+
+
+class Other:
+    let n: int
+    fn __init__(mut self, n: int) -> None:
+        ...
+
+
+new_type Pos: Vec2
+
+new_type Pos3: Pos
+
+new_type Meter: float
+
+new_type Km: Meter
+
+new_type Ids: list[int]
+
+new_type Name: str
+
+class Lost(Error):
+    fn __init__(mut self, message: str) -> None:
+        ...
+
+
+new_type LostKey: Lost
+
+class Holder:
+    mut v: Any
+    fn __init__(mut self, mut v: Any) -> None:
+        ...
+
+
+fn kinds(x: Any) -> str:
+    ...
+
+fn half(x: Any) -> float:
+    ...
+
+fn half_field(h: Holder) -> float:
+    ...
+
+fn grow(x: Any) -> float:
+    ...
+
+fn size(x: Any) -> int:
+    ...
+
+fn still_meter(x: Any) -> bool:
+    ...
+
+fn sum_of(v: Vec2) -> float:
+    ...
+
+fn total(x: Any) -> float:
+    ...
+
+fn stored(x: Any) -> str:
+    ...
+
+fn known(p: Pos3) -> str:
+    ...
+
+fn move_it(mut x: Any) -> None:
+    ...
+
+fn exact(v: Vec2) -> str:
+    ...
+
+fn caught(key: bool) -> str:
+    ...
+
+fn caught_as_base() -> str:
+    ...
+
+fn must(x: Any) -> float:
+    ...
+
+fn must_vec(x: Any) -> str:
+    ...
+
+fn tests(x: Any) -> str:
+    ...

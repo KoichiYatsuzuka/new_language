@@ -534,6 +534,11 @@ bodies (`Parser::self_value`).
   (`maybe_base`; VM `NewTypeAsBase`, generated code `FORM_MAYBE_BASE`), and the value is converted at run time. ⚠ Call it at every new
   site that calls `accept_as_base`, before the compatibility check. Arguments of a callee whose parameter types are not known are
   converted where they are bound (`Interpreter::cast_for_param`). open_bugs.md #44.
+- Type tests against an ancestor are true at run time (open_bugs.md #91; `Interpreter::type_answer` = `own_type_answer` + the `new_type`
+  chain in `NewTypeParent::descs`). `guard_true_type` keeps a known `new_type` as it is; narrowing `Any` / a trait / a `Union` holding `T` to
+  `T` sets `VarInfo.may_be_new_type`, and `note_new_type_read` then flags reads (`maybe_base`) when `T` is built in, or stores into a `T` place
+  when it is a class. `x mustbe Self` returns the value part of the method's own class. Tests that mean "fits without conversion" (overloads, `block_return`, the Python boundary) use the exact
+  `own_type_answer`.
 
 Built-in new types pre-registered: `Path` (original `str`; renamed from `path` in ffi_value_exchange_plan.md 7-25), `Index` (original `int`), `Size` (original `int`).
 

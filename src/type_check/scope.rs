@@ -55,9 +55,13 @@ impl TypeChecker {
                 (i.mutable, i.contents_mutable, i.binding, Some(from))
             })
             .unwrap_or((false, false, None, None));
+        let hidden = self.lookup(&name).is_some_and(|i| self.may_hide_new_type(i, &ty));
         self.state.declare_with_contents(name.clone(), ty, mutable, contents_mutable);
         if let Some(from) = from {
             self.state.set_narrowed_from(&name, from);
+        }
+        if hidden {
+            self.state.set_may_be_new_type(&name);
         }
         // 絞り込みは同じ変数の宣言し直しなので、元の束縛を指したままにする（2-2）。
         if let Some(idx) = binding {
@@ -94,6 +98,7 @@ impl TypeChecker {
             let bindings_len = self.bindings.as_ref().map(Vec::len);
             let uses_len = self.uses.as_ref().map(Vec::len);
             let widen_mark = self.state.widen_mark();
+            let reads_len = self.new_type_reads.len();
             f(self);
             if !self.state.widened_at_or_below(widen_mark, depth) {
                 return;
@@ -106,6 +111,9 @@ impl TypeChecker {
                 v.truncate(n);
             }
             self.pending_binding = None;
+            for id in self.new_type_reads.split_off(reads_len) {
+                self.annotations.clear_maybe_base(id);
+            }
         }
     }
 

@@ -1,0 +1,25 @@
+# native_new_type_test.ar — コンパイルした関数の中の、`new_type` の値の型テスト（open_bugs.md #91）
+import test_modules.native_new_type_test_module as m
+from ..lib.check import check_eq
+
+check_eq([m.kinds(x) for x in [m.Meter(1.5), m.Km(1.5), m.Pos(1.0, 2.0), m.Pos3(1.0, 2.0), m.Ids([1]), m.Name("a")]],
+    ["fM", "fM", "VP", "VP", "l", "s"], "kinds of new_type values")
+check_eq([m.kinds(x) for x in [1.5, 1, "a", m.Vec2(1.0, 2.0), m.Other(1), None]], ["f", "i", "s", "V", "O", ""], "kinds of plain values")
+check_eq([m.half(m.Meter(3.0)), m.half(m.Km(5.0)), m.half(7.0), m.half("a")], [1.5, 2.5, 3.5, -1.0], "a narrowed read is the value part")
+check_eq([m.half_field(m.Holder(m.Meter(3.0))), m.half_field(m.Holder(4.0)), m.half_field(m.Holder(None))], [1.5, 2.0, -1.0], "a narrowed local of a field")
+check_eq([m.grow(m.Meter(3.0)), m.grow(4.0), m.grow(4)], [4.0, 5.0, -1.0], "a compound assignment reads the value part")
+check_eq([m.size(m.Ids([1, 2])), m.size([1]), m.size(m.Name("abc")), m.size(2)], [2, 1, 300, -1], "match arms")
+check_eq([m.still_meter(m.Meter(1.0)), m.still_meter(1.0)], [True, False], "a nested test sees the value itself")
+check_eq([m.total(m.Pos(1.0, 2.0)), m.total(m.Pos3(1.0, 2.0)), m.total(m.Vec2(1.0, 2.0)), m.total(m.Other(1))], [6.0, 6.0, 6.0, -1.0], "class narrowing")
+check_eq([m.stored(m.Pos(1.0, 2.0)), m.stored(m.Vec2(1.0, 2.0))], ["FalseTrueFalseTrue", "FalseFalseFalseFalse"], "storing as the base class")
+check_eq(m.known(m.Pos3(1.0, 2.0)), "TrueTrueFalse", "a statically known new_type")
+mut p = m.Pos(1.0, 2.0)
+m.move_it(p)
+check_eq(p.x, 10.0, "the narrowed variable is the value itself")
+check_eq(m.exact(p), "TrueFalse", "a declared base class holds the base class")
+check_eq([m.caught(True), m.caught(False)], ["key k", "lost l"], "except")
+check_eq(m.caught_as_base(), "kTrueFalse", "except by the base class")
+check_eq([m.must(m.Km(1.5)), m.must(2)], [3.0, 4.0], "mustbe float")
+check_eq(m.must_vec(m.Pos(1.0, 2.0)), "False3.0", "mustbe Vec2")
+check_eq([m.tests(m.Meter(1.0)), m.tests(m.Pos(1.0, 2.0)), m.tests(m.Name("a")), m.tests(1)],
+    ["TrueFalseFalse", "FalseTrueTrue", "FalseFalseTrue", "FalseFalseTrue"], "isinstance")

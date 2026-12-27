@@ -1,0 +1,41 @@
+# new_type_test.ar — `new_type` の値の型テスト（元の型にも真・open_bugs.md #91）
+
+new_type Meter: float
+new_type Km: Meter
+
+class Vec2:
+    let x: float
+    let y: float
+
+    fn norm2(self) -> float:
+        return self.x * self.x + self.y * self.y
+
+new_type Pos: Vec2
+
+# 元の型と、連鎖の途中の `new_type` に真。逆は偽。
+print(Meter(1.5) is float, Km(2.0) is Meter, Pos(1.0, 2.0) is Vec2)      # True True True
+print(Vec2(1.0, 2.0) is Pos, issubclass(Km, float))                      # False True
+
+# 絞り込んだ後は、組み込みの型なら値の部分を、クラスなら値そのものを読む。
+fn size(let x: Any) -> float:
+    if x is float:
+        return x * 2.0
+    elif x is Vec2:
+        return x.norm2()
+    return 0.0
+
+print(size(Meter(1.5)), size(2.5), size(Pos(3.0, 4.0)), size("a"))       # 3.0 5.0 25.0 0.0
+
+# 見分けるときは `new_type` の側を先に尋ねる。
+fn unit(let x: Any) -> str:
+    match x:
+        is Km:
+            return "km"
+        is Meter:
+            return "m"
+        is float:
+            return "a number"
+        case _:
+            return "?"
+
+print(unit(Km(1.0)), unit(Meter(1.0)), unit(1.0), unit("a"))             # km m a number ?

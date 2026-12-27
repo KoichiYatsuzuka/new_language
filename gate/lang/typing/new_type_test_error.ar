@@ -1,0 +1,30 @@
+# new_type_test_error.ar — 元の型の型テストで絞り込んだ `new_type`（open_bugs.md #91）。正常系は new_type_test.ar
+new_type Meter: float
+
+class W:
+    let n: int
+new_type W2: W
+
+class Other:
+    let n: int
+
+fn known(let m: Meter, let w: W2) -> None:
+    if m is float:
+        print(m + 1.0)  # expect: static NewTypeOperand
+    if w is W:
+        let o: Other = w  # expect: static VarTypeMismatch
+    if w is not W:  # expect: static IsNotOnNonUnion
+        print("never")
+
+fn narrowed(let x: Any, let u: Union[int, W2]) -> None:
+    if x is float:
+        let s: str = x  # expect: static VarTypeMismatch
+        print(x.value)  # expect: static NoSuchMember
+    if u is W:
+        let o: Other = u  # expect: static VarTypeMismatch
+    else:
+        let s: str = u  # expect: static VarTypeMismatch
+
+fn rest(let u: Union[W, W2, str]) -> None:
+    if u is not W:
+        let n: int = u  # expect: static VarTypeMismatch

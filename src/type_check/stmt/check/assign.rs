@@ -545,6 +545,7 @@ impl TypeChecker {
             }
             other => other,
         };
+        self.note_new_type_read(name, node_id);
         // 左の変数の型がクラスなら、文の node-id にその型を焼く（生成コードが `x op= e` を左のクラスの演算子のメソッドの
         // 直接呼び出しにする・object_memory_plan.md 3-24 の ⅹⅸ）。ほかの型は焼かない（文の node-id は binop_kind の鍵でもある）
         if let (Some(t @ InferredType::NamedInstance(_)), true) = (lt.as_ref(), node_id != 0) {

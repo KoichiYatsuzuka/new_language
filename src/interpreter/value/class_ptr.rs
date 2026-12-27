@@ -299,7 +299,8 @@ impl ClassPtr {
 
     /// クラス `parent` から作った `new_type` のクラスの新しい型記述子（レイアウトを持たない）。`parent` の先祖の配列（実装した trait・例外の
     /// `Exception` と `BaseException`・`object`）を引き継ぐ。⚠ 以前は先祖が空で、例外のクラスの `new_type` は `except Exception` でも
-    /// 捕まらなかった（open_bugs.md の #85・2026-12-23）。`parent` 自身は載せない（`new_type` の値は `x is 親` が偽）。
+    /// 捕まらなかった（open_bugs.md の #85・2026-12-23）。`parent` 自身は載せない（`x is 親` は `ClassValue::is_new_type_of` で照らす。
+    /// 先祖の配列は、オーバーロードの選択など「変えずに渡せるか」の照合にも使う）。
     pub fn new_type_of(name: impl AsRef<str>, parent: ClassPtr) -> ClassPtr {
         let mut d = ClassDesc::named(name.as_ref(), 0);
         (d.ancestors, d.n_ancestors) = (parent.0.ancestors, parent.0.n_ancestors);
