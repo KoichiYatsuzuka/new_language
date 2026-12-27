@@ -59,7 +59,9 @@ NOT_HERE = {
     ("linux", "ffi/cpp_os_mismatch_error.ar"): "the test names linux as the other OS",
 }
 # どの Linux の配布にもある共有ライブラリ（glibc と libgcc_s）。ほかに頼っていれば DEPS にする
-SYSTEM_SO = re.compile(r"^(libc|libm|libdl|libpthread|librt|libgcc_s)\.so\.\d+$|^ld-linux.*\.so\.\d+$|^linux-vdso")
+SYSTEM_SO = re.compile(r"^(libc|libm|libdl|libpthread|librt|libgcc_s)\.so\.\d+$|^ld-linux.*\.so\.\d+$|^linux-vdso"
+                       # Windows: C ランタイムは OS に入っている UCRT（api-ms-win-crt-*）だけ。VCRUNTIME140.dll（再頒布可能パッケージ）と python312.dll は無いこと
+                       r"|^(kernel32|ntdll|advapi32|bcrypt|bcryptprimitives|dbghelp|psapi|shell32|user32|userenv|ws2_32|api-ms-win-[a-z0-9-]+)\.dll$")
 
 
 def read(path):
@@ -520,8 +522,24 @@ def copy_gate(to):
     shutil.copytree(GATE, to, ignore=shutil.ignore_patterns("_tmp_*", "ar_*.dll", "ar_*.so", "ar_*.dylib", "ar_*.syms", "ar_*_shim.*"))
 
 
+def needed_dlls(data):
+    """Windows の DLL・exe が起動のときに読む DLL の名前（小文字。初めて使うときに読むものは入らない）"""
+    pe, = struct.unpack_from("<I", data, 60)
+    sections, optional = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+    table, = struct.unpack_from("<I", data, pe + 24 + 112 + 8)
+    rows = [struct.unpack_from("<IIII", data, pe + 24 + optional + 40 * i + 8) for i in range(sections)]
+    at = lambda rva: next(rva - va + raw for size, va, raw_size, raw in rows if va <= rva < va + max(size, raw_size))
+    found, pos = [], at(table) if table else None
+    while pos is not None and (name := struct.unpack_from("<I", data, pos + 12)[0]):
+        found.append(data[at(name):data.index(b"\0", at(name))].decode().lower())
+        pos += 20
+    return found
+
+
 def needed_libraries(data):
-    """共有ライブラリ・実行ファイルの先頭の ELF が頼る名前（DT_NEEDED）。ELF でなければ None"""
+    """共有ライブラリ・実行ファイルの先頭の ELF が頼る名前（DT_NEEDED）と、PE の DLL の名前。どちらでもなければ None"""
+    if data[:2] == b"MZ":
+        return needed_dlls(data)
     if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
         return None
     phoff, = struct.unpack_from("<Q", data, 32)

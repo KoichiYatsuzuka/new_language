@@ -7,6 +7,8 @@
     lib/libc.so・libm.so・libgcc_s.so・libld.so   名前だけのライブラリ
     third_party/                      入っているほかの人のソフトウェアのライセンス（部品で作ったプログラムを配る人も添える）
 
+Windows 向けは arrow_launcher.exe などで、`lib/` は start.o と windows.lib（windows_parts.py・8-6）。ここから下は Linux の `lib/`。
+
 - 名前だけのライブラリ: リンカーが読むのは、OS のライブラリが持つ関数の名前・版（`GLIBC_2.34`）・種類・大きさだけ。それだけを書いたアセンブリから、
   中身の無い共有ライブラリを作る。glibc（LGPL）と libgcc（GPL + 例外）のコードは 1 つも入らないので、ソースを添えずに配れる。動かすときに
   読まれるのは、相手の機械の本物（D-26）。
@@ -236,18 +238,23 @@ def third_party(triple):
 # ── 置き場 ──────────────────────────────────────────────────────────────────
 
 
-def lay_out(name, cpu, triple, sysroot_lib, built, arrow_dir):
-    """`built`（相手向けにビルドした arrow のフォルダ）から、`arrow_dir`/targets/<相手>/ を作り直す"""
+def check_glibc(path):
+    """相手向けにビルドしたもの（静的ライブラリのほか）が、GLIBC_FLOOR で動くか"""
+    if not path.endswith(".a") and version_key(newest_glibc(path)) > version_key(GLIBC_FLOOR):
+        raise SystemExit(f"{path} needs {newest_glibc(path)} (the floor is {GLIBC_FLOOR})")
+
+
+def lay_out(name, target, built, arrow_dir):
+    """`built`（相手向けにビルドした arrow のフォルダ）から、`arrow_dir`/targets/<相手>/ を作り直す。`target` は cross_build.py の `TARGETS`"""
     out = os.path.join(arrow_dir, "targets", name)
     if os.path.isdir(out):
         shutil.rmtree(out)
     os.makedirs(out)
-    for f in ("arrow_launcher", "libarrow_runtime.so", "libarrow_standalone_rt.a", "arrow_standalone"):
+    for f in target.built:
         shutil.copy(os.path.join(built, f), out)
-        if not f.endswith(".a") and version_key(newest_glibc(os.path.join(out, f))) > version_key(GLIBC_FLOOR):
-            raise SystemExit(f"{name}: {f} needs {newest_glibc(os.path.join(out, f))} (the floor is {GLIBC_FLOOR})")
-    linux_libs(cpu, sysroot_lib, os.path.join(out, "lib"))
-    write_third_party(triple, os.path.join(out, "third_party"))
+        target.check_built(os.path.join(out, f))
+    target.make_lib(os.path.join(out, "lib"))
+    write_third_party(target.triple, os.path.join(out, "third_party"))
     return out
 
 

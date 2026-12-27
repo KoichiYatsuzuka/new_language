@@ -36,7 +36,8 @@
 
 ## 3. 未決事項（返事をもらうまで消さない）
 
-なし。
+- **U-17: 配る Windows 版の `arrow` の隣にも、部品の `lib/`（8-6）を置くか。** 置けば、Windows の利用者は Visual Studio と Windows SDK を入れずに、clang と lld だけで `--compile`・`--standalone`・`--standalone-exe` を使える。
+  この PC では、置いた形で `gate/` と目標 1・2 の件数が今と同じだった。(A) 置く（推奨）。(B) 今のまま、SDK とリンクする。
 
 ## 3.1 決めたこと
 
@@ -50,7 +51,7 @@ D-28 のために、フェーズ 8 の全部のタスクで守ること:
 
 ## 4. 今の状態（2026-12-27）
 
-- 目標 1〜4 の条件に届いた: §2 の表の OS と CPU の全部で通った。目標 5 は 8-5 まで済んだ: Windows で作った目標 1・2 のプログラムが、Linux の 3 つの CPU で動く。Windows AArch64・macOS 向けは、まだエラーにする。
+- 目標 1〜4 の条件に届いた: §2 の表の OS と CPU の全部で通った。目標 5 は、Windows で作った目標 1・2 のプログラムが Linux の 3 つの CPU で動く（8-5）。Windows AArch64 向けは全部作れるが、まだ走らせていない（8-6）。macOS 向けは、まだエラーにする。
 - 相手による違い（生成 IR・clang への指定・リンクするもの・ファイル名・C の型の幅）は、`src/build_target.rs` の `Target` だけで決まる（8-2）。`--target` が無ければ、動いている機械（`Target::HOST`）。
 - 部品一式と `arrow` の Linux 版は glibc 2.34 以降で動く（前は 2.39・8-3）。作るプログラムも、部品の `lib/` とリンクすれば同じ（8-5）。ソースから `cargo build` しただけの Linux の `arrow` には `lib/` が無く、その機械の glibc が要る。
 - 別の CPU 向けに clang を走らせること自体は、試験の道具で済んでいる（`host_clang.py`・7-6）。
@@ -77,7 +78,7 @@ D-28 のために、フェーズ 8 の全部のタスクで守ること:
 | 8-3 | 済み（2026-12-26）: 相手の部品の置き場 `<arrow のフォルダ>/targets/<相手>/`（`src/target_parts.rs`）。Linux の 3 つの CPU の部品一式を `cross_build.py <相手> --parts <arrow のフォルダ> --package <出力>` で作る。C のライブラリは、名前だけを書いた `.so` と自前の起動コード（`lib/`）。版はファイルに書いた印を読んで照らす。記録の「8-3」 |
 | 8-4 | 済み（2026-12-27）: `--compile` と `--standalone` の `--target`（Linux の 3 つの CPU）。Windows で作った目標 1 のプログラムは、3 つとも 842 / 844 で、その機械で作ったときと同じ。余った引数・知らない相手はエラー（`src/cli/build_args.rs`）。`AR_DUMP_LL_TARGET` は `--target` に置き換えた。記録の「8-4」 |
 | 8-5 | 済み（2026-12-27）: `--standalone-exe` の `--target`（Linux の 3 つの CPU）。`--bundle` は、相手をフォルダから知る。Windows で作った目標 2 のプログラムは、3 つとも 843 / 844 で、その機械で作ったときと同じ。配る Linux 版の `arrow` の隣にも `lib/` を置き、Linux の上で作ったプログラムも glibc 2.34 以降で動くようにした。記録の「8-5」 |
-| 8-6 | Windows AArch64: まず Windows SDK と VC++ の ARM64 のライブラリでリンクする。Windows でない機械からも作れるように、SDK に頼らない形（名前から作った import ライブラリ）にできるかを調べる。CI は、x86-64 のジョブで作って相手のジョブで走らせる形にする |
+| 8-6 | 実装は済み（2026-12-27）・CI の実行が残る（push が要る）: Windows AArch64 と x86-64 向け。Windows SDK も VC++ も要らない形（名前から作った import ライブラリと自前の始まり・`windows_parts.py`）にした。Windows x86-64 で 844 / 844・844 / 844 作れた。Linux の仮想マシンからも Windows 向けに作れ、この PC で動いた。残り: `made-1` のタグを push し、`made_programs.yml` の件数が 843 / 844・843 / 844（その機械で作ったとき）と同じか。記録の「8-6」 |
 | 8-7 | macOS: SDK を使わず、名前だけを書いたライブラリ（7-10 と同じ形）と `ld64.lld` でリンクする。AArch64 の起動に要る署名も確かめる。できなければ、理由と代わりの案を §3 に載せる |
 | 8-8 | 作る側を増やせることの確かめ: Linux x86-64 の仮想マシンで Linux AArch64 向けに作り、目標 5 の試験を通す |
 | 8-9 | 文書（README・`partial-compile` スキル・`release` スキル）と例題・`gate/` の禁止の形（知らない相手・部品が無い）・全部のゲート |

@@ -110,6 +110,10 @@ target/release/arrow examples/basics/variable.ar
   A Linux program needs only the system's glibc and `libgcc_s`; Python 3.12's shared library is needed only by programs that use Python. Programs built by a
   packaged `arrow` (one with a `lib/` folder next to it) run on glibc 2.34 or newer; those built by an `arrow` compiled from source as above need the glibc of the
   machine that built them, or a newer one.
+- 別の OS・CPU 向けのプログラムは `--target` で作れます（例: `arrow --standalone-exe run.ar -o out --target windows-aarch64`）。要るのは clang・lld と、`arrow` のフォルダの
+  `targets/<OS>-<CPU>/` に展開した相手向けの部品（`arrow-<版>-target-<OS>-<CPU>.tar.gz`）だけです。Windows 向けに Windows SDK と Visual Studio は要りません。macOS 向けは、まだ作れません。/
+  `--target` builds a program for another system. It needs clang, lld and the parts for that system unpacked in `arrow`'s folder; no Windows SDK or Visual Studio is
+  needed for Windows. macOS is not possible yet.
 - `.arc` とプログラムは、作った OS と CPU だけで動きます。別の OS・CPU で作った `.arc` は、理由を書いた警告を出してソースから読み直します（ソースが無ければエラー）。/
   `.arc` files and programs run only on the OS and CPU they were built on.
 - macOS では Xcode のコマンドライン ツールと Python 3.12（python.org のもの）を入れ、`PYO3_PYTHON=python3.12` を付けて同じ `cargo build` を走らせます。

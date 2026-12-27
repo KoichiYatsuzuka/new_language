@@ -6,9 +6,9 @@
 //   main.ll                       記号の表（名前の順）と `main`（ここで作る・読む側は `crate::linked`）
 //   arrow_standalone_rt.lib       実行時の静的ライブラリ（`crates/arrow-standalone`・VM は無い。Windows 以外は `libarrow_standalone_rt.a`）
 //
-// リンカーは clang が呼ぶ（`.arc` の DLL を作るときと同じもの）。要る Windows の import ライブラリも、DLL を作るときに要る Windows SDK のもの。
-// Linux は glibc と `libgcc_s`、macOS は OS のライブラリに頼る（静的には入れない・7-5・U-13）。Linux 向けは、部品の `lib/`（名前だけのライブラリと
-// プログラムの始まり・8-3）があればそれとリンクし、作る機械のものは使わない（8-5・`TargetParts::program_link_args`）。
+// リンカーは clang が呼ぶ（`.arc` の DLL を作るときと同じもの）。部品の `lib/`（名前だけのライブラリとプログラムの始まり・8-3・8-6）があればそれと
+// リンクし、作る機械のものは使わない（`TargetParts::program_link_args`）。無ければ（この機械向けだけ）、Windows は Windows SDK と VC++ のもの、Linux は
+// glibc と `libgcc_s`、macOS は OS のライブラリとリンクする。どの形でも、OS のものを静的には入れない（7-5・U-13）。
 
 use super::module_compiler::{private_temp_dir, run_clang, ModuleObject};
 use crate::build_target::Target;
@@ -38,11 +38,14 @@ const SYSTEM_LIBS_WINDOWS: &[&str] = &[
 const SYSTEM_LIBS_LINUX: &[&str] = &["gcc_s", "util", "rt", "pthread", "m", "dl", "c"];
 const SYSTEM_LIBS_MACOS: &[&str] = &["iconv", "System", "c", "m"];
 
-/// リンカーへの指定。C ランタイムは `arrow.exe` と同じ組み合わせにする（`.cargo/config_template.toml`・D-2）: UCRT は OS のもの、VCRUNTIME は静的。
+/// VC++ のライブラリとリンクするときの、C ランタイムの指定。`arrow.exe` と同じ組み合わせにする（`.cargo/config_template.toml`・D-2）: UCRT は OS のもの、
+/// VCRUNTIME は静的。
+const C_RUNTIME_WINDOWS: [&str; 2] = ["-Wl,/NODEFAULTLIB:libucrt.lib", "-Wl,/DEFAULTLIB:ucrt.lib"];
+
+/// リンカーへの指定。
 /// ⚠ `/OPT:ICF`（中身の同じ関数を 1 つにまとめる）は静的ライブラリの Rust の関数だけに効く。モジュールの関数は関数ごとの節に分けていないので、
 ///   まとめられず、番地で見分けられる（`ar_closures` の表などが番地を鍵にする）。clang に `-ffunction-sections` を足さないこと。
-const LINK_OPTIONS_WINDOWS: &[&str] =
-    &["-Wl,/NODEFAULTLIB:libucrt.lib", "-Wl,/DEFAULTLIB:ucrt.lib", "-Wl,/OPT:REF", "-Wl,/OPT:ICF"];
+const LINK_OPTIONS_WINDOWS: &[&str] = &["-Wl,/OPT:REF", "-Wl,/OPT:ICF"];
 // 使わない関数と、使わないライブラリへの依存を捨て、記号の名前を消す（元の名前を残さない・6-6）。`--no-relax` は `build.rs` の
 // `keep_python_slots` と同じ理由
 const LINK_OPTIONS_LINUX: &[&str] = &["-fPIE", "-pie", "-Wl,--gc-sections", "-Wl,--as-needed", "-Wl,-s", "-Wl,--no-relax"];
@@ -88,7 +91,10 @@ fn link_in(dir: &Path, objects: &[&ModuleObject], lib: &Path, target: Target) ->
     }
     let (python, python_data) = if here { (PYTHON.unwrap_or_default(), PYTHON_DATA) } else { ("", None) };
     let (system_libs, link_options) = options(target.os);
-    let c_libs = TargetParts::find(target)?.program_link_args().unwrap_or_else(|| system_libs.iter().map(|l| format!("-l{l}").into()).collect());
+    let c_libs = TargetParts::find(target)?.program_link_args().unwrap_or_else(|| {
+        let runtime = C_RUNTIME_WINDOWS.iter().filter(|_| target.os.is_windows()).map(|o| (*o).into());
+        system_libs.iter().map(|l| format!("-l{l}").into()).chain(runtime).collect()
+    });
     let write = |name: &str, bytes: &[u8]| {
         std::fs::write(dir.join(name), bytes).map_err(|e| format!("Error: cannot write '{}': {e}", dir.join(name).display()))
     };
