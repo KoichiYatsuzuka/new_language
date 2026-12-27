@@ -44,6 +44,26 @@ pub(super) extern "C-unwind" fn ar_compact_many(handles_in: *const i64, n: i32, 
     with_state(|s| compact_kept(&mut s.borrow_mut().arena, ins, outs, save as usize));
 }
 
+/// `drop_slot`（open_bugs.md の #171）: 変数に入れ直す前のハンドル `old` が、残すハンドル `keep`（`n` 個）のどれとも違えば、スロットの値を
+/// 手放して `None` にする。同じなら、ほかの変数（か呼び出し元）がまだ使っている。
+pub(super) extern "C-unwind" fn ar_drop_slot(old: i64, keep: *const i64, n: i32) {
+    if old < 3 || crate::interpreter::native_api::is_pinned(old) {
+        return;
+    }
+    // SAFETY: 生成コードはスタックに置いた `n` 個の配列を渡す（変数が 1 つはあるので空にはならない）
+    let keep = unsafe { std::slice::from_raw_parts(keep, n as usize) };
+    if keep.contains(&old) {
+        return;
+    }
+    let value = with_state(|s| match s.borrow_mut().arena.get_mut(old as usize) {
+        // 決まった持ち手（小さい整数など）のスロットは皆で使う
+        Some(v) if fixed_handle(v).is_none() => std::mem::replace(v, Value::None),
+        _ => Value::None,
+    });
+    // Python のデストラクタが Arrow を呼びうるので、状態を借りずに手放す
+    drop(value);
+}
+
 /// アリーナを保存点 `save` まで巻き戻し、`ins` の持ち手の値だけを残す（新しい持ち手を `outs` の同じ位置に書く）。
 ///
 /// 保存点より上の残す値は、**写さずに**番号の小さい順に保存点から詰める（speed_plan.md 2-30）。⚠ 以前は残す値を全部写して `Vec` に

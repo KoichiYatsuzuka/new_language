@@ -246,6 +246,8 @@ table_entries! {
     CB_CALL_EXTERN = call_extern;
     /// `mut` でない仮引数が Python のオブジェクトを受けていれば `TypeError`（open_bugs.md #121・`py_params.rs`・`check_param`）
     CB_CHECK_PARAM = check_param;
+    /// 変数に入れ直す前の値のスロットを空にする（open_bugs.md の #171・`py_temps.rs`・`drop_slot`）
+    CB_DROP_SLOT = drop_slot;
 }
 
 table_entries! {
@@ -434,7 +436,7 @@ pub(super) fn cb_fail(field: usize) -> CbFail {
     use CbFail::*;
     match field {
         CB_MAKE_INT | CB_MAKE_FLOAT | CB_MAKE_STR | CB_MAKE_STR_IC | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_ARENA_SAVE | CB_ARENA_COMPACT
-            | CB_COMPACT_MANY | CB_MAKE_CELL | CB_GET_CELL | CB_SET_CELL | CB_METHOD_GUARD
+            | CB_COMPACT_MANY | CB_DROP_SLOT | CB_MAKE_CELL | CB_GET_CELL | CB_SET_CELL | CB_METHOD_GUARD
             | CB_SET_FRESH | CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_NUM_FIELD_PTR | CB_NUM_FIELD_READ_PTR | CB_NEW_INSTANCE
             | CB_ELEM_NUM_PTR | CB_ITER_DROP | CB_EXC_PENDING | CB_CATCH_EXCEPTION | CB_EXC_MATCH | CB_CATCH_PENDING | CB_HANDLED_IS | CB_HANDLED_ADDR | CB_END_HANDLING | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_FN_TYPED_PTR | CB_LIST_APPEND
             | CB_OBJ_RC_SLOW | CB_OBJ_TO_HANDLE | CB_TAGGED_HANDLE | CB_HANDLE_TAGGED | CB_HANDLE_OBJ | CB_ALLOC_INSTANCE | CB_ALLOC_INSTANCE_DESC | CB_OBJ_GIVE_HANDLE
@@ -521,6 +523,7 @@ pub(super) fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_ARENA_SAVE    => ("i64",    ""),
         CB_ARENA_COMPACT => ("i64",    "i64, i64"),
         CB_COMPACT_MANY  => ("void",   "ptr, i32, i64, ptr"),
+        CB_DROP_SLOT     => ("void",   "i64, ptr, i32"),
         CB_TO_INT        => ("i64",    "i64"),
         CB_TO_FLOAT      => ("double", "i64"),
         CB_LIST_APPEND   => ("i64",    "i64, i64"),

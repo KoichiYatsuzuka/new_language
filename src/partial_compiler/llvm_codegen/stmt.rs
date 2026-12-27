@@ -126,6 +126,7 @@ impl<'a> GenCtx<'a> {
                 }
                 let (v, vt) = self.gen_assigned_value(name, value);
                 if let Some((ptr, st)) = self.locals.get(name).cloned() {
+                    let old = self.handle_to_rebind(&ptr, st, value);
                     let coerced = match st {
                         Ty::Int   => self.to_i64(&v, vt),
                         Ty::Float => self.to_f64(&v, vt),
@@ -141,6 +142,7 @@ impl<'a> GenCtx<'a> {
                     if st == Ty::Handle {
                         self.owned_test_assign(name, &coerced);
                     }
+                    self.drop_rebound(old);
                 }
             }
             Stmt::CompoundAssign { name, op, value, node_id, .. } => {
@@ -190,7 +192,9 @@ impl<'a> GenCtx<'a> {
                         self.call_cb(CB_BIND_VALUE, &[format!("i32 {}", crate::interpreter::BindCopy::DeepCopy as i32), format!("i64 {h}")])
                     }
                 };
+                let old = self.handle_to_rebind(&ptr, lt, value);
                 self.store_val(lt, &coerced, &ptr);
+                self.drop_rebound(old);
             }
             // 代入は VM の `SetAttr` / `SetTraitAttr` と同じ入口（`attr_assign_evaled` / `trait_assign_evaled`・1-4）。
             // 代入先の形は `stmt_eligible` が `obj.attr` / `obj::T.attr` に絞っている。

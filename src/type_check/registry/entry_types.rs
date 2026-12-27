@@ -20,6 +20,7 @@ use crate::module_path::{builtin_name, clashing_entry_type, strip_absolute, type
 use crate::nested_templates::{class_like, method_instance_name};
 use crate::template_imports::{arrow_import, instance_decl_name};
 use crate::template_subst::{subst_stmts, subst_type};
+use crate::type_check::types::InferredType;
 
 /// 入口のファイルの文を集める。別の名前で登録する型は [`clashing_entry_types`] と [`passed_stubs`]。
 pub(in crate::type_check) fn collect_entry(builder: &mut TypeRegistryBuilder, stmts: &[Stmt]) {
@@ -69,7 +70,7 @@ fn clashing_entry_types(stmts: &[Stmt]) -> HashMap<String, String> {
     found
 }
 
-/// 同じ名前の型を宣言したモジュールのテンプレートへ渡した組み込みの例外の名前（open_bugs.md の #160）。展開器が、具体化の名前に
+/// 同じ名前の型を宣言したモジュールのテンプレートへ渡した組み込みの型（例外・`enum`・`new_type`・protocol）の名前（open_bugs.md の #160・#173）。展開器が、具体化の名前に
 /// `__mod__.__builtins__.KeyError` と書いたもの。
 fn passed_builtins(stmts: &[Stmt]) -> Vec<String> {
     let mut found = std::collections::BTreeSet::new();
@@ -77,17 +78,25 @@ fn passed_builtins(stmts: &[Stmt]) -> Vec<String> {
     found.into_iter().collect()
 }
 
-/// 組み込みの例外 `names` を、`__builtins__.KeyError` の名前で登録し直す（open_bugs.md の #160）。組み込みの例外だけを
+/// 組み込みの型 `names` を、`__builtins__.KeyError` の名前で登録し直す（open_bugs.md の #160・#173）。組み込みの型だけを
 /// 載せたレジストリで呼ぶ。`main_own` は、そのうち入口のファイルが同じ名前の型を宣言しているもの（そこでは素の名前がその宣言を指す）。
 fn register_passed_builtins(reg: &mut TypeRegistry, names: &[String], main_own: &HashSet<&str>) {
     for n in names {
         let q = format!("{}.{n}", crate::module_path::BUILTIN_SEGMENT);
         reg.known_class_names.insert(q.clone());
-        if let Some(bases) = reg.class_bases.get(n).cloned() {
-            reg.class_bases.insert(q.clone(), bases);
+        copy_entry(&mut reg.class_bases, &q, n);
+        copy_entry(&mut reg.class_field_details, &q, n);
+        copy_entry(&mut reg.class_fields, &q, n);
+        copy_entry(&mut reg.new_type_originals, &q, n);
+        copy_entry(&mut reg.known_protocols, &q, n);
+        copy_entry(&mut reg.template_params, &q, n);
+        if reg.builtin_protocols.contains(n) {
+            reg.builtin_protocols.insert(q.clone());
         }
-        if let Some(fields) = reg.class_field_details.get(n).cloned() {
-            reg.class_field_details.insert(q.clone(), fields);
+        // `enum` のメンバーは、その `enum` の型の値
+        if let Some(members) = reg.enum_members.get(n) {
+            let members = members.keys().map(|m| (m.clone(), InferredType::NamedInstance(q.clone()))).collect();
+            reg.enum_members.insert(q.clone(), members);
         }
         if main_own.contains(n.as_str()) {
             reg.scopes.table_mut(0).names.insert(n.clone(), n.clone());
@@ -98,6 +107,13 @@ fn register_passed_builtins(reg: &mut TypeRegistry, names: &[String], main_own: 
         if let Some(q) = reg.passed_builtins.get(b) {
             *b = q.clone();
         }
+    }
+}
+
+/// 表の `from` の行を `to` の名前でも引けるようにする。
+fn copy_entry<V: Clone>(table: &mut HashMap<String, V>, to: &str, from: &str) {
+    if let Some(v) = table.get(from).cloned() {
+        table.insert(to.to_string(), v);
     }
 }
 

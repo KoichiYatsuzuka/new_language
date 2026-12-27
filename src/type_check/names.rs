@@ -50,6 +50,17 @@ pub(crate) fn is_runtime_global_name(name: &str) -> bool {
     RUNTIME_GLOBAL_NAMES.contains(&name) || is_builtin_exception(name) || is_builtin_protocol(name)
 }
 
+/// 型レジストリが、宣言した型と同じ表で引く組み込みの型か（例外・`enum`・`new_type`・protocol）。同じ名前の型を宣言したモジュールの
+/// テンプレートへ渡すと、`__builtins__.Path` の名前で登録し直す（`registry::entry_types`・open_bugs.md の #160・#173）。
+/// ⚠ `int`・`Signal` などは、型検査がその名前で見分ける所があるので含めない。
+pub(crate) fn is_builtin_class_name(name: &str) -> bool {
+    let is_enum = |d: &crate::ast::Stmt| matches!(d, crate::ast::Stmt::EnumDef { name: n, .. } if n == name);
+    is_builtin_exception(name)
+        || is_builtin_protocol(name)
+        || crate::builtin_names::is_builtin_new_type(name)
+        || super::builtins::type_decls().iter().any(is_enum)
+}
+
 pub(crate) const RUNTIME_BUILTIN_NAMES: &[&str] = &[
     // 組み込みの型（`register_builtin_globals`）
     "int", "uint", "str", "bytes", "float", "complex", "bool", "dict", "set", "function", "len", "slice",

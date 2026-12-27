@@ -60,6 +60,7 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_ARENA_SAVE, "ARENA_SAVE", Arena),
     (CB_ARENA_COMPACT, "ARENA_COMPACT", Arena),
     (CB_COMPACT_MANY, "COMPACT_MANY", Arena),
+    (CB_DROP_SLOT, "DROP_SLOT", Arena),
     (CB_TO_INT, "TO_INT", Handle),
     (CB_TO_FLOAT, "TO_FLOAT", Handle),
     (CB_LIST_APPEND, "LIST_APPEND", Handle),

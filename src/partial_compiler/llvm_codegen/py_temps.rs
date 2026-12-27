@@ -8,8 +8,8 @@
 //
 // 読んだ値がスロットに残りうる文と、`if` / `while` の条件・`match` の対象だけを、保存点と巻き戻しで挟む。文が書いたローカル変数の
 // ハンドルは残す（ループの反復の終わりと同じ `CB_COMPACT_MANY`）。
-// ⚠ 対象にするのは静的に Python のオブジェクトと言える値だけ。`Any` の値と、変数に入れ直す前の値（`mut v = d["a"]` の後の
-//   `v = m.node()`）は、今までどおり関数を抜けるかループの反復が終わるまで残る。
+// 変数に入れ直す前の値（`mut v = d["a"]` の後の `v = m.node()`）は、変数のスロットに残る。新しい値を書いた後に `CB_DROP_SLOT` で手放す
+// （[`GenCtx::drop_rebound`]・open_bugs.md の #171）。
 
 use super::py_params::may_hold_python;
 use super::*;
@@ -33,10 +33,23 @@ impl<'a> GenCtx<'a> {
             Expr::Ident { name, .. } => !self.is_local(name) && self.static_type(e).is_some() && self.python_global(e),
             Expr::Call { .. } | Expr::Attr { .. } | Expr::Subscript { .. } => {
                 self.python_value(e)
-                    || self.python_result(e) && self.static_type(e).is_none_or(|t| may_hold_python(t, &self.arrow_classes))
+                    || (self.python_result(e) || self.read_from_any(e)) && self.static_type(e).is_none_or(|t| may_hold_python(t, &self.arrow_classes))
             }
             _ => false,
         }
+    }
+
+    /// `e` が、型が `Any` の値（Python のオブジェクトでありうる）の読み・呼び出しか（`x: Any` の `x["a"]`・`x.f`・`x.m()`）。
+    fn read_from_any(&self, e: &Expr) -> bool {
+        let source = match e {
+            Expr::Call { func, .. } => match &**func {
+                Expr::Attr { object, .. } => object,
+                _ => func,
+            },
+            Expr::Attr { object, .. } | Expr::Subscript { object, .. } => object,
+            _ => return false,
+        };
+        matches!(self.static_type(source), Some(crate::type_check::InferredType::Any))
     }
 
     /// 式 `e` を評価すると Python のオブジェクトがスロットに残るか。`taken` は `e` の値を使う側がスロットから取り出すか（Python の
@@ -170,6 +183,47 @@ impl<'a> GenCtx<'a> {
             }
             _ => false,
         }
+    }
+
+    /// ローカル変数（領域 `ptr`・種類 `ty`）に `value` を入れ直す前のハンドル。入れ直した後で [`Self::drop_rebound`] に渡す。Python の
+    /// オブジェクトを持ちえない所と、式の中の本体（評価の途中の値が同じハンドルを持ちうる）では `None`。
+    pub(super) fn handle_to_rebind(&mut self, ptr: &str, ty: Ty, value: &Expr) -> Option<String> {
+        use crate::type_check::InferredType as T;
+        let no_python = self.py_names.is_empty() || self.typed_mode || self.blk_mode || ty != Ty::Handle || !self.block_stack.is_empty();
+        if no_python || self.static_type(value).is_some_and(|t| *t != T::None && !may_hold_python(t, &self.arrow_classes)) {
+            return None;
+        }
+        let old = self.fresh_reg();
+        self.ec(&format!("{old} = load i64, ptr {ptr}"));
+        Some(old)
+    }
+
+    /// 入れ直した変数の前のハンドル `old` の値を手放す（`CB_DROP_SLOT`）。入れ直した後の変数を含むローカル変数と、呼び出し元が渡した
+    /// 仮引数のハンドルのどれかと同じスロットなら、実行時に何もしない。
+    pub(super) fn drop_rebound(&mut self, old: Option<String>) {
+        let Some(old) = old else { return };
+        if self.terminated {
+            return;
+        }
+        let mut kept: Vec<String> = self.locals.values().filter(|(_, t)| *t == Ty::Handle).map(|(p, _)| p.clone()).collect();
+        kept.sort();
+        kept.dedup();
+        let mut regs: Vec<String> = self.py_param_regs.clone();
+        for p in kept {
+            let r = self.fresh_reg();
+            self.ec(&format!("{r} = load i64, ptr {p}"));
+            regs.push(r);
+        }
+        let n = regs.len();
+        let arr = format!("%_keep{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{arr} = alloca [{n} x i64], align 8"));
+        for (i, r) in regs.iter().enumerate() {
+            let slot = self.fresh_reg();
+            self.ec(&format!("{slot} = getelementptr inbounds [{n} x i64], ptr {arr}, i32 0, i32 {i}"));
+            self.ec(&format!("store i64 {r}, ptr {slot}"));
+        }
+        self.call_cb(CB_DROP_SLOT, &[format!("i64 {old}"), format!("ptr {arr}"), format!("i32 {n}")]);
     }
 
     /// `if` / `while` の条件を評価する（[`Self::gen_cond`]）。条件が読んだ Python のオブジェクトは、分岐の前に手放す。

@@ -19,6 +19,7 @@ impl<'a> GenCtx<'a> {
         // 持ち上げた入れ子の `fn` の呼び出しを引く鍵（2-24・`lifted_call`）
         self.lift_fn = name.to_string();
         self.begin_cells(name);
+        self.py_param_regs.clear();
         // リゾルバが AST に書いた slot 割り当てを収穫する（#11 R2-a′）。
         // codegen は採番せず、この表を権威として `Resolution::Local` 読みを slot 索引で解決する。
         self.name_to_slot = harvest_local_slots(body);

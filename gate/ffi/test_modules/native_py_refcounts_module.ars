@@ -7,6 +7,12 @@ fn takes(mut n: pm.Node) -> int:
 fn after_reads() -> dict[str,int]:
     ...
 
+fn rebound(mut d: dict[str,pm.Node], mut p: pm.Node, mut x: Any) -> dict[str,int]:
+    ...
+
+fn after_rebinds() -> dict[str,int]:
+    ...
+
 class Box:
     mut n: pm.Node
     mut xs: list[pm.Node]

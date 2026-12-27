@@ -101,6 +101,7 @@ impl<'a> GenCtx<'a> {
             preread_fields:        HashMap::new(),
             binding_mut:           HashMap::new(),
             fresh_regs:            HashSet::new(),
+            py_param_regs:         Vec::new(),
             built_regs:            HashSet::new(),
             overwritten:           Default::default(),
             built_blocks:          HashMap::new(),

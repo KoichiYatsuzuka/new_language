@@ -63,6 +63,11 @@ impl<'a> GenCtx<'a> {
     /// 捕まえた変数の仮引数（入れ子の関数・`async` の本体）は束縛ではないので確かめない。
     pub(super) fn emit_python_param_checks(&mut self, name: &str, params: &[Param]) {
         let own = self.own_params.get(name).copied().unwrap_or(params.len());
+        for i in 0..params.len() {
+            if self.fn_sigs[name].param_tys[i] == Ty::Handle {
+                self.py_param_regs.push(format!("%_h{i}"));
+            }
+        }
         for (i, p) in params.iter().enumerate().take(own) {
             if p.mutable || p.name == "self" || self.fn_sigs[name].param_tys[i] != Ty::Handle {
                 continue;

@@ -201,7 +201,7 @@ impl TypeNames {
     /// 登録する。
     ///
     /// `Err`: その名前で書き分けられないとき。スタブのモジュールの名前が、ほかのモジュールと同じ（`import[cs-proc] probe` と `import probe`）か、
-    /// 関数の中の `enum`・例外でない組み込みの型と同じ名前の型が `to` にある（[`Self::unknown_word`]）。
+    /// 関数の中の `enum`・表で名前を引かない組み込みの型（`int`・`Signal` など）と同じ名前の型が `to` にある（[`Self::unknown_word`]）。
     pub(super) fn translate(&self, arg: &str, from: &str, to: &str) -> Result<String, String> {
         let mut failed = None;
         let out = map_type_names(arg, |word| {
@@ -265,13 +265,13 @@ impl TypeNames {
     }
 
     /// 書いたファイルの最上位の型でない名前 `word`（組み込みの型・関数の中の `enum`）を、モジュール `to` の本体に置く綴り。`to` に同じ名前の
-    /// 型があると、そちらを指してしまうので、組み込みの例外は `__mod__.__builtins__.KeyError` と書く（open_bugs.md の #160）。関数の中の `enum` は
-    /// 呼び出しのたびに作る別の型で、最上位から指す綴りが無いので `Err`。例外でない組み込みの型（`Path` など）も `Err`（#173）。
+    /// 型があると、そちらを指してしまうので、組み込みの型は `__mod__.__builtins__.KeyError` と書く（open_bugs.md の #160・#173）。関数の中の `enum` は
+    /// 呼び出しのたびに作る別の型で、最上位から指す綴りが無いので `Err`。表で名前を引かない組み込みの型（`int`・`Signal` など）も `Err`。
     fn unknown_word(&self, word: &str, to: &str) -> Result<String, String> {
         if to.is_empty() || word.contains('.') || self.resolve(to, word).is_none() {
             return Ok(word.to_string());
         }
-        if crate::builtin_names::is_builtin_exception(word) {
+        if crate::type_check::names::is_builtin_class_name(word) {
             return Ok(absolute_type(crate::module_path::BUILTIN_SEGMENT, word));
         }
         let why = match crate::type_check::names::is_runtime_global_name(word) {

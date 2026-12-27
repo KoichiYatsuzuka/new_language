@@ -1000,6 +1000,8 @@ struct GenCtx<'a> {
     /// `let` / `mut` の束縛がこれなら `ar_bind_value` に `BindCopy::FRESH_BIT` を付ける（共有していなければ複製しない・12-1）。
     /// ⚠ メソッド・関数の呼び出しの結果は入れない（ネイティブの呼ばれた側が引数のハンドルをそのまま返しうる）
     fresh_regs: HashSet<String>,
+    /// 今の関数がハンドルで受けた仮引数のレジスタ（呼び出し元のスロット・`py_temps.rs` の `drop_rebound` が手放さない）
+    py_param_regs: Vec<String>,
     /// `fresh_regs` のうち、クラスの生成（`C(..)`）の結果のレジスタ（object_memory_plan.md 3-1 の ⅳ の ①）。`xs.append(..)`・
     /// 生成の引数に渡すとき、コールバックへ「生成の結果」と知らせる（入れ子の値まで共有していなければ格納の走査を省く）。
     built_regs: HashSet<String>,

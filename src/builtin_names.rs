@@ -195,7 +195,8 @@ mod tests;
 ///   として登録されているのに、ここに無かったので `let p: pointer = id(x)` や `p is pointer` が「知らない型」になっていた。
 pub(crate) const BUILTIN_NEW_TYPES: [(&str, &str); 4] = [("Path", "str"), ("Index", "int"), ("Size", "int"), ("pointer", "uint")];
 
-/// `name` は組み込みの `new_type` か。
+/// `name` は組み込みの `new_type` か（型レジストリでの別の綴り `__builtins__.Path` も・`module_path::builtin_name`）。
 pub(crate) fn is_builtin_new_type(name: &str) -> bool {
+    let name = crate::module_path::builtin_name(name).unwrap_or(name);
     BUILTIN_NEW_TYPES.iter().any(|(n, _)| *n == name)
 }

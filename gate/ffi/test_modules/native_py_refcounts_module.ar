@@ -109,6 +109,58 @@ fn after_reads() -> dict[str, int]:
         got["hits"] = hits
     return got
 
+# ── 変数に入れ直した値（open_bugs.md の #171）──
+# 前の値が残っていると、`v` に入れ直した後も `d["a"]` の数が増えたまま
+fn rebound(mut d: dict[str, pm.Node], mut p: pm.Node, mut x: Any) -> dict[str, int]:
+    mut got: dict[str, int] = {}
+    mut v = d["a"]
+    v = pm.node()
+    d["a"]["k"] = 1
+    got["after a rebind"] = pm.last_seen()
+    v = d["a"]
+    mut w = v
+    v = pm.node()
+    got["another variable keeps it"] = w.count_self()
+    w = pm.node()
+    d["a"]["k"] = 1
+    got["after both are rebound"] = pm.last_seen()
+    for i in range(3):
+        v = d["a"].me()
+        if i == 1:
+            v = pm.node()
+    v = pm.node()
+    d["a"]["k"] = 1
+    got["after a loop"] = pm.last_seen()
+    # 呼び出し元の値は、仮引数に入れ直しても残る
+    mut same = p
+    p = pm.node()
+    got["the caller keeps its value"] = same.count_self()
+    p = pm.node()
+    same = pm.node()
+    got["the rebound parameter"] = p.count_self()
+    mut o: Option[pm.Node] = d["a"]
+    o = None
+    d["a"]["k"] = 1
+    got["after None"] = pm.last_seen()
+    # 型が `Any` の値の読み
+    if x["a"] is pm.Node:
+        got["hits"] = 1
+    d["a"]["k"] = 1
+    got["after a read from Any"] = pm.last_seen()
+    let picked = block->int:
+        v = d["a"]
+        v = pm.node()
+        block_return v.count_self()
+    got["inside an expression"] = picked
+    return got
+
+fn after_rebinds() -> dict[str, int]:
+    mut d = {"a": pm.node()}
+    mut p = pm.node()
+    mut got = rebound(d, p, d)
+    got["the argument after the call"] = p.count_self()
+    return got
+
 # ── フィールド ──
 class Box:
     mut n: pm.Node

@@ -1,0 +1,38 @@
+# template_arg_home_builtin_types.ar が使うモジュール: 組み込みの型と同じ名前の型と、テンプレートを宣言する
+class Path:
+    let n: int
+
+class Size:
+    let n: int
+
+class Sized:
+    let n: int
+
+class Iterable:
+    let n: int
+
+enum Encoding:
+    A = 7
+
+class Box[T]:
+    let v: T
+
+    fn get(self) -> T:
+        return self.v
+
+    fn has(self, let o: Any) -> bool:
+        return o is T
+
+fn isit[T](let o: Any) -> bool:
+    return o is T
+
+fn same[T](let o: T) -> T:
+    return o
+
+fn wrap[T](let o: T) -> list[T]:
+    let r: list[T] = [o]
+    return r
+
+fn own_encoding() -> int:
+    let e: Encoding = Encoding.A
+    return e.value

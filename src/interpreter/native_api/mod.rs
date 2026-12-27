@@ -1664,6 +1664,8 @@ pub struct ArCallbacks {
     pub call_extern: extern "C-unwind" fn(*const callbacks::extern_calls::ExternFnRow, *const i64, i32, u32) -> i64,
     /// (仮引数の値のハンドル, 仮引数の名前, 長さ) → `mut` でない仮引数が Python のオブジェクトを受けていれば `TypeError`（open_bugs.md #121）
     pub check_param: extern "C-unwind" fn(i64, *const u8, i32) -> i32,
+    /// (入れ直す前のハンドル, 残すハンドルの配列, 数) → 残すハンドルのどれとも違えば、スロットの値を手放して `None` にする（open_bugs.md #171）
+    pub drop_slot: extern "C-unwind" fn(i64, *const i64, i32),
 }
 
 /// `call_method_fast_lit` の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

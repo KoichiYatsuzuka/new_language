@@ -65,6 +65,26 @@ def expected_after_reads() -> dict[str, int]:
     return out
 
 
+def expected_after_rebinds() -> dict[str, int]:
+    """native_py_refcounts_module.ar の `after_rebinds` と同じ形を CPython で書いたときの数。"""
+    d = {"a": node()}
+    d["a"]["k"] = 1
+    one = last_seen()
+    v = node()
+    single = v.count_self()
+    out = {s: one for s in ["after a rebind", "after both are rebound", "after a loop", "after None", "after a read from Any"]}
+    w = d["a"]
+    out["another variable keeps it"] = w.count_self()
+    p = node()
+    same = p
+    out["the caller keeps its value"] = same.count_self()
+    out["the rebound parameter"] = single
+    out["hits"] = 1
+    out["inside an expression"] = single
+    out["the argument after the call"] = single
+    return out
+
+
 def expected() -> dict[str, int]:
     """native_py_refcounts_module.ar と同じ形を CPython で書いたときの数。"""
     out = {}

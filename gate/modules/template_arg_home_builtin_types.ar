@@ -1,0 +1,63 @@
+# template_arg_home_builtin_types.ar — 組み込みの `enum`・`new_type`・protocol を、同じ名前の型を宣言したモジュールのテンプレートへ渡す
+# （open_bugs.md の #173。例外は template_arg_home_builtin.ar）
+#
+# `named` は `class Path` / `enum Encoding` / `class Sized` などを持つ。以前は `named` のものを指してしまうので `TemplateError` で断っていた。
+from ..lib.check import check_eq
+
+import template_arg_home_mods.named as named
+
+let p = Path("a.txt")
+let own = named.Path(3)
+
+# ── new_type ──
+check_eq([named.isit[Path](p), named.isit[Path](own)], [True, False], "is T")
+check_eq([named.isit[named.Path](p), named.isit[named.Path](own)], [False, True], "the module's own type")
+let back: Path = named.same[Path](p)
+check_eq([back is Path, back.value], [True, "a.txt"], "the parameter and the result")
+let ps: list[Path] = named.wrap[Path](p)
+check_eq([ps[0].value, len(ps)], ["a.txt", 1], "list[T]")
+let b: named.Box[Path] = named.Box[Path](p)
+check_eq([b.get().value, b.has(p), b.has(own)], ["a.txt", True, False], "a template class")
+check_eq(named.same[Size](Size(4)).value, 4, "Size")
+
+# ── enum ──
+let e: Encoding = named.same[Encoding](Encoding.UTF_8)
+check_eq([e == Encoding.UTF_8, e.value], [True, 1], "an enum")
+check_eq([named.isit[Encoding](e), named.isit[Encoding](named.Encoding.A)], [True, False], "is an enum")
+check_eq(named.own_encoding(), 7, "the module's own enum")
+
+# ── protocol ──
+check_eq([named.isit[Sized]([1]), named.isit[Sized](1)], [True, False], "a protocol")
+let s: Sized = named.same[Sized]([1, 2])
+check_eq(len(s), 2, "a value of a protocol")
+let it: Iterable[int] = named.same[Iterable[int]]([1, 2])
+check_eq([x + 1 for x in it], [2, 3], "a protocol with type arguments")
+check_eq(named.wrap[Iterable[int]]({3}) != [], True, "list of a protocol")
+
+# ── 組み込みの関数・宣言が使う同じ型とも合う ──
+fn half(let i: Index) -> Index:
+    return i
+let i: Index = named.same[Index](begin)
+check_eq([half(i).value, half(begin).value], [0, 0], "begin is an Index")
+check_eq(["abc"[i], [1, 2, 3][begin:last]], ["a", [1, 2]], "an Index as a subscript")
+
+class Bag:
+    let xs: list[int]
+
+    fn __len__(self) -> int:
+        return len(self.xs)
+
+    fn __iter__(self) -> Iterator[int]:
+        return iter(self.xs)
+
+let bag = Bag([1, 2, 3])
+check_eq(len(named.same[Sized](bag)), 3, "an instance that satisfies the protocol")
+check_eq(sum(named.same[Iterable[int]](bag)), 6, "an instance that satisfies the protocol with type arguments")
+fn total(let xs: Iterable[int]) -> int:
+    return sum(xs)
+check_eq([total(named.same[Iterable[int]]([4])), total([5]), total(bag)], [4, 5, 6], "the same protocol outside the template")
+check_eq([isinstance([1], Sized), isinstance(1, Sized)], [True, False], "isinstance")
+
+let f = open("template_arg_home_builtin_types.ar", FileOpenMode.read, StartPoint.top, encoding = e)
+check_eq(f.read().startswith("# template_arg_home"), True, "an argument of a built-in function")
+f.close()

@@ -725,7 +725,7 @@ When a module is imported, `collect_module_types` does a shallow scan of the mod
 **Type arguments of an imported template's instance** (open_bugs.md #45 / #101 / #107): the instance is placed at the end of the
 template's module, and its type arguments are spelled so that they mean the same type there (`meta_expand/type_names.rs`):
 `__mod__.m.Cow` (module `m`'s class), `__mod__.__main__.Dog` (the entry's), `__mod__.__entry__.Tag` (the entry's, when another module
-declares the same name), `__mod__.__builtins__.KeyError` (a built-in exception the template's module hides with its own type; registered as
+declares the same name), `__mod__.__builtins__.KeyError` (a built-in exception, protocol, `new_type` or enum the template's module hides with its own type, #173; registered as
 `__builtins__.KeyError`, #160); the template module's own class stays bare. `module_path::strip_absolute` turns such a name back into the
 registry's key, also for messages.
 

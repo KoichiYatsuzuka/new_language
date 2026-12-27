@@ -2005,7 +2005,11 @@ compiled code takes the value out of the slot:
 - The receiver is bit 0 of the `CB_SET_FRESH` mask (`emit_call_fresh_mask`, `emit_recv_fresh`); the callback takes it only when it is a
   Python object (`take_receiver`). ⚠ A callback that may follow `CB_SET_FRESH` must read or clear `fresh_mask` on every path, or the mask
   reaches the next call.
-- Known gap: a Python object that is only tested and dropped (open_bugs.md #130).
+- A Python object that is read and not kept (`if d["a"] is None:`) is released at the end of the statement or before the branch
+  (`py_temps.rs`, open_bugs.md #130); reads from a value typed `Any` count too.
+- Rebinding a local (`v = m.node()` after `mut v = d["a"]`) empties the old handle's slot with `CB_DROP_SLOT` (`drop_rebound`, #171),
+  unless another local or an argument of the caller (`py_param_regs`) holds the same slot. ⚠ Not inside the body of an expression
+  (`let x = if c ->T: ..`), where a value being evaluated may hold the handle.
 
 ### Checking values that come from Python (open_bugs.md #21, full_compile_plan.md 5-4)
 

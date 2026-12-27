@@ -1,0 +1,8 @@
+# template_arg_home_builtin_types_error.ar — 組み込みの型を渡したテンプレートでも、同じ名前のモジュールの型とは別の型（open_bugs.md の #173）
+import template_arg_home_mods.named as named
+
+let own = named.Path(3)
+print(named.same[Path](own))  # expect: static CallArgTypeMismatch
+let q: named.Path = named.same[Path](Path("a"))  # expect: static VarTypeMismatch
+print(named.same[Encoding](named.Encoding.A))  # expect: static CallArgTypeMismatch
+print(named.same[Sized](1))  # expect: static ProtocolConformanceFailed
