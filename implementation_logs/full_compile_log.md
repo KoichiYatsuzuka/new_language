@@ -1776,3 +1776,53 @@ RISC-V 64 は CI に無く、7-8 と 7-10 のソースでは走らせ直して�
 - 1 回目の足りない名前はログの末尾に出ていなかった。そのため `platform_gate.py` は、リンクの失敗の始めの `error:` の行も出すようにした。
 - 2 回目のソースでのゲート（この PC）: `gates_every_time` 1,347 / 1,347。`standalone_gate`（ふつうの形）は目標 1・2 とも 697 / 698・Python 146 / 146。`cargo test` は 1,836 件が通り、
   DxLib のヘッダの 1 件だけが落ちる。`compare_native_ir` は 324 / 324 が同じ。5 つの相手の部品も作り直した（Linux の 3 つは、小さいプログラムを作れることだけを見た。リンクの指定は前と同じ）。
+
+## 8-7 macOS 向けの `--target`（2026-12-28）
+
+- 使い方: `arrow --standalone-exe run.ar -o out --target macos-aarch64`（`macos-x86_64` も。`--standalone`・`--compile` も。`--bundle` はフォルダから知る）。作る側に要るのは
+  clang・lld と、相手の部品だけ。**macOS SDK も Mac も要らない**。部品を作る `cross_build.py` にも要らない。
+
+### リンクに要るもの（部品の `lib/`・`scripts/platforms/macos_parts.py`）
+| ファイル | 中身 |
+|---|---|
+| `libSystem.tbd` | OS の C のライブラリの、名前の表（テキスト・約 430 KB）。コードは無い |
+| `python_data.tbd` | 静的ライブラリが使う CPython のデータの名前（42 個・7-10 の「どこにも無いライブラリ」）。静的ライブラリの足りない名前から作る |
+
+- プログラムの始まり（`start.o`）は要らない。OS のローダーが `main` を呼ぶ。
+- 名前の表の元は Zig 0.16.0 のソースにある `libSystem.tbd`（SDK 26.4 の名前）。名前だけを読んで書き直す。部品を作るときの C のヘッダ（mimalloc に要る）も同じソースから取る。
+  CPython の名前は python-build-standalone の `libpython3.12.dylib` から読む。どれもハッシュを照らし、初めの 1 回だけ取る。
+- `make_lib` は、静的ライブラリの足りない名前が全部 `libSystem` か CPython のデータにあるかを見て、無ければ名前を挙げて止まる。
+- 動く版: AArch64 は macOS 11.0 以降、x86-64 は 10.12 以降（`build_target.rs` の `KNOWN`。Rust の標準ライブラリと同じ）。走らせて確かめたのは CI の macOS 15 だけ。
+- **署名**: AArch64 の macOS は、署名の無い実行ファイルと共有ライブラリを動かさない。`ld64.lld` が証明書の要らない署名（ad-hoc）を付ける。署名はファイルの中身のハッシュなので、リンクの後に
+  ファイルを変えると動かなくなる。そのため、rustc がリンクの後にデバッグ情報を捨てる処理を止め（`-Cstrip=none`）、リンカーに捨てさせる（`-S`）。
+  `macos_parts.check_signature` が、ハッシュを 1 ページずつ照らす。
+- ブラウザーなどで受け取ったプログラムは、ad-hoc の署名だけだと、macOS がはじめは開くのを止める。広く配るには、配る人の証明書で署名し直す（README）。
+- 配る macOS 版の `arrow` の隣には `lib/` を置かない（Linux・Windows と違う）。macOS の clang はコマンドライン ツールに入っていて、SDK と Apple のリンカーも一緒に入る。
+  lld は入っていないので、`lib/` に合わせて lld を使わせると、かえって要るものが増える。
+- 直したこと: macOS の共有ライブラリには「自分の名前」が書かれ、指定しないと出力のパスになる。`.arc` の中の機械語に、作った PC の一時フォルダのパスが入っていた（macOS の上で作るときも同じ）。
+  決まった名前を指定した（`module_compiler.rs`・`crates/arrow-runtime/build.rs`）。
+
+### 確かめたこと
+CI（`made_programs.yml`・`made-2` のタグ）。Windows x86-64 で作り、相手の機械で走らせた:
+
+| 回 | コミット | 相手 | 作れた数（目標 1・2） | 動いた数（目標 1・2） | 直したもの |
+|---|---|---|---|---|---|
+| 1 | `b5f916e4` | macOS の 2 つ | 部品を作れず | — | Rust の標準ライブラリのオブジェクトに入っている LLVM のビットコードを、それより古い `llvm-nm` が読めずに落ちた → `--no-llvm-bc` |
+| 1 | `b5f916e4` | Windows AArch64 | 844 / 844・844 / 844 | 843 / 844・843 / 844 | — |
+| 2 | `6c0dda20` | macOS AArch64 | 843 / 844・844 / 844 | 842 / 844・843 / 844 | 作る側のジョブが、作れない `modules.ar` を既知と数えず、失敗の扱いになった（`platform_gate.py`） |
+| 2 | `6c0dda20` | macOS x86-64 | 843 / 844・844 / 844 | 842 / 844・843 / 844 | 同上 |
+| 2 | `6c0dda20` | Windows AArch64 | 844 / 844・844 / 844 | 843 / 844・843 / 844 | — |
+| 3 | `85e46f96` | macOS x86-64 | 843 / 844・844 / 844 | 842 / 844・843 / 844 | なし |
+| 3 | `85e46f96` | macOS AArch64 | 843 / 844・844 / 844 | 走っていない | GitHub が機械を割り当てられず、取り消しになった |
+| 3 | `85e46f96` | Windows AArch64 | 844 / 844・844 / 844 | 843 / 844・843 / 844 | なし |
+
+- 3 回目に AArch64 の Mac で走っていないので、AArch64 の結果は 2 回目のもの。2 回目との違いは、作る側の集計（`platform_gate.py --make`）だけ。
+- 件数は、その機械で作ったとき（「7-2〜7-10」の表）と同じ。落ちるのは `recursion_limit` と、Windows 以外の目標 1 の `modules.ar`（プログラムと `modules/` フォルダが同じ名前になるので、作るときに断る）。
+- 走らせた `arrow` も、Windows の上でビルドしたもの（`cross_build.py --package`）: `.arc` は 252 / 252、ビルドしたファイルの検査（`files`）は 4 / 4。`gate/` の全部は走らせていない
+  （前に CI で確かめた macOS の `arrow` は、macOS の上でビルドしたもの・7-8）。
+
+### ゲート（Windows x86-64）
+- `gates_every_time`: 1,347 / 1,347。`standalone_gate`: 目標 1・2 とも 697 / 698・Python 146 / 146。`compare_native_ir`（基準は 8-6 の exe）: 324 / 324 が同じ。
+- `cargo test`: 1,837 件が通り、`test_real_dxlib_header_structs` だけが落ちる（DxLib のヘッダがこの PC に無い）。`arrow-runtime`・`arrow-launcher`・`arrow-standalone` は 14 / 14。
+  `structure_check`・`stale_doc_refs`: OK。lexer・parser・型検査・import は触っていない。
+- 7 つの相手の部品を作り直し、小さいプログラムをどの相手向けにも作れることを見た（Linux の 3 つでは走らせていない。リンクの指定は前と同じ）。
