@@ -56,7 +56,9 @@ impl TypeChecker {
             })
             .unwrap_or((false, false, None, None));
         let hidden = self.lookup(&name).is_some_and(|i| self.may_hide_new_type(i, &ty));
+        let origins = self.lookup(&name).map(|i| i.origins.clone()).unwrap_or_default();
         self.state.declare_with_contents(name.clone(), ty, mutable, contents_mutable);
+        self.state.add_origins(&name, origins);
         if let Some(from) = from {
             self.state.set_narrowed_from(&name, from);
         }
@@ -330,7 +332,7 @@ impl TypeChecker {
     /// ⚠⚠ **ここに足し忘れると「`let` なのに書き換えられる」穴が開く。**
     /// `src/interpreter/classes/` の `list_methods.rs` / `dict_methods.rs` / `set_methods.rs` /
     /// `frozen_list_methods.rs` に変更メソッドを足したら**必ずここにも足すこと**（`src/readonly_fns.rs` の `MUTATING` にも）。
-    pub(super) const MUTATING_COLLECTION_METHODS: &'static [&'static str] = &[
+    pub(crate) const MUTATING_COLLECTION_METHODS: &'static [&'static str] = &[
         "append", "pop", "add", "clear", "discard", "remove", "sort", "popitem", "setdefault", "update", "extend",
         "insert", "reverse",
     ];
@@ -530,20 +532,7 @@ impl TypeChecker {
         if !Self::MUTATING_COLLECTION_METHODS.contains(&attr) {
             return;
         }
-        let is_collection = matches!(
-            obj_ty,
-            InferredType::List
-                | InferredType::ListOf(_)
-                | InferredType::FixedList
-                | InferredType::FixedListOf(_)
-                | InferredType::ListLike
-                | InferredType::ListLikeOf(_)
-                | InferredType::Set
-                | InferredType::SetOf(_)
-                | InferredType::Dict
-                | InferredType::DictOf(_, _)
-        );
-        if !is_collection {
+        if !Self::is_mutable_collection(obj_ty) {
             return;
         }
         // ⚠ `const` の中身（`C.L.append(..)` / `self.L.append(..)` / `g.L.append(..)`）と、モジュールの
@@ -583,6 +572,15 @@ impl TypeChecker {
         });
     }
 
+    /// 中身を書き換えるメソッドを持つ、組み込みの容器の型か。
+    pub(super) fn is_mutable_collection(ty: &InferredType) -> bool {
+        use InferredType as T;
+        matches!(
+            ty,
+            T::List | T::ListOf(_) | T::FixedList | T::FixedListOf(_) | T::ListLike | T::ListLikeOf(_) | T::Set | T::SetOf(_) | T::Dict | T::DictOf(_, _)
+        )
+    }
+
     /// 変更できない値に対する **`mut self` メソッド**の呼び出しを弾く（フェーズ10 10-15）。
     ///
     /// [`Self::check_mutating_method_receiver`]（組み込みコレクションの `append` など）のクラス版。
@@ -605,17 +603,21 @@ impl TypeChecker {
         method: &str,
         span: &Span,
     ) {
+        if self.method_mutates_self(class_name, method) {
+            self.report_mut_self_receiver(object, method, span);
+        }
+    }
+
+    /// クラス・trait・protocol `class_name` のメソッド `method` の宣言が、どれも `mut self` か。
+    pub(super) fn method_mutates_self(&self, class_name: &str, method: &str) -> bool {
         // trait・protocol の型の値は、宣言が `mut self` なら書き換わりうる（実装するクラスは `self` の宣言を `mut self` で
         // 実装できないので、宣言だけで決まる・open_bugs.md の #48）
-        let mutates = match self.registry.class_methods(class_name).or_else(|| self.registry.trait_methods(class_name)) {
+        match self.registry.class_methods(class_name).or_else(|| self.registry.trait_methods(class_name)) {
             Some(methods) => methods.get(method).is_some_and(|sigs| Self::all_sigs_mutate_self(sigs)),
             None => self
                 .registry
                 .protocol(class_name)
                 .is_some_and(|p| p.methods.iter().any(|m| m.name == method) && p.methods.iter().filter(|m| m.name == method).all(|m| m.mut_receiver)),
-        };
-        if mutates {
-            self.report_mut_self_receiver(object, method, span);
         }
     }
 

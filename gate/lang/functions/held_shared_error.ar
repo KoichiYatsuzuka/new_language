@@ -1,0 +1,77 @@
+# held_shared_error.ar — イテレータや関数の値を変数に受けても、それを通して `let` の値を書き換えられないこと（open_bugs.md の #182）。
+# イテレータの要素と、関数の値の呼び出しの結果は写さずに渡るので、変数を通した書き込みも、作った式をその場に書いたときと同じに扱う。
+
+gen each_of(let nn: list[list[int]]) -> list[int]:
+    for v in nn:
+        yield v
+
+gen pairs(let nn: list[list[int]]) -> tuple[int, list[int]]:
+    for i, v in enumerate(nn):
+        yield (i, v)
+
+fn grow(mut xs: list[int]) -> None:
+    xs.append(9)
+
+class Box:
+    mut items: list[int]
+
+    fn __init__(mut self, let items: list[int]) -> None:
+        self.items = items
+
+    fn get(self) -> list[int]:
+        return self.items
+
+    fn me(self) -> Box:
+        return self
+
+    fn add(mut self, let x: int) -> None:
+        self.items.append(x)
+
+fn iterators(let nn: list[list[int]]) -> None:
+    mut g = each_of(nn)
+    for xs in g:
+        xs.append(9)   # expect: static WriteToSharedLet
+    mut h = each_of(nn)
+    next(h).append(9)   # expect: static WriteToSharedLet
+    next(h)[0] = 9   # expect: static WriteToSharedLet
+    grow(next(h))   # expect: static WriteToSharedLet
+    for xs in h:
+        grow(xs)   # expect: static WriteToSharedLet
+    # 変数に受けていないイテレータのループの変数は、書き換えられない
+    for i, xs in pairs(nn):
+        xs[0] = i   # expect: static AssignToImmutable
+
+fn passed_on(let nn: list[list[int]]) -> None:
+    mut g = each_of(nn)
+    mut same = g
+    next(same).append(9)   # expect: static WriteToSharedLet
+    mut later = each_of([[1]])
+    later = each_of(nn)
+    next(later).append(9)   # expect: static WriteToSharedLet
+    mut ps = pairs(nn)
+    for i, xs in ps:
+        xs[0] = i   # expect: static WriteToSharedLet
+    let sizes = for xs in each_of(nn)->int:
+        grow(xs)   # expect: static CallMutParamWithImmutableArg
+        loop_yield len(xs)
+    let nones = [grow(xs) for xs in each_of(nn)]   # expect: static CallMutParamWithImmutableArg
+
+fn mapped(let nn: list[list[int]]) -> None:
+    mut g = each_of(nn)
+    for r in map(grow, g):   # expect: static WriteToSharedLet
+        print(r)
+
+fn held_method(let c: Box) -> None:
+    mut push = c.get().append
+    push(3)   # expect: static WriteToSharedLet
+    let add = c.me().add
+    add(3)   # expect: static WriteToSharedLet
+
+fn held_function(let ns: list[int]) -> None:
+    fn make() -> function[]->list[int]:
+        fn inner() -> list[int]:
+            return ns
+        return inner
+    let f = make()
+    f().append(9)   # expect: static WriteToSharedLet
+    make()().append(9)   # expect: static WriteToSharedLet

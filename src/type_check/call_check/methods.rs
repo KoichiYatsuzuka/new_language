@@ -237,6 +237,10 @@ impl TypeChecker {
             let map = crate::type_check::type_subst::self_subst(Self::instance_type_of(cls_name));
             written.iter().map(|s| s.subst(&map)).collect::<Vec<_>>()
         };
+        // 展開（`c.m(*xs)`）の個数は実行時に決まる（関数の呼び出しと同じ）。⚠ 以前は展開を 0 個と数えて、個数のエラーにした（open_bugs.md の #180）
+        if Self::has_spread_arg(args) {
+            return self.spread_call_return(sigs);
+        }
         // 可変長引数エントリを除いた通常引数のみでカウント
         let normal_args: Vec<_> = arg_data
             .iter()

@@ -65,7 +65,7 @@ pub mod compiler {
     pub use decls::is_toplevel_compile_target;
     pub(crate) use decls::{binding_mutability, let_bind, LetBind, MAX_FINALLY_NEST};
     pub use diag::expr_kind;
-    pub(crate) use diag::{VM_BUILTIN_KW_NAMES, VM_BUILTIN_NAMES};
+    pub(crate) use diag::{has_spread, VM_BUILTIN_KW_NAMES, VM_BUILTIN_NAMES};
 }
 
 /// バイトコードにできなかった（VM の無いビルドでは、機械語の無い）`what` を走らせようとしたときのエラー。

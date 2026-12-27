@@ -888,6 +888,9 @@ pub(crate) struct VarInfo {
     /// 絞り込んだ変数・それを注釈なしで受けた変数・`except T as e` の `e`。`T` を期待する所へ入れるときに値の部分にする
     /// （`TypeChecker::note_maybe_base`）。`T` が組み込みの型なら、読むたびに値の部分にする（`TypeChecker::infer_ident`）。
     pub(crate) may_be_new_type: bool,
+    /// 写さずに受けた値（イテレータ・関数の値・`mut` のイテレータを回すループの変数の要素）を作った式。その値を通した書き込みが `let` の値に
+    /// 届くかを、式の側で確かめる（`temp_writes.rs`・open_bugs.md の #182）。代入のたびに足す。
+    pub(crate) origins: Vec<std::rc::Rc<super::temp_writes::Origin>>,
 }
 
 #[cfg(test)]

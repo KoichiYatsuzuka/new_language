@@ -189,22 +189,20 @@ pub(super) fn call_method_op<const FRAMES: bool>(
     // メソッドはツリーウォークと同じく call_span=None（degraded フレームで一致）。
     let name = &chunk.names[name_idx as usize];
     interp.check_let_method_args(&obj, name, &evaled)?;
-    let r = if matches!(obj, Value::Instance(_)) {
-        interp.call_instance_method_evaled(
-            obj, name, evaled,
-            Some(&chunk.attr_caches[name_idx as usize]), None,
-            crate::vm::op::recv_is_mut(mut_mask, argc),
-        )?
-    } else if let Some((fn_ref, wb)) = (matches!(obj, Value::Namespace(_)))
-        .then(|| wb_native_method(chunk, &obj, name, node_id))
-        .flatten()
-    {
-        // native の `mut` ポインタ書き戻し（#48）。`mod.func(mut x)` の形はここに来る。
+    let may_hold_native = !chunk.wb_targets.is_empty() && matches!(obj, Value::Namespace(_) | Value::Instance(_) | Value::Class(_));
+    let r = if let Some((fn_ref, wb)) = may_hold_native.then(|| wb_native_method(interp, chunk, &obj, name, node_id)).flatten() {
+        // native の `mut` ポインタ書き戻し（#48）。`mod.func(mut x)` と、フィールドに入れた関数（open_bugs.md の #169）の形はここに来る。
         let (vals, flags) = interp.native_positional(&fn_ref, evaled)?;
         let mut out = Vec::new();
         let r = interp.dispatch_native_evaled_wb(&fn_ref, vals, &flags, wb.mask, &mut out)?;
         apply_writeback(interp, chunk, buf, base, cells, wb, out)?;
         r
+    } else if matches!(obj, Value::Instance(_)) {
+        interp.call_instance_method_evaled(
+            obj, name, evaled,
+            Some(&chunk.attr_caches[name_idx as usize]), None,
+            crate::vm::op::recv_is_mut(mut_mask, argc),
+        )?
     } else {
         interp.vm_method_call_other(obj, name, evaled, *node_id, chunk)?
     };

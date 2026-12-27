@@ -44,6 +44,34 @@ impl TypeChecker {
         }
     }
 
+    /// `*ty`（呼び出しの引数・リストと set のリテラル）で並ぶ値の型。展開できない型なら `None`、要素の型が分からなければ `Any`。
+    /// ⚠ ジェネレータと protocol の値（`Iterable[T]`）も反復できる。以前は両方とも「反復できない」エラーだった（open_bugs.md の #199）。
+    pub(in crate::type_check) fn spread_elem_type(&self, ty: &InferredType) -> Option<InferredType> {
+        use InferredType as IT;
+        match ty {
+            // 要素型を持たない容器。反復はできるので `Any`。
+            IT::List | IT::FixedList | IT::ListLike | IT::Set | IT::FrozenSet | IT::TupleAny => Some(IT::Any),
+            IT::Any | IT::Unresolved => Some(IT::Any),
+            IT::ListOf(_) | IT::FixedListOf(_) | IT::ListLikeOf(_) | IT::SetOf(_) | IT::FrozenSetOf(_) | IT::IteratorOf(_)
+            | IT::Tuple(_) | IT::Str | IT::Bytes => Some(self.iter_element_type(ty)),
+            _ => match self.resolve_protocols(ty) {
+                IT::Protocol(p, args) => {
+                    let (_, m) = self.protocol_members(&p, &args)?;
+                    if !m.contains_key("__iter__") && !m.contains_key("__getitem__") {
+                        return None;
+                    }
+                    Some(match self.iter_element_type(ty) {
+                        IT::Unresolved => IT::Any,
+                        t => t,
+                    })
+                }
+                // クラスは `__iter__` を持てば反復できる（無いと分かっていればエラー・#184）
+                IT::NamedInstance(_) if !self.instance_lacks(ty, &["__iter__"]) => Some(IT::Any),
+                _ => None,
+            },
+        }
+    }
+
     /// 添字 `obj[i]` の**添字の型**を検査する（タスク 5.2b・検体 `L6` / `L7`）。
     ///
     /// ## 実測した実行時の規則
@@ -77,26 +105,13 @@ impl TypeChecker {
                 crate::ast::SeqEntry::Item(x) => out.push(self.infer(x)),
                 crate::ast::SeqEntry::Spread(x) => {
                     let ty = self.infer(x);
-                    out.push(match &ty {
-                        IT::ListOf(t) | IT::FixedListOf(t) | IT::ListLikeOf(t) | IT::SetOf(t) | IT::FrozenSetOf(t) => {
-                            (**t).clone()
-                        }
-                        // 要素型を持たない容器。反復はできるので `Any`。
-                        IT::List | IT::FixedList | IT::ListLike | IT::Set | IT::FrozenSet | IT::TupleAny => IT::Any,
-                        // タプルは位置ごとの型を持つ。展開すると位置が崩れるので合成する。
-                        IT::Tuple(ts) => self.join_elem_types(ts.clone()),
-                        // `str` を展開すると 1 文字ずつの `str`。
-                        IT::Str => IT::Str,
-                        // `bytes` を展開すると 1 バイトずつの `int`（タスク 3-1）。
-                        IT::Bytes => IT::Int,
-                        IT::Any | IT::Unresolved => IT::Any,
-                        // クラスは `__iter__` を持ちうるので通す（実行時に判る）。
-                        IT::NamedInstance(_) => IT::Any,
+                    out.push(match self.spread_elem_type(&ty) {
+                        Some(t) => t,
                         // 展開する式を指す（diagnostic_position_plan.md の 3-4。リストの表示は錨を持たない）。
-                        other => {
+                        None => {
                             self.report_error_at(x, StaticTypeError {
                                 kind: TypeErrorKind::Call(CallError::SpreadArgNotIterable {
-                                    got: other.to_string(),
+                                    got: ty.to_string(),
                                     kw: false,
                                 }),
                                 span: None,

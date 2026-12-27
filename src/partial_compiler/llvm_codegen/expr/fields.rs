@@ -104,7 +104,7 @@ impl<'a> GenCtx<'a> {
             return self.gen_global_str_slot(e);
         }
         let Expr::Attr { object, attr, node_id, .. } = e else { return None };
-        if self.terminated || self.blk_self.is_some() || self.annotations.py_read(*node_id).is_some() {
+        if self.terminated || self.blk_self.is_some() || self.annotations.py_read(*node_id).is_some() || self.callee_is_evaluated(e) {
             return None;
         }
         let class = self.receiver_class(object)?.class;

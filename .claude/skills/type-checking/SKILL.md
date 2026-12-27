@@ -673,7 +673,8 @@ a constructor call copies instead. `C.method(obj, ..)` is checked with the recei
   `shared_writes` asks what the value may be the same object as. `Results` walks function bodies to a fixpoint (`Src::Param` / `Captured` /
   `Fixed`, `Flow { whole, inner }`: the value itself / what it holds); reaching a `let` is `WriteToSharedLet`. Nothing is reported when the
   result type cannot be written into. Compiled modules are read from the source in their `.arc`, so the same
-  bodies are walked.
+  bodies are walked. `VarInfo.origins` (#182) keeps where the value of a variable that holds an iterator or a function came from
+  (`Origin`), because their elements / results are not copied; writes through such a variable are asked about in the same way.
 - **Traits / protocols**: a declared `let` parameter implemented as `mut`, or `self` as `mut self`, is `TraitConformanceFailed` /
   `ProtocolConformanceFailed` (`mut_breach` in `stmt/protocol.rs`, `FnSig::mut_receiver`); the other way is accepted. `x is P` at run
   time gives false for such an instance (`interpreter/protocols.rs::breaks_let`).

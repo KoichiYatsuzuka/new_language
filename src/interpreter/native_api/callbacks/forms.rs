@@ -235,7 +235,7 @@ fn call_form(interp: &mut Interpreter, form: i32, aux: i32, text: &str, vals: Ve
         (code::FORM_METHOD, Some(obj)) => {
             let evaled = expand(interp, evaled)?;
             interp.check_let_method_args(&obj, extra, &evaled)?;
-            let c_fn = if aux == 0 { None } else { Interpreter::vm_namespace_writeback_fn(&obj, extra) };
+            let c_fn = if aux == 0 { None } else { interp.vm_writeback_fn(&obj, extra) };
             with_written(interp, aux as u32, c_fn, evaled, |interp, evaled| call_method_evaled(interp, obj, extra, evaled, recv_mut, info))
         }
         (code::FORM_TEMPLATE, Some(template)) => {
@@ -243,7 +243,7 @@ fn call_form(interp: &mut Interpreter, form: i32, aux: i32, text: &str, vals: Ve
             let type_args: Vec<String> = extra.split(ITEM).map(str::to_string).collect();
             interp.call_from_compiled(|me| me.instantiate_template_evaled(template, &type_args, evaled))
         }
-        (code::FORM_BUILTIN, None) => call_builtin_named(interp, extra, evaled),
+        (code::FORM_BUILTIN, None) => interp.call_from_compiled(|me| me.call_builtin_named(extra, evaled)),
         _ => Err(format!("NativeError: unknown call form {form} from compiled code")),
     }
 }
@@ -275,18 +275,4 @@ fn with_written(
         parts.push(written.unwrap_or(Value::None));
     }
     Ok(interp.vm_build_tuple(parts))
-}
-
-/// 組み込み `name` を名前つき引数で呼ぶ（VM の `Op::CallBuiltinKw` と同じ: 大域に同じ名前の束縛があればそちらを呼ぶ）。
-fn call_builtin_named(interp: &mut Interpreter, name: &str, evaled: Vec<Evaled>) -> Result<Value, String> {
-    let missing = || format!("NameError: '{name}' is not defined");
-    interp.call_from_compiled(|me| {
-        if me.builtin_is_shadowed_global(name) {
-            let callee = me.vm_load_name(name).ok_or_else(missing)?;
-            let evaled = evaled.into_iter().map(|(k, v, _)| (k, v, false)).collect();
-            return me.call_value_evaled(callee, evaled, name, None, 0);
-        }
-        me.check_let_elements(name, &evaled)?;
-        me.eval_builtin_evaled_named(name, evaled.into_iter().map(|(k, v, _)| (k, v)).collect()).unwrap_or_else(|| Err(missing()))
-    })
 }

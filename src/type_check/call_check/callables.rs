@@ -215,7 +215,7 @@ impl TypeChecker {
             return;
         }
         let writable = self.path_is_mutable(arg_expr);
-        if writable.is_none() {
+        if writable != Some(false) {
             self.note_mut_arg(arg_expr, func_name, &param.name);
         }
         if writable == Some(false) {

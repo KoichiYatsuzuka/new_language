@@ -167,39 +167,13 @@ fn exec_rare_call(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>,
             let n = kw.argc as usize;
             let split = buf.len() - n;
             let args = buf.split_off(split); // arg0..argN-1（順序保持）
-            let name = &chunk.names[kw.name_idx as usize];
-            if interp.builtin_is_shadowed_global(name) {
-                // グローバルにユーザー束縛があれば組み込みではなくそちらを呼ぶ（`CallBuiltin` と同じ）。
-                let callee = interp
-                    .vm_load_name(name)
-                    .ok_or_else(|| format!("NameError: '{name}' is not defined"))?;
-                let evaled = args
-                    .into_iter()
-                    .zip(kw.arg_names.iter())
-                    .map(|(v, k)| (k.clone(), v, false))
-                    .collect();
-                let name = name.clone(); // interp の可変借用のため名前を退避する
-                buf.push(interp.call_value_evaled(callee, evaled, &name, None, 0)?);
-            } else {
-                if kw.mut_mask != crate::vm::op::MUT_ARG_MASK {
-                    let evaled: Vec<(Option<String>, Value, bool)> = args
-                        .iter()
-                        .enumerate()
-                        .map(|(i, v)| (kw.arg_names[i].clone(), v.clone(), crate::vm::op::arg_is_mut(kw.mut_mask, i)))
-                        .collect();
-                    interp.check_let_elements(name, &evaled)?;
-                    if kw.arg_names.iter().all(Option::is_none) {
-                        buf.push(interp.call_builtin_by_name_evaled(name, args)?);
-                        return Ok(false);
-                    }
-                }
-                let named: Vec<(Option<String>, Value)> =
-                    args.into_iter().zip(kw.arg_names.iter()).map(|(v, k)| (k.clone(), v)).collect();
-                match interp.eval_builtin_evaled_named(name, named) {
-                    Some(r) => buf.push(r?),
-                    None => return Err(format!("NameError: '{name}' is not defined")),
-                }
-            }
+            let evaled = args
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| (kw.arg_names[i].clone(), v, crate::vm::op::arg_is_mut(kw.mut_mask, i)))
+                .collect();
+            let r = interp.call_builtin_named(&chunk.names[kw.name_idx as usize], evaled)?;
+            buf.push(r);
             return Ok(false);
         }
         // キーワード／可変長引数つきのメソッド呼び出し（#27-c）。

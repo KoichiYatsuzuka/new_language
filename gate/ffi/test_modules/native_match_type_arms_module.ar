@@ -41,7 +41,8 @@ fn kinds() -> list[str]:
     return [kind(1), kind(Box[int](1)), kind("s"), shown(1), shown("s"), type_name(int), type_name(Box[int]), type_name(str)]
 
 fn call_enum() -> str:
-    let table = dict({1: Mode})
+    let raw: Any = {1: Mode}
+    let table = dict(raw)
     try:
         table[1](1)
     except TypeError as e:

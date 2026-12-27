@@ -1,0 +1,18 @@
+# native_rebound_receiver.ar — 引数の中の呼び出しが、レシーバの変数・フィールドに別の値を入れても、メソッドは入れる前の値に対して動く
+# （open_bugs.md の #167）
+#
+# ⚠ 以前は、機械語になった呼び出しが引数の後でレシーバを読み、`self.xs.append(self.next())`（`next` が `self.xs = []` とする）が、新しいリストへ
+#   足していた。期待する値は CPython と同じ（VM は前から正しい）。
+from ..lib.check import check_eq, check_compiled
+import .test_modules.native_rebound_receiver_module as m
+
+check_compiled(repr(m.queue_push), "<native function 'queue_push'>", "the module is compiled")
+check_eq(m.queue_push(), [[], [], 0, [], {8}, 100, [[7]]], "fields")
+mut q = m.queue()
+check_eq([q.lookup(), q.d["k"]], [1, 2], "dict.get")
+check_eq([m.queue().joined(), m.queue().plus(), m.queue().popped()], [True, 11, 1], "str, a class of the module and pop")
+check_eq(m.captured(), [50], "a captured variable")
+check_eq(m.global_list(), [60], "a variable of the module")
+check_eq(m.global_fn(), 11, "a function in a variable")
+check_eq(m.through_param(), [70], "through another name of the same object")
+check_eq(m.not_rebound(), [1, 2, 3, 4], "nothing is rebound")

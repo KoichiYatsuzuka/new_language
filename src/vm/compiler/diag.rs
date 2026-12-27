@@ -117,6 +117,11 @@ pub(super) fn is_vm_builtin(name: &str) -> bool {
 pub(crate) const VM_BUILTIN_KW_NAMES: &[&str] =
     &["enumerate", "open", "min", "max", "sum", "sorted", "round", "pow", "print", "exp", "log"];
 
+/// 引数に展開（`*xs` / `**d`）が含まれるか。
+pub(crate) fn has_spread(args: &[CallArg]) -> bool {
+    args.iter().any(|a| matches!(a, CallArg::Spread(_) | CallArg::KwSpread(_)))
+}
+
 /// 引数に**名前付き**（キーワード／可変長）が含まれるか（#27-c）。
 /// `compile_call_args` は同じ判定を戻り値で返すが、それでは遅すぎる場面がある:
 /// メソッド呼び出しは「レシーバを push するか frame 直読み融合にするか」を

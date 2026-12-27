@@ -1,7 +1,7 @@
 # new_type_unknown_source.ar — 型が静的に分からない式の `new_type` の値も、親の型の所へ入れると親の型の値になる
 # （open_bugs.md #44・2026-12-26 の利用者の決定「元の型の変数に代入した場合、自動でアップキャストする」）
 #
-# 型が分かる式は new_type_subclass.ar。`dict(..)` の結果の要素は型が静的に分からないので、以前は `let f: float = e[1]` の `f` が
+# 型が分かる式は new_type_subclass.ar。`Any` の値から作った `dict(..)` の要素は型が静的に分からないので、以前は `let f: float = e[1]` の `f` が
 # `Meter` のままだった（フィールドへの代入だけが実行時の `TypeError`）。値を入れる所ごとに、入った値の型を照らす。
 # コンパイル済みの側は gate/ffi/native_new_type_unknown.ar。
 from ...lib.check import check_eq
@@ -26,8 +26,10 @@ class Box:
 fn kind(let v: Any) -> str:
     return type(v).__name__
 
-let e = dict({1: Meter(2.5), 2: Km(3.0)})
-let ps = dict({1: Pos(1.5)})
+let raw: Any = {1: Meter(2.5), 2: Km(3.0)}
+let raw_ps: Any = {1: Pos(1.5)}
+let e = dict(raw)
+let ps = dict(raw_ps)
 
 fn param(let q: float) -> str:
     return kind(q)

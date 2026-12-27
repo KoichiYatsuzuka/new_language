@@ -6,6 +6,8 @@
 //     pick("callee")(say("arg"))      # callee, arg の順に出るはずが arg, callee と出ていた
 //     mk().f(say("arg"))
 //
+// 引数の呼び出しが、レシーバの変数・フィールドに別の値を入れうるとき（`self.xs.append(self.next())`・`rebinds.rs`）も同じ。
+//
 // そのときだけ、呼び先（メソッドの呼び出しならレシーバ）を先に評価して `callee_vals` に置く。経路が後で同じ式を `gen_expr` に渡したら、
 // 評価し直さずに置いた値を返す。どの経路にも、式を渡す順のほかは手を入れない。
 
@@ -45,7 +47,12 @@ impl GenCtx<'_> {
             Expr::Attr { object, .. } | Expr::TraitAccess { object, .. } => &**object,
             _ => func,
         };
-        if self.terminated || is_super(e) || !calls(e) || !args.iter().any(|a| calls(a.expr())) {
+        if self.terminated || is_super(e) || !args.iter().any(|a| calls(a.expr())) || !(calls(e) || self.args_may_rebind(e, args)) {
+            return false;
+        }
+        // ポインタで呼ぶ変種の本体は、レシーバをポインタのまま渡すので、先に読んだ値を使えない。変種を捨てる（ハンドルの経路が残る）
+        if self.blk_mode {
+            self.blk_failed = true;
             return false;
         }
         let mut val = [self.gen_expr(e)];
@@ -69,11 +76,11 @@ impl GenCtx<'_> {
 
     /// 呼び出しを出し終えた。⚠ 置いた値を誰も使っていなければ、経路が `gen_expr` を通さずに呼び先をもう 1 度評価している（副作用が 2 回起きる
     /// コードになる）ので、そのままにせず止める。
-    pub(in crate::partial_compiler::llvm_codegen) fn end_callee_first(&mut self) {
+    pub(in crate::partial_compiler::llvm_codegen) fn end_callee_first(&mut self, func: &Expr) {
         let c = self.callee_vals.pop().expect("begin_callee_first pushed a value");
         assert!(
             c.used || self.terminated || self.typed_mode,
-            "a call path evaluated its callee without gen_expr, so the callee would run twice (expr/callee_first.rs)"
+            "a call path evaluated its callee without gen_expr, so the callee would run twice (expr/callee_first.rs): {func:?}"
         );
     }
 }

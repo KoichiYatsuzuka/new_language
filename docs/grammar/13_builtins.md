@@ -193,6 +193,19 @@ print("{0.x} {1[k]} {2!r:>6}".format(p, {"k": 1}, "s"))                     # �
 - `%` 演算子（[03_expressions.md](03_expressions.md) の「文字列の `%` 書式」）の `%e` / `%g` も同じ綴り（`1.234568e+04`）。`%s` は `str(x)`、`%r` は `repr(x)`（`__str__` / `__repr__` を呼ぶ・コンテナの中は `repr`・known_bugs.md の #4。以前はインスタンスが `<T object at 0x..>`、`%r` が `"ab"` / `"5"` だった）。
 - ⚠ `complex` の書式指定は未対応（`ValueError: format specifiers for complex numbers are not supported`）。
 
+### 結果の型
+
+結果の型は、引数の型から実行の前に決まります。合わない型の変数へは入れられません（静的なエラー）。
+
+```ar
+let raw = {1: "x"}
+let s: str = dict(raw)[1]            # dict(raw) は dict[int, str]
+let n: int = sum([1, 2])             # sum は要素の型と start の型の広い方
+let v: Any = getattr(p, name)        # 名前が実行するまで分からない getattr は Any
+```
+
+- `next(it)`・`map(f, xs)`・`set(x)`・`tuple(x)`・`pow(a, b)`・`min` / `max` も同じです。引数の型が `Any` なら結果も `Any` の要素です。
+
 ### 組み込みの名前を値として使う
 
 束縛されていない組み込みの名前は値になります（名前の探索の最後の段・CPython の `builtins` と同じ位置）:

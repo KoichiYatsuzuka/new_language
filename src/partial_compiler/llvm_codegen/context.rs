@@ -177,6 +177,7 @@ impl<'a> GenCtx<'a> {
             raw_classes:           HashMap::new(),
             slot_classes:          HashMap::new(),
             class_descs:           Default::default(),
+            rebinds:               Default::default(),
             toplevel_names:        Default::default(),
             direct_descs:          HashMap::new(),
             ip_vars:               HashMap::new(),

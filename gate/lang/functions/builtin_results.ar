@@ -1,0 +1,84 @@
+# builtin_results.ar — 組み込み関数と、引数を展開した呼び出しの結果の型（open_bugs.md の #180・禁止の形は builtin_results_error.ar）
+from ...lib.check import check_eq
+
+fn add(let x: int, let y: int = 0) -> int:
+    return x + y
+
+class C:
+    let v: int
+    fn plus(self, let x: int, let y: int = 0) -> int:
+        return self.v + x + y
+    fn __abs__(self) -> int:
+        return abs(self.v)
+
+class Down:
+    mut n: int
+    fn __iter__(mut self) -> Down:
+        return self
+    fn __next__(mut self) -> int:
+        if self.n == 0:
+            raise StopIteration()
+        self.n -= 1
+        return self.n
+
+# 辞書・集合・タプル
+let d: dict[int, str] = dict({1: "x"})
+let named: dict[str, int] = dict(a=1, b=2)
+let more: dict[str, int] = dict({"a": 1}, b=2)
+let pairs: dict[int, str] = dict([(1, "x"), (2, "y")])
+let zipped: dict[str, int] = dict(zip(["a"], [1]))
+let empty: dict[int, str] = dict()
+check_eq([str(d), str(named), str(more), str(pairs), str(zipped), str(empty)],
+    ["{1: 'x'}", "{'a': 1, 'b': 2}", "{'a': 1, 'b': 2}", "{1: 'x', 2: 'y'}", "{'a': 1}", "{}"], "dict")
+let s: set[int] = set([1, 1, 2])
+let no: set[int] = set()
+let same: tuple[int, str] = tuple((1, "a"))
+let none = tuple()
+check_eq((len(s), len(no), same, len(none), len(tuple([1, 2]))), (2, 0, (1, "a"), 0, 2), "set, tuple")
+
+# イテレータ
+gen two() -> int:
+    yield 1
+    yield 2
+mut g = two()
+let first: int = next(g)
+let second: Option[int] = next(g, None)
+let ended: Union[int, str] = next(g, "end")
+let own: int = next(Down(3))
+check_eq([str(first), str(second), str(ended), str(own)], ["1", "2", "end", "2"], "next")
+let doubled: list[int] = list(map(add, [1, 2], [3, 4]))
+let parsed: list[int] = list(map(int, ["1", "2"]))
+let sizes: list[int] = list(map(len, ["a", "bc"]))
+check_eq([doubled, parsed, sizes], [[4, 6], [1, 2], [1, 2]], "map")
+
+# 数
+let p: float = pow(2.5, 2)
+let q: int = pow(2, 3)
+let r: Union[int, float] = pow(2, -q)
+let t: float = sum([1.5, 2.0], 1)
+let joined: list[int] = sum([[1], [2]], [])
+let top: Union[int, float] = max(1, 2.5)
+let least: Option[int] = min([3, 2], default=None)
+let size: int = abs(C(-3))
+check_eq([str(p), str(q), str(r), str(t), str(joined), str(top), str(least), str(size)],
+    ["6.25", "8", "0.00390625", "4.5", "[1, 2]", "2.5", "2", "3"], "numbers")
+
+# 属性
+let c = C(5)
+let v: int = getattr(c, "v")
+let w: Union[int, str] = getattr(c, "v", "none")
+let name = "v"
+let dynamic = getattr(c, name) mustbe int
+let bound: int = getattr(c, "plus")(1)
+check_eq([str(v), str(w), str(dynamic), str(bound)], ["5", "5", "5", "6"], "getattr")
+
+# 引数を展開した呼び出し
+let xs = [1, 2]
+let a1: int = add(*xs)
+let a2: int = add(**{"x": 3, "y": 4})
+let a3: int = c.plus(*xs)
+let a4: int = C.plus(c, *xs)
+let a5: C = C(*[7])
+let most: int = max(*xs)
+let kwargs: dict[str, int] = dict(**{"x": 3})
+check_eq([a1, a2, a3, a4, a5.v, most, kwargs["x"]], [3, 7, 8, 8, 7, 2, 3], "spread arguments")

@@ -1178,6 +1178,8 @@ struct GenCtx<'a> {
     /// DLL に型記述子（`ClassDesc` と同じレイアウト・`@_cdN` の N は並びの位置）を出すモジュールのクラス（object_memory_plan.md 3-19 の ⅲ・
     /// [`class_descs::module_class_descs`]）。
     class_descs: std::rc::Rc<Vec<(String, class_descs::DllDesc)>>,
+    /// 引数の中の呼び出しがレシーバに別の値を入れうるか（`rebinds.rs`・open_bugs.md の #167）。
+    rebinds: std::rc::Rc<rebinds::Rebinds>,
     /// モジュールの最上位の文が束縛する名前（`type_check::names::collect_toplevel_bindings`）。`except E` の `E` を組み込みの型記述子で
     /// 指してよいか（モジュールが定義し直していないか）を決める（object_memory_plan.md 3-20 の ⅴ・[`GenCtx::except_entry`]）。
     toplevel_names: std::rc::Rc<HashSet<String>>,
@@ -2453,6 +2455,7 @@ fn generate_lowered<'s>(
     // モジュールの最上位の文が束縛する名前（組み込みの名前を定義し直したもの・import した名前は組み込みの型記述子で指さない・3-20 の ⅴ）
     let toplevel_names = std::rc::Rc::new(crate::type_check::names::collect_toplevel_bindings(stmts));
     let class_descs = std::rc::Rc::new(class_descs::module_class_descs(stmts, &raw_classes, &slot_classes, &toplevel_names));
+    let rebinds = std::rc::Rc::new(rebinds::Rebinds::of_module(stmts));
     // `__copy__` を持つクラス（3-1 の ⅳ の ②・`GenCtx::copy_hook_classes`）
     let copy_hook_classes: HashSet<String> = stmts
         .iter()
@@ -2573,6 +2576,7 @@ fn generate_lowered<'s>(
         ctx.raw_classes = raw_classes.clone();
         ctx.slot_classes = slot_classes.clone();
         ctx.class_descs = class_descs.clone();
+        ctx.rebinds = rebinds.clone();
         ctx.toplevel_names = toplevel_names.clone();
         ctx.copy_hook_classes = copy_hook_classes.clone();
         ctx.fresh_unshared_classes = fresh_unshared_classes.clone();
@@ -2923,6 +2927,7 @@ mod field_views;
 mod owned_returns;
 mod owned_stores;
 mod overwritten_args;
+mod rebinds;
 mod owned_dicts;
 mod tag_dispatch;
 mod tuple_locals;

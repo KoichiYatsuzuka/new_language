@@ -270,7 +270,7 @@ impl<'r, 'a> Results<'r, 'a> {
         let (Stmt::FnDef { params, body, return_type: ret, .. } | Stmt::GenDef { params, body, yield_type: ret, .. }) = def else {
             return Origins::default();
         };
-        if ret.as_ref().is_some_and(|r| inert_ann(Some(r))) {
+        if ret.as_ref().is_some_and(|r| inert_ann(Some(r)) && !returns_function(r)) {
             return Origins::default();
         }
         let Some(place) = self.places.get(&(def as *const Stmt)) else { return Origins::default() };
@@ -381,6 +381,9 @@ impl<'r, 'a> Results<'r, 'a> {
 
     fn eval(&self, sc: &mut Scope, e: &Expr) -> Origins {
         let ty = self.reach.type_at(e);
+        if matches!(ty, Some(T::Function { .. })) {
+            return self.result_of(sc, e);
+        }
         if ty.is_some_and(|t| self.fixed_type(t)) {
             return Origins::default();
         }
@@ -390,6 +393,22 @@ impl<'r, 'a> Results<'r, 'a> {
             flow.inner.clear();
         }
         flow
+    }
+
+    /// 関数の値 `f` を呼んだ結果。関数の値は書き換えられないので、[`Origins`] には呼んだ結果の出どころを入れる（引数から来る分は除く:
+    /// 呼ぶ所で、渡した引数から求める）。例: `ns` を返す入れ子の関数を返す `make()` の値は、`ns`（open_bugs.md の #182）。
+    fn result_of(&self, sc: &mut Scope, f: &Expr) -> Origins {
+        let recv = match callee_expr(f) {
+            Expr::Attr { .. } | Expr::TraitAccess { .. } => Some(self.arg(sc, Slot::Pos, receiver(f))),
+            _ => None,
+        };
+        match self.reach.target(sc.module, f) {
+            Target::Value => match f {
+                Expr::Ident { name, .. } if sc.var(name).is_none() && !sc.captured.contains_key(name) => Origins::default(),
+                _ => self.value_of(sc, f),
+            },
+            t => self.run(sc, t, f, recv, Vec::new(), None),
+        }
     }
 
     /// 書き換えられない値の型か（`enum` のメンバーも）。
@@ -589,7 +608,8 @@ impl<'r, 'a> Results<'r, 'a> {
                 // 渡していない値（捕まえた変数・束縛したレシーバ）を返す関数の値は、型からは分からない
                 let recv = recv.filter(|_| !matches!(callee_expr(func), Expr::Ident { .. }));
                 let all: Vec<Arg> = recv.into_iter().chain(args).collect();
-                self.by_type(&all, rt)
+                let held = if matches!(func, Expr::Attr { .. } | Expr::TraitAccess { .. }) { Origins::default() } else { self.result_of(sc, func) };
+                self.by_type(&all, rt).and(held)
             }
         }
     }
@@ -805,6 +825,11 @@ impl<'r, 'a> Results<'r, 'a> {
             (None, _) => true,
         }
     }
+}
+
+/// 戻り値の注釈 `ann` が関数の型か。
+fn returns_function(ann: &str) -> bool {
+    matches!(T::from_ann(ann), Some(T::Function { .. }))
 }
 
 /// 型 `t` の値の中にある、書き換えられるものの種類。クラスのインスタンスや、型の分からないものが入りうれば `None`。

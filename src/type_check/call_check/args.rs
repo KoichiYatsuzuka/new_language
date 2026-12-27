@@ -44,6 +44,14 @@ impl TypeChecker {
             .any(|a| matches!(a, CallArg::Spread(_) | CallArg::KwSpread(_)))
     }
 
+    /// 引数を展開して渡す呼び出し（`f(*xs)`）の結果の型。どの定義を呼ぶかは実行時に決まるので、`sigs` の戻り値の型を合わせたもの。
+    ///
+    /// ⚠ 以前は型が付かず、`let s: str = f(*xs)` に `int` が入った（open_bugs.md の #180）
+    pub(in crate::type_check) fn spread_call_return(&self, sigs: &[FnSig]) -> Option<InferredType> {
+        let types: Option<Vec<InferredType>> = sigs.iter().map(|s| s.return_type.clone()).collect();
+        Some(self.join_elem_types(types?)).filter(|t| *t != InferredType::Unresolved)
+    }
+
     /// `arg_data` の `i` 番目に当たる実引数の式。引数のエラーをその引数に指させる（diagnostic_position_plan.md の 3-2）。
     ///
     /// ⚠ `arg_data` は展開（`*xs` / `**d`）を積まないので、展開を飛ばして数える。可変長引数（`... = a, b`）は
@@ -84,24 +92,7 @@ impl TypeChecker {
         let ok = if kw {
             matches!(ty, IT::Dict | IT::DictOf(_, _))
         } else {
-            matches!(
-                ty,
-                IT::List
-                    | IT::ListOf(_)
-                    | IT::FixedList
-                    | IT::FixedListOf(_)
-                    | IT::ListLike
-                    | IT::ListLikeOf(_)
-                    | IT::Set
-                    | IT::SetOf(_)
-                    | IT::FrozenSet
-                    | IT::FrozenSetOf(_)
-                    | IT::Tuple(_)
-                    | IT::TupleAny
-                    | IT::Str
-                    | IT::Bytes
-                    | IT::NamedInstance(_)
-            )
+            self.spread_elem_type(ty).is_some()
         };
         if !ok {
             self.report_error_at(at, StaticTypeError {
@@ -322,14 +313,14 @@ impl TypeChecker {
         arg_data: &[(Option<String>, InferredType)],
         args: &[CallArg],
     ) -> Option<InferredType> {
-        // ⚠ 展開があると位置で対応づけられない（上の doc）。個数・型検査を降りる。
-        if Self::has_spread_arg(args) {
-            return None;
-        }
         let sigs = match self.visible_fn_sigs(fname).cloned() {
             Some(s) => s,
             None => return None,
         };
+        // ⚠ 展開があると位置で対応づけられない（上の doc）。個数・型検査を降りる。
+        if Self::has_spread_arg(args) {
+            return self.spread_call_return(&sigs);
+        }
 
         // 可変長引数エントリを分離
         let variadic_entry = arg_data.iter().find(|(k, _)| k.as_deref() == Some("..."));
@@ -510,7 +501,8 @@ impl TypeChecker {
             return;
         }
         let writable = self.path_is_mutable(arg_expr);
-        if writable == Some(true) {
+        let held = self.held(arg_expr);
+        if writable == Some(true) && !held {
             return;
         }
         // ⚠ 関数値は書き戻しようがないので弾かない（A7-a。`mut_arg_exempt` の doc 参照）。
@@ -521,7 +513,7 @@ impl TypeChecker {
             return;
         }
         let param_name = sig.params.get(param_pos).map(|(n, _)| n.clone()).unwrap_or_default();
-        if writable.is_none() {
+        if writable != Some(false) {
             return self.note_mut_arg(arg_expr, fname, &param_name);
         }
         self.report_error_at(arg_expr, StaticTypeError {

@@ -11,3 +11,12 @@ let ys = [4]
 longer(xs, ys).append(9)
 
 # 正しい書き方: mut best = longer(xs, ys) と受けてから best.append(9)
+
+# イテレータは、変数に受けても要素を写さない。nn の中のリストを変えてしまう
+gen each_of(let nn: list[list[int]]) -> list[int]:
+    for v in nn:
+        yield v
+
+let nn = [[1], [2]]
+mut g = each_of(nn)
+next(g).append(9)

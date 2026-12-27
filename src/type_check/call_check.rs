@@ -12,6 +12,7 @@ mod args;
 mod templates;
 mod overloads;
 mod builtin_calls;
+mod builtin_returns;
 mod py_values;
 mod callables;
 mod receiver;
@@ -81,6 +82,18 @@ impl TypeChecker {
         };
         // ⚠ 呼び出せない型を弾く（タスク 7.1・検体 `C13`）。
         self.check_callable(&func_type);
+        if let (Expr::Ident { name, span, .. }, IT::Function { .. }) = (func, &func_type) {
+            self.note_held_method_call(name, span);
+        }
+        if let Expr::Attr { object, attr, node_id: attr_id, .. } = func {
+            let protocol = recv.protocol.as_ref().and_then(|(p, a)| self.protocol_members(p, a));
+            let protocol_field = protocol.is_some_and(|(fields, _)| fields.contains_key(attr));
+            // クラスのメンバーで、メソッドでないもの
+            let class_field = recv.protocol.is_none() && recv.method.as_ref().is_some_and(|(c, m)| !self.collect_class_method_sigs(c).contains_key(m));
+            if (matches!(func_type, IT::Function { .. }) || protocol_field || class_field) && self.module_path_of_expr(object).is_none() {
+                self.annotations.set_held_call(*attr_id);
+            }
+        }
 
         let (arg_data, spread_elems) = self.infer_call_args(args);
 
@@ -141,7 +154,7 @@ impl TypeChecker {
         if let Some(ret) = builtin_ret {
             return ret;
         }
-        if let Some(ret) = self.call_builtin_fn(func, args, &arg_data) {
+        if let Some(ret) = self.call_builtin_fn(func, args, &arg_data, &spread_elems) {
             return ret;
         }
         // Python の関数の `@overload`（`pd.read_csv(path)` は `DataFrame`・1-3）

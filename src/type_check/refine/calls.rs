@@ -177,6 +177,8 @@ impl<'a> Flow<'a> {
                 T::NamedInstance(n) => self.class_named(n).map_or_else(|| self.refined_implementer(n), |c| c.construction_refined().then(|| c.name.to_string())),
                 _ => None,
             },
+            // `getattr` が返すものは、読む所（`check_getattr`）と実行時に照らす
+            Some(T::Any) if matches!(func, Expr::Call { func, .. } if matches!(&**func, Expr::Ident { name, .. } if name == "getattr")) => None,
             Some(T::TypeVal | T::Any) => self.refined_implementer("object"),
             _ => None,
         };

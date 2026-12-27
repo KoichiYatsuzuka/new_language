@@ -40,7 +40,7 @@
     `new_type` as a whole (`list[Meter]` into `list[float]`), and not the other way (`let m: Meter = 1.0`).
   - ⚠ An unannotated binding, the `new_type`'s own type and `list[Any]` keep the `new_type` value. Built-in `new_type`s
     (`Path` / `Index` / `Size` / `pointer`) and roots that are template instances (`Box[int]`) are not covered.
-  - The same holds when the static type of the value is not known (`let f: float = dict({1: m})[1]`) or the parameter type is not
+  - The same holds when the static type of the value is not known (`let f: float = dict(raw)[1]` with `raw: Any`) or the parameter type is not
     (`let g: function = half`, then `g(m)`; `map(half, ms)`): the value is converted at run time, and a `mut` parameter raises
     `TypeError` (open_bugs.md #44, decided 2026-12-26).
   - Type tests of a `new_type` value are true for its original type and the `new_type`s in between (open_bugs.md #91, decided
@@ -126,8 +126,9 @@
     elements of a `let` container do not reach a `mut` parameter (open_bugs.md #102).
   - Results are returned uncopied, so writing on the spot into a result that may be the same object as a `let` value (a `let` argument,
     `self`'s field, a `let` global) is a static `WriteToSharedLet`: `ident(ns).append(9)`, `touch(c.get())`,
-    `max(data, key=len).append(7)` (open_bugs.md #104, decided 2026-12-26). Bind a copy first (`mut ys = ident(ns)`). The checker reads
-    the bodies of the called functions, those of imported modules included.
+    `max(data, key=len).append(7)` (open_bugs.md #104, decided 2026-12-26). Bind a copy first (`mut ys = ident(ns)`). A variable that holds an
+    iterator or a function value does not help (open_bugs.md #182): `mut g = each_of(nn)` / `next(g).append(9)`, `mut push = c.get().append` /
+    `push(3)`. The checker reads the bodies of the called functions, those of imported modules included.
   - A trait / protocol method declared with a `let` parameter or `self` cannot be implemented with `mut` / `mut self`
     (`TraitConformanceFailed` / `ProtocolConformanceFailed`); the other way is allowed. Declare `mut self` in the trait when an
     implementation may change the instance.
@@ -217,6 +218,8 @@
   - Exceptions raised by CPython (`import[py]`; pandas_import_plan.md 2-1): a built-in one arrives as the Arrow exception
     of the same name (`except ValueError:`); one defined in Python stays a CPython object, caught by `except m.Err:` and by
     the built-in exceptions it inherits (CPython's `isinstance`). They used to all be `ForeignError`.
+- **`getattr(o, name)` with a name known only at run time is `Any`** (open_bugs.md #180): narrow it or cast it before use. A literal name
+  has the type of the member. The results of `dict(x)` / `set(x)` / `next(it)` / `map(f, xs)` / `sum(xs)` / `f(*xs)` have static types too.
 - **`list` has CPython's methods** (open_bugs.md #7, decided 2026-12-23), but `xs.copy()` copies the elements too (like
   `d.copy()` / `s.copy()`), and `xs.extend(it)` adds nothing when `it` raises halfway. A name a built-in value does not have
   (`xs.foo()`) is a static error.

@@ -375,8 +375,8 @@ impl Forms<'_> {
             Expr::Ident { name, res: Resolution::Unresolved, .. }
                 if crate::vm::compiler::VM_BUILTIN_NAMES.contains(&name.as_str()) && !self.is_own(name) =>
             {
-                // 名前つき引数を受けない組み込みは、VM も載せない
-                if !crate::vm::compiler::VM_BUILTIN_KW_NAMES.contains(&name.as_str()) {
+                // 名前つき引数を受けない組み込みは、VM も載せない（展開の中の名前は実行時に見る）
+                if !crate::vm::compiler::VM_BUILTIN_KW_NAMES.contains(&name.as_str()) && !crate::vm::compiler::has_spread(args) {
                     return;
                 }
                 Some(name.clone())
@@ -462,9 +462,9 @@ impl Forms<'_> {
             Expr::Ident { name, .. } => {
                 self.is_own(name) || self.c_names.contains(name) || (self.declared.contains(name) && self.mutability.contains_key(name))
             }
-            // 名前空間の関数だけ（インスタンスのフィールド・クラスの属性の関数は、VM も書き戻さない・open_bugs.md #169）
-            Expr::Attr { object, .. } => {
-                root_name(object).is_some_and(|n| self.c_names.contains(n) && !self.is_own(n))
+            // 名前空間の関数か、フィールド・クラスの属性に入れた関数（open_bugs.md #169）
+            Expr::Attr { object, node_id, .. } => {
+                self.annotations.is_held_call(*node_id) || root_name(object).is_some_and(|n| self.c_names.contains(n) && !self.is_own(n))
             }
             Expr::TemplateInstantiate { .. } => false,
             _ => true,

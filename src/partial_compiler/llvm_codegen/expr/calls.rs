@@ -717,7 +717,7 @@ impl<'a> GenCtx<'a> {
         let callee_first = self.begin_callee_first(func, args);
         let out = self.gen_call_paths(func, args, site);
         if callee_first {
-            self.end_callee_first();
+            self.end_callee_first(func);
         }
         out
     }

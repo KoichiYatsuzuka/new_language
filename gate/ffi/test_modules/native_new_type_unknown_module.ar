@@ -19,8 +19,10 @@ class Box:
 fn kind(let v: Any) -> str:
     return type(v).__name__
 
-let e = dict({1: Meter(2.5), 2: Km(3.0)})
-let ps = dict({1: Pos(1.5)})
+let raw: Any = {1: Meter(2.5), 2: Km(3.0)}
+let raw_ps: Any = {1: Pos(1.5)}
+let e = dict(raw)
+let ps = dict(raw_ps)
 
 fn param(let q: float) -> str:
     return kind(q)

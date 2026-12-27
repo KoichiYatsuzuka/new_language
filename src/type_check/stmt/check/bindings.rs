@@ -162,7 +162,9 @@ impl TypeChecker {
                         | (ConstLit::Bool(_), InferredType::Bool)
                 )
             });
+        let origins = self.origins_of(name, expr, &ty);
         self.declare(name.to_string(), ty, mutable);
+        self.state.add_origins(name, origins);
         if hidden {
             self.state.set_may_be_new_type(name);
         }

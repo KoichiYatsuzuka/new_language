@@ -481,6 +481,8 @@ impl TypeChecker {
                 span: None,
             });
         }
+        let origins = self.origins_of(name, value, &rhs_ty);
+        self.state.add_origins(name, origins);
         // ── 再代入の型検査（0-7）────────────────────────────────────
         // ⚠ 0-1 で「変数を**注釈の型で束縛する**」ようにして初めて成立する。
         //    それ以前は束縛型が右辺の推論型だったので、照合しても意味が無かった。

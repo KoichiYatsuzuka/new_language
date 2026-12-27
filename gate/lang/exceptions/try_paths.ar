@@ -678,7 +678,8 @@ check_eq(out_of(deep2), "ValueError('bottom')", "recursion without a handler")
 
 fn peek(let v: Any) -> list[int]:
     let a = v
-    return getattr(a, "secret")
+    getattr(a, "secret")
+    return []
 check_eq(vault_ctx(Vault(3), peek), ["index", PEEK, PEEK], "the method context is left")
 check_eq(vault_loop(Vault(4), [0, 1, 0, 5]), 4 + 1000 + 4 + 1000, "methods in a loop")
 

@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::ast::{Expr, SlotCache, Stmt};
-use crate::interpreter::{BindCopy, ExecResult, Interpreter, Value, Var};
+use crate::interpreter::{BindCopy, ClassValue, ExecResult, Interpreter, Value, Var};
 use crate::vm::Chunk;
 
 /// 入口のクラスの文脈の前の値（[`Interpreter::enter_class`] が返し、[`Interpreter::leave_class`] が受け取る）。
@@ -189,17 +189,34 @@ impl Interpreter {
     /// （＝ここで外れても挙動は変わらない。書き戻しが付かないだけ）。
     ///
     /// ⚠ メンバ取得は `eval_method_call_full` の `Namespace` アームと同じ
-    /// `ns.members.get(name)`。見つからない場合はここでエラーにせず `None` を返し、
-    /// **エラー文言の生成は既存の 1 箇所に任せる**。
-    pub(crate) fn vm_namespace_writeback_fn(
+    /// `ns.members.get(name)`。インスタンスのフィールドとクラスの属性に入れた関数（`h.f(v, m)`・open_bugs.md の #169）は、同じ名前の
+    /// メソッドが無いときに、呼び出し（`call_instance_method_evaled` など）と同じ `get_attr_val` で読む。
+    /// 見つからない・読めない場合はここでエラーにせず `None` を返し、**エラー文言の生成は既存の 1 箇所に任せる**。
+    pub(crate) fn vm_writeback_fn(
+        &mut self,
         obj: &Value,
         method_name: &str,
     ) -> Option<std::sync::Arc<crate::interpreter::value::NativeFnRef>> {
-        let Value::Namespace(ns) = obj else { return None };
-        match ns.members.get(method_name) {
-            Some(Value::NativeFunction(fn_ref)) if fn_ref.has_writeback() => Some(fn_ref.clone()),
+        let held = match obj {
+            Value::Namespace(ns) => ns.members.get(method_name).cloned(),
+            Value::Instance(inst) => {
+                let class = inst.borrow().class().clone();
+                self.vm_held_callable(&class, obj, method_name)
+            }
+            Value::Class(class) => self.vm_held_callable(class, obj, method_name),
+            _ => None,
+        };
+        match held {
+            Some(Value::NativeFunction(fn_ref)) if fn_ref.has_writeback() => Some(fn_ref),
             _ => None,
         }
+    }
+
+    /// `obj`（クラスは `class`）の、メソッドでない属性 `name` の値。
+    fn vm_held_callable(&mut self, class: &ClassValue, obj: &Value, name: &str) -> Option<Value> {
+        let held = class.field_index.contains_key(name) || class.class_vars.contains_key(name) || class.static_vars.contains_key(name);
+        let is_method = class.methods.contains_key(name) || class.gen_methods.contains_key(name);
+        (held && !is_method).then(|| self.get_attr_val(obj.clone(), name, None).ok()).flatten()
     }
 
     /// VM のメソッド呼び出しのうち **非 Instance レシーバ**の経路（#27-b）。
@@ -213,7 +230,7 @@ impl Interpreter {
     /// ⚠ **Instance はここへ来ない**。`exec_op` 側で先に `call_instance_method_evaled` へ直行する
     /// （method IC を効かせるため＋最頻路に判定を足さないため。実測でここを経由させると 3% 落ちた）。
     /// ⚠ **`#[inline(never)]` を外さないこと**（`exec_op` は `#[inline(always)]`）。
-    /// ⚠⚠ この属性と上の doc は **#48 が `vm_namespace_writeback_fn` を doc と属性の間へ挿入した
+    /// ⚠⚠ この属性と上の doc は **#48 が `vm_writeback_fn`（当時の名前は `vm_namespace_writeback_fn`・削除済み）を doc と属性の間へ挿入した
     /// せいで、長らくそちらに付いていた**（doc コメントも属性なので**コンパイルは通る**）。
     /// ＝「外すな」と書いた属性が黙って外れていた。#51 で戻した。
     #[inline(never)]

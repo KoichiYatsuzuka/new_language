@@ -148,6 +148,10 @@ pub struct AstAnnotations {
     /// ⚠ **載っていない式は今までどおり複製する**（合成した AST・未採番は遅いが正しい側へ倒れる）。
     #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     immutable_paths: std::collections::HashSet<u32>,
+    /// フィールドかクラスの属性に入れた関数の値を呼ぶ `h.f(..)` の `h.f`（Attr の node_id）。メソッドの呼び出しは載らない。入れた関数が C の
+    /// 関数なら、書き込みポインタの引数の値を変数へ戻す（`llvm_codegen/forms.rs`・open_bugs.md の #169）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
+    held_calls: std::collections::HashSet<u32>,
     /// 呼び出しごとの「**レシーバ・ほかの引数と重ならない引数**」のフラグ（Call の node_id → bit i = 位置引数 i・
     /// copy_alloc_speed_plan.md 4-6）。同じ変数を根にした属性だけの経路で、途中で別のフィールドへ分かれるもの
     /// （`self.pos.mix(self.vel)` の `self.vel`）。呼ばれた関数が自分の `mut` 仮引数だけを書き換えるなら、
@@ -291,6 +295,7 @@ impl AstAnnotations {
             py_reads,
             py_iters,
             immutable_paths,
+            held_calls,
             disjoint_args,
             baked_defaults,
             trivial_binds,
@@ -311,6 +316,7 @@ impl AstAnnotations {
         py_reads.retain(|id, _| nodes.contains(id));
         py_iters.retain(|id, _| nodes.contains(id));
         immutable_paths.retain(|id| nodes.contains(id));
+        held_calls.retain(|id| nodes.contains(id));
         disjoint_args.retain(|id, _| nodes.contains(id));
         baked_defaults.retain(|id, _| nodes.contains(id));
         trivial_binds.retain(|id| nodes.contains(id));
@@ -595,6 +601,18 @@ impl AstAnnotations {
             return 0;
         }
         self.disjoint_args.get(&node_id).copied().unwrap_or(0)
+    }
+
+    /// `h.f(..)` の `h.f` を、フィールド・クラスの属性に入れた関数の値の呼び出しとして記録する（node_id==0 は無視・open_bugs.md の #169）。
+    pub fn set_held_call(&mut self, node_id: u32) {
+        if node_id != 0 {
+            self.held_calls.insert(node_id);
+        }
+    }
+
+    /// フィールド・クラスの属性に入れた関数の値の呼び出しの、呼び先の式か。
+    pub fn is_held_call(&self, node_id: u32) -> bool {
+        node_id != 0 && self.held_calls.contains(&node_id)
     }
 
     /// 式を「不変と証明できた経路」として記録する（node_id==0 は無視・3-1）。

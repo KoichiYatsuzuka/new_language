@@ -1,0 +1,149 @@
+# native_rebound_receiver_module.ar — 引数の呼び出しがレシーバに別の値を入れる形（native_rebound_receiver.ar が読む・open_bugs.md の #167）
+class Item:
+    mut n: int
+    fn plus(self, let k: int) -> int:
+        return self.n + k
+    fn put(mut self, let k: int) -> None:
+        self.n += k
+
+class Queue:
+    mut xs: list[int]
+    mut fs: list[float]
+    mut d: dict[str, int]
+    mut s: str
+    mut seen: set[int]
+    mut item: Item
+    mut items: list[Item]
+    mut rows: list[list[int]]
+    fn next(mut self) -> int:
+        self.xs = []
+        return 5
+    fn next_float(mut self) -> float:
+        self.fs = []
+        return 5.0
+    fn next_item(mut self) -> Item:
+        self.items = []
+        return Item(3)
+    fn next_key(mut self) -> str:
+        self.d = {"k": 2}
+        self.s = "changed"
+        return "k"
+    fn next_seen(mut self) -> int:
+        self.seen = {8}
+        return 1
+    fn next_row(mut self) -> int:
+        self.rows[0] = [7]
+        return 1
+    fn swap_item(mut self, let k: int) -> int:
+        self.item = Item(100)
+        return k
+    # 1 段下で入れ替える
+    fn deep(mut self) -> int:
+        return self.next() + 1
+    fn push(mut self) -> list[int]:
+        mut before = self.xs
+        self.xs.append(self.next())
+        return self.xs
+    fn push_float(mut self) -> list[float]:
+        self.fs.append(self.next_float())
+        return self.fs
+    fn push_item(mut self) -> int:
+        self.items.append(self.next_item())
+        return len(self.items)
+    fn push_deep(mut self) -> list[int]:
+        self.xs.append(self.deep())
+        return self.xs
+    fn lookup(mut self) -> int:
+        return self.d.get(self.next_key(), -1)
+    fn joined(mut self) -> bool:
+        return self.s.startswith(self.next_key())
+    fn has(mut self) -> set[int]:
+        self.seen.add(self.next_seen())
+        return self.seen
+    fn plus(mut self) -> int:
+        return self.item.plus(self.swap_item(1))
+    fn put(mut self) -> int:
+        self.item.put(self.swap_item(1))
+        return self.item.n
+    fn row(mut self) -> list[list[int]]:
+        self.rows[0].append(self.next_row())
+        return self.rows
+    fn popped(mut self) -> int:
+        return self.xs.pop(self.next() - 5)
+
+fn queue() -> Queue:
+    return Queue([1], [1.0], {"k": 1}, "k!", {1}, Item(10), [Item(1)], [[1]])
+
+fn fields() -> list[Any]:
+    mut q = queue()
+    return [queue_push(), q.lookup(), queue().joined(), queue().plus(), queue().popped()]
+
+fn queue_push() -> list[Any]:
+    mut out: list[Any] = []
+    mut a = queue()
+    out.append(a.push())
+    mut b = queue()
+    out.append(b.push_float())
+    mut c = queue()
+    out.append(c.push_item())
+    mut d = queue()
+    out.append(d.push_deep())
+    mut e = queue()
+    out.append(e.has())
+    mut f = queue()
+    out.append(f.put())
+    mut g = queue()
+    out.append(g.row())
+    return out
+
+# 捕まえた変数・モジュールの変数
+fn captured() -> list[int]:
+    mut xs = [1]
+    fn swap() -> int:
+        xs = [50]
+        return 5
+    xs.append(swap())
+    return xs
+
+mut shared: list[int] = [1]
+fn swap_shared() -> int:
+    shared = [60]
+    return 6
+fn global_list() -> list[int]:
+    shared.append(swap_shared())
+    return shared
+
+fn one(let x: int) -> int:
+    return x + 1
+fn two(let x: int) -> int:
+    return x + 2
+mut chosen: function[int]->int = one
+fn choose() -> int:
+    chosen = two
+    return 10
+fn global_fn() -> int:
+    return chosen(choose())
+
+# ほかの変数のフィールドを通して入れ替える
+fn clear(mut q: Queue) -> int:
+    q.xs = [70]
+    return 7
+fn through_param() -> list[int]:
+    mut q = queue()
+    q.xs.append(clear(q))
+    return q.xs
+
+# 入れ替えない呼び出し（今までどおりスロットのリストへ直接足す）
+class Kept:
+    mut xs: list[int]
+    mut n: int
+    fn next(mut self) -> int:
+        self.n += 1
+        return self.n
+    fn fill(mut self, let k: int) -> list[int]:
+        for i in range(k):
+            self.xs.append(self.next())
+        return self.xs
+fn not_rebound() -> list[int]:
+    mut k = Kept([], 0)
+    return k.fill(4)

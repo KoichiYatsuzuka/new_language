@@ -475,7 +475,8 @@ impl<'a> GenCtx<'a> {
         if self.blk_mode && !self.typed_mode && !self.terminated {
             return self.emit_blk_inner_call(object, attr, args);
         }
-        if self.typed_mode || self.blk_mode || self.terminated {
+        // 引数より先に評価したレシーバ（`callee_first.rs`）は、もう 1 度読まずに `gen_expr` を通る経路で使う
+        if self.typed_mode || self.blk_mode || self.terminated || self.callee_is_evaluated(object) {
             return None;
         }
         let recv = self.receiver_class(object)?;

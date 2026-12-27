@@ -182,7 +182,14 @@ impl TypeChecker {
     ///   ⚠⚠ **シャドウを先に見る**。`let enumerate = tagged` のように同名の変数や
     ///     関数が宣言されていればそちらが勝つ（`examples/basics/builtin_shadow.ar`）。
     ///     `lookup` を落とすとこの例題が壊れる（実際に踏んだ）。
-    pub(super) fn call_builtin_fn(&mut self, func: &Expr, args: &[CallArg], arg_data: &[(Option<String>, InferredType)]) -> Option<InferredType> {
+    /// `spread` は、展開した引数の要素の型。
+    pub(super) fn call_builtin_fn(
+        &mut self,
+        func: &Expr,
+        args: &[CallArg],
+        arg_data: &[(Option<String>, InferredType)],
+        spread: &[InferredType],
+    ) -> Option<InferredType> {
         if let Expr::Ident { name, .. } = func {
             if self.visible_fn_sigs(name).is_none() && self.lookup(name).is_none() {
                 // `object()` は Arrow のコードからは呼べない（タスク 6-10 の決定・Python のコードの `object()` は CPython）。
@@ -194,7 +201,7 @@ impl TypeChecker {
                 self.check_builtin_call(name, args, arg_data);
                 self.check_builtin_operand_methods(name, arg_data, args);
                 self.check_let_elements(name, args, arg_data);
-                if let Some(ret) = self.builtin_fn_return(name, arg_data) {
+                if let Some(ret) = self.builtin_fn_return(name, arg_data, args, spread) {
                     return Some(ret);
                 }
             }

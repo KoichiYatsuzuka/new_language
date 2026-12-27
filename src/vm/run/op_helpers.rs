@@ -126,12 +126,11 @@ pub(super) fn native_call_with_wb(
 /// `Some((呼び先, 書き戻し表))` を返したときだけ VM が `dispatch_native_evaled_wb` を
 /// 直接呼ぶ。外れたら従来どおり `vm_method_call_other` に委ねる（挙動は変わらない）。
 ///
-/// ⚠ **判定は「レシーバの形」から始める**（`Value::Namespace` か = discriminant 1 個）。
+/// ⚠ **呼ぶ側は「レシーバの形」を先に見る**（名前空間・インスタンス・クラスか = discriminant 1 個）。
 /// 副表のハッシュ引きを先に置くと、str/list/dict のメソッド呼び出し全部が毎回それを払う。
-/// `Value::Instance` の通常のメソッド呼び出しはここに来ない
-/// （呼び出し側が先に `matches!(obj, Value::Instance(_))` で分岐している）。
 #[inline(never)]
 pub(super) fn wb_native_method<'c>(
+    interp: &mut Interpreter,
     chunk: &'c Chunk,
     obj: &Value,
     name: &str,
@@ -142,7 +141,7 @@ pub(super) fn wb_native_method<'c>(
 )> {
     // ⚠ 書き戻し先の表を先に見る（普通は空で、名前を引かずに済む）
     let wb = chunk.wb_targets.get(node_id)?;
-    let fn_ref = Interpreter::vm_namespace_writeback_fn(obj, name)?;
+    let fn_ref = interp.vm_writeback_fn(obj, name)?;
     Some((fn_ref, wb))
 }
 

@@ -1,0 +1,69 @@
+# held_values.ar — イテレータや関数の値を変数に受けて、書き換えてよい値を書き換えられること（open_bugs.md の #182・禁止の形は held_shared_error.ar）
+from ...lib.check import check_eq
+
+gen each_of(let nn: list[list[int]]) -> list[int]:
+    for v in nn:
+        yield v
+
+gen fresh(let n: int) -> list[int]:
+    for i in range(n):
+        yield [i]
+
+fn grow(mut xs: list[int]) -> None:
+    xs.append(9)
+
+class Box:
+    mut items: list[int]
+
+    fn get(self) -> list[int]:
+        return self.items
+
+# その場で作った要素
+fn of_new() -> list[list[int]]:
+    mut g = fresh(4)
+    let first = next(g)
+    next(g).append(5)
+    mut out: list[list[int]] = [first]
+    for xs in g:
+        xs.append(9)
+        grow(xs)
+        out.append(xs)
+    return out
+check_eq(of_new(), [[0], [2, 9, 9], [3, 9, 9]], "elements made by the generator")
+
+# `let` の仮引数に渡った `mut` の値は写されるので、元の値は変わらない
+fn of_mut() -> list[list[int]]:
+    mut nn = [[1], [2]]
+    mut g = each_of(nn)
+    for xs in g:
+        xs.append(9)
+    return nn
+check_eq(of_mut(), [[1], [2]], "elements of a copy")
+
+# 変数に写せば、`let` の値から来た要素も書き換えられる
+fn copied(let nn: list[list[int]]) -> list[list[int]]:
+    mut g = each_of(nn)
+    mut first = next(g)
+    first.append(9)
+    mut out = [first]
+    for mut xs in g:
+        xs.append(8)
+        out.append(xs)
+    return out
+let nn = [[1], [2]]
+check_eq((copied(nn), nn), ([[1, 9], [2, 8]], [[1], [2]]), "copies of elements of a let list")
+
+# 書き換えるメソッドの値と、入れ子の関数の値
+fn held() -> tuple[list[int], list[int]]:
+    mut b = Box([1])
+    mut push = b.items.append
+    push(3)
+    mut ns = [1]
+    fn make() -> function[]->list[int]:
+        fn inner() -> list[int]:
+            return ns
+        return inner
+    let f = make()
+    f().append(9)
+    return (b.items, ns)
+check_eq(held(), ([1, 3], [1, 9]), "held functions")

@@ -1,0 +1,56 @@
+# builtin_spread.ar — 組み込み関数に、引数を展開して渡せること（open_bugs.md の #199）。以前は `print(*xs)`・`max(*xs)` が `TypeError`、
+# `zip(*rows)`・`range(*xs)`・`len(*xs)` が「バイトコードにできない」エラーになった。コンパイル済み: gate/ffi/native_builtin_spread.ar
+from ...lib.check import check_eq
+
+let xs = [3, 1]
+# `print` の出力は照らせない（gate/README.md の 2.2）。止まらないことだけを見る
+print(*xs)
+print(*["a", "b"], **{"sep": "-"})
+print("x", *xs, sep=",")
+check_eq((max(*xs), min(*xs, 0), pow(*xs), len(*[xs]), sum(*[xs, 10]), round(*[2.567, 2])), (3, 0, 3, 2, 14, 2.57), "numbers")
+check_eq(list(zip(*[[1, 2], [3, 4]])), [(1, 3), (2, 4)], "zip")
+check_eq([list(range(*[1, 4])), sorted(*[xs], **{"reverse": True}), list(enumerate(*[["a"]]))], [[1, 2, 3], [3, 1], [(0, "a")]], "sequences")
+check_eq(list(map(*[str, xs])), ["3", "1"], "map")
+
+fn message(let f: function[]->None) -> str:
+    try:
+        f()
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+fn two_for_abs() -> None:
+    abs(*[1, 2])
+fn unknown_name() -> None:
+    zip(*[[1]], **{"wide": True})
+check_eq(message(two_for_abs), "abs() takes exactly one argument (2 given)", "the number of arguments")
+check_eq(message(unknown_name) != "no error", True, "an unknown keyword")
+
+# `let` の容器の要素は、書き換える関数へ渡らない
+fn grow(mut ys: list[int]) -> int:
+    ys.append(9)
+    return len(ys)
+fn grow_let() -> None:
+    let rows = [[1], [2]]
+    let one: list[Any] = [rows]
+    let f: function = grow
+    max(*one, key=f)
+check_eq(message(grow_let), "parameter 'ys' of 'grow' expects a mutable argument, but got an immutable value", "elements of a let list")
+
+# ジェネレータ・protocol の値・`__iter__` を持つクラスも `*` で展開できる（呼び出しとリテラル）。以前は「反復できない」エラーになった
+gen up(let n: int) -> int:
+    for i in range(n):
+        yield i
+fn add3(let a: int, let b: int, let c: int) -> int:
+    return a * 100 + b * 10 + c
+fn total(let it: Iterable[int]) -> list[int]:
+    return [*it, 7]
+class Pair:
+    let a: int
+    let b: int
+    gen __iter__(self) -> int:
+        yield self.a
+        yield self.b
+let ups: list[int] = [*up(3), 9]
+check_eq((max(*up(4)), add3(*up(3)), ups, {*up(2)}), (3, 12, [0, 1, 2, 9], {0, 1}), "a generator")
+check_eq((total([1, 2]), [*Pair(4, 5)]), ([1, 2, 7], [4, 5]), "a protocol value and a class")

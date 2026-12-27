@@ -1,6 +1,7 @@
 // stmt/check/loops.rs — ループの文の検査: `while` / `for`。
 
 use super::*;
+use crate::type_check::temp_writes::Origin;
 
 /// `for` の見出しを検査した結果（[`TypeChecker::check_for_head`]）。
 pub(in crate::type_check) struct ForHead<'a> {
@@ -14,12 +15,19 @@ pub(in crate::type_check) struct ForHead<'a> {
     pub(in crate::type_check) mutable: bool,
     /// ループ変数が「誰からも書き換わらない値」か。
     proven: bool,
+    /// 要素を写さずに取り出すイテレータを回すなら、要素を取り出す式（`next(iter)`・`TypeChecker::iterated_origins`）。
+    items: Vec<std::rc::Rc<Origin>>,
 }
 
 impl ForHead<'_> {
     /// ループ変数ごとの、不変と証明できたか（`TypeChecker::for_var_proof` に積む）。
     pub(in crate::type_check) fn proof(&self) -> std::collections::HashMap<String, bool> {
         self.targets.iter().map(|t| (t.clone(), self.proven)).collect()
+    }
+
+    /// ループ変数 `target` の値を作った式（`TypeChecker::iterated_origins`）。組に分けて受けるときも、組のまま（どの要素に当たっても同じ）。
+    pub(in crate::type_check) fn origins_of(&self, _target: &str) -> Vec<std::rc::Rc<Origin>> {
+        self.items.clone()
     }
 }
 
@@ -67,6 +75,7 @@ impl TypeChecker {
                 }
                 c.note_binding(t, &ty);
                 c.declare(t.clone(), ty, head.mutable);
+                c.state.add_origins(t, head.origins_of(t));
             }
             c.with_jump_frame(JumpFrame::Loop, |c| c.check_stmts(body));
             c.for_var_proof.pop();
@@ -107,6 +116,7 @@ impl TypeChecker {
         let mutable = mut_targets || self.path_is_mutable(iter).unwrap_or(false);
         // ループ変数が「誰からも書き換わらない値」か（反復対象が証明できた経路・3-1）。`for mut` は写しなので対象外
         let proven = !mut_targets && self.proven_immutable_path(iter);
-        ForHead { targets, types, mut_targets, mutable, proven }
+        let items = if mutable && !mut_targets { self.iterated_origins(iter, &iter_ty) } else { Vec::new() };
+        ForHead { targets, types, mut_targets, mutable, proven, items }
     }
 }

@@ -1,0 +1,23 @@
+# native_builtin_spread.ar の補助（コンパイル済み）: 組み込み関数に、引数を展開して渡す（open_bugs.md #199）
+fn numbers(let xs: list[int]) -> list[int]:
+    return [max(*xs), min(*xs, 0), pow(*xs), len(*[xs]), sum(*[xs, 10]), abs(*[-3])]
+
+fn pairs(let rows: list[list[int]]) -> list[tuple[int, int]]:
+    return list(zip(*rows))
+
+fn named(let xs: list[int]) -> tuple[list[int], int]:
+    return (sorted(*[xs], **{"reverse": True}), max([1, 2], **{"default": 0}))
+
+fn too_many(let xs: list[int]) -> str:
+    try:
+        abs(*xs)
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+gen up(let n: int) -> int:
+    for i in range(n):
+        yield i
+
+fn of_iterator() -> int:
+    return max(*up(4))

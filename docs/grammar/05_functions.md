@@ -82,6 +82,8 @@ best.append(9)                 # よい（xs は変わらない）
   `c.get().append(3)`、`if` 式の結果も同じです。
 - 結果が何と同じものでありうるかは、型検査が関数の本体を読んで決めます（import 先のモジュールとコンパイル済みのモジュールも含む）。
   `[v for v in a]` や `a.copy()` のように新しい値を返す関数の結果は、その場で書き換えてかまいません。
+- イテレータと関数の値は、変数に受けても同じです（中の要素や結果は写さずに渡るため）。`mut g = each_of(nn)` の後の
+  `next(g).append(9)`・`for xs in g: xs.append(9)`、`mut push = c.get().append` の後の `push(3)` もエラーです。
 - 数・文字列のような書き換えられない値は関係しません。
 
 ### 既定値と名前つき引数
@@ -151,10 +153,13 @@ fn f(a: int, b: int, c: int) -> int:
 let xs = [1, 2, 3]
 f(*xs)                               # 6
 f(**{"a": 1, "b": 2, "c": 3})        # 6
+print(*xs, sep="-")                  # 1-2-3（組み込み関数にも渡せる）
 ```
 
 - `*` には反復できるもの（list / tuple / set / str / range / ジェネレータなど）、`**` には `dict`（キーは `str`）を渡します。
   それ以外は静的なエラー（`SpreadArgNotIterable` など）です。
+- 組み込み関数（`print(*xs)`・`max(*xs)`・`zip(*rows)`・`range(*xs)` など）にも同じ形で渡せます。
+- 結果の型は、展開の無い呼び出しと同じです（`let s: str = f(*xs)` は静的なエラー）。
 - 展開した後の個数は実行時に決まるので、展開を含む呼び出しでは個数と位置ごとの型を静的に照らしません。合わなければ
   実行時の `TypeError: function takes N argument(s), got M` です。
 

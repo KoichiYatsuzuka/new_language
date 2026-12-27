@@ -257,13 +257,20 @@ impl CheckState {
         self.scope_stack
             .last_mut()
             .unwrap()
-            .insert(name, VarInfo { ty, mutable, contents_mutable, binding: None, konst: None, result_inner: None, narrowed_from: None, may_be_new_type: false });
+            .insert(name, VarInfo { ty, mutable, contents_mutable, binding: None, konst: None, result_inner: None, narrowed_from: None, may_be_new_type: false, origins: Vec::new() });
     }
 
     /// 今のスコープの変数 `name` に `const` の値を付ける（[`VarInfo::konst`]）。
     pub(super) fn set_konst(&mut self, name: &str, lit: crate::ast::ConstLit) {
         if let Some(v) = self.scope_stack.last_mut().and_then(|s| s.get_mut(name)) {
             v.konst = Some(lit);
+        }
+    }
+
+    /// 変数 `name` の値を作った式を足す（[`VarInfo::origins`]）。
+    pub(super) fn add_origins(&mut self, name: &str, origins: Vec<std::rc::Rc<super::temp_writes::Origin>>) {
+        if let Some(v) = self.scope_stack.iter_mut().rev().find_map(|s| s.get_mut(name)) {
+            v.origins.extend(origins);
         }
     }
 
@@ -332,6 +339,8 @@ impl CheckState {
         for (name, v) in self.scope_stack.iter().skip(1).flatten() {
             match v.contents_mutable {
                 true => out.remove(name),
+                // 関数の値そのものは書き換えられない
+                false if matches!(v.ty, InferredType::Function { .. }) => continue,
                 false => out.insert(name.clone()),
             };
         }

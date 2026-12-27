@@ -170,6 +170,23 @@ impl Interpreter {
         }
     }
 
+    /// 組み込み `name` を、名前つき引数・展開（番兵の名前 `*` / `**`）のある引数で呼ぶ（VM の `Op::CallBuiltinKw` と生成コードの共通の入口）。
+    /// 大域に同じ名前の束縛があればそちらを呼ぶ。引数ごとの 3 つ目は「`mut` の値か」（`let` の容器の要素を関数へ渡す形だけが見る）。
+    ///
+    /// ⚠ 以前は展開を広げず、`print(*xs)` が `TypeError`、`zip(*rows)` が `VmForceError` になった（open_bugs.md #199）
+    pub(crate) fn call_builtin_named(&mut self, name: &str, evaled: Vec<(Option<String>, Value, bool)>) -> Result<Value, String> {
+        let evaled = self.expand_spread_args(evaled)?;
+        if self.builtin_is_shadowed_global(name) {
+            let callee = self.vm_load_name(name).ok_or_else(|| format!("NameError: '{name}' is not defined"))?;
+            let evaled = evaled.into_iter().map(|(k, v, _)| (k, v, false)).collect();
+            return self.call_value_evaled(callee, evaled, name, None, 0);
+        }
+        if evaled.iter().any(|(_, _, is_mut)| !is_mut) {
+            self.check_let_elements(name, &evaled)?;
+        }
+        self.call_type_constructor_evaled(name, evaled)
+    }
+
     /// 番号を持つ組み込みを名前の入口で呼ぶ（`builtin_fast` が決めなかった形: エラー・特殊メソッド・珍しい型）。
     /// ⚠ 利用者の束縛は見ない（[`Self::call_builtin_by_name_evaled`] は見る）。
     pub(crate) fn call_fast_builtin_slow(&mut self, id: super::FastBuiltin, args: Vec<Value>) -> Result<Value, String> {

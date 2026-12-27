@@ -299,3 +299,5 @@ native gate/ffi/test_modules/native_nested_template_module.ar
 native gate/ffi/test_modules/native_template_method_module.ar
 native gate/ffi/test_modules/native_package/inner.ar
 native gate/ffi/test_modules/native_new_type_test_module.ar
+native gate/ffi/test_modules/native_builtin_spread_module.ar
+native gate/ffi/test_modules/native_rebound_receiver_module.ar

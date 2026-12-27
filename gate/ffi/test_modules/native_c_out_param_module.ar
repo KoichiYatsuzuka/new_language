@@ -34,6 +34,23 @@ fn norm_loop(let v: V3) -> float:
         n = 0.0
     return total
 
+# フィールド・クラスの属性に入れた C の関数（open_bugs.md #169）
+class Holder:
+    let f: function[V3, mut float]->int
+    static mut shared: function[V3, mut float]->int = vm.v3_norm
+    fn through_self(self, let v: V3) -> float:
+        mut n = 0.0
+        self.f(v, n)
+        return n
+
+fn norm_field(let v: V3) -> list[float]:
+    let h = Holder(vm.v3_norm)
+    mut a = 0.0
+    mut b = 0.0
+    h.f(v, a)
+    Holder.shared(v, b)
+    return [a, b, h.through_self(v)]
+
 mut length: float = 0.0
 fn norm_global(let v: V3) -> None:
     vm.v3_norm(v, length)

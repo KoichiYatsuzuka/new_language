@@ -1,0 +1,71 @@
+# cpp_out_param_fields.ar — フィールド・クラスの属性に入れた C の関数を呼んでも、書き込みポインタの引数へ書いた値が `mut` の変数へ戻る
+# （open_bugs.md の #169。コンパイル済み: native_c_out_param.ar）
+#
+# ⚠ 以前は、`vm.v3_norm(v, m)` と `let g = h.f; g(v, m)` は戻り、`h.f(v, m)` だけ変数が元の値のままだった。
+import[cpp-lib] test_modules.vec_math as vm
+from ..lib.check import check_eq
+
+class Holder:
+    let f: function[V3, mut float]->int
+    static mut shared: function[V3, mut float]->int = vm.v3_norm
+    fn through_self(self, let v: V3) -> float:
+        mut n = 0.0
+        self.f(v, n)
+        return n
+
+let v = V3(3.0, 4.0, 0.0)
+let h = Holder(vm.v3_norm)
+
+mut m = 0.0
+check_eq(h.f(v, m), 0, "the result")
+check_eq(m, 5.0, "a field")
+mut s = 0.0
+Holder.shared(v, s)
+check_eq(s, 5.0, "an attribute of the class")
+mut t = 0.0
+h.shared(v, t)
+check_eq(t, 5.0, "an attribute of the class through an instance")
+check_eq(h.through_self(v), 5.0, "a field of self")
+
+fn local_and_cell(let h: Holder, let v: V3) -> list[float]:
+    mut a = 0.0
+    mut c = 0.0
+    fn fill() -> None:
+        h.f(v, c)
+    h.f(v, a)
+    fill()
+    return [a, c]
+check_eq(local_and_cell(h, v), [5.0, 5.0], "a local variable and a captured one")
+
+# 入れ子の経路・ループ
+class Outer:
+    let inner: Holder
+let o = Outer(h)
+mut total = 0.0
+for i in range(3):
+    mut one = 0.0
+    o.inner.f(v, one)
+    total += one
+check_eq(total, 15.0, "a nested path in a loop")
+
+# protocol の型の値のフィールド
+protocol Norm:
+    let f: function[V3, mut float]->int
+fn by_protocol(let n: Norm, let v: V3) -> float:
+    mut out = 0.0
+    n.f(v, out)
+    return out
+check_eq(by_protocol(h, v), 5.0, "a field of a protocol")
+
+# C の関数でない関数は、変数を変えない。同じ名前のメソッドも同じ
+class Plain:
+    let f: function[V3, mut float]->int
+    fn g(self, let v: V3, mut x: float) -> int:
+        x += 1.0
+        return 7
+fn bump(let v: Any, mut x: float) -> int:
+    x += 1.0
+    return 3
+mut p = 1.0
+check_eq([Plain(bump).f(v, p), Plain(bump).g(v, p)], [3, 7], "functions written in Arrow")
+check_eq(p, 1.0, "a number is not shared with an Arrow function")

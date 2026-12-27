@@ -1,0 +1,45 @@
+# builtin_results_error.ar — 組み込み関数と、引数を展開した呼び出しの結果を、違う型の変数に入れられないこと（open_bugs.md の #180）。
+# 以前は結果の型が決まらず、どの型の変数にもそのまま入った（`let a: int = dict({1: "x"})[1]` の `a` が `"x"`）。
+
+fn add(let x: int, let y: int) -> int:
+    return x + y
+
+fn over(let x: int) -> int:
+    return x
+fn over(let x: str) -> str:
+    return x
+
+class C:
+    let v: int
+    fn plus(self, let x: int) -> int:
+        return self.v + x
+
+gen two() -> int:
+    yield 1
+
+let c = C(1)
+mut g = two()
+let name = "v"
+
+let a1: int = dict({1: "x"})[1]   # expect: static VarTypeMismatch
+let a2: dict[int, str] = dict(a="x")   # expect: static VarTypeMismatch
+let a3: dict[str, int] = dict([(1, 2)])   # expect: static VarTypeMismatch
+let a4: set[str] = set([1])   # expect: static VarTypeMismatch
+let a5: list[int] = tuple([1])   # expect: static VarTypeMismatch
+let a6: str = next(g)   # expect: static VarTypeMismatch
+let a7: int = next(g, None)   # expect: static VarTypeMismatch
+let a8: list[str] = list(map(add, [1], [2]))   # expect: static VarTypeMismatch
+let a9: list[str] = list(map(len, ["a"]))   # expect: static VarTypeMismatch
+let b1: int = pow(2.5, 3)   # expect: static VarTypeMismatch
+let b2: int = pow(2, len(name))   # expect: static VarTypeMismatch
+let b3: int = sum([1.5], 1)   # expect: static VarTypeMismatch
+let b4: int = max(1, 2.5)   # expect: static VarTypeMismatch
+let b5: int = min([1], default=None)   # expect: static VarTypeMismatch
+let b6: str = getattr(c, "v")   # expect: static VarTypeMismatch
+let b7: str = getattr(c, name)   # expect: static VarTypeMismatch
+let b8: str = getattr(c, "v", "none")   # expect: static VarTypeMismatch
+let c1: str = add(*[1, 2])   # expect: static VarTypeMismatch
+let c2: str = c.plus(*[1])   # expect: static VarTypeMismatch
+let c3: str = C(*[1])   # expect: static VarTypeMismatch
+let c4: str = over(*[1])   # expect: static VarTypeMismatch
+let c5: str = max(*[1, 2])   # expect: static VarTypeMismatch

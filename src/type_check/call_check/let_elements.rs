@@ -45,7 +45,7 @@ impl TypeChecker {
                 | InferredType::FrozenSetOf(_)
                 | InferredType::Tuple(_) => self.iter_element_type(ty),
                 // 変数でない式なら、どの値から来るかを後で確かめる（`temp_writes.rs`）
-                InferredType::IteratorOf(e) if self.path_is_mutable(args[i].expr()).is_none() => (**e).clone(),
+                InferredType::IteratorOf(e) if self.path_is_mutable(args[i].expr()).is_none() || self.held(args[i].expr()) => (**e).clone(),
                 // イテレータの要素・文字列の 1 文字は、その場で作った値かもしれない
                 _ => continue,
             };
@@ -60,9 +60,9 @@ impl TypeChecker {
             return;
         }
         match self.path_is_mutable(expr) {
-            Some(true) => return,
-            None => return self.note_mut_arg(expr, func, param),
-            Some(false) => {}
+            Some(false) if !matches!(self.infer_quietly(expr), InferredType::IteratorOf(_)) => {}
+            // `let` の変数で受けたイテレータも、要素がどの値から来るかは、作った式で決まる
+            _ => return self.note_mut_arg(expr, func, param),
         }
         self.report_error_at(expr, StaticTypeError {
             kind: TypeErrorKind::Call(CallError::CallMutParamWithImmutableArg { func_name: func.to_string(), param_name: param.to_string() }),

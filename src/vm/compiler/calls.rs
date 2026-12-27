@@ -10,7 +10,7 @@ use crate::type_check::InferredType;
 use crate::vm::chunk::{AsyncBlock, WbCall, WbStore};
 use crate::vm::op::{self, mut_arg_bit, Op};
 
-use super::diag::{bail, has_named_args, is_vm_builtin, VM_BUILTIN_KW_NAMES};
+use super::diag::{bail, has_named_args, has_spread, is_vm_builtin, VM_BUILTIN_KW_NAMES};
 use super::kinds::{const_lit_value, may_rebind_locals};
 use super::Compiler;
 
@@ -362,11 +362,13 @@ impl Compiler {
     /// 組み込み `name` が、`let` の値（の要素）を引数の関数へ渡しうる呼び出しか（`map(f, xs)`・`sorted(xs, key=f)`）。
     fn passes_let_elements(&self, name: &str, args: &[CallArg]) -> bool {
         let items = match name {
+            // 展開なら、関数も要素も中に入りうる
+            "map" | "filter" if has_spread(args) => args,
             "map" | "filter" => args.get(1..).unwrap_or_default(),
             "sorted" | "min" | "max" if args.iter().any(|a| matches!(a, CallArg::Keyword { name, .. } if name == "key")) => args,
             _ => return false,
         };
-        items.iter().any(|a| matches!(a, CallArg::Positional(e) if !self.arg_is_mutable(e)))
+        items.iter().any(|a| matches!(a, CallArg::Positional(e) | CallArg::Spread(e) if !self.arg_is_mutable(e)))
     }
 
     /// VM 対応の組み込み（`is_vm_builtin`: print / range / len …）を、評価済みの引数で直接呼ぶ。
@@ -396,8 +398,8 @@ impl Compiler {
                 self.out.emit(Op::CallBuiltin(ni, args.len() as u16, id));
             }
             // 名前付き引数（#27-c）。解釈を確認済みの組み込みだけ引数名ごと運ぶ。
-            // それ以外は `eval_builtin_evaled` が名前を受け取れないので bail。
-            Some(arg_names) if VM_BUILTIN_KW_NAMES.contains(&name) => {
+            // それ以外は `eval_builtin_evaled` が名前を受け取れないので bail。展開の中の名前は実行時に見る。
+            Some(arg_names) if VM_BUILTIN_KW_NAMES.contains(&name) || has_spread(args) => {
                 let i = self.out.add_kw_call(args.len(), mask, ni, site, node_id, arg_names)?;
                 self.out.emit(Op::CallBuiltinKw(i));
             }
