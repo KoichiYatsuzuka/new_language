@@ -16,6 +16,8 @@
 #               then copy the new exe / DLL / launcher / VSIX and a deploy config (scripts/release_files.py config: the repo's
 #               ar_config.json, keeping the deployed machine-specific values, without the "test" section).
 #               bridge\js_bridge.cjs is replaced too when it changed (the old one goes to old\v<prev>\bridge\).
+#               lib\ (start.o, windows.lib) is made by scripts/platforms/windows_parts.py: with it, building a program needs clang + lld
+#               but no Visual Studio / Windows SDK (full_compile_plan.md D-30; an old one goes to old\v<prev>\lib\).
 #               third_party\ is (re)written: the notices of the Rust crates, the Rust standard library and typeshed inside arrow.exe
 #               and the programs it builds (scripts/platforms/target_parts.py).
 #   6. smoke    scripts/release_smoke.ps1 -ArrowDir <DeployDir>: the deployed exe runs a one-line script, and
@@ -60,6 +62,15 @@ $exe  = Join-Path $repo 'target\release\arrow.exe'
 # Not required in the deploy folder before the first release that ships them (moved to the backup only when there).
 $runtimeFiles = @('arrow_runtime.dll', 'arrow_launcher.exe', 'arrow_standalone_rt.lib', 'arrow_standalone.exe')
 $cargoBuild = 'build --release -p arrow -p arrow-runtime -p arrow-launcher -p arrow-standalone'
+# lib\ next to the deployed arrow.exe: what programs are linked with, so a user needs clang + lld but no Visual Studio / Windows SDK
+# (full_compile_plan.md D-30). The C code inside the shipped static library must not call VC++'s own helper functions, which lib\ does not
+# have: the flags come from windows_parts.py and reach the C compiler through these variables (both cargo builds below).
+$libFiles = @('lib\start.o', 'lib\windows.lib')
+$windowsParts = Join-Path $PSScriptRoot 'platforms\windows_parts.py'
+$cFlags = (& python -X utf8 $windowsParts c-flags x86_64)
+if ($LASTEXITCODE -ne 0 -or -not $cFlags) { throw "$windowsParts c-flags failed" }
+$env:CFLAGS_x86_64_pc_windows_msvc = $cFlags
+$env:CXXFLAGS_x86_64_pc_windows_msvc = $cFlags
 
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "-Version must look like 0.4.1 (got '$Version')" }
 
@@ -232,6 +243,13 @@ foreach ($f in $runtimeFiles) {
         Write-Host "  $f was not deployed yet (nothing to move)"
     }
 }
+foreach ($f in $libFiles) {
+    if (Test-Path (Join-Path $DeployDir $f)) {
+        New-Item -ItemType Directory -Force (Join-Path $backup 'lib') | Out-Null
+        Move-Item (Join-Path $DeployDir $f) (Join-Path $backup $f)
+        Write-Host "  moved $f"
+    }
+}
 
 Step "deploy $Version -> $DeployDir"
 Copy-Item $exe  (Join-Path $DeployDir 'arrow.exe')
@@ -247,6 +265,12 @@ foreach ($pair in $pairs) {
     $a = (Get-FileHash $pair[0]).Hash; $b = (Get-FileHash (Join-Path $DeployDir $pair[1])).Hash
     if ($a -ne $b) { throw "copy mismatch: $($pair[1])" }
     Write-Host "  copied $($pair[1])"
+}
+
+Invoke-Limited 'python' ('-X utf8 "{0}" libs x86_64 "{1}" "{2}"' -f $windowsParts, (Join-Path $DeployDir 'lib'), (Join-Path $DeployDir 'arrow_standalone_rt.lib'))
+foreach ($f in $libFiles) {
+    if (-not (Test-Path (Join-Path $DeployDir $f))) { throw "$f was not made in $DeployDir" }
+    Write-Host "  made $f"
 }
 
 $bridgeSrc = Join-Path $repo 'bridge\js_bridge.cjs'

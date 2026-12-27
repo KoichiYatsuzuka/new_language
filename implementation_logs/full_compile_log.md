@@ -1357,7 +1357,7 @@ import したテンプレートの型引数が、書いた所の型を指すよ�
   ヘッダがこの PC に無い `test_real_dxlib_header_structs`・前から）。
 - していないこと: master の exe との出力・速度の比較（`.arc` の版が 12 と 13 で違い、互いの `.arc` を読めない）。
 
-## 計画書の「決めたこと」（D-1〜D-29・計画書から移した）
+## 計画書の「決めたこと」（D-1〜D-30・計画書から移した）
 
 番号は計画書のもの。object_memory_log.md の D-21・D-24 とは別。
 
@@ -1389,6 +1389,7 @@ import したテンプレートの型引数が、書いた所の型を指すよ�
 | D-27 | 別の OS・CPU 向けの exe を手元で作る機能（`--target`）を作る。計画書の目標 5・フェーズ 8（利用者 2026-12-26・元の U-14 の (B)） |
 | D-28 | `--target` で作る側は、今は Windows x86-64 だけ、相手は目標 4 の表の 6 つにする（元の U-15 の (A)）。ただし、違う OS・CPU からもビルドできるように広げられる作りにする。言語を公開し、ほかのデバイスでも広く使えるようにするため（利用者 2026-12-26） |
 | D-29 | Arrow のライセンスは MIT にする（元の U-16 の (A)。利用者 2026-12-27・8-4 で書いた） |
+| D-30 | 配る Windows 版の `arrow` の隣にも部品の `lib/` を置く。利用者は Visual Studio と Windows SDK を入れずに、clang と lld だけで `--compile`・`--standalone`・`--standalone-exe` を使える（元の U-17 の (A)。利用者 2026-12-28） |
 
 ## 7-1 目標 4 の試験（2026-12-25）
 
@@ -1736,7 +1737,7 @@ RISC-V 64 は CI に無く、7-8 と 7-10 のソースでは走らせ直して�
 - mimalloc は `/GS- /Zc:tlsGuards-` でコンパイルする（`cross_build.py`）。スタックの上書きの検査と、C++ のスレッドごとの変数の初期化の確かめが無くなる。
 - モジュールの DLL は、入口（`DllMain`）の無い形（`/NOENTRY`）にした。そのため、番地を持つデータが 1 つも無い小さい DLL には再配置の表が無い。メモリから DLL を読む処理
   （`mem_dll.rs`）がそれを「動かせない」と断っていたので、リンカーが表を捨てた DLL だけを断るように直した。
-- この機械向けでも、`arrow` の隣に `lib/` があればそれとリンクする（Linux と同じ・8-5）。配る Windows 版の `arrow` には、まだ入れていない（計画書の U-17）。
+- この機械向けでも、`arrow` の隣に `lib/` があればそれとリンクする（Linux と同じ・8-5）。配る Windows 版の `arrow` の隣にも置く（下の「配る Windows 版の `arrow` の `lib/`」・D-30）。
 
 ### 確かめたこと
 | 作った機械 → 走らせた機械 | 作れた数（目標 1・2） | 動いた数（目標 1・2） |
@@ -1755,3 +1756,17 @@ RISC-V 64 は CI に無く、7-8 と 7-10 のソースでは走らせ直して�
   （AArch64 と RISC-V 64 では走らせていない。リンクの指定は前と同じ）。
 - `cargo test`: 1,836 件が通り、`test_real_dxlib_header_structs` だけが落ちる（DxLib のヘッダがこの PC に無い）。`arrow-runtime`・`arrow-launcher`・`arrow-standalone` は 14 / 14。
   `structure_check`・`stale_doc_refs`: OK。lexer・parser・型検査・import は触っていない。
+
+### 配る Windows 版の `arrow` の `lib/`（D-30・2026-12-28）
+- `release.ps1` が、配布先の `arrow.exe` の隣に `lib/`（`start.o`・`windows.lib`）を作り、静的ライブラリを `/GS- /Zc:tlsGuards-` でビルドする。`cross_build.py --package` の
+  Windows のアーカイブにも `lib/` が入る。⇒ 利用者が `--compile`・`--standalone`・`--standalone-exe` に要るのは clang と lld だけ。C / C++ の import の中継 DLL には、今までどおり VC++ が要る。
+- ソースから `cargo build` しただけの `arrow` には `lib/` が無く、今までどおり Windows SDK と VC++ とリンクする。
+- この機械向けでも `-fuse-ld=lld` を渡す。前は指定が無く、`lib/` があっても clang の既定の `link.exe`（VC++ のもの）を呼んでいた（VC++ の無い PC では落ちる形だった）。
+- `windows_parts.check_static_lib`: 静的ライブラリの C のコードが要る名前が `lib/` に無ければ、部品を作る時点で名前を挙げて止まる。
+- 確かめたこと: 配る形（この PC）で `.arc` 252 / 252・`gate/` 1,347 / 1,347・目標 1・2 とも 843 / 844。`release_smoke.ps1` も通った。リンカーが `lld-link` だけなのは、clang が
+  呼んだ命令の記録（`CC_PRINT_OPTIONS`）で見た。VC++ を入れていない Windows の PC では走らせていない（VC++ の無い Linux の仮想マシンからは作れている）。`release.ps1` の全体は、版を上げないので走らせていない。
+
+### CI（`made_programs.yml`・`made-1` のタグ）
+| 回 | コミット | 作れた数（目標 1・2） | Windows AArch64 で動いた数（目標 1・2） | 直したもの |
+|---|---|---|---|---|
+| 1 | `868adc85` | 839 / 844・0 / 844 | 838 / 844・0 / 844 | 作る側に numpy が無かった（5 件）。CI の VC++ がコンパイルした mimalloc が `lib/` に無い関数を呼び、目標 2 をリンクできなかった → `/forceInterlockedFunctions-` を足した |

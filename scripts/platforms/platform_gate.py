@@ -681,7 +681,9 @@ class Program:
             code, out, self.built_err = r.exit, read(r.out), read(r.err)
         self.ok = code == 0 and os.path.isfile(self.exe)
         if not self.ok:
-            tail = [x for x in self.built_err.split("\n") if x.strip()][-3:]
+            lines = [x for x in self.built_err.split("\n") if x.strip()]
+            # リンクの失敗は、足りない名前（`error: undefined symbol`）が末尾より前にある
+            tail = [x for x in lines[:-3] if "error: " in x][:2] + lines[-3:]
             tail = tail if code != 0 else [f"no program {os.path.basename(self.exe)}; the folder has {', '.join(sorted(os.listdir(self.dir)))}"]
             self.why.append(f"BUILD: exit {code}: {one_line(' | '.join(tail), 600)}")
             return

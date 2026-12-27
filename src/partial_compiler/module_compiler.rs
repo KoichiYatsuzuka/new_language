@@ -654,8 +654,8 @@ pub(super) fn run_clang(set_up: impl FnOnce(&mut Command)) -> Result<(), String>
         Ok(out) if out.status.success() => Ok(()),
         Ok(out) => {
             let e = String::from_utf8_lossy(&out.stderr);
-            // 別の相手向けのとき（`Target::clang_flags`）だけ指定する
-            let hint = if e.contains("-fuse-ld=lld") { "building for another system needs lld (LLVM's linker) next to clang: " } else { "" };
+            // 別の相手向け（`Target::clang_flags`）と、Windows で部品の `lib/` とリンクするとき（`target_parts`）だけ指定する
+            let hint = if e.contains("-fuse-ld=lld") { "arrow needs lld (LLVM's linker) next to clang: " } else { "" };
             Err(format!("{hint}clang failed:\n{e}"))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound =>

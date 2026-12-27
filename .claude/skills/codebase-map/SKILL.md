@@ -131,7 +131,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (624 files, 238118 lines)
+src/  (624 files, 238124 lines)
   alloc.rs (112)
   ar_config.rs (301)
   arc_format.rs (372)
@@ -171,7 +171,7 @@ src/  (624 files, 238118 lines)
   stack_overflow.rs (156)
   stmt_walk.rs (392)
   syntax_cov.rs (383)
-  target_parts.rs (320)
+  target_parts.rs (326)
   template_subst.rs (852)
   token.rs (590)
   toplevel_code.rs (168)
@@ -983,7 +983,7 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   prof_dist.ps1 (180)
   prof_stacks.ps1 (200)
   py_boundary_bench.ps1 (70)
-  release.ps1 (295)
+  release.ps1 (319)
   release_smoke.ps1 (97)
   repl_session.ps1 (77)
   run_extension_debug.ps1 (92)
@@ -1018,7 +1018,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   enum_member_type_plan.md (224)
   eval_core_extraction_plan.md (186)
   ffi_value_exchange_plan.md (1851)
-  full_compile_log.md (1757)
+  full_compile_log.md (1758)
   FUTURE_FEATURE.md (558)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
@@ -1056,7 +1056,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
 (repo root)
   ar_config.json (38)
   CLAUDE.md (247)
-  README.md (382)
+  README.md (386)
 ```
-_Generated 2026-12-27 by generate-codebase-map.ps1_
+_Generated 2026-12-28 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

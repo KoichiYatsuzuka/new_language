@@ -36,12 +36,11 @@
 
 ## 3. 未決事項（返事をもらうまで消さない）
 
-- **U-17: 配る Windows 版の `arrow` の隣にも、部品の `lib/`（8-6）を置くか。** 置けば、Windows の利用者は Visual Studio と Windows SDK を入れずに、clang と lld だけで `--compile`・`--standalone`・`--standalone-exe` を使える。
-  この PC では、置いた形で `gate/` と目標 1・2 の件数が今と同じだった。(A) 置く（推奨）。(B) 今のまま、SDK とリンクする。
+なし。
 
 ## 3.1 決めたこと
 
-D-1〜D-29 は [full_compile_log.md](../implementation_logs/full_compile_log.md) の「計画書の「決めたこと」」。フェーズ 8 に効くもの: D-3（Python は初めて使うときに読む）・D-23（1 つの exe は clang でリンクする）・D-24（対象の OS と CPU）・D-26（Linux は OS の glibc を使う）・D-27（`--target` を作る）・D-28（作る側を広げられる作り）・D-29（Arrow のライセンスは MIT）。
+D-1〜D-30 は [full_compile_log.md](../implementation_logs/full_compile_log.md) の「計画書の「決めたこと」」。フェーズ 8 に効くもの: D-3（Python は初めて使うときに読む）・D-23（1 つの exe は clang でリンクする）・D-24（対象の OS と CPU）・D-26（Linux は OS の glibc を使う）・D-27（`--target` を作る）・D-28（作る側を広げられる作り）・D-29（Arrow のライセンスは MIT）・D-30（配る Windows 版の `arrow` の隣にも `lib/` を置く）。
 
 D-28 のために、フェーズ 8 の全部のタスクで守ること:
 
@@ -54,6 +53,7 @@ D-28 のために、フェーズ 8 の全部のタスクで守ること:
 - 目標 1〜4 の条件に届いた: §2 の表の OS と CPU の全部で通った。目標 5 は、Windows で作った目標 1・2 のプログラムが Linux の 3 つの CPU で動く（8-5）。Windows AArch64 向けは全部作れるが、まだ走らせていない（8-6）。macOS 向けは、まだエラーにする。
 - 相手による違い（生成 IR・clang への指定・リンクするもの・ファイル名・C の型の幅）は、`src/build_target.rs` の `Target` だけで決まる（8-2）。`--target` が無ければ、動いている機械（`Target::HOST`）。
 - 部品一式と `arrow` の Linux 版は glibc 2.34 以降で動く（前は 2.39・8-3）。作るプログラムも、部品の `lib/` とリンクすれば同じ（8-5）。ソースから `cargo build` しただけの Linux の `arrow` には `lib/` が無く、その機械の glibc が要る。
+- 配る Windows 版の `arrow` の隣にも `lib/` を置き、clang と lld だけでプログラムを作れる（D-30）。ソースから `cargo build` しただけの `arrow` は、Windows SDK と VC++ とリンクする。
 - 別の CPU 向けに clang を走らせること自体は、試験の道具で済んでいる（`host_clang.py`・7-6）。
 - 最上位の定義文は、まだ構文木をたどって進める。import したクラスの作成とメソッドの呼び出しは、まだ名前で引く（5-8）。
 
