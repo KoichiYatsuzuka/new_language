@@ -98,14 +98,20 @@ def run(cmd):
     return r.stdout
 
 
+def symbols(which, path, *options):
+    """`path`（ライブラリかオブジェクト）の記号。`which` は `defined`（ある名前）か `undefined`（足りない名前）。
+    `--no-llvm-bc`: Rust の標準ライブラリのオブジェクトには LLVM のビットコードも入っていて、それを作った LLVM より古い llvm-nm は読めずに落ちる"""
+    return run(["llvm-nm", "--no-llvm-bc", f"--{which}-only", "--format=just-symbols", *options, path])
+
+
 def check_static_lib(static_lib, lib):
     """静的ライブラリの中の C のオブジェクトが要る名前が、静的ライブラリか `lib`（部品の lib/）にあるか。
     無ければ、VC++ のライブラリの関数を呼ぶコードになっている（C_FLAGS の指定が足りない）"""
     files = [static_lib, os.path.join(lib, "windows.lib"), os.path.join(lib, "start.o")]
     # リンカーが作る名前
-    have = {"__ImageBase"}.union(*(run(["llvm-nm", "--defined-only", "--format=just-symbols", f]).split() for f in files))
+    have = {"__ImageBase"}.union(*(symbols("defined", f).split() for f in files))
     missing = {}
-    for row in run(["llvm-nm", "--undefined-only", "--format=just-symbols", "--print-file-name", static_lib]).splitlines():
+    for row in symbols("undefined", static_lib, "--print-file-name").splitlines():
         # `<ライブラリ>:<オブジェクト>: <名前>`。Rust のオブジェクト（.rcgu.o）には、使わなければ捨てられるものがある
         member, _, name = row.rpartition(": ")
         if not member.endswith(".rcgu.o") and name not in have:
