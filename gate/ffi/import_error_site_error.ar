@@ -1,0 +1,6 @@
+# import_error_site_error.ar — import 文が実行時に起こしたエラーに、その import 文の位置が付く（open_bugs.md の #111）
+#
+# 以前は `ImportError: ValueError: at import` だけで、どの import 文かが出なかった。
+let before = 1
+import[py] test_modules.raises_at_import as r   # expect: runtime ImportError "at import"
+print(before)

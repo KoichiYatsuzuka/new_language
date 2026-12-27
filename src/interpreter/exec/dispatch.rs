@@ -201,7 +201,7 @@ impl Interpreter {
                 body,
                 origin,
                 bind,
-            } => self.exec_import(lang, module, source_module.as_deref(), body, origin, bind.as_ref()),
+            } => self.at_import(origin, |it| it.exec_import(lang, module, source_module.as_deref(), body, origin, bind.as_ref())),
             Stmt::FromImport {
                 lang,
                 module,
@@ -209,24 +209,24 @@ impl Interpreter {
                 names,
                 body,
                 origin,
-            } => {
-                let ns = self.exec_module(lang, module, body, origin)?;
-                self.attach_submodule(module, &ns);
+            } => self.at_import(origin, |it| {
+                let ns = it.exec_module(lang, module, body, origin)?;
+                it.attach_submodule(module, &ns);
                 for (orig_name, alias) in names {
                     let bind_name = alias.clone().unwrap_or_else(|| orig_name.clone());
                     // ⚠ メンバー（再エクスポートを含む）→ サブモジュール（`from pkg import sub`）の順
                     //   （`namespace_member`・CPython と同じ）。
-                    let val = self.namespace_member(&ns, orig_name.as_str()).ok_or_else(|| {
+                    let val = it.namespace_member(&ns, orig_name.as_str()).ok_or_else(|| {
                         format!(
                             "ImportError: cannot import name '{}' from '{}'",
                             orig_name,
                             module.join(".")
                         )
                     })?;
-                    self.declare_var(bind_name, Var::new(val, false));
+                    it.declare_var(bind_name, Var::new(val, false));
                 }
                 Ok(ExecResult::Normal)
-            }
+            }),
             Stmt::AsyncAssign { target, stmts, .. } => self.exec_async_assign(target, stmts),
             Stmt::BreakPoint { span } => self.exec_breakpoint(span, crate::interpreter::debugger::PauseAt::BreakStmt),
             Stmt::DebugLet(name, expr) => {

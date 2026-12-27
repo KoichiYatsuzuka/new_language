@@ -155,18 +155,22 @@ impl TypeChecker {
             return;
         }
 
+        // 引数の名前が仮引数と合うか（open_bugs.md #194）
+        let names: Vec<(&str, bool)> = params.iter().map(|p| (p.name.as_str(), !p.has_default)).collect();
+        if arg_data.iter().any(|(k, _)| k.is_some()) {
+            if let Some(fault) = super::arg_names::arg_name_fault(&names, arg_data.iter().map(|(k, _)| k.as_deref())) {
+                let exprs: Vec<Option<&Expr>> = args.iter().map(|a| Some(a.expr())).collect();
+                self.report_arg_name_fault(func_name, fault, &exprs);
+                return;
+            }
+        }
+
         let mut positional_idx = 0usize;
         for (i, (key, arg_ty)) in arg_data.iter().enumerate() {
             let arg_expr = args[i].expr();
             match key {
                 Some(kwarg_name) => match params.iter().position(|p| &p.name == kwarg_name) {
-                    None => self.report_error_at(arg_expr, StaticTypeError {
-                        kind: TypeErrorKind::Call(CallError::UnknownKeywordArg {
-                            func_name: func_name.to_string(),
-                            arg_name: kwarg_name.clone(),
-                        }),
-                        span: None,
-                    }),
+                    None => unreachable!("`arg_name_fault` は無い名前をエラーにして戻る"),
                     Some(param_pos) => self.check_fn_type_arg(func_name, param_pos, &params[param_pos], arg_expr, arg_ty),
                 },
                 None => {

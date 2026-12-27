@@ -288,6 +288,12 @@ impl TypeChecker {
             }
             return None;
         }
+        // 引数の名前が合わない候補を除く（open_bugs.md #194）。⚠ 以前はメソッドとコンストラクタの無い名前を黙って飛ばしたので、
+        //   `c.m(typo=1)` が実行時の `TypeError` だった
+        let implicit = usize::from(!is_static);
+        let keys: Vec<Option<&str>> = normal_args.iter().map(|(k, _)| k.as_deref()).collect();
+        let exprs: Vec<Option<&Expr>> = (0..normal_args.len()).map(|i| Self::arg_expr(args, i)).collect();
+        let count_matching = self.sigs_with_arg_names(&format!("{cls_name}.{method_name}"), count_matching, implicit, &keys, &exprs);
         // ⚠ 個数で 1 本に絞れないときは**実引数の型**で絞る（タスク 5.7・検体 `C12`）。
         let count_matching = self.narrow_overloads_by_arg_types(
             &format!("{cls_name}.{method_name}"),
@@ -329,12 +335,11 @@ impl TypeChecker {
         //    クラス／`static` すべてのメソッドで引数型が素通りしていた（実測）。
         //    検査内容は `check_call_args`（自由関数側）と揃える。
         // ⚠ `self`/`cls` の分だけ添字がずれる。`implicit` は arity 検査と**同じ規約**。
-        let implicit = usize::from(!is_static);
         let mut positional_idx = 0usize;
         for (arg_i, (key, arg_ty)) in normal_args.iter().enumerate() {
             let param_idx = match key {
-                // キーワード引数は**名前で**引く（位置で数えると別の仮引数を見る）。
-                // 未知の名前はここでは報告しない（個数検査の担当外なので黙って飛ばす）。
+                // キーワード引数は**名前で**引く（位置で数えると別の仮引数を見る）。知らない名前がここに来るのは、それも受ける
+                // 外部言語・組み込みの可変長だけ（受けないものは `sigs_with_arg_names` がエラーにした）。
                 Some(kwarg_name) => match sig.params.iter().position(|(n, _)| n == kwarg_name) {
                     Some(i) => i,
                     None => continue,

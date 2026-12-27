@@ -1,0 +1,14 @@
+# gen_raise_frames_error.ar — `raise` で止まったジェネレータのトレースバックに、進めた側の枠も出る（open_bugs.md の #170）
+#
+# 以前は VM だけ、`raise` した枠の次が無く、どこから進めたかが出なかった。
+# expect-frames: <module>:14 second:12 parts:7
+gen parts(let n: int) -> int:
+    yield n
+    raise ValueError("end")     # expect: runtime ValueError "end"
+
+fn second(let n: int) -> int:
+    mut g = parts(n)
+    next(g)
+    return next(g)
+
+print(second(3))

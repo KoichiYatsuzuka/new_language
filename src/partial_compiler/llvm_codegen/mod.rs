@@ -1584,8 +1584,8 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> Elig {
             expr_eligible(value, sc)?;
             sc.nested_ok(stmt, name, "`static mut`")
         }
-        // 関数の中のものは `forms::lower` が書き直す
-        Stmt::EnumDef { name, .. } => Err(format!("an `enum` '{name}' declared in a block at the top level")),
+        // 関数・ブロックの中のものは `forms::lower` が書き直してあるので、ここへは来ない
+        Stmt::EnumDef { name, .. } => Err(format!("an `enum` '{name}' that was not rewritten")),
         // 本体は別の関数としてコンパイルする（`tasks.rs`）
         Stmt::AsyncAssign { .. } => elig_if(sc.frame.is_some_and(|f| f.admits(stmt)), || match sc.lift_why {
             Some(w) => w.to_string(),

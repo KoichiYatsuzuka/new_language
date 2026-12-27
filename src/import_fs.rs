@@ -236,7 +236,7 @@ mod native {
     ///
     /// Python プロセスを 1 回だけ起動して `sysconfig` / `site` に尋ねる（`OnceLock` で保持する）。
     /// ⚠ import の処理で外部プロセスを起動するのはここだけ。拡張ではホストが一度だけ調べて渡す
-    ///   （`wasm_host.ts` の `queryPythonDirs`・**同じ問い合わせ**を保つこと。版を照らすのはこちらだけ: 拡張は実行に使う版を知らない）。
+    ///   （`wasm_host.ts` の `queryPythonDirs`・**同じ問い合わせ**を保つこと。実行に使う版は wasm からホストへ渡す・open_bugs.md の #177）。
     /// ⚠ ユーザーの site-packages（`site.getusersitepackages()`・Windows では `AppData\Roaming\Python\..`）は、CPython の
     ///   `sys.path` と同じく、使えるとき（`site.ENABLE_USER_SITE` が真でディレクトリがある）だけ、site-packages の**前**に置く
     ///   （同じ名前なら CPython はこちらを使う・pandas_import_plan.md の 1-5）。以前は探さず、pandas が要る `dateutil` /
@@ -411,7 +411,7 @@ mod host {
         fn host_path(ptr: *const u8, len: usize) -> i32;
         fn host_env_path(ptr: *const u8, len: usize, list: i32) -> i32;
         fn host_cwd() -> i32;
-        fn host_python_lib_dirs() -> i32;
+        fn host_python_lib_dirs(version: *const u8, len: usize) -> i32;
         fn host_platform() -> i32;
         fn host_take(dst: *mut u8);
     }
@@ -542,17 +542,19 @@ mod host {
     }
 
     /// ⚠ ホストが**1 度だけ**調べる（`wasm_host.ts`）。ここでも保持する（CLI と同じく、解析ごとに変わらない）。
+    ///   実行に使う Python の版（`arrow-frontend` の `build.rs`・分からなければ空）を渡し、その版の Python を選ばせる（open_bugs.md の #177）。
     pub fn python_lib_dirs() -> &'static [PathBuf] {
         use std::sync::OnceLock;
         static DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
         DIRS.get_or_init(|| {
-            take(unsafe { host_python_lib_dirs() })
+            let version = option_env!("ARROW_PY_VERSION").unwrap_or_default();
+            take(unsafe { host_python_lib_dirs(version.as_ptr(), version.len()) })
                 .map(|b| lines(b).into_iter().map(PathBuf::from).collect())
                 .unwrap_or_default()
         })
     }
 
-    /// 拡張は何が足りないかを言わない（ホストが Python を探す。CLI の文面は版を含み、拡張は版を知らない）。
+    /// 拡張は何が足りないかを言わない（ホストが Python を探す。CLI の文面が挙げる PATH や登録の探し方はホストのもの）。
     pub fn python_not_found() -> Option<String> {
         None
     }

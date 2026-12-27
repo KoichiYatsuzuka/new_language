@@ -107,7 +107,10 @@ f(1, b=5)    # 15
           return x + y
       return add(1)
   ```
-- 存在しない名前の名前つき引数は静的なエラー（`'f' has no parameter named 'c'`）です。
+- 名前つき引数の名前は、関数・メソッド・コンストラクタ・`obj(..)`（`__call__`）のどの呼び出しでも静的に照らします（open_bugs.md の #194）。
+  存在しない名前は `UnknownKeywordArg`（`'f' has no parameter named 'c'`）、位置引数と同じ仮引数の名前は `ArgGivenTwice`（`f(1, x=2)`）、
+  渡していない必須の仮引数は `MissingArg`（`fn f(let x: int, let y: int = 0)` の `f(y=2)`）です。⚠ 以前、メソッドとコンストラクタの無い名前と、
+  二重の指定・抜けは、実行時の `TypeError` でした。
 - 名前つき引数（`**d` も）の後に位置引数を書くと、Python と同じく `ParseError: positional argument follows keyword argument`
   です（open_bugs.md の #38）。位置引数は前から順に仮引数へ入り、名前つき引数は名前の仮引数へ入ります。
 - `*xs` は名前つき引数の後にも書けますが、要素は前から順に仮引数へ入るので、名前つき引数と同じ仮引数に当たれば実行時の
@@ -606,7 +609,7 @@ let h = MathHelper.create()
 | 不変の仮引数を書き換える / `mut` の仮引数に `let` の変数を渡す | 静的 |
 | `mut` の仮引数の関数を、`let` と書いた関数の型へ入れる | 静的（代入・引数・戻り値の型の不一致） |
 | 関数の値を通して、`let` の値を `mut` の仮引数へ渡す | 実行時 `TypeError` |
-| 存在しない名前つき引数 | 静的 |
+| 存在しない名前つき引数・二重の指定・必須の仮引数の抜け | 静的 `UnknownKeywordArg` / `ArgGivenTwice` / `MissingArg` |
 | 引数の個数・型が合わない | 静的 `CallArgCountMismatch` / `CallArgTypeMismatch` |
 | `*` / `**` に展開できない値 | 静的 `SpreadArgNotIterable` など |
 | 展開した後の個数が合わない | 実行時 `TypeError` |

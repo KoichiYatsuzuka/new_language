@@ -1,0 +1,41 @@
+# arg_names.ar — 名前つき引数は、名前で仮引数に対応する（open_bugs.md の #194）
+#
+# 対になる禁止の形: arg_names_error.ar
+from ...lib.check import check_eq
+
+fn f(let x: int, let y: int = 0) -> list[int]:
+    return [x, y]
+class A:
+    let v: int
+    fn m(self, let x: int, let y: int = 0) -> list[int]:
+        return [self.v, x, y]
+    static fn s(let x: int = 1) -> int:
+        return x
+    fn conv[T](self, let x: T, let n: int = 2) -> list[T]:
+        return [x] * n
+class Box[T]:
+    let v: T
+    fn get(self, let d: int = 0) -> T:
+        return self.v
+let a = A(v=7)
+check_eq([f(y=2, x=1), f(1, y=2), f(x=1)], [[1, 2], [1, 2], [1, 0]], "a function")
+check_eq([a.m(y=2, x=1), a.m(1, y=2), A.m(a, x=3)], [[7, 1, 2], [7, 1, 2], [7, 3, 0]], "a method")
+check_eq([A.s(x=4), a.conv[int](n=1, x=5)[0], Box[int](v=3).get(d=1)], [4, 5, 3], "static, template method, template class")
+let bound = a.m
+check_eq(bound(y=1, x=2), [7, 2, 1], "a bound method")
+
+# オーバーロードは名前でも選ぶ
+fn over(let i: int) -> str:
+    return "i"
+fn over(let s: str) -> str:
+    return "s"
+check_eq([over(i=1), over(s="a")], ["i", "s"], "overloads are chosen by name")
+
+# 呼び先が静的に分からないときは、実行時の TypeError
+fn text(let g: function) -> str:
+    try:
+        g(1, x=2)
+    except TypeError as e:
+        return "TypeError"
+    return "none"
+check_eq(text(f), "TypeError", "a parameter given twice through `function`")

@@ -1,0 +1,21 @@
+# missing_operator_error.ar — 対応するメソッドの無いクラスの値は、演算子・添字・反復・組み込み関数に使えない（静的なエラー）
+#
+# 対になる正常系: operator_overload.ar / number_protocols.ar
+#
+# 期待されるエラー（7 件）:
+#   StaticTypeError  '+' / '<' / '-' に使えない（`__add__` / `__lt__` / `__neg__` が無い）
+#   StaticTypeError  添字（`__getitem__`）・反復（`__iter__`）・`abs`（`__abs__`）・`sorted`（`__lt__`）に使えない
+
+class Point:
+    let x: int
+    let y: int
+
+let p = Point(1, 2)
+print(p + 1)                 # ⛔ __add__ が無い
+print(p < p)                 # ⛔ __lt__ も __gt__ も無い
+print(-p)                    # ⛔ __neg__ が無い
+print(p[0])                  # ⛔ __getitem__ が無い
+for v in p:                  # ⛔ __iter__ が無い
+    print(v)
+print(abs(p))                # ⛔ __abs__ が無い
+print(sorted([p, p]))        # ⛔ __lt__ も __gt__ も無い

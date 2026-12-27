@@ -1,4 +1,5 @@
 use crate::ast::{Expr, FieldKind, UnaryOp};
+use crate::builtin_names::is_builtin_new_type;
 use crate::token::Span;
 
 use super::errors::{AnnotationError, CallError, OperationError, StaticTypeError, StaticTypeWarning, TypeErrorKind, TypeWarningKind};
@@ -40,7 +41,7 @@ impl TypeChecker {
     /// 例: `new_type Km: Meter`・`new_type Meter: float` なら、`Km` → `float` は `Some(0)`、`Km` → `Meter` は `Some(1)`。
     fn new_type_steps_to(&self, got: &InferredType, expected: &InferredType) -> Option<u8> {
         let InferredType::NamedInstance(name) = got else { return None };
-        if crate::builtin_names::is_builtin_new_type(name) {
+        if is_builtin_new_type(name) {
             return None;
         }
         let mut seen = std::collections::HashSet::new();
@@ -71,7 +72,7 @@ impl TypeChecker {
     /// 例: `new_type Km: Meter`・`new_type Meter: float` の `Km` は、`Meter` と `float` のどちらにも真。
     pub(super) fn is_new_type_under(&self, t: &InferredType, base: &InferredType) -> bool {
         let InferredType::NamedInstance(name) = t else { return false };
-        if crate::builtin_names::is_builtin_new_type(name) {
+        if is_builtin_new_type(name) {
             return false;
         }
         let base = self.canon_type(base);
@@ -92,7 +93,7 @@ impl TypeChecker {
             if !parent_class && !base_class {
                 return !through_builtin && crate::builtin_names::builtin_type_covers(&base.to_string(), &parent);
             }
-            through_builtin |= crate::builtin_names::is_builtin_new_type(&parent);
+            through_builtin |= is_builtin_new_type(&parent);
             cur = parent;
         }
         false

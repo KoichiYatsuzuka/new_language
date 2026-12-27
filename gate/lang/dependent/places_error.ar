@@ -31,7 +31,7 @@ fn counts(let v: V<|1, 2|>) -> int:                 # expect: static MisplacedVa
 len<|3|>([1])                                       # expect: static MisplacedValueArgs
 
 # ── 前提条件に書けない式
-fn call_in_condition(let xs: list[int]) {id(xs) > 0} -> int:  # expect: static UnsupportedCondition
+fn call_in_condition(let xs: list[int]) {str(id(xs)) != ""} -> int:  # expect: static UnsupportedCondition
     return 1
 
 fn option_condition(let s: Option[str]) {s == "a"} -> int:    # expect: static OperationOnUnion

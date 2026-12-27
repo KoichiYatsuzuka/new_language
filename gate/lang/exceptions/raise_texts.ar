@@ -35,8 +35,9 @@ check_eq([made(3), made(4), made(5), made(6)], [
 ], "more arguments")
 
 fn keyword() -> str:
+    let cls: type = ValueError                  # クラスを書いて呼ぶと静的なエラー
     try:
-        raise ValueError(msg="x")
+        cls(msg="x")
     except TypeError as e:
         return str(e)
     except ValueError:

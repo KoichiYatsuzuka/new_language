@@ -8,12 +8,34 @@ use {
     crate::ast::{ImportBind, ImportOrigin, Stmt},
     crate::interpreter::{
         ExecResult,
-        Interpreter, ModuleState, NamespaceData, NativeFnRef, NativeLibWrapper, Value, Var,
+        Interpreter, ModuleState, NamespaceData, NativeFnRef, NativeLibWrapper, Value, Var, RAISE_SENTINEL,
     },
 };
 use super::*;
 
 impl Interpreter {
+    /// import 文 `origin` を走らせる（`run`）。失敗したら、エラーを例外にして、トレースバックに import 文の枠を足す（モジュールの中で失敗した
+    /// ときは、その中の文の枠の外側・CPython と同じ）。例外にできない文言は、そのまま返す。
+    ///
+    /// ⚠ 以前は Python のモジュールの読み込みの失敗などが `ImportError: ..` だけで、どの import 文かが出なかった（open_bugs.md #111）。
+    pub(super) fn at_import<T>(&mut self, origin: &ImportOrigin, run: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
+        self.forget_error_site();
+        let e = match run(self) {
+            Err(e) if origin.span.line != 0 => e,
+            done => return done,
+        };
+        let raised = match e == RAISE_SENTINEL {
+            true => self.current_exception.take(),
+            false => Some(self.raised_of_text(e)?),
+        };
+        if let Some(mut raised) = raised {
+            let frame = self.site_frame(&origin.span);
+            raised.frames.push(frame);
+            self.current_exception = Some(raised);
+        }
+        Err(RAISE_SENTINEL.to_string())
+    }
+
     /// `import[lang] a.b as c` の実行（#58 で `exec` から切り出し）。
     ///
     /// ⚠ **言語ごとに違うのは「名前空間の作り方」だけ**で、束縛（`declare_var`）は共通。

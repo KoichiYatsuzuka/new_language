@@ -65,6 +65,7 @@ pub(super) fn lower(stmts: &mut Vec<Stmt>, original: &[Stmt], annotations: &AstA
         mutability: crate::vm::compiler::binding_mutability(&[], original),
         fns: Vec::new(),
         types: Vec::new(),
+        blocks: 0,
         sites: Vec::new(),
         externs: extern_fns::ExternFns::new(original),
         extern_rows: Vec::new(),
@@ -118,6 +119,8 @@ struct Forms<'a> {
     fns: Vec<FnScope>,
     /// 今いる型の定義の並び: その外の関数の数（`fns` の長さ）
     types: Vec<usize>,
+    /// 最上位から見た、今いるブロックの深さ（`block_in` / `block_out`・open_bugs.md の #175）
+    blocks: u32,
     sites: Vec<FormSite>,
     /// import したモジュールの関数と、そのうち呼んだもの
     externs: extern_fns::ExternFns<'a>,
@@ -599,6 +602,14 @@ impl crate::ast_rewrite::Rewriter for Forms<'_> {
         self.fns.pop();
     }
 
+    fn block_in(&mut self) {
+        self.blocks += 1;
+    }
+
+    fn block_out(&mut self) {
+        self.blocks -= 1;
+    }
+
     fn enter_type(&mut self, _def: &Stmt) {
         self.types.push(self.fns.len());
     }
@@ -639,8 +650,9 @@ impl crate::ast_rewrite::Rewriter for Forms<'_> {
                 let (args, span) = (vec![take(source), take(handler)], span.clone());
                 *s = Stmt::Expr(self.value(code::FORM_SUBSCRIBE, aux, String::new(), args, 0), span);
             }
-            // 関数の中の `enum`（最上位のものは定義の文のまま・full_compile_plan.md 5-3）: 値は `Name` クラス、束縛は `let`
-            Stmt::EnumDef { name, variants, .. } if !self.fns.is_empty() => {
+            // 関数か、最上位のブロックの中の `enum`（最上位に直に書いたものは定義の文のまま・full_compile_plan.md 5-3）: 値は `Name` クラス、
+            // 束縛は `let`。⚠ 以前は最上位のブロックの中のものを書き直さず、その文を機械語にできなかった（open_bugs.md #175）
+            Stmt::EnumDef { name, variants, .. } if !self.fns.is_empty() || (self.blocks > 1 && self.types.is_empty()) => {
                 let mut text = name.clone();
                 let mut args = Vec::new();
                 for (variant, value) in variants {

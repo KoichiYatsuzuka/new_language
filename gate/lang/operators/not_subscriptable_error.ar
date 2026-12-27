@@ -1,0 +1,23 @@
+# not_subscriptable_error.ar — 添字を取れない値の添字と、型引数を取らない関数・クラスの型引数（open_bugs.md の #193）
+#
+# どれも実行すると必ずエラーになる。以前は型検査を通っていた。
+fn f(let x: int) -> int:
+    return x
+class C:
+    let x: int
+    fn plain(self, let x: int) -> int:
+        return x
+let n = 3
+let b = True
+let c = C(1)
+let g = f
+print(n[0])                     # expect: static NotSubscriptable
+print((1.5)[0])                 # expect: static NotSubscriptable
+print(b[0])                     # expect: static NotSubscriptable
+print(g[0])                     # expect: static NotSubscriptable
+print(c[0])                     # expect: static NotSubscriptable
+print({1, 2}["a"])              # expect: static NotSubscriptable
+print(f[int](1))                # expect: static MethodTypeArgs
+print(C[int](1))                # expect: static MethodTypeArgs
+print(c.plain[int](1))          # expect: static NotSubscriptable
+let h = f[int]                  # expect: static NotSubscriptable

@@ -1,0 +1,64 @@
+# class_operands_error.ar — 演算子・添字・反復・組み込み関数・呼び出しに、対応するメソッドの無いクラスの値は使えない（open_bugs.md の #184）
+#
+# どれも実行すると必ず `TypeError` になる。以前は型検査を通っていた。対になる正常系: class_operands.ar
+class A:
+    let x: int
+
+let a = A(1)
+print(a + 1)                    # expect: static IncompatibleBinOp
+print(1 * a)                    # expect: static IncompatibleBinOp
+print(a < a)                    # expect: static IncompatibleComparison
+print(-a)                       # expect: static IncompatibleUnaryOp
+print(~a)                       # expect: static IncompatibleUnaryOp
+print(a[0])                     # expect: static NotSubscriptable
+for x in a:                     # expect: static NotIterable
+    print(x)
+print([x for x in a])           # expect: static NotIterable
+print(1 in a)                   # expect: static NotIterable
+print(a(1))                     # expect: static NotCallable
+print(abs(a))                   # expect: static MissingOperatorMethod
+print(round(a))                 # expect: static MissingOperatorMethod
+print(float(a))                 # expect: static MissingOperatorMethod
+print(int(a))                   # expect: static MissingOperatorMethod
+print(hex(a))                   # expect: static MissingOperatorMethod
+print(max(a, a))                # expect: static MissingOperatorMethod
+print(sorted([a, a]))           # expect: static MissingOperatorMethod
+print(sum([a]))                 # expect: static MissingOperatorMethod
+print(next(a))                  # expect: static MissingOperatorMethod
+print(list(a))                  # expect: static NotIterable
+print(len(a))                   # expect: static NotSized
+
+# 添字だけのクラスは反復できない（CPython と違い、`__getitem__` を順に呼ばない）
+class Indexed:
+    let x: int
+    fn __getitem__(self, let i: int) -> int:
+        return i
+print([x for x in Indexed(1)])  # expect: static NotIterable
+print(1 in Indexed(1))          # expect: static NotIterable
+
+# 組み込みの `new_type` は演算を持たない（先に元の型へ変える）
+print(Index(3) + 1)             # expect: static IncompatibleBinOp
+print(Size(2) * 2)              # expect: static IncompatibleBinOp
+print(Path("a") / "b")          # expect: static IncompatibleBinOp
+print(Path("ab")[0])            # expect: static NotSubscriptable
+print(abs(Index(3)))            # expect: static MissingOperatorMethod
+
+# 利用者の `new_type` は、元の型の演算を使う前にアップキャストする
+new_type Meter: float
+let m = Meter(1.5)
+print(abs(m))                   # expect: static NewTypeOperand
+print(round(m))                 # expect: static NewTypeOperand
+print(max(m, m))                # expect: static NewTypeOperand
+print(float(m))                 # expect: static NewTypeOperand
+new_type Name: str
+print(Name("ab")[0])            # expect: static NotSubscriptable
+for c in Name("ab"):            # expect: static NotIterable
+    print(c)
+
+# trait の値は、trait が宣言したメソッドだけを使える
+trait Shape:
+    fn area(self) -> int:
+        ...
+fn twice(let s: Shape) -> int:
+    let r = s * 2               # expect: static IncompatibleBinOp
+    return 1

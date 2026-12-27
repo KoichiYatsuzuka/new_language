@@ -192,6 +192,7 @@ impl TypeChecker {
                 }
                 // 引数は宣言（`builtins.ars`）の仮引数で検査する（`check_builtin_call`）。
                 self.check_builtin_call(name, args, arg_data);
+                self.check_builtin_operand_methods(name, arg_data, args);
                 self.check_let_elements(name, args, arg_data);
                 if let Some(ret) = self.builtin_fn_return(name, arg_data) {
                     return Some(ret);
@@ -232,6 +233,7 @@ impl TypeChecker {
             InferredType::Function { params: None, return_type, .. } => {
                 return Some(*return_type);
             }
+            InferredType::NamedInstance(_) | InferredType::GenericInstance { .. } => return self.call_instance(&func_type, args, arg_data),
             // ── 型値の呼び出し＝変換（タスク 2.4 / 決定 D-6）────────────────────
             //
             // ⚠⚠ **組み込み関数に静的な戻り値型が 1 つも無かった。**
@@ -262,6 +264,7 @@ impl TypeChecker {
                         | InferredType::Bool
                         | InferredType::Complex
                 ) {
+                    self.check_builtin_operand_methods(&inner.to_string(), arg_data, args);
                     return Some((**inner).clone());
                 }
                 if let InferredType::NamedInstance(name) = &**inner {
@@ -300,6 +303,22 @@ impl TypeChecker {
             return None;
         }
         self.call_type_name(&class, args, arg_data).map(|_| instance.clone())
+    }
+
+    /// Arrow のクラスのインスタンス（型 `ty`）を呼ぶ形（`obj(1)`）を、`__call__` のシグネチャで検査して戻り値の型を返す。`__call__` が
+    /// 無ければ、実行時に必ず失敗するのでエラー。
+    ///
+    /// ⚠ 以前は引数も結果の型も見なかった（open_bugs.md #184・#194）
+    fn call_instance(&mut self, ty: &InferredType, args: &[CallArg], arg_data: &[(Option<String>, InferredType)]) -> Option<InferredType> {
+        if self.instance_lacks(ty, &["__call__"]) {
+            self.report_error(StaticTypeError { kind: TypeErrorKind::Call(CallError::NotCallable { ty: ty.clone() }), span: None });
+            return Some(InferredType::Unresolved);
+        }
+        let (class, subst) = self.class_and_subst(ty)?;
+        if !self.registry.arrow_class_names().contains(&class) || self.registry.class_methods(&class)?.get("__call__").is_none() {
+            return None;
+        }
+        self.check_instance_method_call(&class, "__call__", None, arg_data, args).map(|t| crate::type_check::type_subst::subst_type_params(&t, &subst))
     }
 
     /// クラス `cls_name` のメソッド（かクラス変数・フィールドの値）`method_name` の呼び出しを検査し、戻り値の型を返す。`recv` はレシーバが
@@ -370,6 +389,18 @@ impl TypeChecker {
         ret_ty.unwrap_or(InferredType::Unresolved)
     }
 
+    /// 組み込みの例外は名前つき引数を取らない（`ValueError(msg="a")` は実行時の `TypeError`・open_bugs.md #194）。
+    fn check_exception_keywords(&mut self, class: &str, args: &[CallArg], arg_data: &[(Option<String>, InferredType)]) {
+        let own = self.registry.arrow_class_names().contains(&*self.registry.resolve(class));
+        if own || Self::has_spread_arg(args) || !crate::builtin_names::is_builtin_exception(class) {
+            return;
+        }
+        if let Some((i, name)) = arg_data.iter().enumerate().find_map(|(i, (k, _))| Some((i, k.clone()?))) {
+            let kind = TypeErrorKind::Call(CallError::UnknownKeywordArg { func_name: class.to_string(), arg_name: name });
+            self.report_error_at_opt(Self::arg_expr(args, i), StaticTypeError { kind, span: None });
+        }
+    }
+
     /// 名前 `fname` が protocol・クラスなら、その呼び出し（構築）を検査して型を返す。
     pub(super) fn call_type_name(&mut self, fname: &str, args: &[CallArg], arg_data: &[(Option<String>, InferredType)]) -> Option<InferredType> {
         if self.registry.is_protocol(fname) {
@@ -411,6 +442,7 @@ impl TypeChecker {
                     span: None,
                 });
             } else {
+                self.check_exception_keywords(fname, args, arg_data);
                 self.check_self_type_params(fname, "__init__", arg_data, args);
             }
             return Some(InferredType::NamedInstance(fname.to_string()));

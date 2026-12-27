@@ -4,6 +4,45 @@ use super::py_builtins::{reject_extra_kw, take_kw};
 use crate::interpreter::{Interpreter, Value};
 
 impl Interpreter {
+    /// `int(x)` / `float(x)` / `complex(x)`（`to`）の、組み込みの数・文字列でない `x`。変えられるのは、その特殊メソッドを持つクラスの
+    /// インスタンスだけ。
+    pub(super) fn number_of_instance(&mut self, to: &str, x: &Value) -> Result<Value, String> {
+        match to {
+            "int" => match self.number_method(x, &["__int__", "__index__"])? {
+                Some(v @ Value::Int(_)) => Ok(v),
+                Some(other) => Err(format!("TypeError: __int__ returned non-int (type {})", self.type_name(&other))),
+                None => Err(format!("TypeError: int() argument must be a string or a number, not '{}'", self.type_name(x))),
+            },
+            "float" => match self.number_method(x, &["__float__", "__index__"])? {
+                Some(v @ Value::Float(_)) => Ok(v),
+                Some(Value::Int(n)) if !self.has_method(x, "__float__") => Ok(Value::Float(n as f64)),
+                Some(other) => Err(format!("TypeError: __float__ returned non-float (type {})", self.type_name(&other))),
+                None => Err(format!("TypeError: float() argument must be a string or a number, not '{}'", self.type_name(x))),
+            },
+            _ => match self.number_method(x, &["__complex__", "__float__", "__index__"])? {
+                Some(v @ Value::Complex(..)) => Ok(v),
+                Some(Value::Float(f)) if !self.has_method(x, "__complex__") => Ok(Value::Complex(f, 0.0)),
+                Some(Value::Int(n)) if !self.has_method(x, "__complex__") && !self.has_method(x, "__float__") => Ok(Value::Complex(n as f64, 0.0)),
+                Some(other) => Err(format!("TypeError: __complex__ returned non-complex (type {})", self.type_name(&other))),
+                None => Err(format!("TypeError: complex() argument must be a number, not '{}'", self.type_name(x))),
+            },
+        }
+    }
+
+    /// クラスのインスタンス `x` が、数に変えるメソッド `names`（先のものが勝つ）のどれかを持てば、呼んだ結果（CPython の `float(x)` が
+    /// `__float__`、無ければ `__index__` を呼ぶのと同じ）。
+    fn number_method(&mut self, x: &Value, names: &[&str]) -> Result<Option<Value>, String> {
+        match names.iter().find(|m| self.has_method(x, m)) {
+            Some(m) => self.eval_method_call_evaled(x.clone(), m, vec![]).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// `x` が、メソッド `name` を持つクラスのインスタンスか。
+    fn has_method(&self, x: &Value, name: &str) -> bool {
+        matches!(x, Value::Instance(inst) if inst.borrow().class().methods.contains_key(name))
+    }
+
     /// `abs(x)`。int / float / bool・complex は大きさ（`hypot`）・`__abs__` を持つインスタンス。
     pub(crate) fn py_abs(&mut self, args: Vec<Value>) -> Result<Value, String> {
         if let Some(r) = self.builtin_fast(super::FastBuiltin::Abs, &args) {

@@ -1,0 +1,16 @@
+# cpp_struct_value_arg_error.ar — C / C++ の関数の構造体の引数は、静的に検査する（open_bugs.md の #109）
+#
+# `Pair` の値を取る関数に、ほかの型の値・同じ並びの別のクラス・同じ名前の自分のクラスは渡せない（別の型・#108）。以前は型検査を通り、
+# 実行時に `TypeError: cannot marshal instance to the expected C struct layout` になった。
+import[cpp-lib] test_modules.ffi_probe as fp
+
+class Other:
+    let x: int
+class Pair:
+    let a: int32
+    let b: int32
+
+print(fp.fp_pair_sum(fp.Pair(1, 2)))
+print(fp.fp_pair_sum("x"))                      # expect: static CallArgTypeMismatch
+print(fp.fp_pair_sum(Other(3)))                 # expect: static CallArgTypeMismatch
+print(fp.fp_pair_sum(Pair(1, 2)))               # expect: static CallArgTypeMismatch

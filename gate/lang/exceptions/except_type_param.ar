@@ -1,0 +1,41 @@
+# except_type_param.ar — テンプレートの型変数を `except T as e:` に書ける（open_bugs.md の #174）
+#
+# 以前は、テンプレートの宣言の検査で `'T' in `except` is not a known type` になった。対になる禁止の形: except_type_param_error.ar
+from ...lib.check import check_eq
+
+class Mine(Error):
+    fn __init__(mut self, let m: str) -> None:
+        self.message = m
+
+fn caught[T](let f: function[]->int) -> str:
+    try:
+        return str(f())
+    except T as e:
+        return type(e).__name__ + ": " + str(e)
+    except Exception:
+        return "other"
+
+fn index() -> int:
+    let xs = [1]
+    return xs[3]
+fn mine() -> int:
+    raise Mine("m")
+fn fine() -> int:
+    return 5
+
+check_eq(caught[IndexError](index), "IndexError: list index 3 out of range", "a built-in exception")
+check_eq(caught[LookupError](index), "IndexError: list index 3 out of range", "a base of it")
+check_eq(caught[Mine](mine), "Mine: m", "a class of the program")
+check_eq([caught[KeyError](index), caught[Mine](index), caught[Mine](fine)], ["other", "other", "5"], "not caught")
+
+class Guard[T]:
+    mut last: str
+    fn run(mut self, let f: function[]->int) -> int:
+        try:
+            return f()
+        except T as e:
+            self.last = str(e)
+            return -1
+mut g = Guard[Mine]("")
+check_eq([g.run(mine), g.run(fine)], [-1, 5], "a template class")
+check_eq(g.last, "m", "the exception in a template class")

@@ -1,0 +1,33 @@
+# arg_names_error.ar — 無い名前・二重の指定・抜けた必須の引数（open_bugs.md の #194）
+#
+# 以前は、メソッドとコンストラクタの無い名前と、どの呼び出しの二重の指定・抜けも、実行時の `TypeError` だった。対になる正常系: arg_names.ar
+fn f(let x: int, let y: int = 0) -> int:
+    return x
+class A:
+    let v: int
+    fn m(self, let x: int, let y: int = 0) -> int:
+        return x
+    static fn s(let x: int = 1) -> int:
+        return x
+    fn conv[T](self, let x: T) -> T:
+        return x
+    fn __call__(self, let x: int = 0) -> int:
+        return x
+class Box[T]:
+    let v: T
+let a = A(1)
+f(1, z=2)                       # expect: static UnknownKeywordArg
+a.m(1, z=2)                     # expect: static UnknownKeywordArg
+A.m(a, 1, z=2)                  # expect: static UnknownKeywordArg
+A.s(z=1)                        # expect: static UnknownKeywordArg
+a.conv[int](z=1)                # expect: static UnknownKeywordArg
+A(z=1)                          # expect: static UnknownKeywordArg
+a(z=1)                          # expect: static UnknownKeywordArg
+Box[int](z=1)                   # expect: static UnknownKeywordArg
+ValueError(msg="a")             # expect: static UnknownKeywordArg
+f(1, x=2)                       # expect: static ArgGivenTwice
+a.m(1, x=2)                     # expect: static ArgGivenTwice
+f(y=2)                          # expect: static MissingArg
+a.m(y=2)                        # expect: static MissingArg
+let bound = a.m
+bound(y=2)                      # expect: static MissingArg

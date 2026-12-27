@@ -244,6 +244,10 @@ impl TypeChecker {
         if self.report_unimported_module_type(type_name) {
             return;
         }
+        // テンプレートの本体の型変数（`except T as e:`）は、具体化した本体で検査する（open_bugs.md #174）
+        if self.state.is_type_param(type_name) {
+            return;
+        }
         // 未知の名前は「存在しないクラス」として弾く（`UnknownGuardType` と同じ理由）。
         if !self.registry.is_known_class(type_name) {
             // ⚠ trait / protocol 名は `is_known_class` に載らないので、そちらも見てから判断する。

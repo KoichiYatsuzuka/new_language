@@ -99,6 +99,8 @@ pub enum OperationError {
     ///
     /// `new_type Meter: float` の `m + 0.5`・`m < k`・`-m`。元の型 `base` の演算子は継がない（以前は実行時の `TypeError`）。
     NewTypeOperand { new_type: InferredType, op: String, base: String },
+    /// 組み込み関数の呼ぶメソッドを、引数のクラスが持たない（`abs(a)` の `__abs__`・`max(a, b)` の `__lt__`・open_bugs.md #184）。
+    MissingOperatorMethod { ty: InferredType, op: String, method: String },
     /// 反復できない型の `for`（タスク 7.1・検体 `K3`）。
     ///
     /// ⚠ 静的に出すのは、確実に反復できない型（`int` / `float` / `complex` / `bool` / `None` と、`__iter__` も
@@ -157,6 +159,7 @@ impl OperationError {
             Self::CaseTypePattern { .. } => "CaseTypePattern",
             Self::IncompatibleUnaryOp { .. } => "IncompatibleUnaryOp",
             Self::NewTypeOperand { .. } => "NewTypeOperand",
+            Self::MissingOperatorMethod { .. } => "MissingOperatorMethod",
             Self::NotIterable { .. } => "NotIterable",
             Self::CastCanNeverSucceed { .. } => "CastCanNeverSucceed",
             Self::MustBeCanNeverSucceed { .. } => "MustBeCanNeverSucceed",
@@ -224,6 +227,9 @@ impl OperationError {
                 "{} is a new_type of {}, which does not have the operator {}; upcast the value first ({} or {})",
                 hl_q(&new_type.to_string()), hl_q(base), hl_q(op), hl_bt(&format!("x => {base}")), hl_bt(&format!("let v: {base} = x"))
             ),
+            Self::MissingOperatorMethod { ty, op, method } => {
+                format!("{} cannot be used with {}: the class does not define {}", hl_q(&ty.to_string()), hl_bt(op), hl_bt(method))
+            }
             Self::NotIterable { ty } => {
                 format!("{} is not iterable", hl_q(&ty.to_string()))
             }

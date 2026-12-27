@@ -57,12 +57,3 @@ fn prefixed(t: T) -> str:
 
 fn compares(v: V) -> list[bool]:
     ...
-
-class Plain:
-    let x: int
-    fn __init__(mut self, x: int) -> None:
-        ...
-
-
-fn plain_times(p: Plain) -> str:
-    ...

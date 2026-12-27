@@ -1,0 +1,39 @@
+# number_protocols.ar — 数の組み込み関数が呼ぶ特殊メソッド（`__int__` / `__float__` / `__abs__` / `__index__` / `__lt__`）
+#
+# CPython と同じく、`int(x)` は `x.__int__()`、`float(x)` は `x.__float__()`、`abs(x)` は `x.__abs__()` を呼ぶ。`max` / `sorted` は
+# `<`（`__lt__`）で比べる。対応するメソッドの無いクラスの値を渡すと静的なエラー: missing_operator_error.ar
+
+class Temperature:
+    let degrees: float
+
+    fn __int__(self) -> int:
+        return int(self.degrees)
+
+    fn __float__(self) -> float:
+        return self.degrees
+
+    fn __abs__(self) -> Temperature:
+        return Temperature(abs(self.degrees))
+
+    fn __lt__(self, let other: Temperature) -> bool:
+        return self.degrees < other.degrees
+
+    fn __str__(self) -> str:
+        return str(self.degrees) + " C"
+
+let cold = Temperature(-3.5)
+let warm = Temperature(21.25)
+print(int(warm))                     # 21
+print(float(cold) + 0.5)             # -3.0
+print(abs(cold))                     # 3.5 C
+print(max(cold, warm))               # 21.25 C
+for t in sorted([warm, cold]):       # -3.5 C, 21.25 C
+    print(t)
+
+# __index__: 整数として使える値（`__int__` / `__float__` が無ければ、`int(x)` / `float(x)` もこれを呼ぶ）
+class Slot:
+    let n: int
+    fn __index__(self) -> int:
+        return self.n
+
+print(hex(Slot(255)), int(Slot(7)), float(Slot(2)))   # 0xff 7 2.0

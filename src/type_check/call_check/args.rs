@@ -376,6 +376,10 @@ impl TypeChecker {
             }
             return None;
         }
+        // 引数の名前が合わない候補を除く（open_bugs.md #194）
+        let keys: Vec<Option<&str>> = normal_args.iter().map(|((k, _), _)| k.as_deref()).collect();
+        let exprs: Vec<Option<&Expr>> = normal_args.iter().map(|(_, a)| Some(a.expr())).collect();
+        let count_matching = self.sigs_with_arg_names(fname, count_matching, 0, &keys, &exprs);
         // ⚠ 個数で 1 本に絞れないときは**実引数の型**で絞る（タスク 5.7・検体 `C12`）。
         let count_matching =
             self.narrow_overloads_by_arg_types(fname, count_matching, arg_data, false);
@@ -390,13 +394,8 @@ impl TypeChecker {
             match key {
                 Some(kwarg_name) => {
                     match sig.params.iter().position(|(n, _)| n == kwarg_name) {
-                        None => self.report_error_at(call_arg.expr(), StaticTypeError {
-                            kind: TypeErrorKind::Call(CallError::UnknownKeywordArg {
-                                func_name: fname.to_string(),
-                                arg_name: kwarg_name.clone(),
-                            }),
-                            span: None,
-                        }),
+                        // 知らない名前も受ける外部言語の関数（`**kwargs`）。受けない関数は `sigs_with_arg_names` がエラーにした
+                        None => {}
                         Some(param_pos) => {
                             self.check_mut_param_arg(fname, sig, param_pos, call_arg.expr());
                             if let Some(expected) = &sig.params[param_pos].1 {

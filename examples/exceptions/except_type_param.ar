@@ -1,0 +1,18 @@
+# except_type_param.ar — テンプレートの型変数で例外を捕まえる（`except T as e:`）
+
+fn attempt[T](let f: function[]->int) -> str:
+    try:
+        return "ok " + str(f())
+    except T as e:
+        return "caught " + type(e).__name__ + ": " + str(e)
+
+fn read_past_end() -> int:
+    let xs = [1, 2]
+    return xs[5]
+
+fn half() -> int:
+    return 21 * 2
+
+print(attempt[IndexError](read_past_end))     # caught IndexError: list index 5 out of range
+print(attempt[LookupError](read_past_end))    # 基底の LookupError でも捕まる
+print(attempt[ValueError](half))              # ok 42

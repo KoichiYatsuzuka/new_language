@@ -472,12 +472,13 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `ReturnTypeMismatch` | `return` の値が戻り値の型と合わない |
 | `CallArgCountMismatch` / `CallArgTypeMismatch` | 引数の個数・型が合わない |
 | `UnknownKeywordArg` | 存在しない名前つき引数 |
+| `ArgGivenTwice` / `MissingArg` | 同じ仮引数に位置引数と名前つき引数の両方を渡した / 名前つき引数のある呼び出しで、必須の仮引数に渡していない |
 | `CallMutParamWithImmutableArg` | `mut` の仮引数に `let` / `const` の変数を渡した |
 | `SpreadArgNotIterable` / `DictSpreadNotADict` | `*xs` に反復できない値、`**d`・辞書リテラルの `**` に辞書でない値 |
 | `NoMatchingOverload` / `NoOverloadForArgTypes` | オーバーロードのどれにも引数の個数・型が合わない |
 | `OverloadNotDistinguishable` | 同じブロックの同名の `fn` / `gen` が実引数で見分けられない（`let` / `mut`・戻り値の型だけが違う組も） |
 | `TemplateMissingTypeArgs` | テンプレートを型引数なしで呼んだ。テンプレートの関数・メソッドは、値として読んだときも |
-| `MethodTypeArgs` | テンプレートのメソッドの型引数の個数が違う |
+| `MethodTypeArgs` | テンプレートのメソッドの型引数の個数が違う。テンプレートでない関数・クラスに型引数を書いて呼んだ（`f[int](1)`） |
 | `InvalidDecorator` | `@` デコレータを掛けた後の型が、元の関数・クラスの型と合わない（[05_functions.md](05_functions.md) の「デコレータ」） |
 | `StaticMethodOnInstance` | `static fn` / `class_method fn` をインスタンスから呼んだ・読んだ |
 | `TraitMethodThroughName` | `static fn`・本体の無いメソッド・型引数を持つ trait のメソッドを、trait の名前から呼んだ・読んだ |
@@ -489,16 +490,17 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 
 | 種類 | エラー |
 |---|---|
-| `IncompatibleBinOp` | 算術・ビット演算の型の組み合わせが合わない（`1 + "s"`） |
+| `IncompatibleBinOp` | 算術・ビット演算の型の組み合わせが合わない（`1 + "s"`・`__add__` / `__radd__` の無いクラスの値の `a + 1`） |
+| `MissingOperatorMethod` | 組み込み関数が使う特殊メソッドの無いクラスの値を渡した（`__abs__` の無いクラスの `abs(a)`・`__lt__` の無いクラスの `sorted([a, a])`） |
 | `IncompatibleUnaryOp` | 単項演算子の型が合わない（`-` は数、`~` は `int` だけ） |
 | `IncompatibleComparison` | 大小を比べられない型の比較（`str < int`） |
 | `CrossTypeEquality` | 決して等しくならない型どうしの `==` / `!=` / `in` |
 | `NewTypeOperand` | `new_type` の値に、元の型の演算子をそのまま使った（`(m => float) + 1.0` と書く） |
 | `OperationOnAny` / `OperationOnUnion` | `Any` / `Union` の値をそのまま演算・属性の読み出しに使った |
 | `SubscriptTypeMismatch` | 添字・スライスの境界・添字への代入の値の型が合わない |
-| `NotSubscriptable` | 添字を使えない型への `obj[i]` |
+| `NotSubscriptable` | 添字を使えない型への `obj[i]`（`int` / `float` / `bool` / 集合 / 関数・`__getitem__` の無いクラス） |
 | `NotSized` | `len()` に大きさを持たない値 |
-| `NotIterable` | 反復できない値の `for` |
+| `NotIterable` | 反復できない値の `for`・内包表記・`in`・`list(..)`（`__iter__` の無いクラスの値も） |
 | `NoSuchMember` | 存在しないメンバー |
 
 ### 制御構文・型ガード・キャスト

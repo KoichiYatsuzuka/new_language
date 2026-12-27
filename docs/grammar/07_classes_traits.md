@@ -1087,7 +1087,11 @@ AttributeError: property of 'ReadOnly' object has no getter      # 名前を入�
 | `__setitem__(mut self, key, val)` | `obj[key] = val` |
 | `__contains__(self, x) -> bool` | `x in obj` / `x not in obj`（結果の真偽。`x` は仮引数の型と静的に照らす）。無ければ CPython と同じく `__iter__` で回して `==` で探す |
 | `__call__(self, ..)` | `obj(..)` |
-| `__neg__(self)` | `-obj` |
+| `__neg__(self)` / `__invert__(self)` | `-obj` / `~obj` |
+| `__abs__(self)` / `__round__(self, ..)` | `abs(obj)` / `round(obj, ..)` |
+| `__int__(self) -> int` / `__float__(self) -> float` / `__complex__(self) -> complex` | `int(obj)` / `float(obj)` / `complex(obj)`。無ければ `__index__`（`complex` は `__float__`、`__index__` の順）。違う型の値を返せば `TypeError`（CPython と同じ・open_bugs.md の #184） |
+| `__index__(self) -> int` | `hex(obj)` / `oct(obj)` / `bin(obj)` など、整数が要る所 |
+| `__reversed__(self)` | `reversed(obj)` |
 | `__add__(self, let other)` | `obj + other`（`__sub__` / `__mul__` / `__truediv__` / `__floordiv__` / `__mod__` / `__pow__` / `__and__` / `__or__` / `__xor__` / `__lshift__` / `__rshift__` も同じ） |
 | `__radd__(self, let other)` | `other + obj` で左が答えないとき（反対側・下の「演算子メソッドの手順」。`__rsub__` など） |
 | `__eq__` / `__ne__` / `__lt__` / `__gt__` / `__le__` / `__ge__` | 比較。`!=` は `__ne__` が無ければ `__eq__` の反対 |
@@ -1119,7 +1123,14 @@ fn __rmul__(self, k: Any) -> Any:  # 3 * v
 
 - `__eq__` が無いクラスどうしの `==` は従来どおり中身で比べます（どちらの側にもメソッドが無いとき）。
 - `str % x` は `str` の書式で、`x.__rmod__` は呼びません（CPython と同じ）。
-- ⚠ 静的な検査は左のメソッドの仮引数だけを見ます（右の反対側のメソッドは見ない）。例題は `examples/classes/reflected_operators.ar`。
+- **対応するメソッドがどちらの側にも無い演算は静的なエラー**です（open_bugs.md の #184）。`A` に `__add__` が無ければ `a + 1` は `IncompatibleBinOp`、
+  `a < a` は `IncompatibleComparison`、`-a` は `IncompatibleUnaryOp`、`a[0]` は `NotSubscriptable`、`for x in a` と `1 in a` は `NotIterable`、`a(1)` は
+  `NotCallable`、`abs(a)` / `float(a)` / `max(a, a)` / `sorted([a])` は `MissingOperatorMethod`。trait・protocol の型の値は、宣言したメソッドで判定します。
+  組み込みの `new_type`（`Path` / `Index` / `Size`）は演算を持たないので、先に元の型へ変えます（`(Path("a") => str) + "b"`）。以前はどれも実行時の `TypeError` でした。
+  - ⚠ 反復（`for` / 内包表記 / `in` / `list(..)`）には `__iter__` が要ります。CPython と違い、`__getitem__` だけのクラスは反復できません。
+  - `max` / `min` / `sorted` は `<` か `>` で比べるので、`__lt__` か `__gt__` のどちらかがあれば使えます。
+  例題は `examples/classes/missing_operator_error.ar`。
+- ⚠ メソッドがあるときの引数の型の検査は、左のメソッドの仮引数だけを見ます（右の反対側のメソッドは見ない）。例題は `examples/classes/reflected_operators.ar`。
 - 式の静的な型は、呼ばれるメソッドの戻り値の注釈です（`fn __add__(..) -> Vec` なら `v + w` は `Vec`。単項の `-v`・比較も同じ）。左も右も
   メソッドを持ち、戻り値の型が違うときは決まりません。⚠ 以前はどれも型が付かず、`let n: str = v + w` が静的に止まりませんでした。
 

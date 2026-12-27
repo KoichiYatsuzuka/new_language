@@ -197,7 +197,8 @@ impl Interpreter {
     ///
     /// 1. 右が左の真の派生（Python のクラスの継承）で反対側のメソッドを持てば、右を先に試す
     /// 2. 左の演算子メソッド（`a + b` なら `a.__add__(b)`）
-    /// 3. 右の反対側のメソッド（`b.__radd__(a)`。比較は向きを入れ替えた名前・[`dunder_pair`]）。左と同じクラスなら呼ばない
+    /// 3. 右の反対側のメソッド（`b.__radd__(a)`。比較は向きを入れ替えた名前・[`dunder_pair`]）。左と同じクラスなら呼ばない（大小の比較は
+    ///    同じクラスでも呼ぶ: `__lt__` だけのクラスの `a > b` は `b < a`。以前は `TypeError` で、`max(a, b)` も使えなかった・open_bugs.md #184）
     ///
     /// どれかが `NotImplemented` 以外を返せばそれが答え。全部が `NotImplemented`（か、メソッドが無い）なら
     /// [`Self::binop_declined`]（`==` / `!=` は同一性、ほかは CPython と同じ文言の `TypeError`）。
@@ -236,7 +237,8 @@ impl Interpreter {
         };
         let same = matches!((&lcls, &rcls), (Some(a), Some(b)) if a.desc == b.desc);
         let l_has = can(&lcls, fwd);
-        let r_has = !same && can(&rcls, refl);
+        let ordered = matches!(op, BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq);
+        let r_has = (!same || ordered) && can(&rcls, refl);
         if !l_has && !r_has {
             // 等値は Arrow の従来の規則（`__eq__` が無ければ中身で比べる）。ほかは CPython と同じ文言のエラー。
             return match op {

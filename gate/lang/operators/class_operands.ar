@@ -1,0 +1,104 @@
+# class_operands.ar — 演算子・組み込み関数・呼び出しに使えるクラスは、対応するメソッドを持つもの（open_bugs.md の #184 / #193 / #194）
+#
+# 対になる禁止の形: class_operands_error.ar
+from ...lib.check import check_eq
+
+class Num:
+    let x: int
+    fn __add__(self, let o: int) -> int:
+        return self.x + o
+    fn __rmul__(self, let o: int) -> int:
+        return self.x * o
+    fn __lt__(self, let o: Num) -> bool:
+        return self.x < o.x
+    fn __radd__(self, let o: int) -> int:
+        return self.x + o
+    fn __neg__(self) -> int:
+        return -self.x
+    fn __invert__(self) -> int:
+        return ~self.x
+    fn __abs__(self) -> int:
+        return abs(self.x)
+    fn __round__(self) -> int:
+        return self.x
+    fn __float__(self) -> float:
+        return float(self.x) + 0.5
+    fn __int__(self) -> int:
+        return self.x
+    fn __complex__(self) -> complex:
+        return complex(1.0, 2.0)
+    fn __index__(self) -> int:
+        return 9
+    fn __getitem__(self, let i: int) -> int:
+        return self.x + i
+    fn __call__(self, let y: int, let z: int = 1) -> int:
+        return self.x + y * z
+
+let a = Num(3)
+check_eq([a > Num(2), Num(2) > a], [True, False], "`a > b` through `b.__lt__(a)`")
+check_eq([a + 1, 2 * a, -a, ~a, abs(a), round(a), a[1]], [4, 6, -3, -4, 3, 3, 4], "operators")
+check_eq([a < Num(4), max(a, Num(5)).x, min([a, Num(1)]).x, sum([a, a])], [True, 5, 1, 6], "comparison and sum")
+check_eq([a(2), a(2, 3), a(z=2, y=5)], [5, 9, 13], "__call__")
+let called: int = a(1)
+check_eq(called, 4, "the type of the result of __call__")
+
+class Items:
+    let xs: list[int]
+    gen __iter__(self) -> int:
+        for x in self.xs:
+            yield x
+let items = Items([3, 1])
+check_eq([list(items), sorted(items), [x for x in items]], [[3, 1], [1, 3], [3, 1]], "iteration through __iter__")
+check_eq([1 in items, 2 in items], [True, False], "`in` through __iter__")
+
+# 数に変えるメソッド（以前は `float(a)` / `int(a)` / `complex(a)` が `__float__` などを呼ばず、必ず TypeError だった）
+class OnlyIndex:
+    let x: int
+    fn __index__(self) -> int:
+        return self.x
+let i = OnlyIndex(4)
+check_eq([float(a), int(a), bin(a)], [3.5, 3, "0b1001"], "conversion methods")
+check_eq([float(i), int(i), hex(i)], [4.0, 4, "0x4"], "conversion through __index__")
+check_eq([complex(a), complex(i)], [complex(1.0, 2.0), complex(4.0, 0.0)], "complex()")
+let to_float: type = float
+check_eq(to_float(a), 3.5, "float as a value")
+
+class BadFloat:
+    let x: int
+    fn __float__(self) -> int:
+        return self.x
+mut message = ""
+try:
+    print(float(BadFloat(1)))
+except TypeError as e:
+    message = e.message
+check_eq(message, "__float__ returned non-float (type int)", "a wrong result of __float__")
+
+# メソッドを持たない値の型が静的に分からないときは、実行時の TypeError
+class Plain:
+    let x: int
+let dynamic: type = float
+message = ""
+try:
+    dynamic(Plain(1))
+except TypeError as e:
+    message = "TypeError"
+check_eq(message, "TypeError", "float() of a class without the methods")
+
+# `new_type` の値は、クラスの基底のメソッドを使える
+new_type Num2: Num
+let n2 = Num2(3)
+check_eq([n2 + 1, abs(n2), n2[1], n2(1)], [4, 3, 4, 4], "a new_type of a class with the methods")
+
+# trait が宣言したメソッド
+trait Scaled:
+    fn __mul__(self, let o: int) -> int:
+        ...
+class Two(Scaled):
+    let x: int
+    fn __mul__(self, let o: int) -> int:
+        return self.x * o
+fn twice(let s: Scaled) -> int:
+    return s * 2
+check_eq(twice(Two(4)), 8, "an operator the trait declares")
+check_eq(["%s" % 1, "%d" % a.x], ["1", "3"], "formatting is not an operator method")

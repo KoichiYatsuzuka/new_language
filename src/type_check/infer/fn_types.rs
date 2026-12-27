@@ -52,6 +52,14 @@ impl TypeChecker {
         self.registry.template_params(name).is_some_and(|p| !p.is_empty()) && self.visible_fn_sigs(name).is_some()
     }
 
+    /// 名前 `name` が、型引数を取らない関数・クラスか（`f[int](1)` は実行時に必ず `TemplateError`・open_bugs.md #193）。
+    fn takes_no_type_args(&self, name: &str) -> bool {
+        if self.registry.template_params(name).is_some_and(|p| !p.is_empty()) || self.is_template_fn(name) {
+            return false;
+        }
+        self.visible_fn_sigs(name).is_some() || self.registry.arrow_class_names().contains(&*self.registry.resolve(name))
+    }
+
     /// シグネチャの**関数値としての型**（先頭の `skip` 個の仮引数を除く・束縛メソッドは `self` の 1 個）。
     pub(in crate::type_check) fn fn_type_of_sig(sig: &crate::type_check::types::FnSig, skip: usize) -> Option<InferredType> {
         // ⚠⚠ **可変長パラメータを持つ関数は型を作らない。** `FnTypeParam` は
@@ -72,7 +80,8 @@ impl TypeChecker {
                 mutable: *pmut,
                 // 注釈が無い仮引数は `Any`（`from_ann` 経路と同じ既定）。
                 ty: pty.clone().unwrap_or(InferredType::Any),
-                has_default: i >= sig.required_count,
+                // 名前でしか渡せない仮引数を持つ Python の関数（`def f(a=1, *, b)`）は、どれが必須かを個数でしか持たないので、必須と言わない
+                has_default: i >= sig.required_count || !sig.variadic_keyword_only && sig.required_count < sig.params.len(),
             })
             .collect();
         Some(InferredType::Function {
@@ -208,6 +217,11 @@ impl TypeChecker {
             return InferredType::Unresolved;
         };
         let name = name.to_string();
+        if self.takes_no_type_args(&name) {
+            let kind = TypeErrorKind::Call(CallError::MethodTypeArgs { method: name, args: type_args.to_vec(), params: 0, constraints: Vec::new() });
+            self.report_error(StaticTypeError { kind, span: None });
+            return InferredType::Unresolved;
+        }
         if !self.registry.is_known_class(name.as_str()) {
             // テンプレート関数の具体化（`let f = tid[int]`）: 展開器が置いた宣言 `tid[int]` の関数の型。以前は型が決まらず、
             // `f("a")` も `let s: str = f(3)` も検査を通っていた（open_bugs.md の #81）。

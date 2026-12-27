@@ -26,6 +26,9 @@ finally:
 `ValueError` の派生を捕まえたとき。文言に元の例外を含める）。Arrow の例外・Python の組み込みの例外（同じ名前の Arrow の
 例外になる・2-1）は今までどおり `as e` で受けられます。
 
+**`except T`**: テンプレートの中では、型変数を書けます（`fn caught[T](let f: function[]->int)` の `except T as e:`。`caught[ValueError](f)` は
+`ValueError` を捕まえる）。例外でない型で具体化した `caught[int](..)` は静的なエラー `ExceptNotError` です（open_bugs.md の #174）。
+
 **動き**:
 1. `try` の本体を実行する
 2. 例外が起きたら、`except` を上から順に照らし、最初に合ったものの本体を実行する（`as e` に例外を束縛する）。
@@ -238,3 +241,7 @@ ValueError: invalid input
 
 各フレームには `file`・`line`・`col`・`fn_name`・`context` (前後5行) が記録されます。Python の関数（`import[py]`）の中で起きた例外は、
 Python の中のフレームも同じ順に出ます（列とソースの行は無い）。
+
+- `gen` の本体で起きた例外には、`gen` のフレーム（`in g`）も出ます（open_bugs.md の #170）。
+- import したモジュールの最上位の文で起きた例外と、読み込みの失敗（`ImportError` など）には、import 文のフレームも出ます。モジュールをたどって
+  読んだときは、経路の import 文が外側から順に並びます（CPython と同じ・open_bugs.md の #111）。

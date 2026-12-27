@@ -198,6 +198,11 @@ impl TypeChecker {
         );
         // `in` は右辺が容器。左辺と**要素型**を比べる。
         let (a, b) = if matches!(op, BinOp::In | BinOp::NotIn) {
+            // `x in a`（`a` のクラスが `__contains__` も反復のメソッドも持たない）は、実行時に必ず `TypeError`（open_bugs.md #184）
+            if self.instance_lacks(rt, &["__contains__", "__iter__"]) {
+                let kind = TypeErrorKind::Operation(OperationError::NotIterable { ty: rt.clone() });
+                return self.report_error(StaticTypeError { kind, span: Some(span) });
+            }
             let elem = match rt {
                 T::ListOf(e)
                 | T::SetOf(e)
@@ -391,11 +396,28 @@ impl TypeChecker {
         })
     }
 
+    /// `lt op rt` の片方がクラスのインスタンスで、演算子のメソッドを左（`__add__`）も右（`__radd__`）も持たないと言えるか（実行時に必ず
+    /// `TypeError`・open_bugs.md #184）。`"%s" % 値` は書式化なので偽。
+    fn no_operator_method(&self, op: &BinOp, lt: &InferredType, rt: &InferredType) -> bool {
+        let class = |t: &InferredType| matches!(t, InferredType::NamedInstance(_) | InferredType::GenericInstance { .. });
+        let Some((forward, reflected)) = op.dunder_pair() else { return false };
+        if !(class(lt) || class(rt)) || matches!(op, BinOp::Mod) && *lt == InferredType::Str {
+            return false;
+        }
+        let lacks = |t: &InferredType, m: &str| match class(t) {
+            true => self.instance_lacks(t, &[m]),
+            false => self.operators_known(t) && !self.is_python_value(t),
+        };
+        // 同じクラスどうしの算術は、右のメソッドを試さない（実行時の `binop_by_dunders` と同じ・大小の比較は試す）
+        let ordered = matches!(op, BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq);
+        let same = lt == rt && !ordered && !matches!(lt, InferredType::NamedInstance(n) if self.registry.is_known_trait(n));
+        lacks(lt, forward) && (same || lacks(rt, reflected))
+    }
+
     /// 算術・ビット演算の被演算子が演算可能かを検査する（Kind 3・タスク 4.4）。
     ///
-    /// ⚠ **クラスは素通し。** `__add__` 等のダンダーメソッドで演算を定義できるので、
-    /// `NamedInstance` / `GenericInstance` が片方にあれば可否を決められない
-    /// （`ordered_comparable` が `NamedInstance` を常に許しているのと同じ方針）。
+    /// ⚠ クラスは `__add__` 等のメソッドで演算を定義できるので、どちらの側もメソッドを持たないと言えるときだけエラーにする
+    /// （[`Self::no_operator_method`]・open_bugs.md #184。以前は片方がクラスなら素通しだった）。
     /// ⚠ `Unresolved` / `Never` も判定材料が無いので素通し（取りこぼす方へ倒す）。
     fn check_arith(&mut self, op: &BinOp, lt: &InferredType, rt: &InferredType, span: Span) {
         use InferredType as T;
@@ -418,9 +440,10 @@ impl TypeChecker {
             )
         };
         if opaque(lt) || opaque(rt) {
-            return;
-        }
-        if !matches!(crate::type_check::binop_types::infer_binop_result(op, lt, rt), T::Unresolved) {
+            if !self.no_operator_method(op, lt, rt) {
+                return;
+            }
+        } else if !matches!(crate::type_check::binop_types::infer_binop_result(op, lt, rt), T::Unresolved) {
             return;
         }
         self.report_error(StaticTypeError {
@@ -451,7 +474,7 @@ impl TypeChecker {
         if self.check_dunder_operand(&bin_op, lt, rt, span.clone()) {
             return;
         }
-        if !crate::type_check::binop_types::ordered_comparable(lt, rt) {
+        if !crate::type_check::binop_types::ordered_comparable(lt, rt) || self.no_operator_method(&bin_op, lt, rt) {
             self.report_error(StaticTypeError::incompatible_cmp(
                 lt.clone(),
                 rt.clone(),

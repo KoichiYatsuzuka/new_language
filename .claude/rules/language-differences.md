@@ -53,6 +53,8 @@
 - **Arithmetic and comparisons on a `new_type` value need an upcast** (open_bugs.md #181, decided 2026-12-26): with `new_type Meter: float`,
   `m + 1.0`, `m < n`, `-m` are a static `NewTypeOperand`; write `(m => float) + 1.0`. `==` / `!=` and operator methods the base class
   defines itself still work.
+- **An operator, `for` or built-in on a class without the method it calls is a static error** (open_bugs.md #184 / #193): `a + 1` without `__add__` /
+  `__radd__`, `abs(a)` without `__abs__` (`MissingOperatorMethod`), `a[0]`, `a(1)`. ⚠ Iteration needs `__iter__`: unlike CPython, a class with only `__getitem__` cannot be iterated.
 - **A trait's default implementation uses only members the trait declares** (open_bugs.md #97, decided 2026-12-26): `self.width` where the
   trait declares no `width` is a static `NoSuchMember`, whatever the implementing classes have. Declare it in the trait, or narrow (`if self is Square:`).
 - **A class may inherit a trait of another module** (open_bugs.md #38, decided 2026-12-26): `from m.tm import Named` / `class D(Named)` or

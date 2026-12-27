@@ -2,10 +2,10 @@
 #
 # 対になる正常系: exception_args.ar
 #
-# 期待されるエラー（実行時）:
-#   TypeError: ValueError() takes no keyword arguments
+# 期待されるエラー（型検査・open_bugs.md #194。クラスを値で受けた呼び出しは実行時の TypeError）:
+#   'ValueError' has no parameter named 'message'
 #
-# ⚠ 文言は CPython と同じ。位置引数ならいくつでも受ける（ValueError("a", 1)）。
+# ⚠ 位置引数ならいくつでも受ける（ValueError("a", 1)）。
 
 let e = ValueError(message="bad")                         # ⛔ キーワード引数
 print(e)

@@ -7,6 +7,7 @@ use super::type_utils::Site;
 use super::TypeChecker;
 
 mod methods;
+mod arg_names;
 mod args;
 mod templates;
 mod overloads;
@@ -15,6 +16,7 @@ mod py_values;
 mod callables;
 mod receiver;
 mod let_elements;
+mod operand_methods;
 mod steps;
 
 use self::args::*;

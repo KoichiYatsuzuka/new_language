@@ -1,0 +1,15 @@
+# gen_frames_error.ar — ジェネレータの中で起きたエラーのトレースバックに、ジェネレータの枠が出る（open_bugs.md の #170）
+#
+# 以前は VM だけ `<module>` の枠しか無く、どの行で落ちたかが出なかった。
+# expect-frames: <module>:15 total:11 parts:7
+gen parts(let n: int) -> int:
+    for i in range(n):
+        yield 6 // (1 - i)      # expect: runtime ZeroDivisionError
+
+fn total(let n: int) -> int:
+    mut s = 0
+    for x in parts(n):
+        s += x
+    return s
+
+print(total(3))

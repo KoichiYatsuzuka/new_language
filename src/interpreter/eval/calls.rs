@@ -546,19 +546,13 @@ impl Interpreter {
             "int" => match vals.as_slice() {
                 [] => Ok(Value::Int(0)),
                 [Value::Str(s)] => Err(format!("ValueError: invalid literal for int(): '{s}'")),
-                [other] => Err(format!(
-                    "TypeError: int() argument must be a string or a number, not '{}'",
-                    self.type_name(other)
-                )),
+                [x] => self.number_of_instance("int", x),
                 _ => Err("TypeError: int() takes at most 1 argument".to_string()),
             },
             "float" => match vals.as_slice() {
                 [] => Ok(Value::Float(0.0)),
                 [Value::Str(s)] => Err(format!("ValueError: invalid literal for float(): '{s}'")),
-                [other] => Err(format!(
-                    "TypeError: float() argument must be a string or a number, not '{}'",
-                    self.type_name(other)
-                )),
+                [x] => self.number_of_instance("float", x),
                 _ => Err("TypeError: float() takes at most 1 argument".to_string()),
             },
             "complex" => match vals.as_slice() {
@@ -571,10 +565,7 @@ impl Interpreter {
                 [Value::Int(re), Value::Int(im)] => Ok(Value::Complex(*re as f64, *im as f64)),
                 [Value::Int(re), Value::Float(im)] => Ok(Value::Complex(*re as f64, *im)),
                 [Value::Float(re), Value::Int(im)] => Ok(Value::Complex(*re, *im as f64)),
-                [other] => Err(format!(
-                    "TypeError: complex() argument must be a number, not '{}'",
-                    self.type_name(other)
-                )),
+                [x] => self.number_of_instance("complex", x),
                 _ => Err("TypeError: complex() takes at most 2 arguments".to_string()),
             },
             // `bool(x)` は `if x:` と同じ規則（`eval_truthy`・`__bool__` も見る）。

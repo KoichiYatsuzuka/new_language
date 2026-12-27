@@ -196,10 +196,12 @@ impl TypeChecker {
             self.report_error(StaticTypeError { kind, span: None });
             return;
         }
-        if matching.len() != 1 {
-            return;
-        }
-        let sig = matching[0].clone();
+        // 引数の名前が合わない候補を除く（open_bugs.md #194）
+        let keys: Vec<Option<&str>> = normal.iter().map(|(k, _)| k.as_deref()).collect();
+        let exprs: Vec<Option<&Expr>> = (0..normal.len()).map(|i| Self::arg_expr(args, i)).collect();
+        let shown = if implicit == 1 { format!("{inst}.__init__") } else { inst.clone() };
+        let matching = self.sigs_with_arg_names(&shown, matching.into_iter().cloned().collect(), implicit, &keys, &exprs);
+        let [sig] = &matching[..] else { return };
         let mut positional_idx = 0usize;
         for (arg_i, (key, arg_ty)) in normal.into_iter().enumerate() {
             let param_idx = match key {

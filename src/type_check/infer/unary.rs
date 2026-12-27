@@ -67,9 +67,13 @@ impl TypeChecker {
             // 行い、結果を宣言と照らさないので決めない（二項演算と同じ）
             let method = if matches!(op, UnaryOp::Neg) { "__neg__" } else { "__invert__" };
             let declared = (!self.is_python_value(&ty)).then(|| self.operator_method_result(&ty, method, None)).flatten();
-            if let (None, Some(base)) = (&declared, self.user_new_type_base(&ty)) {
-                let kind = TypeErrorKind::Operation(OperationError::NewTypeOperand { new_type: ty, op: op_str.to_string(), base });
-                self.report_error_at(operand, StaticTypeError { kind, span: None });
+            if declared.is_none() && self.instance_lacks(&ty, &[method]) {
+                let op = op_str.to_string();
+                let kind = match self.user_new_type_base(&ty) {
+                    Some(base) => OperationError::NewTypeOperand { new_type: ty, op, base },
+                    None => OperationError::IncompatibleUnaryOp { op, operand: ty },
+                };
+                self.report_error_at(operand, StaticTypeError { kind: TypeErrorKind::Operation(kind), span: None });
             }
             return declared.unwrap_or(InferredType::Unresolved);
         }

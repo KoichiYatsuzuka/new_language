@@ -12,6 +12,7 @@
 //   「型記述子 | その答え」の組なので、誤った答えは返さない。
 
 use crate::ast::Expr;
+use crate::interpreter::{ops::typecheck::primitive_ann_matches, value::tagged_tag as tg, Value};
 
 use super::*;
 
@@ -26,8 +27,6 @@ pub(super) const NO_TAG: i64 = -1;
 ///
 /// 例: `tag_answer(INT, "int")` は `Some(true)`、`tag_answer(STR, "Node")` は `None`（表に無い名前）
 pub(super) fn tag_answer(tag: u64, t: &str) -> Option<bool> {
-    use crate::interpreter::value::tagged_tag as tg;
-    use crate::interpreter::Value;
     let sample = match tag {
         tg::NONE => Value::None,
         tg::INT => Value::Int(0),
@@ -36,7 +35,7 @@ pub(super) fn tag_answer(tag: u64, t: &str) -> Option<bool> {
         tg::STR => Value::str(""),
         _ => return None,
     };
-    crate::interpreter::ops::typecheck::primitive_ann_matches(t.trim(), &sample)
+    primitive_ann_matches(t.trim(), &sample)
 }
 
 /// インスタンスについての `x is t` の答えが、実行時の判定が最初に引く表（`primitive_ann_matches`）で決まるなら（`None` は偽、
@@ -53,7 +52,7 @@ pub(super) fn inst_answer(t: &str) -> Option<bool> {
     }
     // 見本は組み込みの値でもポインタでもない値（表の名前のうち、インスタンスがいつも真なのは `Any` / `object`、いつも偽なのは `None`）。
     // ほかの組み込みの型は、それから作った `new_type` の値なら真なので IC で答える（open_bugs.md の #91）
-    let known = crate::interpreter::ops::typecheck::primitive_ann_matches(t, &crate::interpreter::Value::Undefined)?;
+    let known = primitive_ann_matches(t, &Value::Undefined)?;
     (known || t == "None").then_some(known)
 }
 
@@ -151,7 +150,7 @@ impl<'a> GenCtx<'a> {
         // `None` の答え（`None` でありうるローカルだけ）: 表が答えるか、`t` がクラス・trait（`None` はどれでもない）。ほかのローカルはポインタが空なら
         // 変数がハンドル（`None` でない）
         let none_ans = if al.nullable {
-            tag_answer(crate::interpreter::value::tagged_tag::NONE, t).or_else(|| self.is_type_of_class(&al.class, t).map(|_| false))
+            tag_answer(tg::NONE, t).or_else(|| self.is_type_of_class(&al.class, t).map(|_| false))
         } else {
             None
         };
@@ -284,7 +283,7 @@ impl<'a> GenCtx<'a> {
     /// - `None` / `int` / `float` / `bool` / `str`: 答えが名前だけで決まれば定数（[`tag_answer`]）
     /// - ほか（ほかのタグ・[`NO_TAG`]）: `slow`（今のブロックにコードを出し、答えの `i1` を返す）
     pub(super) fn emit_tag_is(&mut self, tag: &str, body: &str, t: &str, slow: &mut dyn FnMut(&mut Self) -> String) -> String {
-        use crate::interpreter::value::{block, tagged_tag as tg};
+        use crate::interpreter::value::block;
         let (b_inst, b_scal, b_slow, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         let is_inst = self.fresh_reg();
         self.ec(&format!("{is_inst} = icmp eq i64 {tag}, {}", tg::INST));

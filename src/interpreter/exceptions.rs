@@ -89,21 +89,33 @@ impl Interpreter {
     }
 
     /// 最上位の文から捕まえられずに出たエラー `e`（例外のオブジェクトでなく文字列のもの）を、報告する例外にする。
-    /// - 組み込みの例外の文言（`ZeroDivisionError: ..`）か Python が投げた例外（Arrow の関数が投げて Python の中を通って戻ってきたものも・
-    ///   pandas_import_plan.md 2-5）で、失敗した文の位置（`note_error_site`）があれば、`<module>` の枠を足した例外（open_bugs.md #61）。以前は位置の無い文言だけで、トレースバックも `AR_DIAG_OUT` の `line` / `col` / `file`
-    ///   も無かった（関数の中で起きたときは `vm_call_failed` が同じように枠を足していた）。
+    /// - 例外にできる文言（[`Self::raised_of_text`]）で、失敗した文の位置（`note_error_site`）があれば、`<module>` の枠を足した例外
+    ///   （open_bugs.md #61）。以前は位置の無い文言だけで、トレースバックも `AR_DIAG_OUT` の `line` / `col` / `file` も無かった（関数の中で
+    ///   起きたときは `vm_call_failed` が同じように枠を足していた）。
     /// - ほかは文言のまま（`Err`）。
     /// ⚠ 最上位の文を走らせる前に [`Self::forget_error_site`] で控えを消しておくこと（前の文で捕まえたエラーの位置を拾わない）。
     pub fn uncaught_error(&mut self, e: String) -> Result<RaisedError, String> {
-        let Some(site) = self.error_site.take() else { return Err(e) };
-        let Some(mut raised) = self.make_internal_raised_error(&e) else { return Err(e) };
-        raised.frames.push(super::StackFrame {
-            file: site.file.clone(),
-            line: site.line,
-            col: site.col,
-            fn_name: "<module>".to_string(),
-            context: self.raise_site_texts(&site).1,
-        });
+        match self.error_site {
+            Some(_) => self.raised_of_text(e),
+            None => Err(e),
+        }
+    }
+
+    /// 文言のエラー `e` を例外にする。失敗した文の位置の控えがあれば取り去り、`<module>` の枠にする。例外になるのは、組み込みの例外の文言
+    /// （`ZeroDivisionError: ..`）・Python が投げた例外（Arrow の関数が投げて Python の中を通って戻ってきたものも・pandas_import_plan.md
+    /// 2-5）・import 文の失敗（`ImportError: ..` / `NativeLoadError: ..`。Arrow に無い例外なので文言のまま持つ・open_bugs.md #111）。
+    pub(super) fn raised_of_text(&mut self, e: String) -> Result<RaisedError, String> {
+        let site = self.error_site.take();
+        let of_import = ["ImportError:", "NativeLoadError:"].iter().any(|n| e.starts_with(n));
+        let mut raised = match self.make_internal_raised_error(&e) {
+            Some(raised) => raised,
+            None if of_import => RaisedError { exception: Value::str(e), frames: Vec::new() },
+            None => return Err(e),
+        };
+        if let Some(site) = site {
+            let frame = self.site_frame(&site);
+            raised.frames.push(frame);
+        }
         Ok(raised)
     }
 

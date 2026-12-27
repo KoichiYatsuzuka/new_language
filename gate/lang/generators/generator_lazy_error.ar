@@ -46,14 +46,14 @@ mut holder = []
 
 gen self_consuming() -> int:
     yield 1
-    for v in holder[0]:
+    for v in holder[0]:  # expect: runtime ValueError "generator is already executing"
         yield v * 10
 
 let it = self_consuming()
 holder.append(it)
 
 mut out = []
-for x in it:  # expect: runtime ValueError "generator is already executing"
+for x in it:
     out.append(x)
 print(out)
 

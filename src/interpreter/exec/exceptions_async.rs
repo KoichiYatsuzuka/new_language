@@ -117,7 +117,7 @@ impl Interpreter {
     }
 
     /// 失敗した文の位置 `sp` の枠（今の関数の名前・最上位なら `<module>`）。
-    fn site_frame(&self, sp: &crate::token::Span) -> crate::interpreter::StackFrame {
+    pub(crate) fn site_frame(&self, sp: &Span) -> crate::interpreter::StackFrame {
         crate::interpreter::StackFrame {
             file: sp.file.clone(),
             line: sp.line,
@@ -132,7 +132,7 @@ impl Interpreter {
     /// トレースバックに位置が出なかった（文言の末尾の `at ..` だけ）。`raise` 文の例外は枠を持つので触らない。
     /// コンパイル済みの関数から戻ってきたばかりの例外（`native_frame_due`・object_memory_plan.md 4-2 の ⅰ）で、呼び出しの位置が無かったもの
     /// （[`Self::add_native_caller_frame`]）も、呼んだこのフレームの枠をまだ持たないので足す。
-    pub(crate) fn add_site_frame_if_bare(&mut self, sp: crate::token::Span) {
+    pub(crate) fn add_site_frame_if_bare(&mut self, sp: Span) {
         let due = std::mem::take(&mut self.native_frame_due);
         if self.current_exception.as_ref().is_some_and(|r| due || r.frames.is_empty()) {
             let frame = self.site_frame(&sp);
@@ -145,7 +145,7 @@ impl Interpreter {
     /// コンパイル済みの関数から例外で戻ってきたばかり（`native_frame_due`）なら、呼んだこのフレームの枠を呼び出しの位置 `site` で足す
     /// （open_bugs.md の #70・2026-12-23）。以前は文の位置（[`Self::add_site_frame_if_bare`]）だったので、`return f(x)` の枠の桁が、同じ関数を
     /// VM で走らせたときと違った。
-    pub(crate) fn add_native_caller_frame(&mut self, site: impl FnOnce() -> Option<crate::token::Span>) {
+    pub(crate) fn add_native_caller_frame(&mut self, site: impl FnOnce() -> Option<Span>) {
         if !self.native_frame_due {
             return;
         }
@@ -163,7 +163,7 @@ impl Interpreter {
     /// 呼び戻す関数（`sorted(xs, key=f)`）の呼び出しは位置を渡さないので、枠が `File "", in w` になっていた。位置は通常の呼び出しのたびに
     /// 渡さず、エラーの経路のここで足す。
     /// ⚠ 名前も見る: 位置の無い枠には、生成コードの省いた枠（`<3 compiled frames omitted>`）もある。
-    pub(crate) fn locate_caller_frame(&mut self, site: impl FnOnce() -> Option<crate::token::Span>) {
+    pub(crate) fn locate_caller_frame(&mut self, site: impl FnOnce() -> Option<Span>) {
         let fn_name = self.current_call_name().unwrap_or("<module>");
         let open = |r: &RaisedError| r.frames.last().is_some_and(|f| f.line == 0 && f.fn_name == fn_name);
         if !self.current_exception.as_ref().is_some_and(open) {
@@ -188,7 +188,7 @@ impl Interpreter {
     /// [`Self::vm_begin_handling`] に、失敗した文の位置 `site` を添えたもの（VM の `try`）。例外のオブジェクトでないエラーを例外にするとき、
     /// `site` の枠（今の関数の名前）を 1 つ足す。合う `except` が無くて抜けると、この枠がトレースバックのいちばん内側になる
     /// （open_bugs.md #61。以前は枠が無く、最上位では位置が、関数の中では失敗した行が出なかった）。
-    pub(crate) fn vm_begin_handling_at(&mut self, err: &str, site: Option<crate::token::Span>) -> Option<Value> {
+    pub(crate) fn vm_begin_handling_at(&mut self, err: &str, site: Option<Span>) -> Option<Value> {
         // 文言のエラーは、この関数の枠をまだ持たない（Python が投げた例外は、Python の中の枠だけを持つ）
         let due = std::mem::take(&mut self.native_frame_due) || err != RAISE_SENTINEL;
         let mut raised = if err == RAISE_SENTINEL {

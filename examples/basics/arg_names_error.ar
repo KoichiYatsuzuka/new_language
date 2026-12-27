@@ -1,0 +1,17 @@
+# arg_names_error.ar — 名前つき引数の間違いは、メソッドとコンストラクタの呼び出しでも静的なエラー
+#
+# 期待されるエラー（4 件）:
+#   StaticTypeError  存在しない名前（関数・メソッド・コンストラクタ） / 二重の指定 / 必須の仮引数の抜け
+
+class Rect:
+    let w: int
+    let h: int
+    fn scaled(self, let by: int, let extra: int = 0) -> int:
+        return self.w * self.h * by + extra
+
+let r = Rect(w=2, h=3)
+print(r.scaled(2, extra=1))          # ここまでは正しい
+print(Rect(w=2, height=3))           # ⛔ height という仮引数は無い
+print(r.scaled(times=2))             # ⛔ times という仮引数は無い
+print(r.scaled(2, by=3))             # ⛔ by を 2 度渡している
+print(r.scaled(extra=1))             # ⛔ 必須の by が無い

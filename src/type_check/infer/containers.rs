@@ -3,6 +3,9 @@
 use super::*;
 use crate::ast::{DictEntry, ElemKindCell, SeqEntry};
 
+/// 添字（`x[i]`・`x[i] = v`・`del x[i]`）が呼ぶメソッド。
+const SUBSCRIPT_METHODS: [&str; 3] = ["__getitem__", "__setitem__", "__delitem__"];
+
 impl TypeChecker {
     /// `->Type` 注釈があれば解決した型を、なければ `Unresolved` を返す。
     /// `block`/`if`/`for`/`while`/`match` 式の結果型計算で共通に使う。
@@ -145,6 +148,20 @@ impl TypeChecker {
 
     pub(super) fn check_subscript_index(&mut self, obj_ty: &InferredType, idx_ty: &InferredType) {
         use InferredType as T;
+        // 添字を取れない型は、添字の型によらずエラー（open_bugs.md #193・#184）
+        let never = match obj_ty {
+            T::Set | T::SetOf(_) | T::FrozenSet | T::FrozenSetOf(_) | T::PySet(_) => true,
+            T::Int | T::UInt | T::Float | T::Complex | T::Bool | T::None | T::Undefined | T::Function { .. } | T::IteratorOf(_) => true,
+            T::NamedInstance(_) | T::GenericInstance { .. } => self.instance_lacks(obj_ty, &SUBSCRIPT_METHODS),
+            _ => false,
+        };
+        if never {
+            self.report_error(StaticTypeError {
+                kind: TypeErrorKind::Operation(OperationError::NotSubscriptable { container: obj_ty.clone() }),
+                span: None,
+            });
+            return;
+        }
         // 添字が不透明なら判定材料が無い（取りこぼす方へ倒す）。
         // ⚠ `NamedInstance` はここで落ちる。`Index` クラスとスライス（`NamedInstance("slice")`）
         //   も通したいので、クラスは一律で素通しにするのが都合もよい。
@@ -174,13 +191,7 @@ impl TypeChecker {
                     span: None,
                 });
             }
-            T::Set | T::SetOf(_) | T::FrozenSet | T::FrozenSetOf(_) | T::PySet(_) => {
-                self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::Operation(OperationError::NotSubscriptable { container: obj_ty.clone() }),
-                    span: None,
-                });
-            }
-            // 素の `dict`（キー型不明）・クラス（`__getitem__` を定義できる）・
+            // 素の `dict`（キー型不明）・クラス（`__getitem__` の仮引数は `class_subscript` が見る）・
             // `Any` / `Unresolved` などは判定しない。
             _ => {}
         }
@@ -308,10 +319,13 @@ impl TypeChecker {
                 .check_method_sigs(&obj_ty.to_string(), "__getitem__", &sigs, true, &[(None, idx_ty.clone())], &[])
                 .unwrap_or(InferredType::Unresolved),
             None => {
-                self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::Operation(OperationError::NotSubscriptable { container: obj_ty.clone() }),
-                    span: None,
-                });
+                // 添字のメソッドを 1 つも持たない型は、`check_subscript_index` がもうエラーにした
+                if !self.instance_lacks(obj_ty, &SUBSCRIPT_METHODS) {
+                    self.report_error(StaticTypeError {
+                        kind: TypeErrorKind::Operation(OperationError::NotSubscriptable { container: obj_ty.clone() }),
+                        span: None,
+                    });
+                }
                 InferredType::Unresolved
             }
         }
@@ -329,7 +343,7 @@ impl TypeChecker {
     /// | `__iter__` を持つクラス | |
     ///
     /// ⚠ 静的に弾くのは「確実に反復できない」と分かっている型（右の列の組み込みの型と、`__iter__` も `__getitem__` も
-    ///   要求しない protocol）だけ。クラスは `__iter__` を定義できるので素通しする。
+    ///   要求しない protocol・持たないクラス〔open_bugs.md #184〕）だけ。
     /// ⚠ 以前は `dict` も弾いていた（当時の実行時は `for k in d:` が `TypeError: object is not iterable` だった）。
     ///   今の実行時はキーを返すので、`dict` は反復できる側にある（2026-12-06 にこのコメントを実装に合わせた）。
     pub(in crate::type_check) fn check_iterable(&mut self, iter_ty: &InferredType, span: Option<Span>) {
@@ -345,7 +359,7 @@ impl TypeChecker {
             T::Protocol(p, args) => self
                 .protocol_members(&p, &args)
                 .is_some_and(|(_, m)| !m.contains_key("__iter__") && !m.contains_key("__getitem__")),
-            _ => false,
+            _ => self.instance_lacks(iter_ty, &["__iter__"]),
         };
         if !not_iterable {
             return;

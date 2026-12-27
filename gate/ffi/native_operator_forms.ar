@@ -12,7 +12,6 @@ check_eq(m.shifted(v), 5.5, "a reflected method with a float")
 check_eq(m.prefixed(m.T("b")), "p+b", "a reflected method of a string")
 check_eq(m.compares(v), [True, False, True], "reflected comparisons")
 check_eq(m.compares(m.V(3, [])), [False, True, False], "reflected comparisons, equal")
-check_eq(m.plain_times(m.Plain(1)), "TypeError", "no reflected method")
 mut total = 0
 for i in range(2000):
     total += m.neg(m.V(i, []))

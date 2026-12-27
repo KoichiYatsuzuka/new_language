@@ -321,7 +321,7 @@ impl Interpreter {
                 let at = std::mem::replace(frame, Frame { ip: 0, handlers: Vec::new(), cells: Vec::new(), handling: Vec::new() });
                 let outcome = match throw {
                     true => resume_frame_throwing(self, &chunk, buf, 0, at, "GeneratorExit: generator is being closed"),
-                    false => resume_frame(self, &chunk, buf, 0, at),
+                    false => resume_frame(self, &chunk, buf, 0, at).map_err(|e| self.gen_body_failed(e)),
                 };
                 outcome.map(|o| match o {
                     RunOutcome::Suspended(v, f) => {
@@ -340,6 +340,18 @@ impl Interpreter {
             prod.name = name;
         }
         outcome
+    }
+
+    /// VM のジェネレータの本体がエラー `e` で止まったとき、トレースバックに本体の枠を足し、進めた側（`for`・`next(..)`）の枠がまだ無いと
+    /// 知らせる（機械語のジェネレータ・関数と同じ・`native_frame_due`）。
+    /// ⚠ 以前は本体の枠が無く、進めた側の文の位置だけが出た。`raise` で止まったときは、逆に進めた側の枠が無かった（open_bugs.md #170）。
+    #[cfg(feature = "vm")]
+    #[cold]
+    fn gen_body_failed(&mut self, e: String) -> String {
+        let name = self.current_call_name().unwrap_or_default().to_string();
+        let e = self.raised_in(e, &name);
+        self.native_frame_due = e == RAISE_SENTINEL;
+        e
     }
 
     /// バインド済みのジェネレータ本体から `Value::Generator` を**作るだけ**。
@@ -875,6 +887,22 @@ impl Interpreter {
             }
             return RAISE_SENTINEL.to_string();
         }
+        let e = self.raised_in(e, fn_name);
+        if e == RAISE_SENTINEL && !caller_adds_frame {
+            let caller_frame = self.build_caller_frame(call_span);
+            if let Some(raised) = self.current_exception.as_mut() {
+                raised.frames.push(caller_frame);
+            }
+        }
+        e
+    }
+
+    /// 関数 `fn_name` の中で起きた文言のエラー `e` を、失敗した文の枠を持つ例外にして送出する（`RAISE_SENTINEL` を返す）。もう例外のもの・
+    /// 例外にならない文言（構文エラーの系統）はそのまま返す。
+    fn raised_in(&mut self, e: String, fn_name: &str) -> String {
+        if e == RAISE_SENTINEL {
+            return e;
+        }
         // 失敗した文の位置（`note_error_site`・10-17）。以前は最も内側のフレームが
         // `File "", in f` で、どの行で落ちたかが出なかった。
         let site = self.error_site.take();
@@ -895,9 +923,6 @@ impl Interpreter {
                     context: "".into(),
                 },
             });
-            if !caller_adds_frame {
-                raised.frames.push(self.build_caller_frame(call_span));
-            }
             self.current_exception = Some(raised);
             RAISE_SENTINEL.to_string()
         } else {

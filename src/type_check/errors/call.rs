@@ -42,6 +42,10 @@ pub enum CallError {
         func_name: String,
         arg_name: String,
     },
+    /// 1 つの仮引数に値を 2 回渡した（`f(1, x=2)`・`f(x=1, x=2)`・open_bugs.md #194）。
+    ArgGivenTwice { func_name: String, param_name: String },
+    /// 必須の仮引数に値が無い（個数は足りる `f(y=2)`・`fn f(let x: int, let y: int = 0)`・open_bugs.md #194）。
+    MissingArg { func_name: String, param_name: String },
     /// オーバーロード関数でどのオーバーロードにも引数数が一致しない。
     NoMatchingOverload {
         func_name: String,
@@ -177,6 +181,8 @@ impl CallError {
             Self::CallArgCountMismatch { .. } => "CallArgCountMismatch",
             Self::CallArgTypeMismatch { .. } => "CallArgTypeMismatch",
             Self::UnknownKeywordArg { .. } => "UnknownKeywordArg",
+            Self::ArgGivenTwice { .. } => "ArgGivenTwice",
+            Self::MissingArg { .. } => "MissingArg",
             Self::NoMatchingOverload { .. } => "NoMatchingOverload",
             Self::SelfTypeMismatch { .. } => "SelfTypeMismatch",
             Self::SpreadArgNotIterable { .. } => "SpreadArgNotIterable",
@@ -242,6 +248,12 @@ impl CallError {
             Self::UnknownKeywordArg { func_name, arg_name } => format!(
                 "{} has no parameter named {}", hl_q(func_name), hl_q(arg_name)
             ),
+            Self::ArgGivenTwice { func_name, param_name } => {
+                format!("the parameter {} of {} is given twice", hl_q(param_name), hl_q(func_name))
+            }
+            Self::MissingArg { func_name, param_name } => {
+                format!("missing the argument {} of {}", hl_q(param_name), hl_q(func_name))
+            }
             Self::NoMatchingOverload { func_name, got, available } => {
                 let avail = available.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
                 format!("no overload of {} takes {got} argument(s) (overloads take: {avail})", hl_q(func_name))
