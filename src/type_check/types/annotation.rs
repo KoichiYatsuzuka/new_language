@@ -51,6 +51,9 @@ fn is_dotted_name(s: &str) -> bool {
 
 /// 型の注釈の文字列を読む（[`InferredType::from_ann`]）。
 pub(super) fn parse(ann: &str) -> Option<InferredType> {
+    if let Some(rest) = ann.strip_prefix("protocol ") {
+        return parse_shown_protocol(rest);
+    }
     if let Some(done) = parse_combined(ann) {
         return done;
     }
@@ -63,6 +66,19 @@ pub(super) fn parse(ann: &str) -> Option<InferredType> {
     // C ABI 型（int32 等）は基底型（int/float）の別名として扱う
     let ann = crate::ast::c_abi_base_type(ann).unwrap_or(ann);
     parse_plain_name(ann).or_else(|| parse_user_type(ann))
+}
+
+/// [`InferredType::Protocol`] の表示（`protocol Sized`・`protocol Iterable[int]`）の `protocol ` の後。ソースには書けない形で、生成コードが
+/// 埋め込んだ宣言型を実行時に読み戻すときに来る（open_bugs.md の #203）。型引数が 1 つでも読めなければ `None`。
+fn parse_shown_protocol(rest: &str) -> Option<InferredType> {
+    let (name, args) = match rest.split_once('[') {
+        Some((name, inner)) => {
+            let inner = inner.strip_suffix(']')?;
+            (name, split_top_level_commas(inner).iter().map(|t| parse(t.trim())).collect::<Option<Vec<_>>>()?)
+        }
+        None => (rest, Vec::new()),
+    };
+    is_dotted_name(name).then(|| InferredType::Protocol(name.to_string(), args))
 }
 
 /// 型を組み合わせる注釈（`Intersection[..]` / `Result[..]` / `Union[..]` / `Option[..]` / `type[..]`）。外側の `None` は、この形でない。
@@ -348,4 +364,25 @@ fn find_closing_bracket(s: &str, open: char, close: char) -> Option<usize> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 生成コードは宣言型を表示の形で埋め込み、実行時に読み戻す（open_bugs.md の #203）。
+    #[test]
+    fn a_shown_protocol_is_read_back() {
+        let sized = InferredType::Protocol("Sized".to_string(), vec![]);
+        let pairs = InferredType::Protocol("Mapping".to_string(), vec![InferredType::Str, InferredType::ListOf(Box::new(InferredType::Int))]);
+        let named = InferredType::Protocol("shop.Named".to_string(), vec![]);
+        for t in [&sized, &pairs, &named] {
+            assert_eq!(parse(&t.to_string()).as_ref(), Some(t));
+        }
+        let nested = InferredType::Union(vec![InferredType::ListOf(Box::new(pairs.clone())), InferredType::None]);
+        assert_eq!(parse(&nested.to_string()), Some(nested));
+        for bad in ["protocol ", "protocol a b", "protocol P[", "protocol P[?]"] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
+    }
 }
