@@ -117,6 +117,9 @@ def compile_one(conn, target, flags, slots):
             text = recv_bytes(conn).decode("utf-8")
             if kind == b"l":
                 text = os.path.join(cross_build.REPO, "target", target.triple, "release", os.path.basename(text))
+            elif kind == b"a" and text.startswith("-L"):
+                # arrow の隣の lib/（名前だけのライブラリ・8-5）。`vm.py push` が写した、元のものを使う
+                text = "-L" + target.link_libs
             elif kind in (b"f", b"o"):
                 name = os.path.basename(text)
                 if name in seen:

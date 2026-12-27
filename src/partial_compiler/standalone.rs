@@ -452,17 +452,22 @@ pub fn build(entry: &Path, out: &Path, runtime: Option<&RuntimeFiles>, target: T
 
     report(&program, |rel| modules_dir.join(rel).display().to_string(), "the folder");
     if let Some((_, exe)) = copies.first() {
-        println!("Program  : {}", exe.display());
-        if target != Target::HOST {
-            println!("Target   : {}", target.name());
-        }
-        // Windows のファイルには、実行できる印が無い
-        if cfg!(windows) && !target.os.is_windows() {
-            let name = exe.file_name().unwrap_or_default().to_string_lossy();
-            println!("Note     : files copied from Windows cannot be run as programs there until you run `chmod +x {name}` once");
-        }
+        report_program(exe, target);
     }
     Ok(())
+}
+
+/// できたプログラム `exe` と、走らせる所（`target`）を表示する。
+pub fn report_program(exe: &Path, target: Target) {
+    println!("Program  : {}", exe.display());
+    if target != Target::HOST {
+        println!("Target   : {}", target.name());
+    }
+    // Windows のファイルには、実行できる印が無い
+    if cfg!(windows) && !target.os.is_windows() {
+        let name = exe.file_name().unwrap_or_default().to_string_lossy();
+        println!("Note     : files copied from Windows cannot be run as programs there until you run `chmod +x {name}` once");
+    }
 }
 
 /// 入口のファイルを読む。`.arc` は埋め込みのソースを取り出す。
@@ -861,7 +866,7 @@ pub fn build_exe(entry: &Path, out: &Path, lib: &Path, target: Target) -> Result
         _ => format!("{MODULES_DIR} > {}", rel.display()),
     };
     report(&program, shown, "the program");
-    println!("Program  : {}", exe.display());
+    report_program(&exe, target);
     Ok(())
 }
 
@@ -882,6 +887,24 @@ fn check_base(base: &Path, want: &str, whose: &str) -> Result<Vec<u8>, String> {
         ));
     }
     Ok(bytes)
+}
+
+/// `--standalone` で作ったフォルダ `folder` が、どの相手向けか（`standalone.json` の `runtime` で分かる）。`asked`（`--target`）と違えばエラー。
+pub fn folder_target(folder: &Path, asked: Option<Target>) -> Result<Target, String> {
+    let (_entry, runtime) = read_manifest(&folder.join(MODULES_DIR))?;
+    let made_for = crate::build_id::target_of_runtime(&runtime).ok_or_else(|| {
+        format!(
+            "Error: '{}' was made by another build of arrow ('{runtime}', this one is '{}'); make the folder again with this arrow",
+            folder.display(),
+            crate::build_id::runtime_version_here()
+        )
+    })?;
+    match asked {
+        Some(t) if t != made_for => {
+            Err(format!("Error: '{}' was made for {}, not for {}", folder.display(), made_for.name(), t.name()))
+        }
+        _ => Ok(made_for),
+    }
 }
 
 /// `arrow --bundle <フォルダ> -o <exe>`（full_compile_plan.md 4-1）: `--standalone` で作ったフォルダ（目標 1）の `modules/` を 1 つにまとめ、

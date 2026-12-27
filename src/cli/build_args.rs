@@ -25,8 +25,8 @@ enum Out {
 const COMMANDS: &[Command] = &[
     Command { flag: "--compile", input: "<file.ar>", out: Out::Beside, target: true },
     Command { flag: "--standalone", input: "<entry.ar>", out: Out::Needed("<output folder>"), target: true },
-    Command { flag: "--standalone-exe", input: "<entry.ar>", out: Out::Needed("<output folder>"), target: false },
-    Command { flag: "--bundle", input: "<folder made by --standalone>", out: Out::Needed("<program.exe>"), target: false },
+    Command { flag: "--standalone-exe", input: "<entry.ar>", out: Out::Needed("<output folder>"), target: true },
+    Command { flag: "--bundle", input: "<folder made by --standalone>", out: Out::Needed("<program.exe>"), target: true },
     Command { flag: "--gen-cs-exports", input: "<managed.dll>", out: Out::Optional("<file.cs>"), target: false },
     Command { flag: "--compile-cs", input: "<file.dll>", out: Out::Beside, target: false },
 ];
@@ -37,7 +37,8 @@ pub struct BuildArgs {
     pub input: String,
     /// `-o`（[`Out::Needed`] のコマンドでは必ずある）
     pub out: Option<String>,
-    pub target: Target,
+    /// `--target`。`None` は、書いていない（この機械。`--bundle` ではフォルダを作った相手）
+    pub target: Option<Target>,
 }
 
 impl Command {
@@ -86,7 +87,7 @@ impl Command {
         Ok(BuildArgs {
             input: input.ok_or_else(|| format!("{} is missing", self.input))?,
             out,
-            target: target.map_or(Ok(Target::HOST), |name| Target::parse(&name))?,
+            target: target.map(|name| Target::parse(&name)).transpose()?,
         })
     }
 }
@@ -103,10 +104,10 @@ mod tests {
     #[test]
     fn options_come_in_any_order() {
         let target = Target::parse("linux-riscv64").unwrap();
-        let want = BuildArgs { input: "a.ar".into(), out: Some("d".into()), target };
+        let want = BuildArgs { input: "a.ar".into(), out: Some("d".into()), target: Some(target) };
         assert_eq!(read("--standalone a.ar -o d --target linux-riscv64").as_ref(), Ok(&want));
         assert_eq!(read("--standalone --target linux-riscv64 --out d a.ar").as_ref(), Ok(&want));
-        assert_eq!(read("-compile a.ar"), Ok(BuildArgs { input: "a.ar".into(), out: None, target: Target::HOST }));
+        assert_eq!(read("-compile a.ar"), Ok(BuildArgs { input: "a.ar".into(), out: None, target: None }));
         assert_eq!(read("--gen-cs-exports a.dll").unwrap().out, None);
     }
 
@@ -122,7 +123,8 @@ mod tests {
             ("--standalone a.ar", "'-o <output folder>' is missing"),
             ("--standalone a.ar -o", "'-o' needs <output folder>"),
             ("--standalone a.ar -o d --fast", "unknown option '--fast'"),
-            ("--standalone-exe a.ar -o d --target linux-riscv64", "'--target' does not work with this command"),
+            ("--compile-cs a.dll --target linux-riscv64", "'--target' does not work with this command"),
+            ("--bundle d", "'-o <program.exe>' is missing"),
             ("--compile-cs a.dll b", "unexpected argument 'b'"),
         ] {
             let e = read(command).expect_err(command);

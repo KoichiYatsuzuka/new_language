@@ -115,18 +115,18 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (677 files, 253923 lines)
+src/  (677 files, 254029 lines)
   alloc.rs (112)
   ar_config.rs (301)
   arc_format.rs (376)
   ast_rewrite.rs (319)
-  build_id.rs (98)
+  build_id.rs (107)
   build_target.rs (157)
   builtin_instances.rs (43)
   builtin_names.rs (212)
   bundle.rs (171)
   cb_count.rs (123)
-  cli.rs (591)
+  cli.rs (597)
   decl_names.rs (246)
   default_fns.rs (259)
   dep_syntax.rs (279)
@@ -160,7 +160,7 @@ src/  (677 files, 253923 lines)
   stack_overflow.rs (156)
   stmt_walk.rs (418)
   syntax_cov.rs (385)
-  target_parts.rs (232)
+  target_parts.rs (279)
   template_imports.rs (160)
   template_subst.rs (982)
   thread_stack.rs (199)
@@ -186,7 +186,7 @@ src/  (677 files, 253923 lines)
   builtin_names/
     tests.rs (31)
   cli/
-    build_args.rs (133)
+    build_args.rs (135)
   cpp_header/
     config.rs (369)
     mod.rs (19)
@@ -578,10 +578,10 @@ src/  (677 files, 253923 lines)
       metafn.rs (356)
       mod.rs (37)
   partial_compiler/
-    linker.rs (182)
+    linker.rs (185)
     mod.rs (27)
-    module_compiler.rs (717)
-    standalone.rs (904)
+    module_compiler.rs (718)
+    standalone.rs (927)
     stub_gen.rs (414)
     llvm_codegen/
       blk.rs (970)
@@ -680,7 +680,7 @@ src/  (677 files, 253923 lines)
       codegen/
         tests.rs (27)
     standalone/
-      tests.rs (265)
+      tests.rs (280)
   program_image/
     runtime_tree.rs (516)
   readonly_fns/
@@ -1055,7 +1055,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   enum_member_type_plan.md (224)
   eval_core_extraction_plan.md (186)
   ffi_value_exchange_plan.md (1851)
-  full_compile_log.md (1682)
+  full_compile_log.md (1718)
   FUTURE_FEATURE.md (558)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
@@ -1093,7 +1093,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
 (repo root)
   ar_config.json (38)
   CLAUDE.md (248)
-  README.md (376)
+  README.md (378)
 ```
 _Generated 2026-12-28 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

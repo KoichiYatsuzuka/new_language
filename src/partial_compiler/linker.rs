@@ -7,12 +7,14 @@
 //   arrow_standalone_rt.lib       実行時の静的ライブラリ（`crates/arrow-standalone`・VM は無い。Windows 以外は `libarrow_standalone_rt.a`）
 //
 // リンカーは clang が呼ぶ（`.arc` の DLL を作るときと同じもの）。要る Windows の import ライブラリも、DLL を作るときに要る Windows SDK のもの。
-// Linux は glibc と `libgcc_s`、macOS は OS のライブラリに頼る（静的には入れない・7-5・U-13）。
+// Linux は glibc と `libgcc_s`、macOS は OS のライブラリに頼る（静的には入れない・7-5・U-13）。Linux 向けは、部品の `lib/`（名前だけのライブラリと
+// プログラムの始まり・8-3）があればそれとリンクし、作る機械のものは使わない（8-5・`TargetParts::program_link_args`）。
 
 use super::module_compiler::{private_temp_dir, run_clang, ModuleObject};
 use crate::build_target::Target;
 use crate::cpp_header::TargetOs;
 use crate::linked::main_symbol;
+use crate::target_parts::TargetParts;
 use std::path::Path;
 
 /// 静的ライブラリが使う OS のライブラリ（Windows は import ライブラリ）。依存を足してリンクが `undefined symbol` で落ちるようになったら、ここに足す。一覧は
@@ -86,6 +88,7 @@ fn link_in(dir: &Path, objects: &[&ModuleObject], lib: &Path, target: Target) ->
     }
     let (python, python_data) = if here { (PYTHON.unwrap_or_default(), PYTHON_DATA) } else { ("", None) };
     let (system_libs, link_options) = options(target.os);
+    let c_libs = TargetParts::find(target)?.program_link_args().unwrap_or_else(|| system_libs.iter().map(|l| format!("-l{l}").into()).collect());
     let write = |name: &str, bytes: &[u8]| {
         std::fs::write(dir.join(name), bytes).map_err(|e| format!("Error: cannot write '{}': {e}", dir.join(name).display()))
     };
@@ -102,7 +105,7 @@ fn link_in(dir: &Path, objects: &[&ModuleObject], lib: &Path, target: Target) ->
     }
     run_clang(|clang| {
         clang.current_dir(dir).args(target.clang_flags()).args(["-O2", "-Wno-override-module", "-o", PROGRAM]).args(&inputs).arg(lib);
-        clang.args(system_libs.iter().map(|l| format!("-l{l}"))).args(link_options);
+        clang.args(&c_libs).args(link_options);
         clang.args(python.split_whitespace());
         clang.args(python_data.map(|_| "-Wl,-weak_library,python_data.tbd"));
     })

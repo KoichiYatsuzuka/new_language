@@ -1680,3 +1680,39 @@ RISC-V 64 は CI に無く、7-8 と 7-10 のソースでは走らせ直して�
 - `standalone_gate`: Windows x86-64 は目標 1・2 とも 697 / 698・Python 146 / 146。Linux x86-64 の `platform_gate`: `.arc` 252 / 252・`gate/` 1,346 / 1,346。
 - `cargo test`: 1,833 件が通り、`test_real_dxlib_header_structs` だけが落ちる（DxLib のヘッダがこの PC に無い）。`arrow-runtime`・`arrow-launcher`・`arrow-standalone` は 14 / 14。
 - `structure_check`: OK。`stale_doc_refs`: 外部の名前 `__tls_get_addr` を除外の一覧に足して OK。
+
+## 8-5 `--standalone-exe` と `--bundle` の `--target`（2026-12-27）
+
+- 使い方: `arrow --standalone-exe run.ar -o out --target linux-aarch64`。Linux の 3 つの CPU 向けに作れる。作る側に要るものは 8-4 と同じ（clang・lld・相手の部品）。
+- リンクするもの: 部品の `lib/start.o`（プログラムの始まり）・`main.ll`・モジュールのオブジェクト・`libarrow_standalone_rt.a`・`lib/` の名前だけのライブラリ
+  （`TargetParts::program_link_args`）。
+- `--bundle` は、フォルダがどの相手向けかを `standalone.json` の版の識別子から知る（`build_id::target_of_runtime`。識別子は相手ごとに違う・8-3）ので、`--target` は
+  書かなくてよい。書いて、フォルダの相手と違えばエラー。別のビルドの arrow が作ったフォルダもエラー。
+- `--bundle` も、できたファイル・相手・`chmod +x` の注意を表示する。前は何も表示しなかった。
+
+### Linux の上で Linux 向けに作るとき
+- `arrow` の隣に `lib/` があれば、`--compile`・`--standalone`・`--standalone-exe` は、その機械の glibc ではなく `lib/` とリンクする。配る Linux 版
+  （`cross_build.py --package`）に `lib/` を入れた。リンカーは clang の既定のまま（GNU ld で確かめた。lld は要らない）。
+- `lib/` が無い `arrow`（ソースから `cargo build` しただけのもの）は、前と同じくその機械の glibc とリンクし、その版以降で動く。一部のファイルだけがあればエラー。
+- 不可分な操作を命令にする指定（`-mno-outline-atomics`・8-4）は、Linux AArch64 の上で作るときにも付ける。
+- 確かめ（x86-64・glibc 2.34 だけを置いた chroot）: Ubuntu 24.04 で作った `--standalone`・`--standalone-exe`・`--bundle` のプログラムと、Windows で作った
+  `--standalone-exe` のプログラムが、どれも動いた。要求は `GLIBC_2.34` まで（前の 1 つの exe は `GLIBC_2.39`）。
+
+### 目標 5 の試験（目標 2 の形。Windows x86-64 で作り、相手の機械で走らせた）
+
+| 相手 | 作れた数 | 動いた数 | その機械で作ったとき |
+|---|---|---|---|
+| Linux x86-64 | 844 / 844 | 843 / 844 | 843 / 844 |
+| Linux AArch64 | 844 / 844 | 843 / 844 | 843 / 844（7-6） |
+| Linux RISC-V 64 | 844 / 844 | 843 / 844 | 843 / 844（7-6） |
+
+- 動かない 1 件は `recursion_limit`（前から）。1 つの相手の全部を作るのに約 3 分。1 つの exe は約 10 MB。
+- ⚠ `--made` だけを走らせるときも、先に `--parts arcs` で `.arc` を作る。無いと、比べる相手の `arrow <テスト>.ar` が落ちる。
+
+### ゲート
+- `gates_every_time`: 1,347 / 1,347。`standalone_gate`: Windows x86-64 は目標 1・2 とも 697 / 698・Python 146 / 146。`compare_native_ir`: 324 / 324 が同じ。
+- Linux x86-64 の `platform_gate`（その機械で、`lib/` とリンクして作る）: `.arc` 252 / 252・`gate/` 1,346 / 1,346・目標 1 が 842 / 844・目標 2 が 843 / 844（前と同じ）。
+- 同じ試験の一部（`--only '^(lang/functions/|lang/classes/|ffi/py)'`・`host_clang.py`）: AArch64 は目標 1・2 とも 243 / 244、RISC-V 64 も目標 1・2 とも 243 / 244。
+  `host_clang.py` は、`-L` の `lib/` をこの PC の同じものに読み替えるようにした。3 つの CPU とも、仮想マシンの clang と GNU ld でも 1 つずつ作って動いた。
+- `cargo test`: 1,834 件が通り、`test_real_dxlib_header_structs` だけが落ちる（DxLib のヘッダがこの PC に無い）。Linux だけの単体テスト（`lib/` の扱い）は仮想マシンで通った。
+  `arrow-runtime`・`arrow-launcher`・`arrow-standalone` は 14 / 14。`structure_check`・`stale_doc_refs`: OK。lexer・parser・型検査・import は触っていない。

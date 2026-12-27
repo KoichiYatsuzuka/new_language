@@ -194,6 +194,21 @@ fn the_launcher_and_the_dll_are_copied_into_the_folder() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// `--bundle` は、フォルダを作った相手を `standalone.json` から知る。`--target` が違う・別の arrow が作ったフォルダはエラー（8-5）。
+#[test]
+fn a_folder_knows_its_target() {
+    let other = Target::parse(if Target::HOST.name() == "linux-riscv64" { "linux-aarch64" } else { "linux-riscv64" }).unwrap();
+    let theirs = manifest_text(Path::new("run.arc"), other);
+    let old = "{\"entry\":\"run.arc\",\"format\":3,\"runtime\":\"0.1.0 layout 1 build 0123456789abcdef\"}";
+    let d = project("folder_target", &[("a/modules/standalone.json", &theirs), ("old/modules/standalone.json", old)]);
+    assert_eq!(folder_target(&d.join("a"), None), Ok(other));
+    assert_eq!(folder_target(&d.join("a"), Some(other)), Ok(other));
+    let e = folder_target(&d.join("a"), Some(Target::HOST)).unwrap_err();
+    assert!(e.contains(&format!("was made for {}, not for {}", other.name(), Target::HOST.name())), "{e}");
+    assert!(folder_target(&d.join("old"), None).unwrap_err().contains("was made by another build of arrow"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// 作れないプログラムは位置つきのエラーにし、フォルダを残さない。
 #[test]
 fn a_program_that_cannot_be_compiled_leaves_nothing() {

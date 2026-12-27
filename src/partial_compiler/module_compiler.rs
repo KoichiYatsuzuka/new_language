@@ -625,14 +625,10 @@ fn invoke_clang(ll_path: &Path, out_path: &Path, purpose: Purpose, target: Targe
             args.push("-Wl,-z,defs".as_ref());
         }
     }
-    // 別の相手の DLL は、その相手の部品の `lib/` とリンクする（作る側の OS のライブラリを使わない）
-    let libs = if target == Target::HOST || purpose == Purpose::Linked { Vec::new() } else { TargetParts::find(target)?.link_args() };
+    // 部品の `lib/` があれば、それとリンクする（作る側の OS のライブラリを使わない）。無いのは、この機械向けだけ
+    let libs = if purpose == Purpose::Linked { None } else { TargetParts::find(target)?.link_args() };
     run_clang(|clang| {
-        clang.args(target.clang_flags()).args(&args).args(libs);
-    })
-    .map_err(|e| match e.contains("-fuse-ld=lld") {
-        true => format!("building for another system needs lld (LLVM's linker) next to clang: {e}"),
-        false => e,
+        clang.args(target.clang_flags()).args(&args).args(libs.unwrap_or_default());
     })
 }
 
@@ -656,7 +652,12 @@ pub(super) fn run_clang(set_up: impl FnOnce(&mut Command)) -> Result<(), String>
     set_up(&mut clang);
     match clang.output() {
         Ok(out) if out.status.success() => Ok(()),
-        Ok(out) => Err(format!("clang failed:\n{}", String::from_utf8_lossy(&out.stderr))),
+        Ok(out) => {
+            let e = String::from_utf8_lossy(&out.stderr);
+            // 別の相手向けのとき（`Target::clang_flags`）だけ指定する
+            let hint = if e.contains("-fuse-ld=lld") { "building for another system needs lld (LLVM's linker) next to clang: " } else { "" };
+            Err(format!("{hint}clang failed:\n{e}"))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound =>
             Err("clang not found in PATH (or llvm.path in ar_config.json)".to_string()),
         Err(e) => Err(format!("cannot run clang: {e}")),
