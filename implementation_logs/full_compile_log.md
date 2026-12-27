@@ -1716,3 +1716,42 @@ RISC-V 64 は CI に無く、7-8 と 7-10 のソースでは走らせ直して�
   `host_clang.py` は、`-L` の `lib/` をこの PC の同じものに読み替えるようにした。3 つの CPU とも、仮想マシンの clang と GNU ld でも 1 つずつ作って動いた。
 - `cargo test`: 1,834 件が通り、`test_real_dxlib_header_structs` だけが落ちる（DxLib のヘッダがこの PC に無い）。Linux だけの単体テスト（`lib/` の扱い）は仮想マシンで通った。
   `arrow-runtime`・`arrow-launcher`・`arrow-standalone` は 14 / 14。`structure_check`・`stale_doc_refs`: OK。lexer・parser・型検査・import は触っていない。
+
+## 8-6 Windows 向けの `--target`（2026-12-27）
+
+- 使い方: `arrow --standalone-exe run.ar -o out --target windows-aarch64`（`--standalone`・`--compile` も。`--bundle` はフォルダから知る）。作る側に要るのは
+  clang・lld と、相手の部品だけ。**Windows SDK と VC++ は要らない**（部品を作る `cross_build.py` にだけ要る）。
+- 相手に `windows-x86_64` も足した。別の機械から Windows x86-64 向けに作るためと、同じ形をこの PC で走らせて確かめるため。
+
+### リンクに要るもの（部品の `lib/`・`scripts/platforms/windows_parts.py`）
+| ファイル | 中身 |
+|---|---|
+| `start.o` | プログラムの始まり（`windows_start.c`）: `mainCRTStartup`・起動のときに呼ぶ関数の表・スレッドごとの変数の表（`_tls_used`） |
+| `windows.lib` | OS の DLL 26 個の、関数の名前の表（約 7,400 個・1.7 MB）と、DLL に無い少しの関数（`windows_rt.c`: スタックを広げる `__chkstk`・`atexit` など） |
+
+- 計画では、まず SDK と VC++ のライブラリでリンクする予定だった。先に調べると、静的ライブラリ（`arrow_standalone_rt.lib`）が VC++ から要る静的なコードは上の表の分と
+  mimalloc の検査の関数だけだったので、SDK に頼らない形だけを作った。SDK の `.lib` は配らない（名前と DLL の名前だけを読んで作り直す）。
+- C ランタイムは OS の UCRT。前は静的に入れていた VC++ の分（`memcpy`・C++ の例外の処理。Rust のパニックが使う）も、UCRT が
+  `api-ms-win-crt-private-l1-1-0.dll` の名前で公開しているものを使う。⚠ この名前は Microsoft の SDK の表には無い（mingw-w64 は同じものを使っている）。
+- mimalloc は `/GS- /Zc:tlsGuards-` でコンパイルする（`cross_build.py`）。スタックの上書きの検査と、C++ のスレッドごとの変数の初期化の確かめが無くなる。
+- モジュールの DLL は、入口（`DllMain`）の無い形（`/NOENTRY`）にした。そのため、番地を持つデータが 1 つも無い小さい DLL には再配置の表が無い。メモリから DLL を読む処理
+  （`mem_dll.rs`）がそれを「動かせない」と断っていたので、リンカーが表を捨てた DLL だけを断るように直した。
+- この機械向けでも、`arrow` の隣に `lib/` があればそれとリンクする（Linux と同じ・8-5）。配る Windows 版の `arrow` には、まだ入れていない（計画書の U-17）。
+
+### 確かめたこと
+| 作った機械 → 走らせた機械 | 作れた数（目標 1・2） | 動いた数（目標 1・2） |
+|---|---|---|
+| Windows x86-64 → Windows AArch64 | 844 / 844・844 / 844 | まだ（CI・push が要る） |
+| Windows x86-64 → 同じ機械（`arrow` の隣に `lib/`） | — | 843 / 844・843 / 844（`gate/` は 1,347 / 1,347） |
+| Linux x86-64（仮想マシン）→ Windows x86-64（一部の 244 件） | 244 / 244・244 / 244 | 243 / 244・243 / 244 |
+
+- 動かない 1 件は、どれも `recursion_limit`（前から）。
+- AArch64 向けにできた exe と DLL は全部 AArch64 用で、頼るのは OS の DLL だけ。`platform_gate.py` は、Windows でも頼る DLL を見るようにした（DEPS）。
+- CI は `.github/workflows/made_programs.yml`（`made-*` のタグ）: Windows x86-64 のジョブが作り、Windows AArch64 のジョブが走らせる。相手の側では Rust のビルドをしない。
+
+### ゲート
+- `gates_every_time`: 1,347 / 1,347。`standalone_gate`（SDK とリンクする、ふつうの形）: 目標 1・2 とも 697 / 698・Python 146 / 146。`compare_native_ir`: 324 / 324 が同じ。
+- Linux x86-64 の仮想マシン（一部の 244 件・その機械で作る）: `.arc` 252 / 252・`gate/` 364 / 364・目標 1・2 とも 243 / 244。Linux の 3 つの CPU の部品も作り直した
+  （AArch64 と RISC-V 64 では走らせていない。リンクの指定は前と同じ）。
+- `cargo test`: 1,836 件が通り、`test_real_dxlib_header_structs` だけが落ちる（DxLib のヘッダがこの PC に無い）。`arrow-runtime`・`arrow-launcher`・`arrow-standalone` は 14 / 14。
+  `structure_check`・`stale_doc_refs`: OK。lexer・parser・型検査・import は触っていない。

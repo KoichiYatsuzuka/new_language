@@ -37,12 +37,11 @@ description: Use when the user asks to raise Arrow's version (e.g. "v0.4.1 に�
 `release.ps1` が作って置くのは Windows x86-64 のものだけ。ほかの OS・CPU のものは、版を上げた後に手で作る（1 つの向け先で約 8 分）:
 
 ```powershell
-python scripts/platforms/cross_build.py linux-x86_64 linux-aarch64 linux-riscv64 --package <DeployDir>\platforms --parts <DeployDir>
-python scripts/platforms/cross_build.py windows-aarch64 --package <DeployDir>\platforms
+python scripts/platforms/cross_build.py linux-x86_64 linux-aarch64 linux-riscv64 windows-aarch64 --package <DeployDir>\platforms --parts <DeployDir>
 ```
 
 `arrow-<版>-<OS>-<CPU>.tar.gz` が 1 つずつできる。`--parts` は、その OS・CPU 向けのプログラムを作るための部品を `<DeployDir>\targets\<OS>-<CPU>\` に置き、
-`arrow-<版>-target-<OS>-<CPU>.tar.gz` にも入れる（full_compile_plan.md 8-3。使う人は arrow のフォルダで展開する。今は Linux だけ）。⚠ 部品は、使う `arrow` と
+`arrow-<版>-target-<OS>-<CPU>.tar.gz` にも入れる（full_compile_plan.md 8-3。使う人は arrow のフォルダで展開する）。⚠ 部品は、使う `arrow` と
 **同じソース・同じ版**から作ること（違えば `arrow` が断る）。改行の違い（`core.autocrlf`）は影響しない。Linux の試験は `scripts/platforms/vm.py` と `platform_gate.py`、macOS と Windows AArch64 の試験は CI
 （`.github/workflows/platforms.yml`・full_compile_plan.md 7-8）。
 

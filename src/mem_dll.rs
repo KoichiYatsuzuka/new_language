@@ -9,9 +9,9 @@
 //
 // 1. 大きさ `SizeOfImage` のメモリを取り、ヘッダと各節を仮想アドレスの位置へ写す
 // 2. 再配置（`IMAGE_REL_BASED_DIR64` だけ）を取ったアドレスに合わせる
-// 3. import を `LoadLibraryA` / `GetProcAddress` で埋める（生成コードの DLL は KERNEL32 だけを import する）
+// 3. import を `LoadLibraryA` / `GetProcAddress` で埋める（KERNEL32 と、C ランタイムの `api-ms-win-crt-*`）
 // 4. 節ごとに保護を付け、例外の表（`.pdata`）を `RtlAddFunctionTable` で登録する（スタックをたどれるように）
-// 5. 入口（静的にリンクした C ランタイムの `_DllMainCRTStartup`）を `DLL_PROCESS_ATTACH` で呼ぶ
+// 5. 入口（静的にリンクした C ランタイムの `_DllMainCRTStartup`。部品の `lib/` とリンクした DLL には無い・8-6）を `DLL_PROCESS_ATTACH` で呼ぶ
 // 6. 公開した名前の表（export）から記号を引く
 //
 // ⚠ 読み込める DLL は生成コードの形だけ: PE32+・この CPU 向け・TLS の表と遅延 import が無い・節の境界がページの大きさ以上。
@@ -122,6 +122,8 @@ struct Section {
 /// 読んだ PE のヘッダ。
 struct Pe {
     image_base: u64,
+    /// `ImageBase` のほかの場所には置けない（リンカーが再配置の表を捨てた）
+    fixed: bool,
     size_of_image: u32,
     size_of_headers: u32,
     entry: u32,
@@ -162,7 +164,9 @@ impl Pe {
         let n_sections = u16_at(b, file + 2)? as usize;
         let opt_size = u16_at(b, file + 16)? as usize;
         const IMAGE_FILE_DLL: u16 = 0x2000;
-        if u16_at(b, file + 18)? & IMAGE_FILE_DLL == 0 {
+        const IMAGE_FILE_RELOCS_STRIPPED: u16 = 0x0001;
+        let characteristics = u16_at(b, file + 18)?;
+        if characteristics & IMAGE_FILE_DLL == 0 {
             return Err("the file is not a DLL".to_string());
         }
         let opt = file + 20;
@@ -197,7 +201,8 @@ impl Pe {
                 characteristics: u32_at(b, s + 36)?,
             });
         }
-        let pe = Pe { image_base, size_of_image, size_of_headers, entry, dirs, sections };
+        let fixed = characteristics & IMAGE_FILE_RELOCS_STRIPPED != 0;
+        let pe = Pe { image_base, fixed, size_of_image, size_of_headers, entry, dirs, sections };
         // 読み込めない形は先に断る（黙って OS のローダーへ回さない）
         if pe.dirs[DIR_TLS].1 != 0 {
             return Err("the DLL uses thread-local storage (a TLS directory), which cannot be loaded from memory".to_string());
@@ -272,10 +277,11 @@ unsafe fn relocate(pe: &Pe, base: usize) -> Result<(), String> {
     if delta == 0 {
         return Ok(());
     }
-    let (rva, size) = pe.dirs[DIR_BASERELOC];
-    if size == 0 {
-        return Err("the DLL cannot be moved (no relocations)".to_string());
+    if pe.fixed {
+        return Err("the DLL cannot be moved (its relocations were removed)".to_string());
     }
+    // 表が空なのは、番地を持つデータが 1 つも無い小さい DLL（C ランタイムの入口が無いときにできる・8-6）。どこに置いても動く
+    let (rva, size) = pe.dirs[DIR_BASERELOC];
     let table = image(base, rva, size as usize);
     let mut at = 0usize;
     while at + 8 <= table.len() {

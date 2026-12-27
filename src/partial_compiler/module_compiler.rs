@@ -626,7 +626,7 @@ fn invoke_clang(ll_path: &Path, out_path: &Path, purpose: Purpose, target: Targe
         }
     }
     // 部品の `lib/` があれば、それとリンクする（作る側の OS のライブラリを使わない）。無いのは、この機械向けだけ
-    let libs = if purpose == Purpose::Linked { None } else { TargetParts::find(target)?.link_args() };
+    let libs = if purpose == Purpose::Linked { None } else { TargetParts::find(target)?.module_link_args() };
     run_clang(|clang| {
         clang.args(target.clang_flags()).args(&args).args(libs.unwrap_or_default());
     })

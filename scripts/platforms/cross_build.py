@@ -1,16 +1,17 @@
 """cross_build.py — Windows（x86-64）の上で、Linux と Windows AArch64 向けの arrow 一式をビルドする（full_compile_plan.md 7-2・7-6・7-8）。
 
-    python scripts/platforms/cross_build.py linux-x86_64 [linux-aarch64 linux-riscv64 windows-aarch64] [--check] [--parts <arrow のフォルダ>] [--package <フォルダ>]
+    python scripts/platforms/cross_build.py linux-x86_64 [linux-aarch64 linux-riscv64 windows-aarch64 windows-x86_64] [--check] [--parts <arrow のフォルダ>] [--package <フォルダ>]
 
 出力: target/<rust の target>/release/ の arrow・libarrow_runtime.so・arrow_launcher・arrow_standalone・libarrow_standalone_rt.a
 （Windows では arrow.exe・arrow_runtime.dll など）。--package は、それを <フォルダ>/arrow-<版>-<OS>-<CPU>.tar.gz に入れる（配るときの形）
 --parts は、その OS・CPU 向けのプログラムを作るための部品（target_parts.py・8-3）を <arrow のフォルダ>/targets/<OS>-<CPU>/ に置く。--package も
-付けると、それを <フォルダ>/arrow-<版>-target-<OS>-<CPU>.tar.gz にも入れる（使う人は arrow のフォルダで展開する）。今は Linux だけ
+付けると、それを <フォルダ>/arrow-<版>-target-<OS>-<CPU>.tar.gz にも入れる（使う人は arrow のフォルダで展開する）
 
 - 要るもの: clang と lld（PATH）・rustup の target（無ければ足し方を出して止まる）。C のヘッダと glibc は Ubuntu 24.04 のパッケージを
   target/platforms/sysroot/<CPU> に展開して使う（初めの 1 回だけ取る。ハッシュは Ubuntu の Packages の索引と照らす）。
 - windows-aarch64 に要るもの: Visual Studio の ARM64 のビルド ツール（`MSVC v143 - VS 2022 C++ ARM64/ARM64EC ビルド ツール`）と rustup の target。
-  Python の import ライブラリは、python.org が NuGet に置いた ARM64 の Python（pythonarm64）から取る。
+  Python の import ライブラリは、python.org が NuGet に置いた ARM64 の Python（pythonarm64）から取る。できた部品を使う人には、どれも要らない（8-6）。
+- windows-x86_64 は、別の機械から Windows x86-64 向けに作るための部品（この機械の arrow は、ふつうの `cargo build` で作る）。
 - Linux・Windows AArch64 の上でビルドするときには要らない（`cargo build --release -p arrow ...` でよい・README.md）。
 - ⚠ .cargo/config.toml の Windows の指定（[target.x86_64-pc-windows-msvc]）は、別の target のビルドには効かない。
 """
@@ -27,6 +28,7 @@ import urllib.request
 import zipfile
 
 import target_parts
+import windows_parts
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORK = os.path.join(REPO, "target", "platforms")
@@ -51,6 +53,15 @@ class Target:
     def cpu(self):
         return self.gnu.split("-")[0]
 
+    built = ["arrow_launcher", "libarrow_runtime.so", "libarrow_standalone_rt.a", "arrow_standalone"]
+    arrow = "arrow"
+
+    def check_built(self, path):
+        target_parts.check_glibc(path)
+
+    def make_lib(self, out):
+        target_parts.linux_libs(self.cpu, self.libdir, out)
+
     def prepare(self):
         make_sysroot(self)
         # リンクには、名前だけのライブラリ（glibc の古い版の名前だけを持つ）を使う（target_parts.py）
@@ -64,20 +75,33 @@ class Target:
         return env_for(self)
 
 
-class WindowsArm:
-    triple = "aarch64-pc-windows-msvc"
-    # python.org の ARM64 の Python（NuGet）。中の libs/python312.lib だけを使う
-    PYTHON = ("3.12.10", "e397423b13b1f1db294cd822b13a695b9f95193f2dc4572ff30dd5cd83b99c37")
-    libs = os.path.join(WORK, "python-windows-arm64")
+class Windows:
+    built = ["arrow_launcher.exe", "arrow_runtime.dll", "arrow_standalone_rt.lib", "arrow_standalone.exe"]
+    arrow = "arrow.exe"
+    PYTHON = "3.12.10"
+
+    def __init__(self, cpu, package, sha, rustflags=""):
+        self.cpu = cpu
+        self.triple = cpu + "-pc-windows-msvc"
+        # python.org の Python（NuGet）。中の libs/python312.lib だけを使う
+        self.python = (package, sha)
+        self.libs = os.path.join(WORK, "python-windows-" + windows_parts.CPUS[cpu][1])
+        self.rustflags = rustflags
+
+    def check_built(self, path):
+        pass  # 要るものは OS の DLL だけ（`cross_build.py` の rustflags・`platform_gate.py` が DEPS で見る）
+
+    def make_lib(self, out):
+        windows_parts.windows_libs(self.cpu, out)
 
     def prepare(self):
         out = os.path.join(self.libs, "python312.lib")
         if os.path.exists(out):
             return
-        version, sha = self.PYTHON
-        pkg = fetch(f"https://api.nuget.org/v3-flatcontainer/pythonarm64/{version}/pythonarm64.{version}.nupkg")
+        package, sha = self.python
+        pkg = fetch(f"https://api.nuget.org/v3-flatcontainer/{package}/{self.PYTHON}/{package}.{self.PYTHON}.nupkg")
         if hashlib.sha256(pkg).hexdigest() != sha:
-            raise SystemExit("hash mismatch: pythonarm64")
+            raise SystemExit(f"hash mismatch: {package}")
         body = zipfile.ZipFile(io.BytesIO(pkg)).read("tools/libs/python312.lib")
         os.makedirs(self.libs, exist_ok=True)
         with open(out, "wb") as f:
@@ -85,10 +109,16 @@ class WindowsArm:
 
     def env(self):
         env = dict(os.environ)
-        # .cargo/config_template.toml の [target.aarch64-pc-windows-msvc] と同じ（C ランタイム・D-2）
-        flags = "-Ctarget-feature=+crt-static -Clink-arg=/NODEFAULTLIB:libucrt.lib -Clink-arg=/DEFAULTLIB:ucrt.lib"
+        # .cargo/config_template.toml の [target.<CPU>-pc-windows-msvc] と同じ（C ランタイム・D-2）
+        flags = f"{self.rustflags} -Ctarget-feature=+crt-static -Clink-arg=/NODEFAULTLIB:libucrt.lib -Clink-arg=/DEFAULTLIB:ucrt.lib".strip()
+        key = self.triple.replace("-", "_")
+        # 静的ライブラリの中の C と C++（mimalloc だけ）に、VC++ の静的ライブラリの関数を呼ばせない: スタックの上書きの検査（/GS）と、別のファイルの
+        # スレッドごとの変数の初期化の確かめ（C++ の動的な初期化があるときだけ要る。mimalloc には無い）。部品の `lib/` には、どちらも無い（windows_start.c）
+        c_flags = "/GS- /Zc:tlsGuards-"
         env.update({
-            "CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS": flags,
+            f"CFLAGS_{key}": c_flags,
+            f"CXXFLAGS_{key}": c_flags,
+            f"CARGO_TARGET_{key.upper()}_RUSTFLAGS": flags,
             "PYO3_CROSS_PYTHON_VERSION": "3.12",
             "PYO3_CROSS_LIB_DIR": self.libs,
             "ARROW_PY_LIB": os.path.join(self.libs, "python312.lib"),
@@ -102,7 +132,8 @@ TARGETS = {
     "linux-x86_64": Target("amd64", "x86_64-unknown-linux-gnu", "https://archive.ubuntu.com/ubuntu/"),
     "linux-aarch64": Target("arm64", "aarch64-unknown-linux-gnu", "https://ports.ubuntu.com/ubuntu-ports/"),
     "linux-riscv64": Target("riscv64", "riscv64gc-unknown-linux-gnu", "https://ports.ubuntu.com/ubuntu-ports/"),
-    "windows-aarch64": WindowsArm(),
+    "windows-aarch64": Windows("aarch64", "pythonarm64", "e397423b13b1f1db294cd822b13a695b9f95193f2dc4572ff30dd5cd83b99c37"),
+    "windows-x86_64": Windows("x86_64", "python", "0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8", "-Cllvm-args=-align-loops=32"),
 }
 
 
@@ -231,12 +262,9 @@ def archive(path, files):
 
 def package(name, t, out):
     """配るもの 1 組（arrow と、--standalone・--standalone-exe・--bundle が使うもの・リンクに使う lib/・JS の中継・ライセンス）"""
-    windows = name.startswith("windows")
-    built = ["arrow.exe", "arrow_runtime.dll", "arrow_launcher.exe", "arrow_standalone.exe", "arrow_standalone_rt.lib"] if windows else [
-        "arrow", "libarrow_runtime.so", "arrow_launcher", "arrow_standalone", "libarrow_standalone_rt.a"]
     root = f"arrow-{version()}-{name}"
-    files = {f"{root}/{f}": os.path.join(REPO, "target", t.triple, "release", f) for f in built}
-    if not windows:
+    files = {f"{root}/{f}": os.path.join(REPO, "target", t.triple, "release", f) for f in [t.arrow, *t.built]}
+    if isinstance(t, Target):
         # Linux の上で作るプログラムも、名前だけのライブラリとリンクして古い glibc で動かす（8-5・src/target_parts.rs）
         files.update({f"{root}/lib/{f}": os.path.join(t.link_libs, f) for f in sorted(os.listdir(t.link_libs))})
     files[f"{root}/bridge/js_bridge.cjs"] = os.path.join(REPO, "bridge", "js_bridge.cjs")
@@ -262,11 +290,9 @@ def main():
     ap.add_argument("targets", nargs="+", choices=list(TARGETS))
     ap.add_argument("--check", action="store_true", help="cargo check だけ")
     ap.add_argument("--package", default="", help="できたものを <フォルダ> に 1 つの .tar.gz にまとめる")
-    ap.add_argument("--parts", default="", help="プログラムを作るための部品を、この arrow のフォルダの targets/ に置く（Linux だけ）")
+    ap.add_argument("--parts", default="", help="プログラムを作るための部品を、この arrow のフォルダの targets/ に置く")
     ap.add_argument("--no-build", action="store_true", help="前にビルドしたものから --package と --parts だけをする")
     a = ap.parse_args()
-    if a.parts and any(not isinstance(TARGETS[n], Target) for n in a.targets):
-        raise SystemExit("--parts: only the linux targets can be made yet (full_compile_plan.md 8-6, 8-7)")
     have = subprocess.run(["rustup", "target", "list", "--installed"], capture_output=True, text=True, check=True).stdout.split()
     for name in a.targets:
         t = TARGETS[name]
@@ -285,7 +311,7 @@ def main():
         if a.package:
             package(name, t, a.package)
         if a.parts:
-            folder = target_parts.lay_out(name, t.cpu, t.triple, t.libdir, os.path.join(REPO, "target", t.triple, "release"), a.parts)
+            folder = target_parts.lay_out(name, t, os.path.join(REPO, "target", t.triple, "release"), a.parts)
             print(f"{name}: parts in {folder}")
             if a.package:
                 package_parts(name, folder, a.package)

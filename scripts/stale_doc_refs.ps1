@@ -45,8 +45,8 @@ $whitelist = @(
     'cb_call_fn','snake_case','stubgen','extend_','_inner','ar_init','ar_event_fire',
     # 外部クレートの API 名（indexmap の raw_entry_v1）。src に同名の識別子は無くて当然。
     'raw_entry',
-    # build.rs の関数（src の外）と、Linux の付属ライブラリ・動的ローダーの関数の名前。
-    'python_link_flags','keep_python_slots','macos_python','libgcc_s','__tls_get_addr',
+    # build.rs の関数（src の外）と、Linux の付属ライブラリ・動的ローダーの関数・VC++ のライブラリの名前。
+    'python_link_flags','keep_python_slots','macos_python','libgcc_s','__tls_get_addr','libcmt',
     # C の演算子。`CStructLayout::size` の説明が指す。
     'sizeof',
     # Rust 標準の内部関数名（`Rc` の解放・`RefCell` の借用の失敗）。インスタンスの参照カウントと借用を同じ形（呼ぶ所に展開しない）で

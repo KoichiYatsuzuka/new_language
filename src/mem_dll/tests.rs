@@ -2,12 +2,16 @@ use super::*;
 
 /// C のソースを clang で DLL にした中身。clang が無ければ `None`。
 fn c_dll(name: &str, source: &str) -> Option<Vec<u8>> {
+    c_dll_with(name, source, &[])
+}
+
+fn c_dll_with(name: &str, source: &str, flags: &[&str]) -> Option<Vec<u8>> {
     let dir = std::env::temp_dir().join(format!("ar_mem_dll_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let (src, dll) = (dir.join("m.c"), dir.join("m.dll"));
     std::fs::write(&src, source).unwrap();
-    let out = std::process::Command::new("clang").args(["-O2", "-shared", "-o"]).arg(&dll).arg(&src).output();
+    let out = std::process::Command::new("clang").args(["-O2", "-shared", "-o"]).arg(&dll).arg(&src).args(flags).output();
     let bytes = match out {
         Ok(o) if o.status.success() => std::fs::read(&dll).ok(),
         Ok(o) => panic!("clang failed: {}", String::from_utf8_lossy(&o.stderr)),
@@ -56,6 +60,23 @@ __declspec(dllexport) int format(char *out, int n) {
         let n = format(buf.as_mut_ptr(), 7) as usize;
         assert_eq!(&buf[..n], b"n=7");
         assert!(a.symbol("missing").is_none());
+    }
+}
+
+/// 番地を持つデータの無い DLL（C ランタイムの入口も無い）は再配置の表が無いが、どこにでも置ける。リンカーが表を捨てた DLL は断る。
+#[test]
+fn a_dll_without_addresses_can_be_moved() {
+    let source = "__declspec(dllexport) int twice(int a) { return a * 2; }\n";
+    let bare = ["-nostdlib", "-Wl,/NOENTRY"];
+    let Some(bytes) = c_dll_with("bare", source, &bare) else { return };
+    assert_eq!(Pe::parse(&bytes).unwrap().dirs[DIR_BASERELOC].1, 0);
+    // SAFETY: 上の C のソースから作った DLL。型は C の宣言のとおり
+    unsafe {
+        let dll = MemoryDll::load(&bytes).unwrap();
+        let twice: unsafe extern "C" fn(i32) -> i32 = std::mem::transmute(dll.symbol("twice").unwrap());
+        assert_eq!(twice(21), 42);
+        let fixed = c_dll_with("fixed", source, &[bare[0], bare[1], "-Wl,/FIXED"]).unwrap();
+        assert!(MemoryDll::load(&fixed).err().unwrap().contains("cannot be moved"));
     }
 }
 

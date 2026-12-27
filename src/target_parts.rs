@@ -6,7 +6,8 @@
 // ```
 //
 // 別の相手の部品は、`scripts/platforms/cross_build.py <相手> --parts` が作る。中身は相手だけで決まり、どの機械で使うときも同じ（D-28）。
-// `lib/` は、リンクに要る名前だけのライブラリと、プログラムの始まり（`scripts/platforms/target_parts.py`）。
+// `lib/` は、リンクに要る名前だけのライブラリと、プログラムの始まり（`scripts/platforms/target_parts.py`・Windows は `windows_parts.py`）。Windows 向けに、
+// Windows SDK と VC++ は要らない（8-6）。
 // Linux で Linux 向けに作るときも、`lib/` があれば使う（8-5）: 作ったプログラムが、作った機械より古い glibc（2.34 まで）でも動く。無ければ OS のものと
 // リンクする（ソースから `cargo build` しただけの arrow。作ったプログラムは、その機械の glibc か、より新しいものを要る）。
 //
@@ -32,8 +33,9 @@ const BASE_EXE: &str = "arrow_standalone";
 fn link_files(os: TargetOs) -> &'static [&'static str] {
     match os {
         TargetOs::Linux => &["start.o", "libc.so", "libm.so", "libgcc_s.so", "libld.so"],
-        // 8-6・8-7 で決める（`scripts/platforms/cross_build.py --parts` もまだ作らない）
-        TargetOs::Windows | TargetOs::MacOs => &[],
+        TargetOs::Windows => &["start.o", "windows.lib"],
+        // 8-7 で決める（`scripts/platforms/cross_build.py --parts` もまだ作らない）
+        TargetOs::MacOs => &[],
     }
 }
 
@@ -90,19 +92,38 @@ impl TargetParts {
         Ok(parts)
     }
 
-    /// clang への、C のライブラリの指定: 作る側の OS のものを探させず、`lib/` のものだけを使う。`None` は、この機械の OS のものを使う。
-    pub fn link_args(&self) -> Option<Vec<OsString>> {
-        let mut dir = OsString::from("-L");
-        dir.push(self.lib.as_ref()?);
-        let mut args = vec!["-nostdlib".into(), dir, "-Wl,--as-needed".into()];
-        // `ld` は動的ローダー（スレッドごとの変数の `__tls_get_addr`）
-        args.extend(["gcc_s", "m", "c", "ld"].map(|l| OsString::from(format!("-l{l}"))));
+    /// clang への、OS と C のライブラリの指定: 作る側の OS のものを探させず、`lib/` のものだけを使う。`None` は、この機械の OS のものを使う。
+    fn c_libs(&self) -> Option<Vec<OsString>> {
+        let lib = self.lib.as_ref()?;
+        match self.target.os {
+            TargetOs::Linux => {
+                let mut dir = OsString::from("-L");
+                dir.push(lib);
+                let mut args = vec!["-nostdlib".into(), dir, "-Wl,--as-needed".into()];
+                // `ld` は動的ローダー（スレッドごとの変数の `__tls_get_addr`）
+                args.extend(["gcc_s", "m", "c", "ld"].map(|l| OsString::from(format!("-l{l}"))));
+                Some(args)
+            }
+            // `/NODEFAULTLIB`: 静的ライブラリのオブジェクトの中にも、VC++ のライブラリを使う指定が書かれている
+            TargetOs::Windows => Some(vec!["-nostdlib".into(), "-Wl,/NODEFAULTLIB".into(), lib.join("windows.lib").into()]),
+            // `link_files` が空なので、`lib` は `None`
+            TargetOs::MacOs => None,
+        }
+    }
+
+    /// モジュールの共有ライブラリのリンクの指定（`None` は [`Self::c_libs`] と同じ）。
+    pub fn module_link_args(&self) -> Option<Vec<OsString>> {
+        let mut args = self.c_libs()?;
+        if self.target.os.is_windows() {
+            // 読み込むときに呼ぶ関数（`DllMain`）は無い。モジュールの初期化は `ar_init` を呼んで行う
+            args.push("-Wl,/NOENTRY".into());
+        }
         Some(args)
     }
 
-    /// [`Self::link_args`] に、実行ファイルの始まり（OS の `Scrt1.o` などの代わり）を足したもの。
+    /// 実行ファイルのリンクの指定: 始まり（OS の `Scrt1.o` や VC++ の `libcmt` の代わり）を足したもの。
     pub fn program_link_args(&self) -> Option<Vec<OsString>> {
-        let mut args = self.link_args()?;
+        let mut args = self.c_libs()?;
         args.insert(0, self.lib.as_ref()?.join("start.o").into());
         Some(args)
     }
@@ -247,12 +268,32 @@ mod tests {
     }
 
     #[test]
+    fn a_windows_program_needs_no_sdk() {
+        let home = std::env::temp_dir().join(format!("ar_windows_parts_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let target = Target::parse(if Target::HOST.name() == "windows-aarch64" { "windows-x86_64" } else { "windows-aarch64" }).unwrap();
+        let lib = home.join("targets").join(target.name()).join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        for f in link_files(TargetOs::Windows) {
+            std::fs::write(lib.join(f), "").unwrap();
+        }
+        let parts = TargetParts::under(&home, target).unwrap();
+        let (module, program) = (parts.module_link_args().unwrap(), parts.program_link_args().unwrap());
+        for args in [&module, &program] {
+            assert!(args.contains(&"-Wl,/NODEFAULTLIB".into()) && args.contains(&lib.join("windows.lib").into()), "{args:?}");
+        }
+        assert!(module.contains(&"-Wl,/NOENTRY".into()) && !program.contains(&"-Wl,/NOENTRY".into()));
+        assert_eq!(program[0], lib.join("start.o"));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn the_parts_of_this_machine_are_beside_arrow() {
         let parts = TargetParts::under(Path::new("bin"), Target::HOST).unwrap();
         assert_eq!(parts.dir, Path::new("bin"));
         assert!(parts.base_exe().unwrap_err().contains("cargo build --release"));
         // `lib/` が無ければ、OS のライブラリとリンクする
-        assert_eq!((parts.link_args(), parts.program_link_args()), (None, None));
+        assert_eq!((parts.module_link_args(), parts.program_link_args()), (None, None));
     }
 
     #[cfg(target_os = "linux")]
@@ -264,7 +305,7 @@ mod tests {
         std::fs::create_dir_all(&lib).unwrap();
         // 関係の無い `lib/` は見ない
         std::fs::write(lib.join("other.so"), "").unwrap();
-        assert_eq!(TargetParts::under(&home, Target::HOST).unwrap().link_args(), None);
+        assert_eq!(TargetParts::under(&home, Target::HOST).unwrap().module_link_args(), None);
         // 一部だけならエラー
         std::fs::write(lib.join("libc.so"), "").unwrap();
         let e = TargetParts::under(&home, Target::HOST).err().unwrap();

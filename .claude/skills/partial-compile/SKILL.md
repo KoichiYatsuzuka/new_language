@@ -2040,18 +2040,18 @@ program image, and the widths of C types while headers are read (`cpp_header::bu
 for the running arrow itself (loading libraries, temporary files, the name of `clang`).
 Check after changing any of this: `scripts/platforms/target_ir.py` (the IR made here for a target must equal the IR arrow makes on that machine).
 
-`--compile`, `--standalone` and `--standalone-exe` take `--target` (Linux x86-64 / AArch64 / RISC-V 64 from any machine; the others are an error until
-8-6 / 8-7). `--bundle` reads the target from the folder (`standalone.json`'s `runtime` holds the build id of the parts, which differs per target:
+`--compile`, `--standalone` and `--standalone-exe` take `--target` (Linux x86-64 / AArch64 / RISC-V 64 and Windows from any machine; macOS is an error until
+8-7). `--bundle` reads the target from the folder (`standalone.json`'s `runtime` holds the build id of the parts, which differs per target:
 `build_id::target_of_runtime`); a `--target` that disagrees is an error (8-5).
-For another machine clang gets `--target=.. -fuse-ld=lld` and links with the parts' `lib/` only (`TargetParts::link_args`, `-nostdlib`), so the build
+For another machine clang gets `--target=.. -fuse-ld=lld` and links with the parts' `lib/` only (`TargetParts::module_link_args` / `program_link_args`, `-nostdlib`), so the build
 machine needs clang and lld, no C library or SDK of the target. A module that cannot be compiled is then an error, not a source-only `.arc`.
 Test: `scripts/platforms/platform_gate.py --make <dir> --target <os>-<cpu>` here, `--made <dir> --parts goal1,goal2` there.
 
 ### The parts a program is built from (`src/target_parts.rs`, `src/build_id.rs`, full_compile_plan.md 8-3)
 
 The auxiliary DLL, the launcher, the static library and the `--bundle` exe are looked for next to `arrow` (this machine) or in
-`<arrow's folder>/targets/<os>-<cpu>/` (another target), which `scripts/platforms/cross_build.py <target> --parts <arrow's folder>` fills (Linux
-only until 8-6 / 8-7). `TargetParts::find(target)` gives an error naming the missing file and how to get it.
+`<arrow's folder>/targets/<os>-<cpu>/` (another target), which `scripts/platforms/cross_build.py <target> --parts <arrow's folder>` fills (not
+macOS until 8-7). `TargetParts::find(target)` gives an error naming the missing file and how to get it.
 
 - **Same build**: every part holds the text `arrow-build-id:<id>:<version>;` (`build_id::MARK`), read from the file without loading or running it.
   The id is FNV-1a over the sources (line endings and path separators normalised, so any checkout gives the same id), features, profile and —
@@ -2063,6 +2063,12 @@ only until 8-6 / 8-7). `TargetParts::find(target)` gives an error naming the mis
   arrow and the parts with them too, so they start on any glibc from 2.34. ⚠ Raise the floor only on purpose; `lay_out` fails when a part needs more.
   On Linux, building for Linux itself uses `<arrow's folder>/lib/` when it is there (`cross_build.py --package` and `vm.py push` put it there) with clang's
   default linker; without it (an arrow from plain `cargo build`) the system's C library is linked, and the program needs that glibc or a newer one.
+- **`lib/` for Windows** (8-6) replaces the Windows SDK and VC++: `start.o` (`windows_start.c`: `mainCRTStartup`, the TLS directory) and `windows.lib`
+  (`windows_parts.py`: import entries, i.e. function name -> DLL name, plus `windows_rt.c`: `__chkstk`, `atexit` and a few markers). The C runtime is the
+  system's UCRT, also for what VC++ links statically (`memcpy`, `__CxxFrameHandler3`: `api-ms-win-crt-private-l1-1-0.dll`), so programs need no VC++
+  redistributable. ⚠ `cross_build.py` compiles mimalloc with `/GS- /Zc:tlsGuards-`; without them the static library needs VC++'s own helper functions,
+  which `lib/` does not have. ⚠ A new `undefined symbol` when linking: add the SDK library to `SDK_LIBS` (and to `linker.rs`'s `SYSTEM_LIBS_WINDOWS`).
+  An arrow with this `lib/` next to it links programs for its own machine without the SDK too (how the form is tested on x86-64).
 - **`third_party/`**: the notices of everything linked into the parts; people who distribute programs built from them ship it too.
 
 ## clang Invocation (`module_compiler.rs` — `invoke_clang`)
