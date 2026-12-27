@@ -122,6 +122,9 @@
   parameter, also through values:
   - `function[mut T]->R` accepts a function whose parameter is `let`; a `mut` parameter where the type says `let` is a static error.
   - A value typed only `function` / `Any` / `type` and a function replaced by a decorator are checked when called: `TypeError`.
+    The argument types are checked then too, also for `f(*xs)` / `f(**d)` (open_bugs.md #200): the same rule as the static check (no `int` for a
+    `float`), containers by their outer kind only. So are the elements a built-in passes to a
+    function (`map(half, ["a"])` is a static error; with `let g: function = half`, a `TypeError`; #202).
   - Functions called by a built-in (`map` / `filter` / `sorted(key=)` / `min` / `max`), a `Signal` or an operator follow the same rule:
     elements of a `let` container do not reach a `mut` parameter (open_bugs.md #102).
   - Results are returned uncopied, so writing on the spot into a result that may be the same object as a `let` value (a `let` argument,

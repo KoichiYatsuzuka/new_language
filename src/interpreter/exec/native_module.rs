@@ -39,6 +39,8 @@ mod bound {
     pub(crate) struct ModuleDll {
         lib: Arc<NativeLibWrapper>,
         path: PathBuf,
+        /// `import[rs]` の中継か（`NativeFnRef::from_rust`）
+        from_rust: bool,
     }
 
     /// 本体を走らせている間の、モジュールの DLL とその大域の番号（`Interpreter::native_defs`）。
@@ -94,6 +96,7 @@ mod bound {
                 typed_sig,
                 unavailable: None,
                 globals: Some(self.globals),
+                from_rust: self.dll.from_rust,
             }))
         }
     }
@@ -170,7 +173,8 @@ mod bound {
             }
             let lib = Arc::new(lib);
             self.native_libs.insert(path.clone(), lib.clone());
-            Ok(ModuleDll { lib, path })
+            // メモリから読まないのは `import[rs]` の中継だけ（[`Self::open_imported_dll`]）
+            Ok(ModuleDll { lib, path, from_rust: !from_memory })
         }
 
         /// import したモジュール `module` の DLL（`.arc` に埋め込んだもの・`import[rs]` の中継）を開く。無ければ `Ok(None)`。

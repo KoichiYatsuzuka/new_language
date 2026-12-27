@@ -1,0 +1,90 @@
+# 組み込みが要素を渡す関数の、仮引数の型と要素の型（open_bugs.md #202）
+#
+# 関数の型が分かれば型検査が止める（`callback_elem_types_error.ar`）。`function` とだけ書いた値は、呼ぶときに照らして `TypeError`。
+# 以前はどちらも素通りし、`list(map(half, ["a"]))` が `["a"]` になった。
+from ...lib.check import check_eq
+
+new_type Meter: float
+
+fn half(let x: float) -> float:
+    return x
+
+fn size(let s: str) -> int:
+    return len(s)
+
+fn add(let a: int, let b: float) -> float:
+    return b
+
+fn any_of(let x: Any) -> str:
+    return str(x)
+
+fn small(let x: float) -> bool:
+    return x < 2.0
+
+gen words() -> str:
+    yield "a"
+    yield "bcd"
+
+class Doubler:
+    fn __call__(self, let x: float) -> float:
+        return x * 2.0
+
+fn failed(let f: function) -> str:
+    try:
+        f()
+    except TypeError as e:
+        return e.message
+    return "no error"
+
+# ── 合う要素 ──
+check_eq(list(map(half, [1.5, 2.5])), [1.5, 2.5], "floats")
+check_eq(list(map(size, words())), [1, 3], "a generator")
+check_eq(list(map(size, "ab")), [1, 1], "characters")
+check_eq(list(map(size, {"x": 1, "yy": 2})), [1, 2], "keys of a dict")
+check_eq(list(map(add, [1, 2], [0.5, 1.5])), [0.5, 1.5], "two iterables")
+check_eq(list(map(any_of, [1, "a"])), ["1", "a"], "an Any parameter")
+check_eq(sorted(["ccc", "a"], key=size), ["a", "ccc"], "key of sorted")
+check_eq(max("a", "bbb", key=size), "bbb", "max of arguments")
+let ms: list[Meter] = [Meter(1.0), Meter(3.0)]
+check_eq(list(map(half, ms)), [1.0, 3.0], "a new_type goes in as its base type")
+check_eq(len(list(filter(small, ms))), 1, "filter of a new_type")
+
+# ── `function` とだけ書いた値は、呼ぶときに照らす ──
+let g: function = half
+let k: function = size
+let d: function = add
+check_eq(list(map(g, [1.5])), [1.5], "a function value")
+check_eq(list(map(g, ms)), [1.0, 3.0], "a function value and a new_type")
+
+fn map_untyped() -> None:
+    print(list(map(g, ["a"])))
+fn map_from_gen() -> None:
+    print(list(map(g, words())))
+fn map_two() -> None:
+    print(list(map(d, [1], ["a"])))
+fn filter_untyped() -> None:
+    print(list(filter(g, [1])))
+fn sorted_untyped() -> None:
+    print(sorted([1, 2], key=k))
+fn sort_untyped() -> None:
+    mut xs = [2, 1]
+    xs.sort(key=k)
+fn min_untyped() -> None:
+    print(min([1, 2], key=k))
+fn max_untyped() -> None:
+    print(max(1, 2, key=k))
+fn map_object() -> None:
+    let f: Any = Doubler()
+    print(list(map(f, ["a"])))
+
+let half_str = "parameter 'x' of 'half' expects 'float', but got 'str'"
+let size_int = "parameter 's' of 'size' expects 'str', but got 'int'"
+check_eq(failed(map_untyped), half_str, "map")
+check_eq(failed(map_from_gen), half_str, "map of a generator")
+check_eq(failed(map_two), "parameter 'b' of 'add' expects 'float', but got 'str'", "map of two iterables")
+check_eq(failed(filter_untyped), "parameter 'x' of 'half' expects 'float', but got 'int'", "filter")
+check_eq(failed(sorted_untyped), size_int, "sorted")
+check_eq(failed(sort_untyped), size_int, "list.sort")
+check_eq(failed(min_untyped), size_int, "min")
+check_eq(failed(max_untyped), size_int, "max of arguments")
+check_eq(failed(map_object), "parameter 'x' of '__call__' expects 'float', but got 'str'", "an object with __call__")

@@ -223,6 +223,8 @@ pub struct KwCall {
     /// 各引数の名前。`None` = 位置引数、`Some("...")` = 可変長（値はリストに畳んである）。
     /// 長さは `argc` と一致する。
     pub arg_names: Vec<Option<String>>,
+    /// 呼び先の型が静的に分からず、引数を呼ぶときに照らすか（`AstAnnotations::untyped_calls`・open_bugs.md の #200）。
+    pub untyped: bool,
     /// 呼び出しの場所の照合の結果（speed_plan.md 3-10）: 呼ぶ関数の定義サイトと、仮引数 i へ渡す引数の番号（書いた順・
     /// [`KW_MISSING`] は省いた＝既定値）。最初に呼んだときに作り、同じ定義を呼ぶ間は名前を引き直さない。
     pub plan: std::cell::RefCell<Option<(WeakFnChunk, Box<[u8]>)>>,

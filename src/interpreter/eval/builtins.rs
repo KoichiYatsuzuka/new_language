@@ -34,6 +34,10 @@ pub(crate) const BUILTIN_VALUE_NAMES: &[&str] = &[
 /// 生成コードが `map` / `filter` の前に呼ぶ検査の名前（[`Interpreter::check_let_elements`]）。利用者のコードからは呼べない
 /// （どの一覧にも無い名前）。
 pub(crate) const LET_ELEMENTS_CHECK: &str = "map/let";
+/// 生成コードが、型の分からない関数の値を呼ぶ前に、引数を照らす入口の名前（引数は 呼び先・引数..・VM の `CheckArgTypes`）。
+pub(crate) const ARG_TYPES_CHECK: &str = "call/types";
+/// 同じ検査の、フィールドの関数の形（引数は レシーバ・フィールドの名前・引数..）。
+pub(crate) const METHOD_ARG_TYPES_CHECK: &str = "method/types";
 
 /// 引数の数が決まっている組み込み `name` を `n` 個の引数で呼んだときのエラー（数が合うか、ここで数を見ない名前なら `None`）。
 /// `next` の文言は CPython と同じ。
@@ -268,6 +272,16 @@ impl Interpreter {
                 }
                 _ => unreachable!("compiled code passes the bits of the `let` arguments first"),
             }),
+            ARG_TYPES_CHECK | METHOD_ARG_TYPES_CHECK => {
+                let mut vals = args.into_iter();
+                let callee = vals.next().unwrap_or(Value::None);
+                let method = if name == METHOD_ARG_TYPES_CHECK { vals.next() } else { None };
+                let evaled: Vec<_> = vals.map(|v| (None, v, true)).collect();
+                Some(match method {
+                    Some(Value::Str(m)) => self.check_method_arg_types(&callee, &m, &evaled, true),
+                    _ => self.check_arg_types(&callee, &evaled),
+                }.map(|()| Value::None))
+            }
             "filter" => Some(self.py_filter(args)),
             "iter" => Some(self.py_iter(args)),
             "hash" => Some(self.py_hash(args)),

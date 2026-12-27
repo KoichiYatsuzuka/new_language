@@ -95,6 +95,8 @@ impl TypeChecker {
             }
         }
 
+        self.note_untyped_call(func, &func_type, recv.method.is_some(), node_id);
+
         let (arg_data, spread_elems) = self.infer_call_args(args);
 
         // Python の関数・メソッド・クラスへ Arrow の list / dict / set をキャストせずに渡さない（D-12・2-11）。⚠ 呼ぶ先が

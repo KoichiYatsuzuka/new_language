@@ -1,0 +1,66 @@
+# native_untyped_call_args.ar の補助（コンパイル済み）: 呼び先の型が静的に分からない呼び出し（open_bugs.md #200）
+fn half(let x: float) -> float:
+    return x
+fn join(let a: str, let b: Union[int, str], let c: list[int] = [0]) -> str:
+    return f"{a}{b}{len(c)}"
+class Dog:
+    let name: str
+    fn __init__(mut self, let name: str) -> None:
+        self.name = name
+    fn times(self, let n: int) -> str:
+        return self.name * n
+
+fn call(let f: function, let x: Any) -> str:
+    try:
+        f(x)
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+fn call_mut(let f: function, mut x: Any) -> str:
+    try:
+        f(x)
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+fn call_named(let f: function, let x: Any) -> str:
+    try:
+        f("a", b=x)
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+fn construct(let kind: type, let x: Any) -> str:
+    try:
+        kind(x)
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+class Holder:
+    let f: function
+    fn run(self, let x: Any) -> str:
+        try:
+            self.f(x)
+        except TypeError as e:
+            return str(e)
+        return "no error"
+
+fn spread(let xs: list[Any]) -> str:
+    try:
+        return join(*xs)
+    except TypeError as e:
+        return str(e)
+
+fn spread_kw(let d: dict[str, Any]) -> str:
+    try:
+        return join("a", **d)
+    except TypeError as e:
+        return str(e)
+
+fn spread_method(let d: Dog, let xs: list[Any]) -> str:
+    try:
+        return d.times(*xs)
+    except TypeError as e:
+        return str(e)

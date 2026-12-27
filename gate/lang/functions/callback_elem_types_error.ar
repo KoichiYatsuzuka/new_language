@@ -1,0 +1,21 @@
+# 組み込みが要素を渡す関数の、仮引数の型に合わない要素（open_bugs.md #202）
+fn half(let x: float) -> float:
+    return x
+
+fn size(let s: str) -> int:
+    return len(s)
+
+fn add(let a: int, let b: float) -> float:
+    return b
+
+gen words() -> str:
+    yield "a"
+
+print(list(map(half, ["a"])))  # expect: static CallArgTypeMismatch
+print(list(map(half, [1])))  # expect: static CallArgTypeMismatch
+print(list(map(half, "ab")))  # expect: static CallArgTypeMismatch
+print(list(map(half, words())))  # expect: static CallArgTypeMismatch
+print(list(map(add, [1], ["a"])))  # expect: static CallArgTypeMismatch
+print(list(filter(half, (1.5, "a"))))  # expect: static CallArgTypeMismatch
+print(sorted([1, 2], key=size))  # expect: static CallArgTypeMismatch
+print(min(1, "a", key=size))  # expect: static CallArgTypeMismatch

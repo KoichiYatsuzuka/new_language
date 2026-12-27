@@ -1,0 +1,27 @@
+# untyped_call_args.ar — 呼び先の型が `function` とだけ分かる呼び出しの、引数の型の検査（open_bugs.md #200 / #202）
+#
+# 関数の型が分かっていれば実行の前に、分からなければ呼ぶときに、引数を仮引数の型と照らす。
+# 静的なエラーになる形は callback_elem_types_error.ar
+
+fn half(let x: float) -> float:
+    return x / 2.0
+
+let g: function = half
+print(g(1.0))                      # 0.5
+print(list(map(g, [1.0, 3.0])))    # [0.5, 1.5]
+
+try:
+    print(g("a"))
+except TypeError as e:
+    print("TypeError:", e.message)   # parameter 'x' of 'half' expects 'float', but got 'str'
+
+let xs: list[Any] = ["a"]
+try:
+    print(half(*xs))                 # 展開した引数も同じ
+except TypeError as e:
+    print("TypeError:", e.message)
+
+try:
+    print(list(map(g, ["a"])))       # 組み込みが渡す要素も同じ
+except TypeError as e:
+    print("TypeError:", e.message)

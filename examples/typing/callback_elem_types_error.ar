@@ -1,0 +1,16 @@
+# callback_elem_types_error.ar — 組み込みに渡した関数の仮引数の型に、要素の型が合わない（open_bugs.md #202）
+#
+# 正常系は untyped_call_args.ar
+#
+# 期待されるエラー:
+#   StaticTypeError  argument 0 of 'half' expects 'float' but got 'str'
+#   StaticTypeError  argument 0 of 'size' expects 'str' but got 'int'
+
+fn half(let x: float) -> float:
+    return x / 2.0
+
+fn size(let s: str) -> int:
+    return len(s)
+
+print(list(map(half, ["a"])))      # 要素は str
+print(sorted([2, 1], key=size))    # 要素は int

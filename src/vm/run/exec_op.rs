@@ -931,6 +931,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
         | Op::StoreStatic(..)
         | Op::CheckPyAttr(..)
         | Op::CheckPyRead(..)
+        | Op::CheckArgTypes(..)
         | Op::BuildSlice
         | Op::DeclareName(..)
         | Op::EventSubscribe(..)

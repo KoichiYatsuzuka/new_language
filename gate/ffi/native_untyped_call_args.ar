@@ -1,0 +1,20 @@
+# native_untyped_call_args.ar — 呼び先の型が静的に分からない呼び出しの引数の検査が、コンパイル済みの関数でも VM と同じこと
+# （open_bugs.md の #200）。VM の側: gate/lang/functions/untyped_call_args.ar
+from ..lib.check import check_compiled, check_eq
+import .test_modules.native_untyped_call_args_module as m
+
+check_compiled(repr(m.spread), "<native function 'spread'>", "the module is compiled")
+let wrong = "parameter 'x' of 'half' expects 'float', but got 'str'"
+fn own(let x: float) -> float:
+    return x
+check_eq((m.call(m.half, 1.5), m.call(m.half, "a")), ("no error", wrong), "a compiled function")
+check_eq((m.call(own, 1.5), m.call(own, "a")), ("no error", "parameter 'x' of 'own' expects 'float', but got 'str'"), "a function of this file")
+check_eq((m.call_mut(m.half, 1.5), m.call_mut(m.half, "a")), ("no error", wrong), "a `mut` variable as the argument")
+check_eq((m.call_named(m.join, 1), m.call_named(m.join, 1.5)), ("no error", "parameter 'b' of 'join' expects 'Union[int, str]', but got 'float'"), "a keyword argument")
+check_eq((m.construct(m.Dog, "a"), m.construct(m.Dog, 1)), ("no error", "parameter 'name' of 'Dog' expects 'str', but got 'int'"), "a class")
+let holder = m.Holder(m.half)
+check_eq((holder.run(1.5), holder.run("a")), ("no error", wrong), "a function field")
+check_eq((m.spread(["a", 1]), m.spread(["a", None])), ("a11", "parameter 'b' of 'join' expects 'Union[int, str]', but got 'None'"), "a list")
+check_eq((m.spread_kw({"b": 1}), m.spread_kw({"b": 1, "c": 2})), ("a11", "parameter 'c' of 'join' expects 'list[int]', but got 'int'"), "a dict")
+let dog = m.Dog("ab")
+check_eq((m.spread_method(dog, [2]), m.spread_method(dog, ["x"])), ("abab", "parameter 'n' of 'times' expects 'int', but got 'str'"), "a method")

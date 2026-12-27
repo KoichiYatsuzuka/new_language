@@ -75,7 +75,7 @@ fn elements_of(v: &Value) -> Option<Vec<Value>> {
 }
 
 /// `self` を除いた仮引数。
-fn without_self(params: &[Param]) -> &[Param] {
+pub(super) fn without_self(params: &[Param]) -> &[Param] {
     match params.split_first() {
         Some((p, rest)) if p.name == "self" => rest,
         _ => params,
@@ -142,10 +142,8 @@ impl Interpreter {
             // C / C++ の関数は、仮引数の名前を持たない
             Value::NativeFunction(f) => {
                 // コンパイル済みの関数は、宣言から仮引数の名前を引く
-                if let Some(Value::Function(decl)) = f.globals.and_then(|g| self.global_value_in(g, &f.fn_name)) {
-                    if decl.bound.is_none() && decl.name == f.fn_name && decl.params.len() == f.n_params {
-                        return check_params(&decl.name, &decl.params, evaled);
-                    }
+                if let Some(decl) = self.compiled_decl(f) {
+                    return check_params(&decl.name, &decl.params, evaled);
                 }
                 let breach = evaled.iter().zip(&f.param_mutabilities).position(|((_, v, arg_mut), p)| *p && !arg_mut && !exempt(v));
                 match breach {

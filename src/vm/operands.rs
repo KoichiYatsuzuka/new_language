@@ -127,6 +127,7 @@ pub(super) fn operands(op: &mut Op) -> OpOperands<'_> {
         | Op::GetIterChecked(_)
         | Op::CheckPyRead(_)
         | Op::CheckPyAttr(..)
+        | Op::CheckArgTypes(..)
         | Op::StrConcat(_)
         | Op::Call(_, _, _, _, _)
         | Op::CallGlobal(_, _, _, _, _, _)

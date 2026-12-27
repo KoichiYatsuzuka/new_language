@@ -72,7 +72,8 @@ impl TemplateInstances {
 /// 呼び先へ渡す直前に `into_evaled` する。
 pub(crate) enum TemplateArgs<'a> {
     Ast(&'a [CallArg]),
-    Evaled(Vec<(Option<String>, Value, bool)>),
+    /// 評価済みの引数と、型を照らすか（展開した引数・`functions/arg_types.rs`）
+    Evaled(Vec<(Option<String>, Value, bool)>, bool),
 }
 
 impl TemplateArgs<'_> {
@@ -82,7 +83,7 @@ impl TemplateArgs<'_> {
     ) -> Result<Vec<(Option<String>, Value, bool)>, String> {
         match self {
             TemplateArgs::Ast(args) => it.eval_call_args(args),
-            TemplateArgs::Evaled(v) => Ok(v),
+            TemplateArgs::Evaled(v, _) => Ok(v),
         }
     }
 }
@@ -180,8 +181,9 @@ impl Interpreter {
         tmpl_val: Value,
         type_args: &[String],
         evaled: Vec<(Option<String>, Value, bool)>,
+        check_types: bool,
     ) -> Result<Value, String> {
-        self.instantiate_template_args(tmpl_val, type_args, TemplateArgs::Evaled(evaled))
+        self.instantiate_template_args(tmpl_val, type_args, TemplateArgs::Evaled(evaled, check_types))
     }
 
     fn instantiate_template_args(
@@ -200,9 +202,13 @@ impl Interpreter {
                 let Some(Value::Function(fn_val)) = self.find_instance(tmpl.id, type_args) else {
                     return Err(Self::not_instantiated(&tmpl.name, type_args));
                 };
+                let check_types = matches!(call_args, TemplateArgs::Evaled(_, true));
                 let mut evaled = call_args.into_evaled(self)?;
                 let callee = Value::Function(fn_val);
                 self.check_let_args(&callee, &evaled)?;
+                if check_types {
+                    self.check_arg_types(&callee, &evaled)?;
+                }
                 let Value::Function(fn_val) = callee else { unreachable!("built above") };
                 self.exec_fn_evaled(fn_val.rc().clone(), &mut evaled, None, None)
             }

@@ -196,6 +196,16 @@ elements to a function (`map` / `filter` / `sorted` / `min` / `max`) are checked
 the real `mut_mask` through `Op::CallBuiltinKw` only when an iterated argument is a `let` value, compiled code calls the internal built-in
 `map/let`. Elements of iterators are not checked (#104). `Signal` keeps whether the emitted value was `mut` (`check_signal_handler_arg`).
 
+### Argument types of calls whose callee is not known (`functions/arg_types.rs`)
+
+A call whose callee type is only `function` / `Any` / `type` (`AstAnnotations::untyped_calls`, set by `note_untyped_call`) and a call with
+`*` / `**` compare the values with the callee's parameter annotations before the call (`TypeError`, open_bugs.md #200). The VM emits
+`Op::CheckArgTypes` before the call op (`KwCall::untyped` for calls with names), so such calls are not fused; compiled code calls the internal
+built-ins `call/types` / `method/types`, and the call forms (`FORM_CALL` …) check by themselves. Overloads are checked by their selection; Rust /
+C / C++ / Python functions by their own boundary. A function a built-in calls with
+elements (`map` / `filter` / `key=`) is checked at each call (`call_for_lazy` / `py_key_of`, #202); the static half is
+`type_check/call_check/let_elements.rs`.
+
 ### Auto-cast
 
 If a `let` parameter has a type annotation and the argument is an instance of a different class that defines `__cast__[TypeName]`, the interpreter automatically calls the cast method before binding.

@@ -152,6 +152,10 @@ pub struct AstAnnotations {
     /// 関数なら、書き込みポインタの引数の値を変数へ戻す（`llvm_codegen/forms.rs`・open_bugs.md の #169）。
     #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     held_calls: std::collections::HashSet<u32>,
+    /// 呼び先の型が `function` / `Any` / `type` とだけ分かる呼び出し（Call の node_id）。引数の型は、呼ぶときに照らす
+    /// （`interpreter/functions/arg_types.rs`・open_bugs.md の #200）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
+    untyped_calls: std::collections::HashSet<u32>,
     /// 呼び出しごとの「**レシーバ・ほかの引数と重ならない引数**」のフラグ（Call の node_id → bit i = 位置引数 i・
     /// copy_alloc_speed_plan.md 4-6）。同じ変数を根にした属性だけの経路で、途中で別のフィールドへ分かれるもの
     /// （`self.pos.mix(self.vel)` の `self.vel`）。呼ばれた関数が自分の `mut` 仮引数だけを書き換えるなら、
@@ -296,6 +300,7 @@ impl AstAnnotations {
             py_iters,
             immutable_paths,
             held_calls,
+            untyped_calls,
             disjoint_args,
             baked_defaults,
             trivial_binds,
@@ -317,6 +322,7 @@ impl AstAnnotations {
         py_iters.retain(|id, _| nodes.contains(id));
         immutable_paths.retain(|id| nodes.contains(id));
         held_calls.retain(|id| nodes.contains(id));
+        untyped_calls.retain(|id| nodes.contains(id));
         disjoint_args.retain(|id, _| nodes.contains(id));
         baked_defaults.retain(|id, _| nodes.contains(id));
         trivial_binds.retain(|id| nodes.contains(id));
@@ -613,6 +619,18 @@ impl AstAnnotations {
     /// フィールド・クラスの属性に入れた関数の値の呼び出しの、呼び先の式か。
     pub fn is_held_call(&self, node_id: u32) -> bool {
         node_id != 0 && self.held_calls.contains(&node_id)
+    }
+
+    /// 引数の型を呼ぶときに照らす呼び出しとして記録する（node_id==0 は無視・open_bugs.md の #200）。
+    pub fn set_untyped_call(&mut self, node_id: u32) {
+        if node_id != 0 {
+            self.untyped_calls.insert(node_id);
+        }
+    }
+
+    /// 引数の型を呼ぶときに照らす呼び出しか。
+    pub fn is_untyped_call(&self, node_id: u32) -> bool {
+        node_id != 0 && self.untyped_calls.contains(&node_id)
     }
 
     /// 式を「不変と証明できた経路」として記録する（node_id==0 は無視・3-1）。

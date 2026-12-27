@@ -943,9 +943,9 @@ impl Interpreter {
                     typed_fn_ptr: std::sync::atomic::AtomicUsize::new(typed_ptr),
                     typed_sig: if typed_ptr != 0 { typed_sig } else { None },
                     unavailable: None,
-                    // C++ の関数は Arrow の名前を引かない（中継コードの `get_global` は下で取り込み側へ写した
-                    // 名前を引く・1-7 の対象外）
+                    // C++ の関数は Arrow の名前を引かない（中継コードの `get_global` は取り込み側へ写した名前を引く・1-7 の対象外）
                     globals: None,
+                    from_rust: false,
                 });
                 members.insert(sig.name.clone(), Value::NativeFunction(fn_ref));
             } else {
@@ -969,6 +969,7 @@ impl Interpreter {
                     typed_sig: None,
                     unavailable: Some(why),
                     globals: None,
+                    from_rust: false,
                 });
                 members.insert(sig.name.clone(), Value::NativeFunction(fn_ref));
             }

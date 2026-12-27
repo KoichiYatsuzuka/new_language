@@ -623,8 +623,10 @@ impl<'a> GenCtx<'a> {
         // 埋めた既定値は渡さない（2-12）
         let (args, arg_exprs) = (&args[..site.written.min(args.len())], &arg_exprs[..site.written.min(args.len())]);
         // 組み込みの値のメソッドで番号があれば番号で（speed_plan.md 2-4）
-        if let Some(r) = self.emit_fast_method(key, object, oh, args, arg_exprs) {
-            return r;
+        if !self.annotations.is_untyped_call(site.node_id) {
+            if let Some(r) = self.emit_fast_method(key, object, oh, args, arg_exprs) {
+                return r;
+            }
         }
         let method_ptr = self.str_const(key.as_bytes());
         let method_len = key.len() as i32;
@@ -632,6 +634,7 @@ impl<'a> GenCtx<'a> {
         let handles: Vec<String> = arg_exprs.iter()
             .map(|(v, vt)| self.to_handle(v, *vt))
             .collect();
+        self.emit_arg_types_check(oh, Some(key), &handles, site);
         let (args_arr, n) = if handles.is_empty() {
             ("ptr null".to_string(), 0)
         } else {

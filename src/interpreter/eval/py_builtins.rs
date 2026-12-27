@@ -236,7 +236,11 @@ impl Interpreter {
     /// `key=` の関数を当てた値（無ければその値）。
     pub(super) fn py_key_of(&mut self, key: &Option<Value>, item: &Value) -> Result<Value, String> {
         match key {
-            Some(f) => self.call_value_evaled(f.clone(), vec![(None, item.clone(), false)], "key", None, 0),
+            Some(f) => {
+                let evaled = vec![(None, item.clone(), false)];
+                self.check_arg_types(f, &evaled)?;
+                self.call_value_evaled(f.clone(), evaled, "key", None, 0)
+            }
             None => Ok(item.clone()),
         }
     }

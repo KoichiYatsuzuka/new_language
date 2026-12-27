@@ -1,0 +1,100 @@
+# untyped_call_args.ar — 呼び先の型が静的に分からない呼び出しの引数を、呼ぶときに仮引数の注釈と照らすこと（open_bugs.md の #200）。
+# `function` とだけ書いた値の呼び出しと、`*` / `**` で展開した引数。以前は違う型の値がそのまま仮引数へ入った。
+# コンパイル済み: gate/ffi/native_untyped_call_args.ar
+from ...lib.check import check_eq
+
+fn half(let x: float) -> float:
+    return x
+fn join(let a: str, let b: Union[int, str], let c: list[int] = [0]) -> str:
+    return f"{a}{b}{len(c)}"
+fn total(let ...: int) -> int:
+    return sum(local::args)
+gen up(let n: int) -> int:
+    for i in range(n):
+        yield i
+class Dog:
+    let name: str
+    fn __init__(mut self, let name: str) -> None:
+        self.name = name
+    fn call(self, let times: int) -> str:
+        return self.name * times
+    static fn make(let name: str) -> Dog:
+        return Dog(name)
+    fn __call__(self, let x: int) -> int:
+        return x
+new_type Meter: float
+
+fn error_of(let f: function, let x: Any) -> str:
+    try:
+        f(x)
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+let h: function = half
+check_eq((h(1.5), h(x=2.5), h(Meter(3.0))), (1.5, 2.5, 3.0), "values that fit")
+check_eq(error_of(half, "a"), "parameter 'x' of 'half' expects 'float', but got 'str'", "a wrong type")
+# 型検査と同じく、`float` へ `int` は渡せない
+check_eq(error_of(half, 1), "parameter 'x' of 'half' expects 'float', but got 'int'", "an int for a float")
+check_eq(error_of(up, "a"), "parameter 'n' of 'up' expects 'int', but got 'str'", "a generator function")
+let dog = Dog("ab")
+check_eq(error_of(dog.call, "a"), "parameter 'times' of 'call' expects 'int', but got 'str'", "a bound method")
+
+fn message(let f: function[]->Any) -> str:
+    try:
+        f()
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+# 展開した引数
+let words: list[Any] = ["a", 1.5]
+fn spread() -> Any:
+    return join(*words)
+fn spread_kw() -> Any:
+    return join("a", **{"b": 1, "c": 2})
+fn spread_method() -> Any:
+    let xs: list[Any] = ["x"]
+    return dog.call(*xs)
+fn spread_class() -> Any:
+    let xs: list[Any] = [3]
+    return Dog(*xs)
+fn spread_static() -> Any:
+    let xs: list[Any] = [3]
+    return Dog.make(*xs)
+fn keyword() -> Any:
+    let j: function = join
+    return j("a", b=2.5)
+check_eq(message(spread), "parameter 'b' of 'join' expects 'Union[int, str]', but got 'float'", "a list")
+check_eq(message(spread_kw), "parameter 'c' of 'join' expects 'list[int]', but got 'int'", "a dict")
+check_eq(message(spread_method), "parameter 'times' of 'call' expects 'int', but got 'str'", "a method")
+check_eq(message(spread_class), "parameter 'name' of 'Dog' expects 'str', but got 'int'", "a constructor")
+check_eq(message(spread_static), "parameter 'name' of 'make' expects 'str', but got 'int'", "a static function")
+check_eq(message(keyword), "parameter 'b' of 'join' expects 'Union[int, str]', but got 'float'", "a keyword argument")
+check_eq((join(*["a", 1]), join(*["a", "b"], **{"c": [1, 2]}), dog.call(*[2]), Dog(*["z"]).name), ("a11", "ab2", "abab", "z"), "spreads that fit")
+
+# フィールドに入れた関数
+class Holder:
+    let f: function
+    let kind: type
+    fn run(self, let x: Any) -> str:
+        try:
+            self.f(x)
+        except TypeError as e:
+            return str(e)
+        return "no error"
+    fn build(self, let x: Any) -> str:
+        try:
+            self.kind(x)
+        except TypeError as e:
+            return str(e)
+        return "no error"
+let holder = Holder(half, Dog)
+check_eq((holder.run(1.0), holder.run("a")), ("no error", "parameter 'x' of 'half' expects 'float', but got 'str'"), "a function field")
+check_eq((holder.build("b"), holder.build(1)), ("no error", "parameter 'name' of 'Dog' expects 'str', but got 'int'"), "a class field")
+
+# 注釈の中の型の名前は、関数を書いた所の型
+fn name_of(let d: Dog, let more: Option[Dog] = None) -> str:
+    return d.name
+check_eq(name_of(*[dog, None]), "ab", "a class, an Option")
+check_eq(error_of(name_of, holder), "parameter 'd' of 'name_of' expects 'Dog', but got 'Holder'", "another class")

@@ -615,7 +615,9 @@ impl Interpreter {
             Value::Function(v) => v.name.clone(),
             _ => "f".to_string(),
         };
-        self.call_value_evaled(f.clone(), args.into_iter().map(|v| (None, v, true)).collect(), &name, None, 0)
+        let evaled: Vec<_> = args.into_iter().map(|v| (None, v, true)).collect();
+        self.check_arg_types(f, &evaled)?;
+        self.call_value_evaled(f.clone(), evaled, &name, None, 0)
     }
 
     /// CPython の反復子を 1 つ進める（[`GeneratorState::py_iter`]・2-4）。尽きたら反復子を離す。`__next__` が投げたら

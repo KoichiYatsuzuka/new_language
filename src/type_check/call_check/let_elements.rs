@@ -5,7 +5,10 @@
 // - 演算子の特殊メソッド: `a + xs`・`xs in a`・`a == xs`・`a[xs] = v` の `xs`
 //   （`a[xs]` の読みは、メソッドの呼び出しとして検査する・`check_instance_method_call`。`a[k] = v` の `v` は、代入なので写して渡す）
 //
-// 型だけでは分からない形（型が `function` の値・多重定義・`Signal` のハンドラ）は、実行時に確かめる
+// 要素の型が仮引数の型に合うかも、同じ所で見る（`map(half, ["a"])`・open_bugs.md の #202。型が `function` の値は、呼ぶときに
+// `src/interpreter/functions/arg_types.rs` が照らす）。
+//
+// `let` / `mut` のうち、型だけでは分からない形（型が `function` の値・多重定義・`Signal` のハンドラ）は、実行時に確かめる
 // （`src/interpreter/functions/let_args.rs`）。
 
 use super::*;
@@ -36,6 +39,10 @@ impl TypeChecker {
         for (n, &i) in items.iter().enumerate() {
             let param = if name == "map" { params.get(n) } else { params.first() };
             let ty = &arg_data[i].1;
+            if let Some(param) = param {
+                let given = if direct { ty.clone() } else { self.iter_element_type(ty) };
+                self.check_element_type(&callable_name(args[callback].expr()), if name == "map" { n } else { 0 }, param, (args[i].expr(), &given));
+            }
             let passed = match ty {
                 _ if direct => ty.clone(),
                 InferredType::ListOf(_)
@@ -52,6 +59,28 @@ impl TypeChecker {
             let Some(param) = param.filter(|p| p.mutable) else { continue };
             self.report_let_into_mut(args[i].expr(), &passed, &callable_name(args[callback].expr()), &param.name);
         }
+    }
+
+    /// 関数 `func` の `index` 番目の仮引数 `param` へ渡る値（`given`: それを出す式と、値の型）の型を照らす。
+    fn check_element_type(&mut self, func: &str, index: usize, param: &FnTypeParam, given: (&Expr, &InferredType)) {
+        let (at, got) = given;
+        // 要素の型が分からない値（注釈の無い仮引数など）は、呼ぶときに照らす
+        if *got == InferredType::Unresolved || param.ty == InferredType::Any {
+            return;
+        }
+        let site = if param.mutable { Site::MutParam } else { Site::LetParam };
+        if self.types_compatible(got, &param.ty, site) || !param.mutable && self.converts_for_param(got, &param.ty) {
+            return;
+        }
+        self.report_error_at(at, StaticTypeError {
+            kind: TypeErrorKind::Call(CallError::CallArgTypeMismatch {
+                func_name: func.to_string(),
+                param_index: index,
+                expected: param.ty.clone(),
+                got: got.clone(),
+            }),
+            span: None,
+        });
     }
 
     /// `expr`（関数へ渡るのは型 `passed` の値）が `let` の値なら、`mut` の仮引数 `param` へ渡せないことを報告する。

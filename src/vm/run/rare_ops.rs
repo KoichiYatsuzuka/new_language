@@ -10,6 +10,7 @@
 // ⚠ よく通る命令（最上位の `LoadName` / `StoreName`・メソッドの `Self`）はここに入れない。
 
 use super::*;
+use crate::interpreter::has_spread_key;
 
 /// まれな命令を 1 つ実行する。`Ok(true)` は呼び出しの後（`Flow::NextAfterCall`）、`Ok(false)` は次の命令へ（`Flow::Next`）。
 /// `CallKw` / `CallMethodKw` は段を積む高速パス（`call_kw_frames` / `call_method_kw_frames`）が外れた後の汎用の経路だけ。
@@ -98,6 +99,16 @@ pub(super) fn exec_rare(
                 let v = buf.pop().unwrap();
                 let v = interp.check_python_attr_value(v, ty, &chunk.names[*name_idx as usize])?;
                 buf.push(v);
+            }
+        }
+        // 引数を積んだ後・呼び出しの直前（スタックは `[呼び先, 引数..]`）
+        Op::CheckArgTypes(argc, method) => {
+            let at = buf.len() - usize::from(*argc);
+            let callee = buf[at - 1].clone();
+            let evaled: Vec<_> = buf[at..].iter().map(|v| (None, v.clone(), true)).collect();
+            match method.checked_sub(1) {
+                Some(name) => interp.check_method_arg_types(&callee, &chunk.names[name as usize], &evaled, true)?,
+                None => interp.check_arg_types(&callee, &evaled)?,
             }
         }
         Op::MetaInfo(n) => {
@@ -192,9 +203,13 @@ fn exec_rare_call(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>,
                 .map(|(i, v)| (kw.arg_names[i].clone(), v, crate::vm::op::arg_is_mut(kw.mut_mask, i)))
                 .collect();
             // ★ メソッド呼び出しの `o.m(*xs)` / `o.m(**d)` も同じ規則で広げる。
+            let spread = has_spread_key(&evaled);
             let evaled = interp.expand_spread_args(evaled)?;
             let name = &chunk.names[kw.name_idx as usize];
             interp.check_let_method_args(&obj, name, &evaled)?;
+            if spread || kw.untyped {
+                interp.check_method_arg_types(&obj, name, &evaled, !spread)?;
+            }
             let r = if matches!(obj, Value::Instance(_)) {
                 interp.call_instance_method_evaled(
                     obj,
@@ -221,8 +236,12 @@ fn exec_rare_call(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>,
                 .map(|(j, v)| (kc.arg_names[j].clone(), v, crate::vm::op::arg_is_mut(kc.mut_mask, j)))
                 .collect();
             // ★ `f(*xs)` / `f(**d)` の番兵を実際の引数列へ広げる（ツリーウォークと同じ規則）。
+            let spread = has_spread_key(&evaled);
             let evaled = interp.expand_spread_args(evaled)?;
             interp.check_let_args(&callee, &evaled)?;
+            if spread || kc.untyped {
+                interp.check_arg_types(&callee, &evaled)?;
+            }
             let r = interp.call_value_evaled(
                 callee,
                 evaled,
@@ -245,11 +264,13 @@ fn exec_rare_call(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>,
                 .enumerate()
                 .map(|(i, v)| (names.and_then(|ns| ns[i].clone()), v, crate::vm::op::arg_is_mut(*mut_mask, i)))
                 .collect();
-            let evaled = if names.is_some() { interp.expand_spread_args(evaled)? } else { evaled };
+            let spread = names.is_some() && has_spread_key(&evaled);
+            let evaled = if spread { interp.expand_spread_args(evaled)? } else { evaled };
             let r = interp.instantiate_template_evaled(
                 tmpl,
                 &chunk.type_arg_lists[*t as usize],
                 evaled,
+                spread,
             )?;
             buf.push(r);
         }

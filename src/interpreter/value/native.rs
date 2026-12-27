@@ -525,6 +525,9 @@ pub struct NativeFnRef {
     /// モジュールのものになる・`Interpreter::enter_native_globals`）。C / C++ の関数は Arrow の名前を引かないので `None`。
     /// ⚠ 以前は大域を差し替えずに呼び、名前を引けるよう取り込み側の大域へモジュールの名前を `let` で写していた。
     pub globals: Option<u32>,
+    /// `import[rs]` の中継の関数か。引数は中継のコードが Rust の型に直し、直せない値は `TypeError` にする（7-12）ので、注釈とは照らさない
+    /// （`Interpreter::check_arg_types`）。
+    pub from_rust: bool,
 }
 
 
@@ -584,6 +587,7 @@ impl Clone for NativeFnRef {
             typed_sig: self.typed_sig.clone(),
             unavailable: self.unavailable.clone(),
             globals: self.globals,
+            from_rust: self.from_rust,
         }
     }
 }

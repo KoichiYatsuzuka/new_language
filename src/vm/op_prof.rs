@@ -12,7 +12,7 @@
 use super::op::Op;
 
 /// 宣言順の op 名（`op_index` の戻り値でそのまま索引できる）。
-pub const OP_NAMES: [&str; 130] = [
+pub const OP_NAMES: [&str; 131] = [
     "Const",
     "Nil",
     "LoadLocal",
@@ -143,6 +143,7 @@ pub const OP_NAMES: [&str; 130] = [
     "SetAttrLocal2",
     "BuildDictOver",
     "NewTypeAsBase",
+    "CheckArgTypes",
 ];
 
 /// `Op` を宣言順のインデックスへ落とす。
@@ -284,5 +285,6 @@ pub fn op_index(op: &Op) -> u8 {
         Op::SetAttrLocal2 { .. } => 127,
         Op::BuildDictOver(..) => 128,
         Op::NewTypeAsBase(_) => 129,
+        Op::CheckArgTypes(..) => 130,
     }
 }

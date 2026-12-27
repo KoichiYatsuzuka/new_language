@@ -176,6 +176,7 @@ impl CodeBuilder {
         span_idx: u32,
         node_id: u32,
         arg_names: Vec<Option<String>>,
+        untyped: bool,
     ) -> Option<u32> {
         let i = u32::try_from(self.chunk.kw_calls.len()).ok()?;
         self.chunk.kw_calls.push(KwCall {
@@ -185,6 +186,7 @@ impl CodeBuilder {
             span_idx,
             node_id,
             arg_names,
+            untyped,
             plan: Default::default(),
         });
         Some(i)

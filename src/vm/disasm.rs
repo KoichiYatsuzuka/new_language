@@ -72,9 +72,7 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::StoreLocalDeepCopy(s) => format!("STORE_LOCAL_DEEPCOPY {s}"),
         Op::StoreLocalCopyFreeze(s) => format!("STORE_LOCAL_COPYFREEZE {s}"),
         Op::StoreLocalFreezeInstance(s) => format!("STORE_LOCAL_FREEZE_INST {s}"),
-        Op::StoreLocalFromIdent(s, n) => {
-            format!("STORE_LOCAL_FROM_IDENT {s} src={:?}", chunk.names.get(*n as usize))
-        }
+        Op::StoreLocalFromIdent(s, n) => format!("STORE_LOCAL_FROM_IDENT {s} src={:?}", chunk.names.get(*n as usize)),
         Op::StoreLocalImplicit(s, n) => {
             format!("STORE_LOCAL_IMPLICIT {s} binding={:?}", chunk.names.get(*n as usize))
         }
@@ -165,6 +163,7 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::StrConcat(n) => format!("STR_CONCAT {n}"),
         Op::StrAppendLocal(s, n) => format!("STR_APPEND_LOCAL {s} {n}"),
         Op::StrAppendGlobal(ni, _, n) => format!("STR_APPEND_GLOBAL {:?} {n}", chunk.names.get(*ni as usize)),
+        Op::CheckArgTypes(n, m) => format!("CHECK_ARG_TYPES {n} {:?}", m.checked_sub(1).and_then(|i| chunk.names.get(i as usize))),
         Op::CheckPyAttr(n, a) => format!(
             "CHECK_PY_ATTR {} {:?}",
             chunk.py_attr_checks.get(*n as usize).map_or("<bad idx>".to_string(), |t| t.to_string()),

@@ -160,8 +160,8 @@ print(*xs, sep="-")                  # 1-2-3（組み込み関数にも渡せる
   それ以外は静的なエラー（`SpreadArgNotIterable` など）です。
 - 組み込み関数（`print(*xs)`・`max(*xs)`・`zip(*rows)`・`range(*xs)` など）にも同じ形で渡せます。
 - 結果の型は、展開の無い呼び出しと同じです（`let s: str = f(*xs)` は静的なエラー）。
-- 展開した後の個数は実行時に決まるので、展開を含む呼び出しでは個数と位置ごとの型を静的に照らしません。合わなければ
-  実行時の `TypeError: function takes N argument(s), got M` です。
+- 展開した後の個数は実行時に決まるので、展開を含む呼び出しでは個数と位置ごとの型を静的に照らしません。呼んだときに
+  確かめ、合わなければ `TypeError` です（`function takes N argument(s), got M`・`parameter 'b' of 'f' expects 'int', but got 'str'`）。
 
 ### Python にあって Arrow に無いもの
 
@@ -394,13 +394,27 @@ mut ys = [1, 2, 3]
 f(ys)       # 3（ys は [1, 2] になる）
 ```
 
+引数の型も、呼んだときに仮引数の注釈と照らします（open_bugs.md #200）。規則は静的な検査と同じで、`float` へ `int` は渡せません。
+コレクションは外側の種類だけを見ます（要素の型まで決めたいときは `function[list[int]]->int` のように型を書きます）。
+
+```ar
+fn half(let x: float) -> float:
+    return x / 2.0
+let g: function = half
+g(1.0)      # 0.5
+g("a")      # TypeError: parameter 'x' of 'half' expects 'float', but got 'str'
+```
+
+組み込みが要素を渡す関数（`map` / `filter` の 1 つ目・`sorted` / `min` / `max` / `xs.sort` の `key=`）も同じ規則です（open_bugs.md #202）。
+関数の型が分かれば静的に照らし（`map(half, ["a"])` は静的エラー）、`function` とだけ書いた値なら、要素を渡すときに照らします。
+
 - `f(*xss)` / `f(**d)` で展開した値は、もとの容器が `let` なら `let` の値です。
 - 組み込みへ渡した関数（`map(f, xs)`・`filter(f, xs)`・`sorted` / `min` / `max` の `key=`）も同じで、`let` の容器の要素は `mut` の
   仮引数へ渡せません。関数の型が分かれば静的なエラー、分からなければ `TypeError` です。`Signal` のハンドラと演算子の特殊メソッド
   （`a + xs` の `__add__(self, mut o)` など）も同じです。`mut` の容器と、その場で作った値（`map(f, [[1, 2]])`）の要素は渡せます。
 - ⚠ イテレータの要素（`map(f, gen())`）は確かめません（open_bugs.md の #104）。
 
-例: `examples/typing/let_mut_function_type.ar`・`let_mut_function_type_error.ar`。
+例: `examples/typing/let_mut_function_type.ar`・`let_mut_function_type_error.ar`・`untyped_call_args.ar`・`callback_elem_types_error.ar`。
 
 ### 関数の名前と docstring（`__name__` / `__qualname__` / `__doc__`）
 

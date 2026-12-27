@@ -77,7 +77,9 @@ impl Compiler {
         // ⚠ **レシーバを push するかは引数をコンパイルする前に決める**（#27-c）。
         // 名前付き引数があると `CallMethodLocal`（frame 直読み融合）は使えないので、
         // 引数の形を先に見て融合の可否を確定させる。
-        let fuse_slot = if has_named_args(args) { None } else { self.as_local(object) };
+        // 引数を照らす命令は、レシーバを引数の下に見る（`CheckArgTypes`）
+        let untyped = self.annotations.is_untyped_call(node_id);
+        let fuse_slot = if has_named_args(args) || untyped { None } else { self.as_local(object) };
         // レシーバが `let` の名前なら `let self` は共有する（6-1・D-8）。規則は引数と同じ
         // `arg_is_mutable`（名前でない式は保守的に `mut`）。引数が 32 個なら bit 31 は引数のもの。
         let recv_bit = if args.len() < 32 && !self.arg_is_mutable(object) { op::MASK_RECV_LET } else { 0 };
@@ -90,9 +92,12 @@ impl Compiler {
         // 名前付き／可変長引数（#27-c）。dispatcher は同じで、引数名を `kw_calls` 経由で運ぶだけ。
         // メソッドは call_span=None で呼ぶので span は使わない（0）。
         if let Some(arg_names) = kw {
-            let i = self.out.add_kw_call(args.len(), mask, ni, 0, node_id, arg_names)?;
+            let i = self.out.add_kw_call(args.len(), mask, ni, 0, node_id, arg_names, untyped)?;
             self.out.emit(Op::CallMethodKw(i));
             return Some(());
+        }
+        if untyped && !args.is_empty() {
+            self.out.emit(Op::CheckArgTypes(u16::try_from(args.len()).ok()?, ni + 1));
         }
         let mask = mask | self.disjoint_info_bit(args.len(), node_id) | self.trivial_bind_bit(args.len(), node_id);
         let id = FastMethod::from_name(attr);
@@ -389,7 +394,7 @@ impl Compiler {
         // `mut_mask` が要るのは、`let` の容器の要素を関数へ渡す形だけ（open_bugs.md の #102）。名前なしの引数もこの命令で運ぶ
         let mask = if self.passes_let_elements(name, args) { mask } else { op::MUT_ARG_MASK };
         if mask != op::MUT_ARG_MASK && kw.is_none() {
-            let i = self.out.add_kw_call(args.len(), mask, ni, site, node_id, vec![None; args.len()])?;
+            let i = self.out.add_kw_call(args.len(), mask, ni, site, node_id, vec![None; args.len()], false)?;
             self.out.emit(Op::CallBuiltinKw(i));
             return Some(());
         }
@@ -400,7 +405,7 @@ impl Compiler {
             // 名前付き引数（#27-c）。解釈を確認済みの組み込みだけ引数名ごと運ぶ。
             // それ以外は `eval_builtin_evaled` が名前を受け取れないので bail。展開の中の名前は実行時に見る。
             Some(arg_names) if VM_BUILTIN_KW_NAMES.contains(&name) || has_spread(args) => {
-                let i = self.out.add_kw_call(args.len(), mask, ni, site, node_id, arg_names)?;
+                let i = self.out.add_kw_call(args.len(), mask, ni, site, node_id, arg_names, false)?;
                 self.out.emit(Op::CallBuiltinKw(i));
             }
             Some(_) => {
@@ -421,13 +426,17 @@ impl Compiler {
 
     /// 通常の呼び出しを発行する（#27-c）。名前付き引数の有無で `Call` / `CallKw` を選ぶ。
     fn emit_call(&mut self, argc: usize, mask: u32, name_idx: u32, span_idx: u32, node_id: u32, kw: ArgNames) -> Option<()> {
+        let untyped = self.annotations.is_untyped_call(node_id);
         match kw {
             None => {
+                if untyped && argc != 0 {
+                    self.out.emit(Op::CheckArgTypes(u16::try_from(argc).ok()?, 0));
+                }
                 let mask = mask | self.disjoint_info_bit(argc, node_id);
                 self.out.emit(Op::Call(argc as u16, mask, name_idx, span_idx, node_id))
             }
             Some(arg_names) => {
-                let i = self.out.add_kw_call(argc, mask, name_idx, span_idx, node_id, arg_names)?;
+                let i = self.out.add_kw_call(argc, mask, name_idx, span_idx, node_id, arg_names, untyped)?;
                 self.out.emit(Op::CallKw(i))
             }
         };
@@ -438,7 +447,9 @@ impl Compiler {
     /// 形（[`may_rebind_locals`]）なら関数の値を積まない `CallLocal` を出し、ほかは今までどおり `LoadLocal` + `Call` / `CallKw`。
     pub(super) fn compile_local_call(&mut self, slot: u16, name: &str, args: &[CallArg], site: u32, node_id: u32) -> Option<()> {
         let ni = self.out.add_name(name);
+        // 引数を照らす命令は、関数の値を引数の下に見る（`CheckArgTypes`）
         let fuse = !has_named_args(args)
+            && !self.annotations.is_untyped_call(node_id)
             && !args.iter().any(|a| match a {
                 CallArg::Positional(e) => may_rebind_locals(e),
                 _ => true,
@@ -477,6 +488,7 @@ impl Compiler {
             _ => None,
         };
         let direct = is_fn
+            && !self.annotations.is_untyped_call(node_id)
             && !self.reads_by_name()
             && args.iter().all(|a| (order.is_some() || matches!(a, CallArg::Positional(_))) && self.is_direct_read(a.expr()));
         let fits = u16::try_from(self.out.chunk.names.len()).ok().zip(u16::try_from(self.out.chunk.global_caches.len()).ok());

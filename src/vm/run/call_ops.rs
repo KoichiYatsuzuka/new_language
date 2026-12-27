@@ -217,7 +217,8 @@ pub(super) fn call_method_op<const FRAMES: bool>(
 pub(super) fn call_kw_frames(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, kw_idx: u32) -> Result<Option<Flow>, String> {
     let kc = &chunk.kw_calls[kw_idx as usize];
     let split = buf.len() - kc.argc as usize;
-    if !matches!(buf[split - 1], Value::Function(_)) {
+    // 引数を照らす呼び出し（`KwCall::untyped`）は汎用の経路へ
+    if kc.untyped || !matches!(buf[split - 1], Value::Function(_)) {
         return Ok(None);
     }
     let span = &chunk.spans[kc.span_idx as usize];
@@ -237,7 +238,7 @@ pub(super) fn call_kw_frames(interp: &mut Interpreter, chunk: &Chunk, buf: &mut 
 pub(super) fn call_method_kw_frames(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, kw_idx: u32) -> Result<Option<Flow>, String> {
     let kc = &chunk.kw_calls[kw_idx as usize];
     let split = buf.len() - kc.argc as usize;
-    if !matches!(buf[split - 1], Value::Instance(_)) {
+    if kc.untyped || !matches!(buf[split - 1], Value::Instance(_)) {
         return Ok(None);
     }
     let name = &chunk.names[kc.name_idx as usize];

@@ -209,6 +209,17 @@ impl TypeChecker {
         None
     }
 
+    /// 呼び先の値の型が、仮引数の型を持たない（`function` / `Any` / `type`）なら、引数を呼ぶときに照らす呼び出しとして記録する
+    /// （open_bugs.md の #200）。`member` は `obj.f(..)` の形（フィールドに入れた関数でありうる）。
+    pub(super) fn note_untyped_call(&mut self, func: &Expr, func_type: &InferredType, member: bool, node_id: u32) {
+        let held = member && matches!(func, Expr::Attr { node_id, .. } if self.annotations.is_held_call(*node_id));
+        let read = held.then(|| self.infer_quietly(func));
+        let ty = read.as_ref().unwrap_or(func_type);
+        if matches!(ty, InferredType::Function { params: None, .. } | InferredType::Any | InferredType::TypeVal) {
+            self.annotations.set_untyped_call(node_id);
+        }
+    }
+
     /// 関数の値・型の値（`int` など）の呼び出し。結果の型が決まれば返す（決まらなければ、呼び先の名前で調べる）。
     pub(super) fn call_value(
         &mut self,

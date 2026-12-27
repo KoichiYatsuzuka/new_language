@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::arc_format as code;
+use crate::interpreter::has_spread_key;
 use crate::interpreter::Interpreter;
 
 /// 評価済みの引数 1 つ: 名前・値・`mut` の値か。
@@ -224,8 +225,10 @@ fn call_form(interp: &mut Interpreter, form: i32, aux: i32, text: &str, vals: Ve
     let expand = |interp: &mut Interpreter, evaled| interp.call_from_compiled(|me| me.expand_spread_args(evaled));
     match (form, head) {
         (code::FORM_CALL, Some(callee)) => {
+            // C の関数でありうる値（`aux`）・名前つきの引数・展開は、呼び先の型が静的に分からないことがある（VM の `CheckArgTypes` と同じ検査）
             let evaled = expand(interp, evaled)?;
             interp.check_let_args(&callee, &evaled)?;
+            interp.call_from_compiled(|me| me.check_arg_types(&callee, &evaled))?;
             let c_fn = match &callee {
                 Value::NativeFunction(f) if aux != 0 && f.has_writeback() => Some(f.clone()),
                 _ => None,
@@ -233,15 +236,18 @@ fn call_form(interp: &mut Interpreter, form: i32, aux: i32, text: &str, vals: Ve
             with_written(interp, aux as u32, c_fn, evaled, |interp, evaled| call_value_checked(interp, callee, evaled, info))
         }
         (code::FORM_METHOD, Some(obj)) => {
+            let spread = has_spread_key(&evaled);
             let evaled = expand(interp, evaled)?;
             interp.check_let_method_args(&obj, extra, &evaled)?;
+            interp.call_from_compiled(|me| me.check_method_arg_types(&obj, extra, &evaled, !spread))?;
             let c_fn = if aux == 0 { None } else { interp.vm_writeback_fn(&obj, extra) };
             with_written(interp, aux as u32, c_fn, evaled, |interp, evaled| call_method_evaled(interp, obj, extra, evaled, recv_mut, info))
         }
         (code::FORM_TEMPLATE, Some(template)) => {
+            let spread = has_spread_key(&evaled);
             let evaled = expand(interp, evaled)?;
             let type_args: Vec<String> = extra.split(ITEM).map(str::to_string).collect();
-            interp.call_from_compiled(|me| me.instantiate_template_evaled(template, &type_args, evaled))
+            interp.call_from_compiled(|me| me.instantiate_template_evaled(template, &type_args, evaled, spread))
         }
         (code::FORM_BUILTIN, None) => interp.call_from_compiled(|me| me.call_builtin_named(extra, evaled)),
         _ => Err(format!("NativeError: unknown call form {form} from compiled code")),

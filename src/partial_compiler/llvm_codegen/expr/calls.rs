@@ -852,6 +852,25 @@ impl<'a> GenCtx<'a> {
         }
     }
 
+    /// 呼び先の型が静的に分からない呼び出し（`AstAnnotations::untyped_calls`）の前に、引数を呼び先の注釈と照らす検査を置く（VM の
+    /// `CheckArgTypes` と同じ・open_bugs.md の #200）。`callee` は関数の値か、`method` という名前のフィールドに関数を持つ値。
+    pub(super) fn emit_arg_types_check(&mut self, callee: &str, method: Option<&str>, handles: &[String], site: CallSite) {
+        if handles.is_empty() || !self.annotations.is_untyped_call(site.node_id) {
+            return;
+        }
+        let mut vals = vec![callee.to_string()];
+        let check = match method {
+            Some(m) => {
+                let (v, t) = self.gen_expr(&Expr::Str(m.into()));
+                vals.push(self.to_handle(&v, t));
+                crate::interpreter::METHOD_ARG_TYPES_CHECK
+            }
+            None => crate::interpreter::ARG_TYPES_CHECK,
+        };
+        vals.extend(handles.iter().cloned());
+        self.emit_builtin_call(check, &vals);
+    }
+
     /// ローカルの関数の値の呼び出しで、型検査の型が「数の仮引数・数の戻り値」なら、値の typed 変種（zero-TLS）のポインタを取って呼ぶ
     /// （speed_plan.md 2-12）。ポインタが取れない値（VM の関数・クロージャ・形の違う関数）は今までの `CB_CALL_FN`。当てはまらなければ
     /// 何も評価せずに `None`。
@@ -1234,6 +1253,7 @@ impl<'a> GenCtx<'a> {
         let handles: Vec<String> = arg_exprs.iter()
             .map(|(v, vt)| self.to_handle(v, *vt))
             .collect();
+        self.emit_arg_types_check(&fn_h, None, &handles, site);
         if handles.is_empty() {
             self.emit_fn_value_call(func, &fn_h, "ptr null", &[], None, site)
         } else {
