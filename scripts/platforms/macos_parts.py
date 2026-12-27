@@ -78,8 +78,8 @@ def macos_libs(cpu, system_tbd, static_lib, out):
     """`out`（部品の lib/）に、`static_lib`（arrow の静的ライブラリ）とのリンクに要るものを作る"""
     with open(system_tbd, encoding="utf-8") as f:
         names = system_names(f.read(), cpu)
-    nm = lambda which: set(windows_parts.run(["llvm-nm", which, "--format=just-symbols", static_lib]).split())
-    wanted = nm("--undefined-only") - nm("--defined-only") - set().union(*names.values())
+    nm = lambda which: set(windows_parts.symbols(which, static_lib).split())
+    wanted = nm("undefined") - nm("defined") - set().union(*names.values())
     # C の名前には `_` が付く: `_PyExc_ValueError`・`__Py_NoneStruct`
     data = {n for n in wanted if re.match(r"_(Py|_Py)", n)}
     wanted -= data | {"___dso_handle"}  # リンカーが作る
