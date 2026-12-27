@@ -2,6 +2,8 @@
 //!
 //! feature `vm` のときだけ入る。単独で動くプログラムの中身（`crates/arrow-core`・full_compile_plan.md 6-3）は、ビルドのときに作った写しを
 //! 走らせる（`run_program`）ので、ここを使わない。
+mod build_args;
+
 use crate::build_target::Target;
 use crate::target_parts::TargetParts;
 use crate::interpreter;
@@ -12,6 +14,8 @@ use crate::prof;
 #[cfg(feature = "tw_stats")]
 use crate::syntax_cov;
 use crate::{cb_count, cpp_header, dep_syntax, diag_out, meta_expand, obj_census, partial_compiler, readonly_fns, repl, type_check};
+use build_args::{BuildArgs, Command};
+use std::path::Path;
 use crate::{load_entry, run_program, take_user_param, CliArgs, Entry, Prepared, INTERP_STACK_SIZE};
 
 /// インタープリタの実行モードを表す列挙型。
@@ -20,20 +24,8 @@ use crate::{load_entry, run_program, take_user_param, CliArgs, Entry, Prepared, 
 enum Mode {
     /// 通常実行モード: ソースファイルをパースして実行する。第2要素はユーザー定義CLIパラメータ。
     Run(String, CliArgs),
-    /// コンパイルモード: `.arc` (バイナリ) と `.ars` (スタブ) を生成する。
-    Compile(String),
-    /// 単独で動くプログラムのビルド: 入口から届く全モジュールをコンパイルして 1 つのフォルダに出す（第 2 要素は出力のフォルダ・
-    /// full_compile_plan.md 2-3）。
-    Standalone(String, String),
-    /// 同じものを 1 つの exe にする（第 2 要素は exe を置くフォルダ・full_compile_plan.md 4-2）。
-    StandaloneExe(String, String),
-    /// `--standalone` のフォルダ（第 1 要素）を 1 つの exe（第 2 要素）にまとめる（full_compile_plan.md 4-1）。
-    Bundle(String, String),
-    /// C# スタブ生成モード: .NET DLL から `.ars` スタブファイルを生成する。
-    CompileCs(String),
-    /// cs-dll の export 生成モード: .NET DLL（マネージド）から `[UnmanagedCallersOnly]` の中継関数の C# を生成する
-    /// （第 2 要素は出力先・ffi_value_exchange_plan.md 5-1）。
-    GenCsExports(String, Option<String>),
+    /// ファイルを作るモード（`--compile`・`--standalone` など・[`build`]）。
+    Build(&'static Command, BuildArgs),
     /// 標準入力モード: stdin からソースを読み込んで実行する。
     Stdin,
     /// REPL モード: stdin からブロックを受け取り、インタープリタを維持しながら実行する。
@@ -43,7 +35,7 @@ enum Mode {
 /// コマンドライン引数を解析して実行モードを返す。
 ///
 /// モードの優先順位:
-/// 1. `--compile <path>` / `-compile <path>` → `Mode::Compile`
+/// 1. ファイルを作るコマンド（`--compile <path>` など・`build_args`）→ `Mode::Build`。ほかの引数より前に書く
 /// 2. `-src <path>` → `Mode::Run`
 /// 3. `--repl` → `Mode::Repl`
 /// 4. `-` で始まらない最初の引数 → `Mode::Run`
@@ -58,72 +50,22 @@ fn parse_args() -> Mode {
     let mut cli_params = CliArgs::new();
 
     while i < args.len() {
+        if let Some(command) = Command::named(&args[i]) {
+            let read = if file_path.is_none() && cli_params.is_empty() {
+                command.read(&args[i + 1..])
+            } else {
+                Err(format!("Error: write '{}' before the other arguments", args[i]))
+            };
+            return Mode::Build(command, read.unwrap_or_else(|e| fail(&e)));
+        }
         match args[i].as_str() {
-            "--compile" | "-compile" => {
-                return args
-                    .get(i + 1)
-                    .map(|p| Mode::Compile(p.clone()))
-                    .unwrap_or_else(|| {
-                        eprintln!("Error: --compile requires a file path");
-                        std::process::exit(1);
-                    });
-            }
-            flag @ ("--standalone" | "--standalone-exe") => {
-                let entry = args.get(i + 1).filter(|a| !a.starts_with('-'));
-                let out = args.get(i + 2).filter(|a| *a == "-o" || *a == "--out").and(args.get(i + 3));
-                let (Some(entry), Some(out)) = (entry, out) else {
-                    eprintln!("Error: usage: arrow {flag} <entry.ar> -o <output folder>");
-                    std::process::exit(1);
-                };
-                return if flag == "--standalone" {
-                    Mode::Standalone(entry.clone(), out.clone())
-                } else {
-                    Mode::StandaloneExe(entry.clone(), out.clone())
-                };
-            }
-            "--bundle" => {
-                let folder = args.get(i + 1).filter(|a| !a.starts_with('-'));
-                let out = args.get(i + 2).filter(|a| *a == "-o" || *a == "--out").and(args.get(i + 3));
-                let (Some(folder), Some(out)) = (folder, out) else {
-                    eprintln!("Error: usage: arrow --bundle <folder made by --standalone> -o <program.exe>");
-                    std::process::exit(1);
-                };
-                return Mode::Bundle(folder.clone(), out.clone());
-            }
-            "--gen-cs-exports" => {
-                let Some(dll) = args.get(i + 1) else {
-                    eprintln!("Error: --gen-cs-exports requires a managed .dll file path");
-                    std::process::exit(1);
-                };
-                let out = match args.get(i + 2).map(String::as_str) {
-                    Some("-o" | "--out") => match args.get(i + 3) {
-                        Some(o) => Some(o.clone()),
-                        None => {
-                            eprintln!("Error: -o requires an output file path");
-                            std::process::exit(1);
-                        }
-                    },
-                    _ => None,
-                };
-                return Mode::GenCsExports(dll.clone(), out);
-            }
-            "--compile-cs" | "-compile-cs" => {
-                return args
-                    .get(i + 1)
-                    .map(|p| Mode::CompileCs(p.clone()))
-                    .unwrap_or_else(|| {
-                        eprintln!("Error: --compile-cs requires a .dll file path");
-                        std::process::exit(1);
-                    });
-            }
             "-src" => {
                 if let Some(p) = args.get(i + 1) {
                     file_path = Some(p.clone());
                     i += 2;
                     continue;
                 } else {
-                    eprintln!("Error: -src requires a file path");
-                    std::process::exit(1);
+                    fail("Error: -src requires a file path");
                 }
             }
             "--repl" => return Mode::Repl,
@@ -517,65 +459,7 @@ fn interpreter_main() {
             }
         }
 
-        Mode::Compile(path) => {
-            compile_module(&path);
-        }
-
-        Mode::Standalone(entry, out) => {
-            // 起動用 exe と付属 DLL は、コンパイルする前に確かめる（無い・古いならすぐ止める）
-            let built = TargetParts::find(Target::HOST).and_then(|p| p.runtime_files()).and_then(|runtime| {
-                partial_compiler::standalone::build(std::path::Path::new(&entry), std::path::Path::new(&out), Some(&runtime), Target::HOST)
-            });
-            if let Err(e) = built {
-                eprintln!("{e}");
-                std::process::exit(1);
-            }
-        }
-
-        Mode::StandaloneExe(entry, out) => {
-            // 静的ライブラリは、コンパイルする前に確かめる（無ければすぐ止める）
-            let built = TargetParts::find(Target::HOST).and_then(|p| p.static_lib()).and_then(|lib| {
-                partial_compiler::standalone::build_exe(std::path::Path::new(&entry), std::path::Path::new(&out), &lib, Target::HOST)
-            });
-            if let Err(e) = built {
-                eprintln!("{e}");
-                std::process::exit(1);
-            }
-        }
-
-        Mode::Bundle(folder, out) => {
-            // 出来合いの exe はこの `arrow.exe` の隣のもの（起動用 exe・付属 DLL と同じ・`target_parts`）
-            let built = TargetParts::find(Target::HOST).and_then(|p| p.base_exe()).and_then(|base| {
-                partial_compiler::standalone::bundle_folder(std::path::Path::new(&folder), &base, std::path::Path::new(&out))
-            });
-            if let Err(e) = built {
-                eprintln!("{e}");
-                std::process::exit(1);
-            }
-        }
-
-        Mode::GenCsExports(path, out) => {
-            #[cfg(not(feature = "editor"))]
-            gen_cs_exports(&path, out.as_deref());
-            #[cfg(feature = "editor")]
-            {
-                let _ = (path, out);
-                eprintln!("Error: --gen-cs-exports is not available in the editor build");
-                std::process::exit(1);
-            }
-        }
-
-        Mode::CompileCs(path) => {
-            #[cfg(not(feature = "editor"))]
-            compile_cs_stub(&path);
-            // ⚠ `editor` ビルドでは FFI を持たないので、このモードは受け付けない（#1）。
-            #[cfg(feature = "editor")]
-            {
-                let _ = path;
-                eprintln!("Error: --compile-cs is not available in the editor build");
-                std::process::exit(1);
-            }
-        }
+        Mode::Build(command, args) => build(command, &args).unwrap_or_else(|e| fail(&e)),
 
         Mode::Repl => {
             repl::run_repl();
@@ -588,6 +472,30 @@ fn interpreter_main() {
                 interpreter::copy_stats::dump();
             }
         }
+    }
+}
+
+/// エラーを表示して、終了コード 1 で終わる。
+fn fail(message: &str) -> ! {
+    eprintln!("{message}");
+    std::process::exit(1);
+}
+
+/// ファイルを作るコマンドを走らせる。エラーは表示する文字列。
+fn build(command: &Command, args: &BuildArgs) -> Result<(), String> {
+    use partial_compiler::standalone;
+    let input = Path::new(&args.input);
+    let out = || Path::new(args.out.as_deref().expect("`build_args` needs `-o` for this command"));
+    let parts = || TargetParts::find(args.target);
+    match command.flag {
+        "--compile" => compile_module(&args.input, args.target),
+        // 部品（起動用 exe と付属 DLL・静的ライブラリ・出来合いの exe）は、コンパイルする前に確かめる（無い・古いならすぐ止める）
+        "--standalone" => standalone::build(input, out(), Some(&parts()?.runtime_files()?), args.target),
+        "--standalone-exe" => standalone::build_exe(input, out(), &parts()?.static_lib()?, args.target),
+        "--bundle" => standalone::bundle_folder(input, &parts()?.base_exe()?, out()),
+        "--gen-cs-exports" => gen_cs_exports(input, args.out.as_deref().map(Path::new)),
+        "--compile-cs" => compile_cs_stub(input),
+        other => unreachable!("`build_args` has the command {other}, but nothing runs it"),
     }
 }
 
@@ -620,14 +528,6 @@ fn on_build_thread(build: impl FnOnce() -> Result<(), String> + Send + 'static) 
         .map_err(|_| "Error: the build panicked".to_string())?
 }
 
-/// ファイルを読み込む。失敗したら stderr に出力して終了する。
-fn read_file(path: &str) -> String {
-    std::fs::read_to_string(path).unwrap_or_else(|e| {
-        eprintln!("Error reading {path}: {e}");
-        std::process::exit(1);
-    })
-}
-
 /// `--compile-cs` モード: .NET DLL を読み込んで `.ars` スタブファイルを生成する。
 ///
 /// `import[cs-dll]` / `import[cs-proc]` が内部的に生成する型情報と同一の内容を、
@@ -638,24 +538,17 @@ fn read_file(path: &str) -> String {
 /// （評価コア切り出し #1）。`editor` は「FFI を持たない解析ビルド」なので、
 /// .NET アセンブリを読むコマンドは定義上存在しない。
 #[cfg(not(feature = "editor"))]
-fn compile_cs_stub(path: &str) {
-    let dll_path = std::path::Path::new(path);
-
-    let (_, stub_text) = match parser::cs_assembly::generate_cs_stub_text(dll_path) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("Error: {e}");
-            std::process::exit(1);
-        }
-    };
-
-    let ars_path = dll_path.with_extension("ars");
-    if let Err(e) = std::fs::write(&ars_path, &stub_text) {
-        eprintln!("Error writing stub '{}': {e}", ars_path.display());
-        std::process::exit(1);
-    }
-
+fn compile_cs_stub(dll: &Path) -> Result<(), String> {
+    let (_, stub_text) = parser::cs_assembly::generate_cs_stub_text(dll).map_err(|e| format!("Error: {e}"))?;
+    let ars_path = dll.with_extension("ars");
+    std::fs::write(&ars_path, &stub_text).map_err(|e| format!("Error writing stub '{}': {e}", ars_path.display()))?;
     println!("Stub     : {}", ars_path.display());
+    Ok(())
+}
+
+#[cfg(feature = "editor")]
+fn compile_cs_stub(_: &Path) -> Result<(), String> {
+    Err("Error: --compile-cs is not available in the editor build".to_string())
 }
 
 /// `--gen-cs-exports` モード: マネージドの .NET DLL を読み、cs-dll の export（`[UnmanagedCallersOnly]` の中継関数）の
@@ -665,61 +558,34 @@ fn compile_cs_stub(path: &str) {
 /// `dotnet publish`（`examples/interop/cs_interop_test/build_bridge.ps1`）。生成したクラスは `internal` なので、
 /// 2 回目のビルドの DLL から作る型スタブには出ない。
 #[cfg(not(feature = "editor"))]
-fn gen_cs_exports(path: &str, out: Option<&str>) {
-    let dll_path = std::path::Path::new(path);
-    let text = match parser::cs_assembly::generate_cs_exports_text(dll_path) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("Error: {e}");
-            std::process::exit(1);
-        }
-    };
-    let out_path = match out {
-        Some(o) => std::path::PathBuf::from(o),
-        None => dll_path.with_file_name("ArrowExports.g.cs"),
-    };
-    if let Err(e) = std::fs::write(&out_path, &text) {
-        eprintln!("Error writing '{}': {e}", out_path.display());
-        std::process::exit(1);
-    }
-    println!("Exports  : {}", out_path.display());
+fn gen_cs_exports(dll: &Path, out: Option<&Path>) -> Result<(), String> {
+    let text = parser::cs_assembly::generate_cs_exports_text(dll).map_err(|e| format!("Error: {e}"))?;
+    let out = out.map_or_else(|| dll.with_file_name("ArrowExports.g.cs"), Path::to_path_buf);
+    std::fs::write(&out, &text).map_err(|e| format!("Error writing '{}': {e}", out.display()))?;
+    println!("Exports  : {}", out.display());
+    Ok(())
 }
 
-/// 開発用: `AR_DUMP_LL_TARGET=linux-aarch64` を書いたら、その相手向けの IR を `AR_DUMP_LL` に書く（相手の機械の arrow が作る IR と比べる・
-/// full_compile_plan.md 8-2）。書かなければこの機械。⚠ 相手の部品が無いので `.arc` は作れない: `AR_DUMP_LL_ONLY=1` と一緒にだけ使える。
-fn dump_target() -> Result<Target, String> {
-    let set = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
-    let Some(name) = set("AR_DUMP_LL_TARGET") else { return Ok(Target::HOST) };
-    if set("AR_DUMP_LL_ONLY").is_none() {
-        return Err("AR_DUMP_LL_TARGET needs AR_DUMP_LL_ONLY=1".to_string());
-    }
-    Target::parse(&name)
+#[cfg(feature = "editor")]
+fn gen_cs_exports(_: &Path, _: Option<&Path>) -> Result<(), String> {
+    Err("Error: --gen-cs-exports is not available in the editor build".to_string())
 }
 
-/// `--compile` モード: ソースをパース・型検査して `.arc` と `.ars` を生成する。
-fn compile_module(path: &str) {
-    let target = dump_target().unwrap_or_else(|e| {
-        eprintln!("Error: {e}");
-        std::process::exit(1);
-    });
+/// `--compile` モード: ソースをパース・型検査して、`target` 向けの機械語を持つ `.arc` と `.ars` を生成する。
+fn compile_module(path: &str, target: Target) -> Result<(), String> {
     cpp_header::build_for(target.os);
-    let source = read_file(path);
-    let source_dir = std::path::Path::new(path).parent().map(|p| p.to_path_buf());
-    let (stmts, annotations, written) =
-        partial_compiler::standalone::analyze(&source, path, source_dir, None, None).unwrap_or_else(|e| {
-            eprintln!("{e}");
-            std::process::exit(1);
-        });
-
-    let written = written.as_deref().unwrap_or(&stmts);
-    match partial_compiler::compile(&source, written, &stmts, std::path::Path::new(path), &annotations, target) {
-        Ok((tlc, tls)) => {
-            println!("Compiled : {}", tlc.display());
-            println!("Stub     : {}", tls.display());
-        }
-        Err(e) => {
-            eprintln!("Compile error: {e}");
-            std::process::exit(1);
-        }
+    // IR だけを書く診断（`scripts/platforms/target_ir.py`）は、部品が無い相手のものも書ける
+    let ir_only = std::env::var("AR_DUMP_LL_ONLY").is_ok_and(|v| !v.is_empty());
+    if target != Target::HOST && !ir_only {
+        TargetParts::find(target)?;
     }
+    let source = std::fs::read_to_string(path).map_err(|e| format!("Error reading {path}: {e}"))?;
+    let source_dir = Path::new(path).parent().map(Path::to_path_buf);
+    let (stmts, annotations, written) = partial_compiler::standalone::analyze(&source, path, source_dir, None, None)?;
+    let written = written.as_deref().unwrap_or(&stmts);
+    let (arc, stub) = partial_compiler::compile(&source, written, &stmts, Path::new(path), &annotations, target)
+        .map_err(|e| format!("Compile error: {e}"))?;
+    println!("Compiled : {}", arc.display());
+    println!("Stub     : {}", stub.display());
+    Ok(())
 }

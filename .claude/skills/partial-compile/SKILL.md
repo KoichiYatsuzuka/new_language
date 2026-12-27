@@ -221,8 +221,8 @@ Entry point called by `lib.rs` when `--compile` is given.
 2. **Native** — calls `compile_native(stmts)`: `llvm_codegen::generate_llvm_module_of_file(stmts, annotations, file, target)` → `clang` → the DLL's bytes
    (development hooks: `AR_DUMP_LL=<path>` writes the generated IR; `AR_REPLACE_LL=<path>` hands that file to clang
    instead — for measuring hand-edited IR, e.g. checks removed; the export table and callback count stay the generated
-   IR's, object_memory_plan.md 3-1 ⅵ ①; `AR_DUMP_LL_TARGET=linux-aarch64` with `AR_DUMP_LL_ONLY=1` dumps the IR for another
-   machine, full_compile_plan.md 8-2)
+   IR's, object_memory_plan.md 3-1 ⅵ ①; `AR_DUMP_LL_ONLY=1` stops before clang, so with it `--target` works even for a
+   machine whose parts are not installed, full_compile_plan.md 8-2)
 3. **Write** — the bytes of `arc_with_native(…)` (version 5) or `arc_of_source` (source only), depending on the outcome.
 4. Returns the paths of the `.arc` and the `.ars`.
 
@@ -2065,12 +2065,17 @@ Access section headers are suppressed when all members in the class/trait are `p
 ## The target (`src/build_target.rs` — `Target`, full_compile_plan.md 8-2)
 
 Everything that depends on the OS and CPU a program is compiled **for** is decided by one value, `Target { os, cpu }`, passed from `cli.rs`
-(`Target::HOST` until `--target` exists, 8-4) through `standalone.rs` / `module_compiler.rs` / `linker.rs` to `GenCtx.target`: `dllexport` and
+(`Target::HOST`, or `--target <os>-<cpu>`: `cli/build_args.rs`, 8-4) through `standalone.rs` / `module_compiler.rs` / `linker.rs` to `GenCtx.target`: `dllexport` and
 `cbrt` in the IR, RISC-V's `signext`, clang's `--target` flags (none for the host), file names and extensions, path separators written into the
 program image, and the widths of C types while headers are read (`cpp_header::build_for(os)`, per thread).
 ⚠ Do not write `cfg!(windows)` / `cfg!(target_os = ..)` in code that produces something for the target: only `Target::HOST` may. `cfg!` stays right
 for the running arrow itself (loading libraries, temporary files, the name of `clang`).
 Check after changing any of this: `scripts/platforms/target_ir.py` (the IR made here for a target must equal the IR arrow makes on that machine).
+
+`--compile` and `--standalone` take `--target` (Linux x86-64 / AArch64 / RISC-V 64 from any machine; the others are an error until 8-6 / 8-7).
+For another machine clang gets `--target=.. -fuse-ld=lld` and links with the parts' `lib/` only (`TargetParts::link_args`, `-nostdlib`), so the build
+machine needs clang and lld, no C library or SDK of the target. A module that cannot be compiled is then an error, not a source-only `.arc`.
+Test: `scripts/platforms/platform_gate.py --make <dir> --target <os>-<cpu>` here, `--made <dir> --parts goal1,goal2` there.
 
 ### The parts a program is built from (`src/target_parts.rs`, `src/build_id.rs`, full_compile_plan.md 8-3)
 

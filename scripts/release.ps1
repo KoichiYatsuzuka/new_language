@@ -265,7 +265,7 @@ if ((Test-Path $bridgeDst) -and ((Get-FileHash $bridgeSrc).Hash -ne (Get-FileHas
 $thirdParty = Join-Path $DeployDir 'third_party'
 New-Item -ItemType Directory -Force $thirdParty | Out-Null
 Invoke-Limited 'python' ('-X utf8 "{0}" third-party x86_64-pc-windows-msvc "{1}"' -f (Join-Path $PSScriptRoot 'platforms\target_parts.py'), $thirdParty)
-Write-Host '  third_party\THIRD_PARTY.txt and COPYRIGHT-rust-library.html written'
+Write-Host '  third_party\LICENSE-arrow.txt, THIRD_PARTY.txt and COPYRIGHT-rust-library.html written'
 
 # ---------------------------------------------------------------- 6. smoke
 Step 'smoke run of the deployed exe and of a --standalone program (scripts/release_smoke.ps1)'

@@ -366,3 +366,11 @@ npm run compile
 ```
 
 開発モードでは VS Code で拡張プロジェクトを開き、F5 で Extension Development Host を起動します。/ For development mode, open the extension project in VS Code and launch the Extension Development Host by pressing F5.
+
+---
+
+## ライセンス（License）
+
+[MIT License](LICENSE)。`--standalone`・`--standalone-exe`・`--bundle` で作ったプログラムには Arrow の実行時の部分が入るので、配るときは
+`arrow` の配布物の `third_party/`（Arrow と、使っているライブラリの表示）を添えてください。 / Arrow is under the MIT License. Programs built with
+`--standalone`, `--standalone-exe` or `--bundle` contain Arrow's runtime: ship the `third_party/` folder of the arrow release with them.

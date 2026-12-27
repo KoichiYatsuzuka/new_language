@@ -45,8 +45,8 @@ $whitelist = @(
     'cb_call_fn','snake_case','stubgen','extend_','_inner','ar_init','ar_event_fire',
     # 外部クレートの API 名（indexmap の raw_entry_v1）。src に同名の識別子は無くて当然。
     'raw_entry',
-    # build.rs の関数（src の外）と、Linux の付属ライブラリの名前。
-    'python_link_flags','keep_python_slots','macos_python','libgcc_s',
+    # build.rs の関数（src の外）と、Linux の付属ライブラリ・動的ローダーの関数の名前。
+    'python_link_flags','keep_python_slots','macos_python','libgcc_s','__tls_get_addr',
     # C の演算子。`CStructLayout::size` の説明が指す。
     'sizeof',
     # Rust 標準の `f64` のメソッド。float のべき乗が使わない理由の説明が指す（open_bugs.md の #68）。

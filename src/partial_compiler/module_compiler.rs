@@ -12,6 +12,7 @@ use super::stub_gen;
 use crate::arc_format::{MAGIC, OBJECT_LAYOUT, VERSION_V0, VERSION_V5, VERSION_V6};
 use crate::ast::Stmt;
 use crate::build_target::Target;
+use crate::target_parts::TargetParts;
 use crate::cpp_header::TargetOs;
 use crate::type_check::AstAnnotations;
 
@@ -67,7 +68,8 @@ pub fn cache_native(lang: &str, module_name: &str, native: ModuleNative) {
 /// If native compilation succeeds, the `.arc` is written as **version 3** (version 1 plus the callback-table size, known_bugs.md #29)
 /// with the DLL bytes embedded inside it.  No separate `_tl.*` file is
 /// created.  If the compiler is unavailable or the module has no statement at all,
-/// the `.arc` is written as version 0 (source-only) and a warning is printed.
+/// the `.arc` is written as version 0 (source-only) and a warning is printed. Code for another machine (`--target`) has no use for a
+/// source-only `.arc`, so there a failed compilation is an error and nothing is written.
 ///
 /// Returns the paths of the two output files (`.arc`, `.ars`) on success.
 ///
@@ -94,12 +96,16 @@ pub fn compile(
     let src_file = source_path.to_string_lossy();
     let tls_path = parent.join(format!("{stem}.ars"));
 
+    // Attempt native compilation.
+    let native = compile_native(stmts, annotations, &src_file, stem, Purpose::Module, target);
+    if let (Err(e), true) = (&native, target != Target::HOST) {
+        return Err(std::io::Error::other(e.clone()));
+    }
+    let native = native.and_then(|n| n.ok_or_else(|| "the module is empty".to_string()));
+
     let stub = stub_gen::generate_stub(written);
     std::fs::write(&tls_path, &stub)?;
 
-    // Attempt native compilation.
-    let native = compile_native(stmts, annotations, &src_file, stem, Purpose::Module, target)
-        .and_then(|n| n.ok_or_else(|| "the module is empty".to_string()));
     let arc = match native {
         Ok(n) => {
             println!(
@@ -619,8 +625,14 @@ fn invoke_clang(ll_path: &Path, out_path: &Path, purpose: Purpose, target: Targe
             args.push("-Wl,-z,defs".as_ref());
         }
     }
+    // 別の相手の DLL は、その相手の部品の `lib/` とリンクする（作る側の OS のライブラリを使わない）
+    let libs = if target == Target::HOST || purpose == Purpose::Linked { Vec::new() } else { TargetParts::find(target)?.link_args() };
     run_clang(|clang| {
-        clang.args(target.clang_flags()).args(&args);
+        clang.args(target.clang_flags()).args(&args).args(libs);
+    })
+    .map_err(|e| match e.contains("-fuse-ld=lld") {
+        true => format!("building for another system needs lld (LLVM's linker) next to clang: {e}"),
+        false => e,
     })
 }
 

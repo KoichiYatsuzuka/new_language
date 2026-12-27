@@ -453,6 +453,14 @@ pub fn build(entry: &Path, out: &Path, runtime: Option<&RuntimeFiles>, target: T
     report(&program, |rel| modules_dir.join(rel).display().to_string(), "the folder");
     if let Some((_, exe)) = copies.first() {
         println!("Program  : {}", exe.display());
+        if target != Target::HOST {
+            println!("Target   : {}", target.name());
+        }
+        // Windows のファイルには、実行できる印が無い
+        if cfg!(windows) && !target.os.is_windows() {
+            let name = exe.file_name().unwrap_or_default().to_string_lossy();
+            println!("Note     : files copied from Windows cannot be run as programs there until you run `chmod +x {name}` once");
+        }
     }
     Ok(())
 }

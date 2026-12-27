@@ -42,10 +42,14 @@ impl Target {
 
     /// `linux-aarch64` の形の名前を読む。
     pub fn parse(name: &str) -> Result<Target, String> {
-        let all = || KNOWN.iter().map(|&(os, cpu, ..)| Target { os, cpu });
-        all().find(|t| t.name() == name).ok_or_else(|| {
-            format!("unknown target '{name}' (the targets are {})", all().map(Target::name).collect::<Vec<_>>().join(", "))
+        Self::all().find(|t| t.name() == name).ok_or_else(|| {
+            format!("unknown target '{name}' (the targets are {})", Self::all().map(Target::name).collect::<Vec<_>>().join(", "))
         })
+    }
+
+    /// 名前で指定できる相手の全部。
+    pub fn all() -> impl Iterator<Item = Target> {
+        KNOWN.iter().map(|&(os, cpu, ..)| Target { os, cpu })
     }
 
     fn known(self) -> Option<&'static (TargetOs, &'static str, &'static str, &'static str)> {
@@ -72,6 +76,10 @@ impl Target {
         if self.cpu == "riscv64" {
             // 命令と浮動小数の渡し方を、Rust の target（riscv64gc）と揃える
             flags.extend(["-march=rv64gc".to_string(), "-mabi=lp64d".to_string()]);
+        }
+        if self.cpu == "aarch64" && self.os == TargetOs::Linux {
+            // 不可分な操作を命令にする。作る側に gcc があると、clang は gcc の静的ライブラリの関数の呼び出しにし、部品の `lib/` には無い
+            flags.push("-mno-outline-atomics".to_string());
         }
         flags
     }

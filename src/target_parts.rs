@@ -13,6 +13,7 @@
 use crate::build_id;
 use crate::build_target::Target;
 use crate::cpp_header::TargetOs;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// 別の相手の部品を置くフォルダ（arrow のフォルダの中）。
@@ -59,6 +60,10 @@ impl TargetParts {
 
     fn under(home: &Path, target: Target) -> Result<Self, String> {
         let here = target == Target::HOST;
+        if !here && link_files(target.os).is_empty() {
+            let can: Vec<_> = Target::all().filter(|t| !link_files(t.os).is_empty()).map(Target::name).collect();
+            return Err(format!("Error: arrow cannot build for {} on another system yet (it can for {})", target.name(), can.join(", ")));
+        }
         let dir = if here { home.to_path_buf() } else { home.join(TARGETS_DIR).join(target.name()) };
         let parts = TargetParts { home: home.to_path_buf(), dir, target };
         if !here && !parts.dir.is_dir() {
@@ -76,6 +81,16 @@ impl TargetParts {
             }
         }
         Ok(parts)
+    }
+
+    /// clang への、C のライブラリの指定: 作る側の OS のものを探させず、`lib/` のものだけを使う。
+    pub fn link_args(&self) -> Vec<OsString> {
+        let mut dir = OsString::from("-L");
+        dir.push(self.dir.join("lib"));
+        let mut args = vec!["-nostdlib".into(), dir, "-Wl,--as-needed".into()];
+        // `ld` は動的ローダー（スレッドごとの変数の `__tls_get_addr`）
+        args.extend(["gcc_s", "m", "c", "ld"].map(|l| OsString::from(format!("-l{l}"))));
+        args
     }
 
     /// 起動用 exe と付属 DLL（`--standalone`）。
@@ -171,6 +186,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         let target = Target::parse(if Target::HOST.name() == "linux-riscv64" { "linux-aarch64" } else { "linux-riscv64" }).unwrap();
         let name = target.name();
+
+        // まだ作れない相手
+        let mac = Target::parse(if Target::HOST.name() == "macos-aarch64" { "macos-x86_64" } else { "macos-aarch64" }).unwrap();
+        let e = TargetParts::under(&home, mac).err().unwrap();
+        assert!(e.contains(&format!("cannot build for {} on another system yet", mac.name())) && e.contains(&name), "{e}");
 
         // フォルダが無い
         let e = TargetParts::under(&home, target).err().unwrap();

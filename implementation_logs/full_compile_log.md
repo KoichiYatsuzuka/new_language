@@ -1357,7 +1357,7 @@ import したテンプレートの型引数が、書いた所の型を指すよ�
   ヘッダがこの PC に無い `test_real_dxlib_header_structs`・前から）。
 - していないこと: master の exe との出力・速度の比較（`.arc` の版が 12 と 13 で違い、互いの `.arc` を読めない）。
 
-## 計画書の「決めたこと」（D-1〜D-28・計画書から移した）
+## 計画書の「決めたこと」（D-1〜D-29・計画書から移した）
 
 番号は計画書のもの。object_memory_log.md の D-21・D-24 とは別。
 
@@ -1388,6 +1388,7 @@ import したテンプレートの型引数が、書いた所の型を指すよ�
 | D-26 | Linux のプログラムは、OS の glibc と `libgcc_s` を使う形のままにする。D-2 の「ほかの OS はランタイムを同梱する」は Linux では行わない: glibc を同梱すると、同じプロセスに glibc が 2 つになり Python を読み込めない（利用者 2026-12-26・元の U-13 の (A)） |
 | D-27 | 別の OS・CPU 向けの exe を手元で作る機能（`--target`）を作る。計画書の目標 5・フェーズ 8（利用者 2026-12-26・元の U-14 の (B)） |
 | D-28 | `--target` で作る側は、今は Windows x86-64 だけ、相手は目標 4 の表の 6 つにする（元の U-15 の (A)）。ただし、違う OS・CPU からもビルドできるように広げられる作りにする。言語を公開し、ほかのデバイスでも広く使えるようにするため（利用者 2026-12-26） |
+| D-29 | Arrow のライセンスは MIT にする（元の U-16 の (A)。利用者 2026-12-27・8-4 で書いた） |
 
 ## 7-1 目標 4 の試験（2026-12-25）
 
@@ -1644,3 +1645,38 @@ RISC-V 64 は CI に無く、7-8 と 7-10 のソースでは走らせ直して�
 - 変更の前と後の `arrow.exe` が作る IR: 324 / 324 が同じ（`compare_native_ir`）。
 - `cargo test`: 1,831 件が通り、`test_real_dxlib_header_structs` だけが落ちる（DxLib のヘッダがこの PC に無い）。`arrow-runtime`・`arrow-launcher`・`arrow-standalone` は 14 / 14。
 - `structure_check`: ディレクトリへの参照の上限を 1 つ上げて OK。`stale_doc_refs`: OK。lexer・parser・型検査・import は触っていないので、VSIX は作り直していない。
+
+## 8-4 `--compile` と `--standalone` の `--target`（2026-12-27）
+
+- 使い方: `arrow --standalone run.ar -o out --target linux-aarch64`（`--compile run.ar --target ..` も）。作る側に要るのは clang・lld と、相手の部品
+  （`<arrow のフォルダ>/targets/<相手>/`・8-3）だけ。Windows AArch64 と macOS 向けは「まだ作れない」というエラー（8-6・8-7）。
+- 引数の読み取りを `src/cli/build_args.rs` にまとめた。ファイルを作る 6 つのコマンドの全部で、余った引数・知らない指定・2 回書いた指定・コマンドより前に書いた
+  引数を、使い方を付けたエラーにする。順序は問わない。前は黙って捨てていた。
+- モジュールの `.so` は、clang に `--target`・`-fuse-ld=lld`・`-nostdlib` を渡し、部品の `lib/` の名前だけのライブラリとリンクする（`TargetParts::link_args`）。
+  作る側の OS のライブラリは探さない。Linux AArch64 向けには `-mno-outline-atomics` も渡す: 作る側に gcc があると、clang は不可分な操作を gcc の静的ライブラリの
+  関数の呼び出しにし、部品の `lib/` には無いため。
+- 別の相手向けの `--compile` で機械語を作れなければエラーにし、何も書かない（この機械向けなら、前と同じくソースだけの `.arc` を書く）。
+- `ar_config.json` の `"os"` が相手と違うときのエラーに、直し方（相手の OS を書くか、`"os"` を消す）を足した。
+- 開発用の `AR_DUMP_LL_TARGET` は無くした。`target_ir.py` は `--compile --target` と `AR_DUMP_LL_ONLY=1` を使う（IR だけなら部品は要らない）。
+- Windows から写したファイルには実行の許可が無いので、`chmod +x` が要ることを表示する。
+
+### Arrow のライセンス（D-29・U-16 の答え。利用者 2026-12-27）
+- MIT にした。`LICENSE` を置き、クレートと VS Code 拡張の情報にも書いた。`third_party/`（部品・`cross_build.py` の配布物・`release.ps1` の配布先）には
+  `LICENSE-arrow.txt` として入れる。
+
+### 目標 5 の試験（目標 1 の形。Windows x86-64 で作り、相手の機械で走らせた）
+
+| 相手 | 作れた数 | 動いた数 | その機械で作ったとき |
+|---|---|---|---|
+| Linux x86-64 | 843 / 844 | 842 / 844 | 842 / 844 |
+| Linux AArch64 | 843 / 844 | 842 / 844 | 842 / 844 |
+| Linux RISC-V 64 | 843 / 844 | 842 / 844 | 842 / 844 |
+
+- 作れない 1 件は `modules.ar`、動かない 1 件は `recursion_limit`。どちらも前からのもの。1 つの相手の全部を作るのに 3〜4 分。
+- `gate/arc_modules.txt` の 252 個は、3 つの CPU とも `--compile --target` で作れた。要る glibc は x86-64 と AArch64 が 2.29 まで、RISC-V 64 が 2.27。
+
+### ゲート
+- `gates_every_time`: 1,347 / 1,347。`compare_native_ir`: 324 / 324 が同じ。`compare_wasm_frontend`: 1,661 / 1,661（エラーの文を変えたので VSIX を作り直した）。
+- `standalone_gate`: Windows x86-64 は目標 1・2 とも 697 / 698・Python 146 / 146。Linux x86-64 の `platform_gate`: `.arc` 252 / 252・`gate/` 1,346 / 1,346。
+- `cargo test`: 1,833 件が通り、`test_real_dxlib_header_structs` だけが落ちる（DxLib のヘッダがこの PC に無い）。`arrow-runtime`・`arrow-launcher`・`arrow-standalone` は 14 / 14。
+- `structure_check`: OK。`stale_doc_refs`: 外部の名前 `__tls_get_addr` を除外の一覧に足して OK。

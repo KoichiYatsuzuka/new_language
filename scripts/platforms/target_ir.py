@@ -4,7 +4,7 @@
     python scripts/platforms/target_ir.py compare <フォルダ> <フォルダ>
 
 - dump: gate/ の `.ar` の全部（`_error` を除く）を一時フォルダに写し、`--compile` の IR だけを書く（`AR_DUMP_LL`・clang は呼ばない）。
-  `--target` は作る側の機械で使う（`AR_DUMP_LL_TARGET`）。相手の機械では付けない。
+  `--target` は作る側の機械で使う（`arrow --compile` にそのまま渡す）。相手の機械では付けない。
 - compare: 両方にある IR をバイト単位で比べる。片方にしか無いもの（その機械に外部言語の道具が無いなど）は数えて示す。違いが 1 つでも
   あるか、比べたものが無ければ exit 1。
 - vm.py の仮想マシンの中では platform_gate.py の隣で走らせる。Python 3.8 以降の標準ライブラリだけを使う。
@@ -26,8 +26,7 @@ def dump(a):
     os.makedirs(out, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("AR_")}
     env["AR_DUMP_LL_ONLY"] = "1"
-    if a.target:
-        env["AR_DUMP_LL_TARGET"] = a.target
+    target = ["--target", a.target] if a.target else []
     with tempfile.TemporaryDirectory(prefix="ar_target_ir_") as work, tempfile.TemporaryDirectory(prefix="ar_target_ir_log_") as logs:
         gate.copy_gate(os.path.join(work, "gate"))
         # 開発機の設定（この PC の `"os"` など）は使わない: どの機械でも同じ設定で比べる
@@ -42,7 +41,7 @@ def dump(a):
         def one(rel):
             key = rel.replace("/", "__")
             ll = os.path.join(out, key + ".ll")
-            r = gate.run([exe, "--compile", rel], work, os.path.join(logs, key), env=dict(env, AR_DUMP_LL=ll), timeout=a.timeout)
+            r = gate.run([exe, "--compile", rel, *target], work, os.path.join(logs, key), env=dict(env, AR_DUMP_LL=ll), timeout=a.timeout)
             if os.path.exists(ll):
                 os.remove(ll + ".cb.tsv")  # 隣に書かれるコールバックの数の表は比べない
                 return None

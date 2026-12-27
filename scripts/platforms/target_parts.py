@@ -217,7 +217,10 @@ def third_party(triple):
         rows.append((f"{p['name']} {p['version']}  {p['repository'] or ''}".rstrip(), p["license"], texts))
     with open(os.path.join(REPO, "stubs", "generated", "LICENSE-typeshed.txt"), encoding="utf-8") as f:
         rows.append(("typeshed (type information made from its stubs)  https://github.com/python/typeshed", "Apache-2.0", [("LICENSE", f.read().strip())]))
-    head = ["Arrow and the parts it builds programs from contain the software below. Programs built with `arrow --standalone`, `--standalone-exe` or `--bundle` contain most of it too:",
+    with open(os.path.join(REPO, "LICENSE"), encoding="utf-8") as f:
+        arrow = f.read()
+    head = ["Arrow itself is under the MIT License (LICENSE-arrow.txt).", "",
+            "Arrow and the parts it builds programs from contain the software below. Programs built with `arrow --standalone`, `--standalone-exe` or `--bundle` contain most of it too:",
             "when you distribute such a program, include this folder (or the same notices) with it.", ""]
     texts, body = {}, []
     for name, licence, found in rows:
@@ -227,7 +230,7 @@ def third_party(triple):
             texts.setdefault(key, (text, []))[1].append(f"{name.split('  ')[0]}: {file}")
     for text, users in texts.values():
         body.append("=" * 100 + "\n" + "\n".join(users) + "\n" + "-" * 100 + "\n" + text + "\n")
-    return {"THIRD_PARTY.txt": "\n".join(head) + "\n\n" + "\n".join(body), "COPYRIGHT-rust-library.html": rust}
+    return {"LICENSE-arrow.txt": arrow, "THIRD_PARTY.txt": "\n".join(head) + "\n\n" + "\n".join(body), "COPYRIGHT-rust-library.html": rust}
 
 
 # ── 置き場 ──────────────────────────────────────────────────────────────────
