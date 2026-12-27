@@ -202,6 +202,7 @@ impl TypeChecker {
                 self.check_builtin_operand_methods(name, arg_data, args);
                 self.check_let_elements(name, args, arg_data);
                 if let Some(ret) = self.builtin_fn_return(name, arg_data, args, spread) {
+                    self.note_builtin_instance(func, args, &ret);
                     return Some(ret);
                 }
             }

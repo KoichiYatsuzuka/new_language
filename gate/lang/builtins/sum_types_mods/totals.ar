@@ -1,0 +1,9 @@
+# sum_types.ar が使うモジュール: import したモジュールの本体の `sum` も、要素の型の結果を返す
+fn of(let xs: list[float]) -> float:
+    return sum(xs)
+
+fn each(let xss: list[list[float]]) -> list[float]:
+    return list(map(sum, xss))
+
+let none: list[float] = []
+let EMPTY = sum(none)

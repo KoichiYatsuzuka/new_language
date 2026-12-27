@@ -3,6 +3,7 @@
 
 use {
     crate::ast::CallArg,
+    crate::builtin_names::{COMPLEX_SUM, FLOAT_SUM},
     crate::interpreter::{
         Interpreter, Value,
     },
@@ -53,8 +54,10 @@ fn arity_error(name: &str, n: usize) -> Option<String> {
 
 /// 値として取り出したとき**関数**として表示する組み込みの名前か（`<built-in function len>`）。
 /// `list` / `tuple` / `type` / `frozenset` / `bytes` と大域の型（`int` …）は型（`<class 'int'>`）。`len` / `id` は大域に束縛された関数。
+/// 具体化した組み込み（`sum[float]`・open_bugs.md の #201）も関数。
 pub(crate) fn is_builtin_function_name(name: &str) -> bool {
     matches!(name, "len" | "id")
+        || crate::builtin_names::builtin_instance_base(name).is_some()
         || (BUILTIN_VALUE_NAMES.contains(&name) && !matches!(name, "list" | "tuple" | "type" | "frozenset" | "bytes"))
 }
 
@@ -92,6 +95,9 @@ impl Interpreter {
     /// ⚠ 組み込みでない名前が 1 つだけある: `import` したテンプレートの具体化（`Box[int]`・[`Self::imported_instance`]）。
     pub(crate) fn builtin_value(&mut self, name: &str) -> Option<Value> {
         if name.ends_with(']') {
+            if crate::builtin_names::builtin_instance_base(name).is_some() {
+                return Some(Value::Type(name.to_string()));
+            }
             return self.imported_instance(name);
         }
         // 組み込みのクラス `object`（タスク 6-10）。⚠ 呼んでも作れない（Python のコードの `object()` は CPython のオブジェクト）。
@@ -251,7 +257,7 @@ impl Interpreter {
             "any" => Some(self.py_all_any(args, false)),
             "min" => Some(self.py_min_max(args, Vec::new(), false)),
             "max" => Some(self.py_min_max(args, Vec::new(), true)),
-            "sum" => Some(self.py_sum(args, Vec::new())),
+            "sum" | FLOAT_SUM | COMPLEX_SUM => Some(self.py_sum(name, args, Vec::new())),
             "sorted" => Some(self.py_sorted(args, Vec::new())),
             "reversed" => Some(self.py_reversed(args)),
             "abs" => Some(self.py_abs(args)),
@@ -550,12 +556,12 @@ impl Interpreter {
                 ),
             ),
             // キーワード引数を取る Python の組み込み（タスク 3-2・本体は `eval/py_builtins.rs`）。
-            "min" | "max" | "sum" | "sorted" | "round" | "pow" => {
+            "min" | "max" | "sum" | FLOAT_SUM | COMPLEX_SUM | "sorted" | "round" | "pow" => {
                 let (pos, kw) = super::py_builtins::split_named(args);
                 Some(match name {
                     "min" => self.py_min_max(pos, kw, false),
                     "max" => self.py_min_max(pos, kw, true),
-                    "sum" => self.py_sum(pos, kw),
+                    "sum" | FLOAT_SUM | COMPLEX_SUM => self.py_sum(name, pos, kw),
                     "sorted" => self.py_sorted(pos, kw),
                     "round" => self.py_round(pos, kw),
                     _ => self.py_pow(pos, kw),

@@ -1,0 +1,66 @@
+# sum_types.ar — `sum` の結果が、足すものが無くても要素の型になること（open_bugs.md の #201・利用者の決定 2026-12-27）
+#
+# 以前は空の `list[float]` の `sum` が `int` の `0`（CPython と同じ）で、静的な型 `float` と違った。
+# 組み込みの `sum` は `fn sum[T](iterable: Iterable[T], start: T = 0) -> T`（`src/built_in_stab/builtins.ars`）。
+# コンパイル済み: gate/ffi/native_sum_types.ar。型の検査: builtin_templates_error.ar
+from ...lib.check import check_eq
+import sum_types_mods.totals as totals
+
+let none: list[float] = []
+let xss: list[list[float]] = [[1.5], []]
+
+# 足すものが無くても、結果は要素の型
+check_eq([repr(sum(none)), repr(sum(none, 1)), repr(sum(none, start = True))], ["0.0", "1.0", "1.0"], "an empty list[float]")
+let zs: list[complex] = []
+check_eq([repr(sum(zs)), repr(sum(zs, 1.5)), repr(sum([1.5], 2 + 0j))], ["0j", "(1.5+0j)", "(3.5+0j)"], "complex")
+let ns: list[int] = []
+let bs: list[bool] = []
+check_eq([repr(sum(ns)), repr(sum(bs)), repr(sum([True, True]))], ["0", "0", "2"], "int and bool")
+check_eq([repr(sum(ns, 0.0)), repr(sum([1, 2], 0.5))], ["0.0", "3.5"], "the start decides")
+let nested: list[list[int]] = []
+check_eq([sum([[1], [2]], []), sum(nested, [])], [[1, 2], []], "lists")
+
+# `list` のほかの並び
+let d: dict[str, float] = {}
+let t: tuple[float, int] = (1.5, 2)
+let ss: set[float] = {1.5} - {1.5}
+gen nothing() -> float:
+    for x in none:
+        yield x
+check_eq([repr(sum(d.values())), repr(sum(ss)), repr(sum(nothing())), repr(sum(none[0:0])), repr(sum([x * 2.0 for x in none]))], ["0.0"] * 5, "other iterables")
+check_eq(repr(sum(t)), "3.5", "a tuple")
+
+# 関数の値として渡す
+check_eq(repr(list(map(sum, xss))), "[1.5, 0.0]", "map")
+let sets: list[set[float]] = [ss, {2.5}]
+check_eq(repr(list(map(sum, sets))), "[0.0, 2.5]", "map over sets")
+let f: function = sum
+check_eq(repr(f(none)), "0.0", "a function value")
+check_eq([str(sum), sum.__name__], ["<built-in function sum>", "sum"], "the name")
+
+# 結果を入れた並びの型も合う
+mut ys: list[float] = [1.0]
+ys.append(sum(none))
+check_eq(repr(ys), "[1.0, 0.0]", "append")
+
+# テンプレートと、import したモジュールの中
+fn total[T](let xs: list[T]) -> T:
+    return sum(xs)
+check_eq([repr(total[float]([])), repr(total[int]([])), repr(total[complex]([]))], ["0.0", "0", "0j"], "a template")
+check_eq([repr(totals.of([])), repr(totals.each([[], [1.5]])), repr(totals.EMPTY)], ["0.0", "[0.0, 1.5]", "0.0"], "a module")
+
+# 同じ名前の利用者の関数が勝つ
+fn shadow() -> str:
+    fn sum(let xs: list[float]) -> str:
+        return "mine"
+    return sum(none)
+check_eq(shadow(), "mine", "a local named sum")
+
+# 要素の型から決まる、ほかの組み込み
+let m: float = max(none, default = 2.5)
+let o: Option[float] = min(none, default = None)
+let e: list[tuple[int, float]] = list(enumerate([0.5]))
+let r: list[float] = sorted(none) + list(reversed([1.5, 2.5])) + list(filter(None, [0.0, 3.5]))
+let nx: float = next(iter([4.5]))
+check_eq([m, o, e[0][1], nx], [2.5, None, 0.5, 4.5], "values")
+check_eq(r, [2.5, 1.5, 3.5], "lists")

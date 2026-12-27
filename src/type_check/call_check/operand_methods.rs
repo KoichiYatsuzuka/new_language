@@ -47,6 +47,12 @@ impl TypeChecker {
     pub(super) fn check_builtin_operand_methods(&mut self, name: &str, arg_data: &[(Option<String>, InferredType)], args: &[CallArg]) {
         let positional: Vec<(usize, InferredType)> =
             arg_data.iter().enumerate().filter(|(_, (k, _))| k.is_none()).map(|(i, (_, t))| (i, t.clone())).collect();
+        // 回せない組み込みの型（`sum(5)`・`sorted(None)`）。展開があると、引数が 1 つだけか（`max(3, *xs)`）分からない
+        let spread = Self::has_spread_arg(args);
+        let scalar = |t: &InferredType| {
+            use InferredType as T;
+            !spread && matches!(t, T::Int | T::UInt | T::Float | T::Complex | T::Bool | T::None | T::Function { .. })
+        };
         let has_kw = |n: &str| arg_data.iter().any(|(k, _)| k.as_deref() == Some(n));
         if let Some(methods) = needed_methods(name) {
             if let Some((i, ty)) = positional.first() {
@@ -63,7 +69,7 @@ impl TypeChecker {
             _ => &[],
         };
         for (i, ty) in iterated {
-            if self.instance_lacks(ty, &["__iter__"]) {
+            if scalar(ty) || self.instance_lacks(ty, &["__iter__"]) {
                 let kind = TypeErrorKind::Operation(OperationError::NotIterable { ty: ty.clone() });
                 self.report_error_at_opt(Self::arg_expr(args, *i), StaticTypeError { kind, span: None });
                 return;

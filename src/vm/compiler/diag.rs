@@ -102,6 +102,8 @@ pub(crate) const VM_BUILTIN_NAMES: &[&str] = &[
     "map", "filter", "iter", "hash", "ord", "chr", "hex", "oct", "bin", "ascii",
     // 書式指定の小言語（タスク 3-4）。f-string の `{x:spec}` はこの呼び出しに脱糖される。
     "format",
+    // 型検査が具体化した `sum`（open_bugs.md の #201）
+    crate::builtin_names::FLOAT_SUM, crate::builtin_names::COMPLEX_SUM,
 ];
 
 pub(super) fn is_vm_builtin(name: &str) -> bool {
@@ -115,7 +117,7 @@ pub(super) fn is_vm_builtin(name: &str) -> bool {
 /// **ツリーウォークと一致することを確認した名前だけ**を挙げる。ここに無い名前は従来どおり
 /// bail してツリーウォークへ落とす（＝安全側）。
 pub(crate) const VM_BUILTIN_KW_NAMES: &[&str] =
-    &["enumerate", "open", "min", "max", "sum", "sorted", "round", "pow", "print", "exp", "log"];
+    &["enumerate", "open", "min", "max", "sum", "sorted", "round", "pow", "print", "exp", "log", crate::builtin_names::FLOAT_SUM, crate::builtin_names::COMPLEX_SUM];
 
 /// 引数に展開（`*xs` / `**d`）が含まれるか。
 pub(crate) fn has_spread(args: &[CallArg]) -> bool {

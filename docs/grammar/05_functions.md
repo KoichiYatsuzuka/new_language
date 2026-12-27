@@ -86,6 +86,27 @@ best.append(9)                 # よい（xs は変わらない）
   `next(g).append(9)`・`for xs in g: xs.append(9)`、`mut push = c.get().append` の後の `push(3)` もエラーです。
 - 数・文字列のような書き換えられない値は関係しません。
 
+**同じものを返す関数**
+
+`mut` の大域の変数や `static mut` をそのまま返す関数は、呼ぶたびに同じオブジェクトを返します（CPython と同じ・利用者の決定 2026-12-27・
+open_bugs.md #179）。1 つの式の中で 2 回呼ぶと、先に受け取った結果にも後の呼び出しの変更が見えます。
+
+```ar
+mut log = [0]
+fn bump() -> list[int]:
+    log.append(1)
+    return log
+
+print([bump(), bump()])        # [[0, 1, 1], [0, 1, 1]]   どちらも log そのもの
+let first = bump()             # 変数に受けると写しになる
+let second = bump()
+print(first, second)           # [0, 1, 1, 1] [0, 1, 1, 1, 1]
+bump().append(9)               # log に届く
+```
+
+- `let` の仮引数 2 つへ `two(bump(), bump())` と渡したときも同じで、1 つ目の `let` の値も 2 回目の呼び出しで変わって見えます。
+  呼び出しごとの値が要るときは、先に変数に受けるか、`return log.copy()` と書きます。
+
 ### 既定値と名前つき引数
 
 ```ar
@@ -615,6 +636,20 @@ let h = MathHelper.create()
 
 呼び出しの深さの上限は **1000**（CPython の既定と同じ・非同期タスクの中も同じ）です。超えると `RecursionError` になり、`try` で捕まえられます。
 
+⚠ **コンパイル済みの関数**（`--compile` の `.arc`・`--standalone` など）は深さを数えません。上限の 1000 を超えても動き、スタックを
+使い切ると OS がプロセスを終わらせます（Windows の終了コードは `0xC00000FD`）。`RecursionError` にはならず、`except` でも捕まえられません
+（利用者の決定 2026-12-27・深さを確かめると、再帰の呼び出しが約 30% 遅くなるため）。
+
+```ar
+fn deep(let n: int) -> int:
+    return deep(n + 1) + 1     # 終わらない再帰
+
+try:
+    print(deep(0))
+except RecursionError as e:    # VM で動かしたときだけ、ここに来る
+    print("too deep")
+```
+
 ---
 
 ## エラーの一覧
@@ -639,7 +674,7 @@ let h = MathHelper.create()
 | 型引数が制約を満たさない | 展開時 `TemplateError` |
 | デコレータの型が合わない | 静的 `InvalidDecorator` |
 | インスタンスから `static fn` / `class_method fn` を呼ぶ・読む | 静的 `StaticMethodOnInstance` |
-| 深すぎる再帰 | 実行時 `RecursionError` |
+| 深すぎる再帰 | 実行時 `RecursionError`（コンパイル済みの関数では OS がプロセスを終わらせる） |
 | `lambda`・`*args`・`/`・`yield from` | `ParseError` |
 
 テスト: `gate/lang/functions/`・`gate/lang/generators/`。

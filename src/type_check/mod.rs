@@ -568,6 +568,7 @@ impl TypeChecker {
             }
         };
         method_instances::drop_unused(stmts, &unused);
+        crate::builtin_instances::rename(stmts, annotations.builtin_instances());
         (errors, warnings, annotations)
     }
 
@@ -631,6 +632,7 @@ impl TypeChecker {
         let (errors, _, annotations, _) = tc.into_results();
         let errors = errors.into_iter().filter(|(_, from_instance)| !from_instance).map(|(e, _)| e).collect();
         stmts.clone_from_slice(own);
+        crate::builtin_instances::rename(stmts, annotations.builtin_instances());
         (errors, annotations)
     }
 

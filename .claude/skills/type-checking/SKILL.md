@@ -246,10 +246,13 @@ Handled by `infer_call()`:
 3. Otherwise, the callee name is looked up in `fn_sigs` (⚠ only a real function name: `x.f(..)` on a value does not look up `f`, `method_of_value`). If a single overload matches the argument count, its return type is returned; if multiple overloads exist and exactly one matches count, returns that one's return type; otherwise `Unresolved`.
 4. If the callee name is a known class name → returns `NamedInstance(name)`.
 5. **Built-in functions** (callee is a bare name that no user `fn` / variable shadows):
-   `enumerate` / `zip` build their result from the arguments; every other built-in returns the
+   `zip` / `map` / `tuple` build their result from the arguments; the functions that take an iterable (`sum[T]`, `sorted[T]`,
+   `next[T]` …, open_bugs.md #201) are declared as templates and `T` is decided from the argument types
+   (`call_check/builtin_templates.rs`; the float / complex `sum` is then renamed to `sum[float]` / `sum[complex]` by
+   `src/builtin_instances.rs`, so an empty list gives `0.0` / `0j`); every other built-in returns the
    type declared in **`src/built_in_stab/builtins.ars`** (`builtin_fn_return` →
    `builtins::return_type`): `open` → `FileObject`, `repr` / `getenv` → `str`, `id` → `pointer`,
-   `print` / `close` → `None`. Declarations without `->` (`next`, `parse_ar`, …) stay `Unresolved`,
+   `print` / `close` → `None`. Declarations without `->` (`parse_ar`, …) stay `Unresolved`,
    and functions named like a type (`int`, `list`, … — `builtins::is_conversion`) are conversions,
    not typed from the file (`int`/`float`/`str`/`bool` use the "calling a type value" rule).
    `builtins.ars` is the single declaration file for both the checker and the VS Code extension's

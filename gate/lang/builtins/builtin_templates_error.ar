@@ -1,0 +1,20 @@
+# builtin_templates_error.ar — 並びを受け取る組み込み関数の結果の型は、引数の要素の型から決まる（open_bugs.md の #201）
+#
+# 宣言は `src/built_in_stab/builtins.ars`（`fn sum[T](iterable: Iterable[T], start: T = 0) -> T` など）。値: sum_types.ar
+let xs: list[float] = [1.5]
+let a: int = sum(xs)                      # expect: static VarTypeMismatch
+let b: int = sum([1, 2], 0.5)             # expect: static VarTypeMismatch
+let c: float = max([1, 2])                # expect: static VarTypeMismatch
+let d: float = min(xs, default = None)    # expect: static VarTypeMismatch
+let e: list[int] = sorted(xs)             # expect: static VarTypeMismatch
+let f: list[int] = list(reversed(xs))     # expect: static VarTypeMismatch
+let g: tuple[int, int] = next(enumerate(xs))    # expect: static VarTypeMismatch
+let h: int = next(iter(xs), 0)            # expect: static VarTypeMismatch
+let i: set[int] = set(xs)                 # expect: static VarTypeMismatch
+let j: list[int] = list(filter(None, xs)) # expect: static VarTypeMismatch
+let k: list[int] = list(map(sum, [xs]))   # expect: static VarTypeMismatch
+
+# 回せない値
+print(sum(5))                             # expect: static NotIterable
+print(sorted(None))                       # expect: static NotIterable
+print(list(1.5), max(3))                  # expect: static NotIterable; static NotIterable

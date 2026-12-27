@@ -1,0 +1,5 @@
+# native_same_result.ar — コンパイル済みの関数でも、`mut` の大域の変数・`static mut` を返す関数は同じものを返す（open_bugs.md の #179）。
+# VM: gate/lang/functions/same_result.ar
+import test_modules.native_same_result_module as m
+
+m.run()

@@ -153,7 +153,7 @@ print(bytes(3), bytes("abc", "ascii"))   # b'\x00\x00\x00' b'abc'
 | `callable(x)` | 関数・クラス・束縛メソッド |
 | `all` / `any` | |
 | `min` / `max`（`key=` / `default=`） | 空で `default` が無ければ `ValueError: max() arg is an empty sequence` |
-| `sum(it, start=0)` | float は CPython と同じ補正つきの和 |
+| `sum(it, start=0)` | float は CPython と同じ補正つきの和。⚠ 足すものが無いとき、結果は要素の型の 0: 空の `list[float]` は `0.0`、`list[complex]` は `0j`（CPython はどちらも `0`・下の「結果の型」） |
 | `sorted(it, key=, reverse=)` / `list.sort(key=, reverse=)` | 安定 |
 | `reversed` / `abs` / `divmod` | |
 | `round(x[, ndigits])` | 偶数への丸め（float は正確な 10 進の値で） |
@@ -205,6 +205,25 @@ let v: Any = getattr(p, name)        # 名前が実行するまで分からな�
 ```
 
 - `next(it)`・`map(f, xs)`・`set(x)`・`tuple(x)`・`pow(a, b)`・`min` / `max` も同じです。引数の型が `Any` なら結果も `Any` の要素です。
+- `list` などを受け取る関数（`sum` / `min` / `max` / `sorted` / `reversed` / `enumerate` / `filter` / `iter` / `next` / `list` / `set` /
+  `frozenset`）はテンプレートの関数で、型引数は書かずに引数の型から決まります（open_bugs.md の #201）。宣言は
+  `src/built_in_stab/builtins.ars` にあります。
+
+```ar
+# fn sum[T](iterable: Iterable[T], start: T = 0) -> T
+# fn sorted[T](iterable: Iterable[T], key: Option[function] = None, reverse: bool = False) -> list[T]
+
+let xs: list[float] = []
+let zs: list[complex] = []
+print(sum(xs), sum(xs, 1), sum(zs))    # 0.0 1.0 0j   足すものが無くても T の値
+print(list(map(sum, [[1.5], xs])))     # [1.5, 0.0]   関数の値として渡しても同じ
+let m: float = max(xs, default = 0.0)  # default も T
+let o: Option[float] = max(xs, default = None)
+```
+
+- 型引数を書く形（`sum[float](xs)`）はありません（`TemplateError`）。
+- 引数の型が実行の前に分からない呼び出し（`let raw: Any = xs` の `sum(raw)`）は、実行時の `list` の要素の型に合わせます。
+- 反復できない数などを渡すと静的なエラーです（`sum(5)` は `NotIterable`）。型が `Any` なら CPython と同じ `TypeError` です。
 
 ### 組み込みの名前を値として使う
 

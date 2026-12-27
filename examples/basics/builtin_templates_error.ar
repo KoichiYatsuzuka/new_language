@@ -1,0 +1,10 @@
+# builtin_templates_error.ar — list などを受け取る組み込み関数の結果を、合わない型の変数へ入れる（静的なエラー）
+#
+# 期待されるエラー（静的）:
+#   VarTypeMismatch: 'n' is declared 'int' but initialized with 'float'
+#   VarTypeMismatch: 'names' is declared 'list[str]' but initialized with 'list[float]'
+#   NotIterable: 'int' is not iterable
+let xs: list[float] = [1.5, 0.5]
+let n: int = sum(xs)
+let names: list[str] = sorted(xs)
+print(sum(5))

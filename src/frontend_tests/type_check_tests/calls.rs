@@ -317,7 +317,7 @@ use super::*;
     /// 宣言に戻り値の型が無い組み込み（`next` / `parse_ar`）は従来どおり型を付けない。
     /// `Any` にすると結果を使う式がすべて静的エラーになる（`builtins.ars` 冒頭の規則）。
     #[test]
-    fn builtin_without_declared_return_type_stays_unknown() {
+    fn next_of_a_generator_has_its_element_type() {
         assert!(ok(concat!(
             "gen g() -> int:\n    yield 1\n",
             "let it = g()\n",

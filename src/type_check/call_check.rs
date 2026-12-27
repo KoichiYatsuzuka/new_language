@@ -13,6 +13,7 @@ mod templates;
 mod overloads;
 mod builtin_calls;
 mod builtin_returns;
+mod builtin_templates;
 mod py_values;
 mod callables;
 mod receiver;

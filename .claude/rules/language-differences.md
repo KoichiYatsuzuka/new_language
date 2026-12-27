@@ -223,6 +223,13 @@
     the built-in exceptions it inherits (CPython's `isinstance`). They used to all be `ForeignError`.
 - **`getattr(o, name)` with a name known only at run time is `Any`** (open_bugs.md #180): narrow it or cast it before use. A literal name
   has the type of the member. The results of `dict(x)` / `set(x)` / `next(it)` / `map(f, xs)` / `sum(xs)` / `f(*xs)` have static types too.
+- **Built-ins that take an iterable are templates** (open_bugs.md #201, decided 2026-12-27; `fn sum[T](iterable: Iterable[T], start: T = 0) -> T`
+  in `src/built_in_stab/builtins.ars`): `T` comes from the argument types and is never written. The result of `sum` has the elements' type
+  also when there is nothing to add: `0.0` for an empty `list[float]`, `0j` for `list[complex]` (CPython gives `0`).
+- **A function that returns a `mut` global or a `static mut` returns the same object every time** (open_bugs.md #179, decided 2026-12-27), as in
+  CPython: `[bump(), bump()]` holds one list twice. Binding the result to a variable copies it.
+- **Recursion that is too deep in a compiled function ends the process** (open_bugs.md #1, decided 2026-12-27): the OS stops it when the stack
+  is used up (`0xC00000FD` on Windows) and `except` cannot catch it. On the VM it is `RecursionError` at 1000 calls.
 - **`list` has CPython's methods** (open_bugs.md #7, decided 2026-12-23), but `xs.copy()` copies the elements too (like
   `d.copy()` / `s.copy()`), and `xs.extend(it)` adds nothing when `it` raises halfway. A name a built-in value does not have
   (`xs.foo()`) is a static error.

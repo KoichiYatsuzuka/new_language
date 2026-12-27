@@ -1,0 +1,5 @@
+# native_sum_types.ar — コンパイル済みの関数の `sum` の結果が、足すものが無くても要素の型になること（open_bugs.md の #201）。
+# VM: gate/lang/builtins/sum_types.ar
+import test_modules.native_sum_types_module as m
+
+m.run()

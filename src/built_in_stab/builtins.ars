@@ -28,6 +28,14 @@
 #     ⚠ `let ...` と並べた固定の仮引数は**キーワード専用**（CPython の `min(*args, key=None)`）。
 #       既定値を必ず付け、`let ...` の**前**に書く（Arrow の構文は `...` を最後の仮引数に限る）。
 #       位置引数は入らない: `fn min(key: Any = None, let ...: Any)` の `min(3, 1)` は 2 つとも `let ...` へ。
+#   - **並びを受け取る関数はテンプレート**（`fn sum[T](iterable: Iterable[T], start: T = 0) -> T`・open_bugs.md の #201・利用者の決定
+#     2026-12-27）。型引数は書かずに、呼び出しの引数の型から型検査器が決め（`call_check/builtin_templates.rs`）、戻り値の `T` に入れる。
+#     - `Iterable[T]` / `Reversible[T]` は回して出る要素、`Iterator[T]` は `next` で出る値、素の `T` は渡した値そのものの型。いくつも
+#       あれば合わせた型（`max([1], default = None)` は `Option[int]`）。`sum` だけは足し算の結果の型（数は広い方）。
+#     - `let ...: Union[Iterable[T], T]`（`min` / `max`）は、位置引数が 1 つなら `Iterable[T]`、2 つ以上なら `T`。
+#     - 要素の型が分からなければ、結果にも型を付けない。
+#     - 値も型に合わせる: `T` が `float` / `complex` の `sum` は、足すものが無くても `0.0` / `0j`。
+#     ⚠ `map`（結果は関数の型で決まる）・`zip`（結果のタプルの長さは引数の数）・`tuple` は、この形に書けないので型検査器が組み立てる。
 #   - 本体は `pass`（`...` は docstring と併用できない）。仮引数名に予約語（`code` など）を使わない
 #     （2026-09-22 に `code` が予約語になり、このファイルが丸ごと読めなくなっていた）。
 #   - **組み込みの型**（`enum` / `class`）もここで宣言する。型検査器はレジストリに登録して
@@ -279,7 +287,7 @@ fn range(start: int, stop: int = 0, step: int = 1) -> list[int]:
     """range(stop) / range(start, stop) / range(start, stop, step): the ints from start up to (not including) stop."""
     pass
 
-fn enumerate(iterable: Any, start: int = 0):
+fn enumerate[T](iterable: Iterable[T], start: int = 0) -> generator[tuple[int, T]]:
     """Generator of (index, element) tuples, counting from start (pass it by keyword: `enumerate(xs, start = 1)`). The element type follows the argument."""
     pass
 
@@ -287,7 +295,7 @@ fn zip(let ...: Any):
     """Generator of tuples pairing the elements of any number of iterables (positional only); stops at the shortest."""
     pass
 
-fn next(iterator: Any, default: Any = None):
+fn next[T](iterator: Iterator[T], default: T = None) -> T:
     """Advance a generator (or an object with `__next__`) and return the next value. When it is exhausted, return default if given (next(it, default)), else raise StopIteration."""
     pass
 
@@ -363,31 +371,31 @@ fn callable(obj: Any) -> bool:
     """True if obj can be called (a function, a class, a bound method, or an instance with `__call__`)."""
     pass
 
-fn all(iterable: Any) -> bool:
+fn all[T](iterable: Iterable[T]) -> bool:
     """True if every element of the iterable is truthy (True for an empty one)."""
     pass
 
-fn any(iterable: Any) -> bool:
+fn any[T](iterable: Iterable[T]) -> bool:
     """True if some element of the iterable is truthy (False for an empty one)."""
     pass
 
-fn min(key: Any = None, default: Any = None, let ...: Any):
+fn min[T](key: Any = None, default: T = None, let ...: Union[Iterable[T], T]) -> T:
     """The smallest of one iterable's elements, or of two or more arguments. key= orders by key(x); default= is returned for an empty iterable."""
     pass
 
-fn max(key: Any = None, default: Any = None, let ...: Any):
+fn max[T](key: Any = None, default: T = None, let ...: Union[Iterable[T], T]) -> T:
     """The largest of one iterable's elements, or of two or more arguments. key= orders by key(x); default= is returned for an empty iterable."""
     pass
 
-fn sum(iterable: Any, start: Any = 0):
-    """start plus the sum of the iterable's elements."""
+fn sum[T](iterable: Iterable[T], start: T = 0) -> T:
+    """start plus the sum of the iterable's elements. The result has the elements' type: 0.0 for an empty list[float], 0j for list[complex] (0 in Python)."""
     pass
 
-fn sorted(iterable: Any, key: Any = None, reverse: bool = False):
+fn sorted[T](iterable: Iterable[T], key: Any = None, reverse: bool = False) -> list[T]:
     """A new sorted list of the iterable's elements (stable). key= sorts by key(x); reverse=True sorts in descending order."""
     pass
 
-fn reversed(seq: Any):
+fn reversed[T](seq: Reversible[T]) -> generator[T]:
     """A generator of the sequence's elements in reverse order."""
     pass
 
@@ -443,11 +451,11 @@ fn map(let ...: Any):
     """map(function, iterable, ...): a generator of function applied to the elements (several iterables are zipped; stops at the shortest)."""
     pass
 
-fn filter(function: Any, iterable: Any):
+fn filter[T](function: Any, iterable: Iterable[T]) -> generator[T]:
     """A generator of the elements for which function(x) is truthy (function None keeps the truthy elements)."""
     pass
 
-fn iter(obj: Any, sentinel: Any = None):
+fn iter[T](obj: Union[Iterable[T], function], sentinel: Any = None) -> generator[T]:
     """An iterator over obj, or iter(callable, sentinel): call it until it returns sentinel."""
     pass
 
@@ -513,11 +521,11 @@ fn bool(value: Any = False) -> bool:
     """Convert a value to bool."""
     pass
 
-fn list(iterable: Any = None) -> list[Any]:
+fn list[T](iterable: Iterable[T] = []) -> list[T]:
     """A list of the elements of an iterable, or an empty list."""
     pass
 
-fn set(iterable: Any = None) -> set[Any]:
+fn set[T](iterable: Iterable[T] = []) -> set[T]:
     """A set of the elements of an iterable, or an empty set."""
     pass
 
@@ -529,7 +537,7 @@ fn bytes(source: Any = None, encoding: Option[str] = None, errors: Option[str] =
     """An immutable byte string: bytes() empty, bytes(n) n zero bytes, bytes(ints), bytes(b) a copy, or bytes(s, encoding[, errors]) (same as s.encode(encoding, errors))."""
     pass
 
-fn frozenset(iterable: Any = None) -> frozenset[Any]:
+fn frozenset[T](iterable: Iterable[T] = []) -> frozenset[T]:
     """An immutable, hashable set of the elements of an iterable (usable as a dict key), or an empty one."""
     pass
 

@@ -1,0 +1,27 @@
+# same_result.ar — `mut` の大域の変数・`static mut` を返す関数は、呼ぶたびに同じものを返す（open_bugs.md の #179・利用者の決定 2026-12-27:
+# CPython と同じ共有のまま）。変数に受けると写しになる。コンパイル済み: gate/ffi/native_same_result.ar
+from ...lib.check import check_eq
+
+mut log = [0]
+
+fn bump() -> list[int]:
+    log.append(1)
+    return log
+
+fn seen() -> list[int]:
+    static mut calls = [0]
+    calls.append(len(calls))
+    return calls
+
+fn two(let a: list[int], let b: list[int]) -> str:
+    return str(a) + str(b)
+
+check_eq([bump(), bump()], [[0, 1, 1], [0, 1, 1]], "one expression")
+check_eq(two(bump(), bump()), "[0, 1, 1, 1, 1][0, 1, 1, 1, 1]", "let parameters")
+let first = bump()
+let second = bump()
+check_eq([len(first), len(second)], [6, 7], "variables hold copies")
+bump().append(9)
+check_eq(log, [0, 1, 1, 1, 1, 1, 1, 1, 9], "written on the spot")
+check_eq([seen(), seen()], [[0, 1, 2], [0, 1, 2]], "static mut")
+check_eq(bump() === log, True, "the same object")

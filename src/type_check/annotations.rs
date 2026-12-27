@@ -210,6 +210,10 @@ pub struct AstAnnotations {
     /// ⚠ 型検査が型を決められない引数（`Any`）は載らない。実行時の束縛が見る（`Interpreter::exec_fn_bound`・`bind_native_args`）。
     #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     arg_casts: HashMap<u32, String>,
+    /// **具体化した組み込み関数を呼ぶ名前**（Ident の node_id → 具体化の名前・open_bugs.md の #201）: 結果の型が `float` の `sum` は `sum[float]`。
+    /// 型検査の後で名前を書き直す（`crate::builtin_instances`）。
+    #[cfg_attr(feature = "native", serde(skip))]
+    builtin_instances: HashMap<u32, &'static str>,
     /// 名前つき引数の呼び出しの、仮引数の順の配列（Call の node_id → 仮引数ごとに渡すもの・call_speed_plan.md 7-1）と、
     /// レイアウトを決めたときの仮引数の名前（debug ビルドの突き合わせ用）。呼び先が静的に 1 つに決まり（[`Self::baked_defaults`] と同じ
     /// 条件）、名前つき引数が 1 つ以上あり、省いた仮引数の既定値が全部文字どおりの値で、並べ直しても引数の式を評価する順が
@@ -310,6 +314,7 @@ impl AstAnnotations {
             cast_classes: _,
             new_types: _,
             arg_casts,
+            builtin_instances,
             arg_orders,
             conforming: _,
             result_reads: _,
@@ -330,6 +335,7 @@ impl AstAnnotations {
         maybe_base.retain(|id, _| nodes.contains(id));
         uint_to_int.retain(|id| nodes.contains(id));
         arg_casts.retain(|id, _| nodes.contains(id));
+        builtin_instances.retain(|id, _| nodes.contains(id));
         arg_orders.retain(|id, _| nodes.contains(id));
 
         let mut ids: Vec<&mut TypeId> = Vec::new();
@@ -558,6 +564,23 @@ impl AstAnnotations {
     /// `uint` の値を `int` にしてから使う式か（open_bugs.md #1）。
     pub fn is_uint_to_int(&self, node_id: u32) -> bool {
         node_id != 0 && !self.uint_to_int.is_empty() && self.uint_to_int.contains(&node_id)
+    }
+
+    /// 組み込み関数の名前 `node_id` が指す具体化を記録する（`None` は、具体化しない・node_id==0 は無視）。同じ式を何度も調べるときは後の答えが残る。
+    pub fn set_builtin_instance(&mut self, node_id: u32, instance: Option<&'static str>) {
+        match instance {
+            Some(name) if node_id != 0 => {
+                self.builtin_instances.insert(node_id, name);
+            }
+            _ => {
+                self.builtin_instances.remove(&node_id);
+            }
+        }
+    }
+
+    /// 組み込み関数の具体化を指す名前（Ident の node_id → 具体化の名前）。
+    pub(crate) fn builtin_instances(&self) -> &HashMap<u32, &'static str> {
+        &self.builtin_instances
     }
 
     /// `__cast__[T]` で変えてから渡す引数の式と、呼ぶメソッドの名前を記録する（[`Self::arg_cast`]・node_id==0 は無視）。

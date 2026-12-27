@@ -1,0 +1,44 @@
+# native_sum_types.ar が使うコンパイル済みモジュール: `sum` の結果が、足すものが無くても要素の型になること（open_bugs.md の #201）
+from ...lib.check import check_eq
+
+fn total(let xs: list[float]) -> float:
+    return sum(xs)
+
+fn total_from(let xs: list[float], let start: int) -> float:
+    return sum(xs, start = start) + sum(xs)
+
+fn run() -> None:
+    let none: list[float] = []
+    let xss: list[list[float]] = [[1.5], []]
+
+    # 足すものが無くても、結果は要素の型
+    check_eq([repr(sum(none)), repr(sum(none, 1)), repr(sum(none, start = True))], ["0.0", "1.0", "1.0"], "an empty list[float]")
+    let zs: list[complex] = []
+    check_eq([repr(sum(zs)), repr(sum(zs, 1.5)), repr(sum([1.5], 2 + 0j))], ["0j", "(1.5+0j)", "(3.5+0j)"], "complex")
+    let ns: list[int] = []
+    let bs: list[bool] = []
+    check_eq([repr(sum(ns)), repr(sum(bs)), repr(sum([True, True]))], ["0", "0", "2"], "int and bool")
+    check_eq([repr(sum(ns, 0.0)), repr(sum([1, 2], 0.5))], ["0.0", "3.5"], "the start decides")
+    let nested: list[list[int]] = []
+    check_eq([sum([[1], [2]], []), sum(nested, [])], [[1, 2], []], "lists")
+
+    # `list` のほかの並び
+    let d: dict[str, float] = {}
+    let t: tuple[float, int] = (1.5, 2)
+    let ss: set[float] = {1.5} - {1.5}
+    check_eq([repr(sum(d.values())), repr(sum(ss)), repr(sum(none[0:0])), repr(sum([x * 2.0 for x in none]))], ["0.0"] * 4, "other iterables")
+    check_eq(repr(sum(t)), "3.5", "a tuple")
+
+    # 関数の値として渡す
+    check_eq(repr(list(map(sum, xss))), "[1.5, 0.0]", "map")
+    let sets: list[set[float]] = [ss, {2.5}]
+    check_eq(repr(list(map(sum, sets))), "[0.0, 2.5]", "map over sets")
+    let f: function = sum
+    check_eq(repr(f(none)), "0.0", "a function value")
+    check_eq([str(sum), sum.__name__], ["<built-in function sum>", "sum"], "the name")
+
+    # 結果を入れた並びの型も合う
+    mut ys: list[float] = [1.0]
+    ys.append(sum(none))
+    check_eq(repr(ys), "[1.0, 0.0]", "append")
+    check_eq([repr(total([])), repr(total([0.5, 1.0])), repr(total_from([], 2))], ["0.0", "1.5", "2.0"], "functions that return the sum")

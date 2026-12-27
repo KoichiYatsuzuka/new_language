@@ -300,5 +300,7 @@ native gate/ffi/test_modules/native_template_method_module.ar
 native gate/ffi/test_modules/native_package/inner.ar
 native gate/ffi/test_modules/native_new_type_test_module.ar
 native gate/ffi/test_modules/native_builtin_spread_module.ar
+native gate/ffi/test_modules/native_sum_types_module.ar
+native gate/ffi/test_modules/native_same_result_module.ar
 native gate/ffi/test_modules/native_rebound_receiver_module.ar
 native gate/ffi/test_modules/native_untyped_call_args_module.ar

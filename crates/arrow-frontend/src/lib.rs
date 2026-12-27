@@ -48,6 +48,8 @@ pub mod stmt_walk;
 pub mod ast_rewrite;
 #[path = "../../../src/default_fns.rs"]
 pub mod default_fns;
+#[path = "../../../src/builtin_instances.rs"]
+pub mod builtin_instances;
 #[path = "../../../src/nested_decorators.rs"]
 pub mod nested_decorators;
 #[path = "../../../src/nested_templates.rs"]

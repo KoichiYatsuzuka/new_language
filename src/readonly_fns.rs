@@ -93,6 +93,7 @@ struct Def<'a> {
 const READONLY_BUILTIN_FNS: &[&str] = &[
     "abs", "all", "any", "bool", "cbrt", "chr", "divmod", "enumerate", "exp", "exp10", "exp2", "float", "log", "log10", "log2", "getenv", "hash", "int", "isinstance",
     "len", "max", "min", "ord", "pow", "print", "range", "repr", "round", "sorted", "sqrt", "str", "sum", "type", "zip",
+    crate::builtin_names::FLOAT_SUM, crate::builtin_names::COMPLEX_SUM,
 ];
 
 /// 戻り値の型として認めるもの（受けた値の中身を指さない）。

@@ -1,0 +1,21 @@
+# builtin_templates.ar — list などを受け取る組み込み関数は、結果の型が引数の要素の型から決まる
+#
+# 対になるエラーの例: builtin_templates_error.ar
+#
+# `sum` / `min` / `max` / `sorted` / `list` などはテンプレートの関数で、型引数は書かずに引数の型から決まる:
+#   fn sum[T](iterable: Iterable[T], start: T = 0) -> T
+let prices: list[float] = []
+let total: float = sum(prices)
+print(total, sum(prices, 1))                    # 0.0 1.0（足すものが無くても float）
+print(sum([1, 2]), sum([1, 2], 0.5))            # 3 3.5
+
+let zs: list[complex] = []
+print(sum(zs))                                  # 0j
+
+let days: list[list[float]] = [[1.5, 2.0], []]
+print(list(map(sum, days)))                     # [3.5, 0.0]
+
+let top: float = max(prices, default = 0.0)
+let ranked: list[str] = sorted(["b", "a"])
+let numbered: list[tuple[int, str]] = list(enumerate(ranked))
+print(top, ranked, numbered)                    # 0.0 ['a', 'b'] [(0, 'a'), (1, 'b')]

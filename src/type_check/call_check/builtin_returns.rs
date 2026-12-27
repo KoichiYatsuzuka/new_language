@@ -6,28 +6,6 @@ use super::*;
 use crate::ast::BinOp;
 use crate::type_check::binop_types::{infer_binop_result, int_pow_result};
 
-/// 要素が `elem` の `sum(xs, start)` の型。数どうしは広い方、`start` のある足し算は、足しても型が変わらないものだけ。
-///
-/// 例: `sum([1.5], 1)` は `float`、`sum([[1], [2]], [])` は `list[int]`、`sum(["a"], 1)` は `None`
-fn sum_type(elem: &InferredType, start: Option<&InferredType>) -> Option<InferredType> {
-    use InferredType as T;
-    let rank = |t: &T| match t {
-        T::Bool | T::Int => Some(0),
-        T::Float => Some(1),
-        T::Complex => Some(2),
-        _ => None,
-    };
-    if let (Some(e), Some(s)) = (rank(elem), rank(start.unwrap_or(&T::Int))) {
-        return Some([T::Int, T::Float, T::Complex][e.max(s)].clone());
-    }
-    match (elem, start?) {
-        // 空の `[]` から始める
-        (T::ListOf(_), T::ListOf(s)) if **s == T::Never => Some(elem.clone()),
-        (e, s) if e == s && infer_binop_result(&BinOp::Add, s, e) == *s => Some(e.clone()),
-        _ => None,
-    }
-}
-
 impl TypeChecker {
     /// 組み込み関数 `name` の呼び出しの結果の型。`spread` は、展開した引数（`*xs` / `**d`）の要素の型。
     pub(super) fn builtin_fn_return(
@@ -92,7 +70,7 @@ impl TypeChecker {
     }
 
     /// どれかの型 `types` の値の型。分からない型が混ざれば `None`。
-    fn joined(&self, types: Vec<InferredType>) -> Option<InferredType> {
+    pub(super) fn joined(&self, types: Vec<InferredType>) -> Option<InferredType> {
         if types.iter().any(|t| matches!(t, InferredType::Unresolved | InferredType::Any)) {
             return None;
         }
@@ -100,7 +78,7 @@ impl TypeChecker {
     }
 
     /// `next(it)` の型。
-    fn next_type(&self, it: &InferredType) -> Option<InferredType> {
+    pub(super) fn next_type(&self, it: &InferredType) -> Option<InferredType> {
         match it {
             InferredType::IteratorOf(e) => Some((**e).clone()).filter(|t| *t != InferredType::Unresolved),
             t => self.no_arg_method_return(t, "__next__"),
@@ -150,8 +128,8 @@ impl TypeChecker {
         Some(T::DictOf(Box::new(self.joined(keys)?), Box::new(self.joined(values)?)))
     }
 
-    /// 組み込み**関数**の戻り値型（分かるものだけ）。`enumerate` / `zip` は引数から組み立て、
-    /// 他は宣言ファイル `builtins.ars` の戻り値の型（`builtins::return_type`）。
+    /// 組み込み**関数**の戻り値型（分かるものだけ）。宣言がテンプレートのもの（`enumerate` / `sum` …）は引数から型引数を決め
+    /// （`builtin_templates.rs`）、`zip` / `map` などはここで組み立て、他は宣言ファイル `builtins.ars` の戻り値の型（`builtins::return_type`）。
     ///
     /// ⚠⚠ **`enumerate` / `zip` に型が付いていなかった**ので、
     /// `for i, c in enumerate(xs):` のループ変数が `Unresolved` 止まりになり、
@@ -176,12 +154,11 @@ impl TypeChecker {
                 other => other,
             }
         };
+        // 並びを受け取る関数（`sum` / `max` / `sorted` / `list` …）は、宣言がテンプレート（open_bugs.md の #201）
+        if let Some(decl) = crate::type_check::builtins::template(name) {
+            return self.builtin_template_return(name, &decl, arg_data);
+        }
         match name {
-            // `enumerate(xs)` / `enumerate(xs, start)` → (index, 要素) の列。
-            "enumerate" => {
-                let (_, first) = arg_data.first()?;
-                Some(T::IteratorOf(Box::new(T::Tuple(vec![T::Int, elem(first)]))))
-            }
             // `zip(a, b, ...)` → 各列の要素を並べたタプルの列。
             "zip" => {
                 if arg_data.is_empty() {
@@ -191,37 +168,7 @@ impl TypeChecker {
                 Some(T::IteratorOf(Box::new(T::Tuple(ts))))
             }
             // 真偽を返す Python の組み込み（python_builtins_plan.md のフェーズ 2）。
-            "isinstance" | "hasattr" | "issubclass" | "callable" | "all" | "any" => Some(T::Bool),
-            // 集計（タスク 3-2）。⚠ 要素の型が分からないときは `None`（`Any` にすると下流が静的なエラーになる）。
-            "sorted" | "reversed" | "min" | "max" | "sum" => {
-                let positional: Vec<&T> =
-                    arg_data.iter().filter(|(k, _)| k.is_none()).map(|(_, t)| t).collect();
-                let kw = |n: &str| arg_data.iter().find(|(k, _)| k.as_deref() == Some(n)).map(|(_, t)| t);
-                let known_elem = |t: &T| match self.iter_element_type(t) {
-                    T::Unresolved | T::Any => None,
-                    e => Some(e),
-                };
-                match (name, positional.as_slice()) {
-                    ("sorted", [t]) => known_elem(t).map(|e| T::ListOf(Box::new(e))),
-                    ("reversed", [t]) => known_elem(t).map(|e| T::IteratorOf(Box::new(e))),
-                    // `default=` は、要素が無いときの答え
-                    ("min" | "max", [t]) => match (known_elem(t), kw("default")) {
-                        (Some(e), Some(d)) => self.joined(vec![e, d.clone()]),
-                        (e, None) => e,
-                        (None, Some(_)) => None,
-                    },
-                    ("min" | "max", ts) if !ts.is_empty() => self.joined(ts.iter().map(|t| (*t).clone()).collect()),
-                    ("sum", [t]) => sum_type(&known_elem(t)?, kw("start")),
-                    ("sum", [t, start]) => sum_type(&known_elem(t)?, Some(start)),
-                    _ => None,
-                }
-            }
-            // イテレータの次の要素。既定値は、要素が無いときの答え（open_bugs.md の #180。以前は型が付かず、どの型の変数にも入った）
-            "next" => match arg_data {
-                [(None, t)] => self.next_type(t),
-                [(None, t), (None, d)] => self.joined(vec![self.next_type(t)?, d.clone()]),
-                _ => None,
-            },
+            "isinstance" | "hasattr" | "issubclass" | "callable" => Some(T::Bool),
             // 変換・遅延の組み込み（タスク 3-3）。`map` は `f` の型に戻り値があるときだけ
             "map" => match arg_data.first()? {
                 (None, T::Function { return_type, .. }) => Some((**return_type).clone()),
@@ -240,16 +187,6 @@ impl TypeChecker {
             },
             "hash" | "ord" => Some(T::Int),
             "chr" | "hex" | "oct" | "bin" | "ascii" | "format" => Some(T::Str),
-            "filter" | "iter" => {
-                let src = match (name, arg_data) {
-                    ("filter", [_, (None, t)]) | ("iter", [(None, t)]) => Some(t),
-                    _ => None,
-                };
-                src.and_then(|t| match self.iter_element_type(t) {
-                    T::Unresolved | T::Any => None,
-                    e => Some(T::IteratorOf(Box::new(e))),
-                })
-            }
             "abs" => match arg_data {
                 [(None, T::Int)] => Some(T::Int),
                 [(None, T::Bool)] => Some(T::Int),
@@ -295,24 +232,6 @@ impl TypeChecker {
                 }
                 _ => None,
             },
-            // `list()` は `[]` と同じ（要素型 `Never`）、`list(xs)` は要素の list（タスク 1-7）。
-            // ⚠ 要素型が分からない（Python 由来の値など）ときは `None`（`list[Any]` にすると要素の操作が静的なエラーになる）。
-            "list" => match arg_data {
-                [] => Some(T::ListOf(Box::new(T::Never))),
-                [(None, t)] => match self.iter_element_type(t) {
-                    T::Unresolved => None,
-                    e => Some(T::ListOf(Box::new(e))),
-                },
-                _ => None,
-            },
-            "set" => match arg_data {
-                [] => Some(T::SetOf(Box::new(T::Never))),
-                [(None, t)] => match self.iter_element_type(t) {
-                    T::Unresolved => None,
-                    e => Some(T::SetOf(Box::new(e))),
-                },
-                _ => None,
-            },
             // 要素の数は、タプルからでなければ分からない
             "tuple" => match arg_data {
                 [] => Some(T::Tuple(Vec::new())),
@@ -323,15 +242,6 @@ impl TypeChecker {
             "dict" => self.dict_type(arg_data),
             // `bytes(..)`（タスク 3-1）。どの形でも bytes（失敗は実行時のエラー）。
             "bytes" => Some(T::Bytes),
-            // `frozenset()` / `frozenset(xs)`（タスク 3-1）。`list(..)` と同じ考え方。
-            "frozenset" => match arg_data {
-                [] => Some(T::FrozenSetOf(Box::new(T::Never))),
-                [(None, t)] => match self.iter_element_type(t) {
-                    T::Unresolved => None,
-                    e => Some(T::FrozenSetOf(Box::new(e))),
-                },
-                _ => None,
-            },
             // 他の組み込み関数は宣言（`src/built_in_stab/builtins.ars`）の戻り値の型
             // （`open` → `FileObject`・`repr` → `str` …）。宣言に型が無いものは `None`（従来どおり）。
             _ => crate::type_check::builtins::return_type(name),

@@ -266,7 +266,9 @@ mod a_axis_invariants {
         assert!(missing.is_empty(), "組み込みの大域が型検査の表に無い: {missing:?}");
         // ② VM が `CallBuiltin` を出す組み込み関数
         for name in crate::vm::compiler::VM_BUILTIN_NAMES {
-            assert!(is_runtime_builtin_name(name), "組み込み関数 '{name}' が型検査の表に無い");
+            // 具体化した名前（`sum[float]`・open_bugs.md の #201）は型検査が付けるもので、表にあるのは元の名前
+            let written = crate::builtin_names::builtin_instance_base(name).unwrap_or(name);
+            assert!(is_runtime_builtin_name(written), "組み込み関数 '{name}' が型検査の表に無い");
         }
         // ③ 組み込み関数の表（`eval/builtins.rs` の `"name" =>` のアーム）
         for line in include_str!("../eval/builtins.rs").lines() {
@@ -277,7 +279,7 @@ mod a_axis_invariants {
             if !t.contains("=>") {
                 continue;
             }
-            for alt in head.split('|') {
+            for alt in head.split('|').filter(|a| a.trim().starts_with('"')) {
                 let n = alt.trim().trim_matches('"');
                 if !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                     assert!(is_runtime_builtin_name(n), "組み込み関数 '{n}' が型検査の表に無い");
@@ -346,7 +348,7 @@ mod a_axis_invariants {
             if !t.contains("=>") {
                 continue;
             }
-            for alt in head.split('|') {
+            for alt in head.split('|').filter(|a| a.trim().starts_with('"')) {
                 let n = alt.trim().trim_matches('"');
                 // ⚠ `__` で始まる名前は内部の組み込み（python_builtins_plan.md）。
                 //   利用者が書く名前ではないので宣言しない（補完に出さない・⑤ の `__` のメソッドと同じ扱い）。

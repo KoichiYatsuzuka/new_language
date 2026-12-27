@@ -31,6 +31,7 @@ mod nested_defs;
 // 構文木を書き直すパスの共通の歩き方と、制御構文を含む既定値を関数に出すパス（full_compile_plan.md 5-6・6-4）。
 mod ast_rewrite;
 mod default_fns;
+mod builtin_instances;
 mod nested_decorators;
 mod nested_templates;
 mod trait_class_fns;

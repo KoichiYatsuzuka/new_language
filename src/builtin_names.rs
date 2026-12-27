@@ -195,6 +195,16 @@ mod tests;
 ///   として登録されているのに、ここに無かったので `let p: pointer = id(x)` や `p is pointer` が「知らない型」になっていた。
 pub(crate) const BUILTIN_NEW_TYPES: [(&str, &str); 4] = [("Path", "str"), ("Index", "int"), ("Size", "int"), ("pointer", "uint")];
 
+/// 具体化した組み込み関数の名前（open_bugs.md の #201）。結果の型が `float` / `complex` と分かる `sum` の呼び出しを、型検査の後でこの名前にする
+/// （`crate::builtin_instances`）。足すものが無くても `0.0` / `0j`。`[` は利用者の名前に使えない。
+pub(crate) const FLOAT_SUM: &str = "sum[float]";
+pub(crate) const COMPLEX_SUM: &str = "sum[complex]";
+
+/// 具体化した組み込み関数の名前なら、元の名前（`sum[float]` → `sum`）。
+pub(crate) fn builtin_instance_base(name: &str) -> Option<&'static str> {
+    matches!(name, FLOAT_SUM | COMPLEX_SUM).then_some("sum")
+}
+
 /// `name` は組み込みの `new_type` か（型レジストリでの別の綴り `__builtins__.Path` も・`module_path::builtin_name`）。
 pub(crate) fn is_builtin_new_type(name: &str) -> bool {
     let name = crate::module_path::builtin_name(name).unwrap_or(name);

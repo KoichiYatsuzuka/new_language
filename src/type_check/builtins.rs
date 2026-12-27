@@ -17,6 +17,7 @@
 //!   `int` / `float` / `str` / `bool` は「型の値を呼ぶとその型」の規則（`call_check`）が付ける。
 //! - 仮引数で呼び出しの引数を検査する（[`call_decl`]・`call_check` の `check_builtin_call`）。
 //!   [`GLOBAL_FNS`]（`range` / `len`）は大域の関数型として登録するので、その経路（`check_fn_type_call`）で検査される。
+//! - `fn sum[T](..) -> T` のようなテンプレートの宣言は、呼び出しの引数の型から `T` を決めて戻り値の型にする（[`template`]）。
 //! - `let ...: T`（`print` / `zip`）は**個数自由の位置引数**（[`BuiltinFn::variadic`]）。
 //!   それと並べた固定の仮引数（既定値つき）は**キーワード専用**（`min(xs, key = f)`・[`BuiltinFn::params`]）。
 //!
@@ -53,8 +54,25 @@ pub(crate) struct BuiltinFn {
     /// ⚠ Arrow の可変長引数（呼ぶ側が `f(... = a, b)`）とは呼び方が違う。キーワード引数は
     ///   [`Self::params`] の名前のものだけ受け取る。
     pub variadic: Option<InferredType>,
-    /// 戻り値の型。注釈が無いもの（静的に決まらない）は `None`。
+    /// 戻り値の型。注釈が無いもの（静的に決まらない）と、型引数で決まるもの（[`Self::template`]）は `None`。
     pub ret: Option<InferredType>,
+    /// テンプレートの宣言（`fn sum[T](iterable: Iterable[T], start: T = 0) -> T`）なら、型引数を含んだままの型。
+    /// ⚠ [`Self::params`] と [`Self::variadic`] では、型引数を含む型は `Any`（渡せるかは `check_builtin_operand_methods` が見る）。
+    pub template: Option<BuiltinTemplate>,
+}
+
+/// テンプレートの組み込み関数の宣言（open_bugs.md の #201・利用者の決定 2026-12-27）。型引数は書かずに、引数の型から決める
+/// （`call_check/builtin_templates.rs`）。
+#[derive(Clone)]
+pub(crate) struct BuiltinTemplate {
+    /// 仮引数の名前と、書いたとおりの型（注釈が無ければ `Any`）
+    pub params: Vec<(String, InferredType)>,
+    /// `let ...: T` の、書いたとおりの型
+    pub variadic: Option<InferredType>,
+    /// 戻り値の型。型引数を含まないもの（`all` の `bool`）は `None`（[`BuiltinFn::ret`] にある）
+    pub ret: Option<InferredType>,
+    /// 型引数の名前
+    pub type_params: Vec<String>,
 }
 
 /// `builtins.ars` を解析した結果。
@@ -95,31 +113,37 @@ fn parse_table() -> Declarations {
         }
     };
     for stmt in stmts {
-        let Stmt::FnDef { name, params, return_type, .. } = stmt else {
+        let Stmt::FnDef { name, params, return_type, template_params, .. } = stmt else {
             if matches!(stmt, Stmt::EnumDef { .. } | Stmt::ClassDef { .. } | Stmt::ProtocolDef { .. }) {
                 table.types.push(stmt);
             }
             continue;
         };
-        let variadic = params.iter().find(|p| p.variadic).map(|p| {
-            p.type_ann.as_deref().and_then(InferredType::from_ann).unwrap_or(InferredType::Any)
+        let type_params: Vec<String> = template_params.into_iter().map(|p| p.name).collect();
+        let written = |ann: Option<&str>| ann.and_then(InferredType::from_ann).unwrap_or(InferredType::Any);
+        let generic = |t: &InferredType| super::type_subst::mentions_any_name(t, &type_params);
+        // 型引数を含む型は、何でも受け取る型として検査する
+        let checked = |ann: Option<&str>| Some(written(ann)).filter(|t| !generic(t)).unwrap_or(InferredType::Any);
+        let ret = return_type.as_deref().and_then(InferredType::from_ann);
+        let template = (!type_params.is_empty()).then(|| BuiltinTemplate {
+            params: params.iter().filter(|p| !p.variadic).map(|p| (p.name.clone(), written(p.type_ann.as_deref()))).collect(),
+            variadic: params.iter().find(|p| p.variadic).map(|p| written(p.type_ann.as_deref())),
+            ret: ret.clone().filter(|t| generic(t)),
+            type_params: type_params.clone(),
         });
+        let variadic = params.iter().find(|p| p.variadic).map(|p| checked(p.type_ann.as_deref()));
         let params = params
             .iter()
             .filter(|p| !p.variadic)
             .map(|p| FnTypeParam {
                 name: p.name.clone(),
                 mutable: p.mutable,
-                ty: p
-                    .type_ann
-                    .as_deref()
-                    .and_then(InferredType::from_ann)
-                    .unwrap_or(InferredType::Any),
+                ty: checked(p.type_ann.as_deref()),
                 has_default: p.default.is_some(),
             })
             .collect();
-        let ret = return_type.as_deref().and_then(InferredType::from_ann);
-        table.fns.insert(name, BuiltinFn { params, variadic, ret });
+        let ret = ret.filter(|t| !generic(t));
+        table.fns.insert(name, BuiltinFn { params, variadic, ret, template });
     }
     table
 }
@@ -138,6 +162,11 @@ pub(super) fn return_type(name: &str) -> Option<InferredType> {
         return None;
     }
     TABLE.with(|t| t.fns.get(name).and_then(|f| f.ret.clone()))
+}
+
+/// 結果の型が型引数で決まる組み込み関数 `name` の宣言（`list(xs)` などの型の変換も含む）。ほかは `None`。
+pub(super) fn template(name: &str) -> Option<BuiltinTemplate> {
+    TABLE.with(|t| t.fns.get(name)?.template.clone()).filter(|t| t.ret.is_some())
 }
 
 /// 組み込み関数 `name` の呼び出しの検査に使う宣言。組み込みでない・型の変換なら `None`。

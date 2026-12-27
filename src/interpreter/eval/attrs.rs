@@ -271,7 +271,7 @@ impl Interpreter {
             // （`^` の `.type` は型の値を返すので、文字列としては `.name` で取り出す）。
             Value::Type(t) => match attr {
                 // `__name__` / `__qualname__` は Python の名前（`type(3).__name__` は `int`・タスク 2-2）。
-                "name" | "__name__" | "__qualname__" => Ok(Value::str(t.as_str())),
+                "name" | "__name__" | "__qualname__" => Ok(Value::str(crate::builtin_names::builtin_instance_base(t).unwrap_or(t))),
                 // 組み込み関数の docstring は持たない（型検査が関数の `__doc__` を `Option[str]` とするのに合わせる・タスク 1-14）。
                 "__doc__" if crate::interpreter::eval::is_builtin_function_name(t) => Ok(Value::None),
                 _ => Err(format!("AttributeError: type '{t}' has no attribute '{attr}'")),

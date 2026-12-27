@@ -292,7 +292,10 @@ impl Interpreter {
     /// 2. 結果が float になったら、float は **Neumaier の補償つき**で足す（int はそのまま足す）
     /// 3. それ以外は `+` で足す
     /// ⚠ 文字列は CPython と同じく `TypeError`（`''.join` を促す）。
-    pub(crate) fn py_sum(&mut self, args: Vec<Value>, mut kw: Vec<(String, Value)>) -> Result<Value, String> {
+    /// ⚠ 結果の型は要素の型に合わせる（open_bugs.md の #201・利用者の決定 2026-12-27）: `name` が `sum[float]` / `sum[complex]`（型検査が
+    ///   具体化した呼び出し）なら、始める値をその型にするので、足すものが無くても `0.0` / `0j`（CPython は `0`）。素の `sum`（引数の型が
+    ///   静的に分からない）は、`float` の配列の `list` なら `float` とする。
+    pub(crate) fn py_sum(&mut self, name: &str, args: Vec<Value>, mut kw: Vec<(String, Value)>) -> Result<Value, String> {
         let n = args.len();
         let mut it = args.into_iter();
         let iterable = it
@@ -310,6 +313,17 @@ impl Interpreter {
         if matches!(start, Value::Str(_)) {
             return Err("TypeError: sum() can't sum strings [use ''.join(seq) instead]".to_string());
         }
+        let floats = matches!(&iterable, Value::List(l) if matches!(l.borrow().elems(), crate::interpreter::value::ListElems::F64(_)));
+        let start = match (name, start) {
+            (crate::builtin_names::COMPLEX_SUM, s) => match s {
+                Value::Int(_) | Value::Bool(_) | Value::Float(_) => self.call_type_by_name_evaled("complex", vec![s])?,
+                s => s,
+            },
+            (crate::builtin_names::FLOAT_SUM, Value::Int(n)) => Value::Float(n as f64),
+            (crate::builtin_names::FLOAT_SUM, Value::Bool(b)) => Value::Float(b as i64 as f64),
+            (_, Value::Int(n)) if floats => Value::Float(n as f64),
+            (_, s) => s,
+        };
         let state = self.py_iter_state(iterable)?;
         let add = |me: &mut Self, a: Value, b: Value| -> Result<Value, String> {
             let b = if let Value::Bool(x) = b { Value::Int(x as i64) } else { b };
