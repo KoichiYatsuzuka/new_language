@@ -56,6 +56,7 @@
 | `--compile <file.ar>` | 展開と型検査まで同じ。実行はせず、`.arc`（ソースとネイティブコード）と `.ars`（型スタブ）を書き出す |
 | `--standalone <file.ar> -o <dir>` | `--compile` と同じことを、import で届く全モジュールに行い、1 つのフォルダにまとめる。`<dir>/<file>.exe` を走らせると、`arrow.exe` も `.ar` も無しで `arrow <file.ar>` と同じに動く（引数・終了コードも同じ）。`arrow.exe` の隣の `arrow_runtime.dll` と `arrow_launcher.exe` を写すので、3 つを同じフォルダに置いておく。Python のモジュールはプログラムのものだけを写す（[10_imports.md](10_imports.md)）。C / C++・C#・JS・Rust の import はエラー。できたプログラムにインタープリターは無いので、機械語にならない文（`break_point`）があればビルドのエラー。元のソースも含まないので、エラーの表示はファイル名・行・列・関数の名前だけになる（[08_exceptions.md](08_exceptions.md)）。モジュールの `.arc` はそのプログラム専用で、`arrow` に渡したり import したりはできない |
 | `--standalone-exe <file.ar> -o <dir>` | `--standalone` と同じプログラムを、`<dir>/<file>.exe` の 1 つだけにする（モジュールの機械語は exe に直接リンクする）。`arrow.exe` の隣の `arrow_standalone_rt.lib` とリンクして作る。Python のモジュールも exe の中から読む（例題 `examples/apps/one_exe.ar`） |
+| `--target <os>-<cpu>`（`--compile`・`--standalone`・`--standalone-exe` に付ける） | 同じプログラムを、別の OS・CPU 向けに作る。名前は `windows-x86_64`・`windows-aarch64`・`linux-x86_64`・`linux-aarch64`・`linux-riscv64`・`macos-x86_64`・`macos-aarch64`。どの機械で作るときも、要るのは clang・lld と、`arrow` のフォルダの `targets/<os>-<cpu>/` に置いた相手向けの部品だけ（相手の OS の SDK や C のライブラリは要らない）。部品が無い・この `arrow` と別のソースから作ったものなら、取り方を示すエラー。できた `.arc` とプログラムは、相手の OS・CPU だけで動く。付けなければ、この機械向け。`--bundle` は、相手をフォルダから知るので要らない |
 | `--repl` | 入力したブロックごとに展開・型検査して実行する。型検査は前のブロックで実行した変数・関数・クラスを知っている。静的なエラーがあればそのブロックを実行しない（エラーは `<repl:N>:行:列: StaticTypeError: ..` の 1 行ずつ。`N` はブロックの番号）。警告は表示して実行する。関数・クラスは後のブロックで定義し直せる（変数の宣言し直しはファイルと同じくエラー）。実行時のエラーはトレースバックを出す（open_bugs.md の #5） |
 | デバッガ（`break_point`） | 実行を止めて対話する。止まった中で入力したコードには展開器は走らない（[11_special_features.md](11_special_features.md)） |
 | VS Code 拡張 | 字句解析から型検査までを同じコード（wasm）で行う。実行はしない |
@@ -91,6 +92,7 @@ arrow --compile <file.ar>              # .arc / .ars を作る（ネイティブ
 arrow --standalone <file.ar> -o <dir>  # 届く全モジュールを <dir>/modules/ にコンパイルし、<dir>/<file>.exe を作る
 arrow --standalone-exe <file.ar> -o <dir>  # 同じプログラムを exe 1 つ（<dir>/<file>.exe）にまとめる
 arrow --bundle <dir> -o <file.exe>     # --standalone で作ったフォルダの modules/ を、ソースなしで exe 1 つにまとめる
+arrow --standalone-exe <file.ar> -o <dir> --target linux-aarch64   # 別の OS・CPU 向けに作る（--compile・--standalone でも同じ）
 arrow --compile-cs <file.dll>          # .NET の DLL から .ars スタブを作る
 arrow --gen-cs-exports <managed.dll> [-o <file.cs>]   # cs-dll の export（C#）を作る
 arrow <file.ar> --key value --flag     # スクリプトに引数を渡す

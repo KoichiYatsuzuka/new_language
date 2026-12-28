@@ -9,6 +9,9 @@
 #
 # - exe を作るには `arrow.exe` の隣に `arrow_standalone_rt.lib` が要る（配布物には入っている。ソースからは
 #   `cargo build --release -p arrow -p arrow-standalone`）。機械語を作るので clang も要る。
+# - 別の OS・CPU 向けにも作れる: `arrow --standalone-exe examples/apps/one_exe.ar -o out --target linux-aarch64` は、Linux AArch64 で動く
+#   `out/one_exe` を作る。その相手向けの部品（`arrow-<版>-target-linux-aarch64.tar.gz`）を `arrow` のフォルダに展開しておき、clang と lld を入れる。
+#   Windows から写したファイルには、相手の機械で 1 回だけ `chmod +x one_exe` が要る。
 # - `arrow --standalone`（`-exe` なし）は、同じプログラムを exe と付属 DLL と `modules/` のフォルダにする。
 # - C / C++・C#・JS・Rust の import は、exe を作るときにエラーになる。`import[py]` は使えるが、動かす PC に Python 3.12 が要る。
 

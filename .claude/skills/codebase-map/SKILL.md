@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (677 files, 254132 lines)
+src/  (677 files, 254146 lines)
   alloc.rs (112)
   ar_config.rs (301)
   arc_format.rs (376)
@@ -578,10 +578,10 @@ src/  (677 files, 254132 lines)
       metafn.rs (356)
       mod.rs (37)
   partial_compiler/
-    linker.rs (189)
+    linker.rs (199)
     mod.rs (27)
     module_compiler.rs (721)
-    standalone.rs (927)
+    standalone.rs (928)
     stub_gen.rs (414)
     llvm_codegen/
       blk.rs (970)
@@ -680,7 +680,7 @@ src/  (677 files, 254132 lines)
       codegen/
         tests.rs (27)
     standalone/
-      tests.rs (280)
+      tests.rs (283)
   program_image/
     runtime_tree.rs (516)
   readonly_fns/
@@ -1007,7 +1007,7 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   gate_judge.ps1 (240)
   gate_kinds.ps1 (68)
   gate_run.ps1 (265)
-  gates_every_time.ps1 (102)
+  gates_every_time.ps1 (109)
   gen_builtin_py_stubs.ps1 (14)
   generate-codebase-map.ps1 (115)
   handle_census.ps1 (209)
@@ -1055,7 +1055,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   enum_member_type_plan.md (224)
   eval_core_extraction_plan.md (186)
   ffi_value_exchange_plan.md (1851)
-  full_compile_log.md (1778)
+  full_compile_log.md (1921)
   FUTURE_FEATURE.md (558)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
@@ -1092,8 +1092,8 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
 
 (repo root)
   ar_config.json (38)
-  CLAUDE.md (248)
-  README.md (390)
+  CLAUDE.md (249)
+  README.md (397)
 ```
 _Generated 2026-12-28 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

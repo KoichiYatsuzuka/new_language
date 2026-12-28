@@ -1864,3 +1864,58 @@ CI（`made_programs.yml`・`made-2` のタグ）。Windows x86-64 で作り、�
 
 ### ゲート
 - `gates_every_time`: 1,347 / 1,347。ソースもスクリプトも変えていないので、`standalone_gate`・`compare_native_ir`・`cargo test` は走らせていない（8-7 の結果のまま）。
+
+## 8-9 文書・禁止の形のテスト・全部のゲート（2026-12-28）
+
+### 直したもの
+- **実行の許可**: `--standalone` は、起動用のプログラムと付属の共有ライブラリを写すときに、部品のファイルの許可に頼らず、必ず実行の許可を付ける（`linker::allow_to_run`。`--standalone-exe` と
+  `--bundle` が使っていたものを 1 つの関数にした）。Linux x86-64 の仮想マシンで、部品のファイルから実行の許可を外して、自分向け（指定なし）・Linux x86-64・Linux AArch64・macOS AArch64 向けに
+  `--standalone`・`--standalone-exe`・`--bundle` で作り、できた 12 個の全部に許可（755）が付いた。x86-64 の 6 個はそのまま走った。
+- Windows の上で作ったプログラムには許可を付けられない（Windows のファイルにこの許可が無い）ので、写した先で 1 回だけ `chmod +x` が要る。README と例題に書いた。
+- **`syntax_cov.ps1` が落ちていた**: 依存型の文と式（`TagDef`・`Dep`・`7a47557b`・2026-12-23）が `src/syntax_cov.rs` の一覧に足されておらず、`population list is stale` で止まる。8-9 の変更とは関係が
+  なく、このゲートは「毎回」ではないので見つかっていなかった。一覧と、テストの中の数（44・33）を直した。
+
+### 禁止の形のテスト（`gate/cli/build_errors.txt`・`scripts/platforms/cli_errors.py`）
+- `gate/` のテストは `.ar` を走らせるものなので、コマンドの引数の誤りと、相手の部品が無いことは書けなかった。1 行に「引数 => エラーに入る文」を書く一覧を足し、`arrow` だけを置いた一時フォルダで
+  走らせる。exit が 1・エラーは標準エラー出力・標準出力は空・ファイルが増えも変わりもしないことを見る。
+- 14 件: 知らない相手 4・相手の部品が無い 3・この機械の部品が無い 2・引数の書き方 5。確かめそのものの負の対照（違う文・exit 0・標準出力への書き込み・ファイルの書き込み）は、どれも見つけた。
+- `gates_every_time.ps1`（Windows・約 1 秒）と `platform_gate.py`（部分の名前は `cli`・既定で走る）に入れた。
+
+### 文書
+- README: 相手向けに作る例・作る側として試験した機械・Linux で自分向けに作るときの GNU ld・Python を使うプログラムは作る側にも Python 3.12 が要ること。GNU ld は、Ubuntu 24.04 では `clang-18` の
+  依存に入っている（`dpkg -s clang-18` の `Depends: .. libc6-dev, binutils`）。
+- `docs/grammar/00_overview.md`（`--target` の行）・例題 `examples/apps/one_exe.ar` の先頭・`gate/README.md`・`CLAUDE.md`・スキル `partial-compile` と `release`（配るときは 7 つの相手の部品を全部置く:
+  部品が無いときのエラーが、そのファイルの名前を示すため）。
+
+### 件数
+| 試験 | Windows x86-64 | Linux x86-64（仮想マシン） |
+|---|---|---|
+| `gate/` | 1,347 / 1,347 | 1,346 / 1,346（Linux ではないことを見る 1 件を除く） |
+| `.arc` | 252 / 252 | 252 / 252 |
+| 禁止の形（`cli`） | 14 / 14 | 14 / 14 |
+| 目標 1 | 697 / 698・Python 146 / 146 | 842 / 844 |
+| 目標 2 | 697 / 698・Python 146 / 146 | 843 / 844 |
+
+- 落ちるのは前と同じ `recursion_limit` と、Linux の目標 1 の `modules.ar`。
+- Linux AArch64 と RISC-V 64 の仮想マシンでは、`cli` 14 / 14 と、Windows で作った `one_exe`、（AArch64 だけ）上の実行の許可の確かめで Linux x86-64 の上で作った 3 個を走らせた。`gate/` の全部と目標 1・2 は、
+  この 2 つでは走らせていない。
+- 7 つの相手の部品と、配る形のファイルを、このソースから作り直した。`examples/apps/one_exe.ar` を Windows から 7 つの相手向けに作れた（`--standalone-exe`）。
+
+### ほかのゲート（Windows x86-64）
+- `structure_check`・`stale_doc_refs`・`hash_eq_identity`: OK。`repl_session` 9・`debug_session` 9: 同じ。`compare_tm_grammar`: `SPILL` 0 件・キーワードの一覧が一致。`dependent_types`: 603 / 603。
+  `type_obligations`: 退行なし。`tw_stats`: 0 件。`syntax_cov`: 文 43 / 44・式 32 / 33（書いていないのは、対話的なデバッガの `DebugLet`・`DebugVar`）、`NESTED-GAP` 9 件。
+- `compare_native_ir`（基準は `b7642cb4` の exe）: 324 / 324 が同じ。
+- `check_examples`: 856 件が通り、`interop/event_external_handler` だけが落ちる（`import[rs] libm` のクレートがこの PC に無い）。
+- `cargo test -p arrow`: 1,837 件が通り、`test_real_dxlib_header_structs` だけが落ちる（DxLib のヘッダがこの PC に無い）。`arrow-runtime`・`arrow-launcher`・`arrow-standalone` は 14 / 14。
+- 単体テスト（`partial_compiler::standalone` の 8 件）は Linux x86-64 の仮想マシンでも通る（Windows の上でビルドして写した）。実行の許可の検査は、そこでだけ走る。
+- `standalone_gate`・`compare_native_ir`・`cargo test`・`check_examples` を走らせたあとで、`src/syntax_cov.rs` のテストの 2 行の空白だけを直した。`gates_every_time`・Linux の全部・部品は、直したあとのソースのもの。
+
+### 走らせていないもの
+- macOS の 2 つ・Windows AArch64・Linux AArch64・RISC-V 64 での `gate/` の全部と、その機械で作る目標 1・2: 最後に走らせたのはフェーズ 7 のソース（「7-2〜7-10」）。フェーズ 8 では、AArch64 と RISC-V 64 の
+  一部（8-3）と、Windows・Linux x86-64 で作ったプログラム（8-4〜8-8）だけ。RISC-V 64 のほかは CI（`platforms.yml`・push が要る）で走らせられる（計画書の U-18）。
+- `check_ptr_protocol`: `ar_config.json` の Visual Studio の場所がもう 1 台の PC のもので、この PC では走らない。`bridge/ptr_protocol/` と `PtrProtocolRaw` は触っていない。
+- `compare_wasm_frontend`・`compare_import_paths`・`compare_bytecode`・`compare_outputs`・`obj_census`・`gate_fresh_arc`: 見る所（lexer・parser・型検査・import・VM・生成コード）を触っていない。
+
+### 試験の進め方で踏んだ誤り
+- ⚠ 裏で待つ処理は、待つ相手が始まったことを先に確かめる。仮想マシンに無いスクリプトを呼んだまま終わりの行を待ち、9 分を無駄にした。
+- ⚠ 走っている間に PC がスタンバイに入ると（19:43〜20:02・Windows のイベントログ）、プログラムを作る処理が時間切れになり、目標 2 が 838 / 844 になった。もう一度走らせて 843 / 844（285 秒）。

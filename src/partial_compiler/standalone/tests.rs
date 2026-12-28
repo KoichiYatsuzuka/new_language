@@ -177,6 +177,9 @@ fn the_launcher_and_the_dll_are_copied_into_the_folder() {
     let dll = out.join(Target::HOST.lib_file(RUNTIME_DLL));
     assert_eq!((std::fs::read_to_string(&exe).unwrap(), std::fs::read_to_string(&dll).unwrap()), ("L1".into(), "D1".into()));
     assert!(out.join(MODULES_DIR).join("hello.arc").is_file());
+    // 写す元（ここでは文字列のファイル）に実行の許可が無くても、プログラムには付く
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&exe).unwrap().permissions()) & 0o111, 0o111);
     // 作り直すと置き換わる（一時ファイルは残らない）
     std::fs::write(d.join("bin/launcher"), "L2").unwrap();
     build_with(&d.join("app/hello.ar"), &out, Some(runtime.clone())).unwrap().unwrap();

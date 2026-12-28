@@ -117,11 +117,21 @@ fn link_in(dir: &Path, objects: &[&ModuleObject], lib: &Path, target: Target) ->
     std::fs::read(dir.join(PROGRAM)).map_err(|e| format!("Error: cannot read the linked program: {e}"))
 }
 
-/// プログラムのファイルを書く（Unix では、誰でも実行できる許可を付ける）。
+/// プログラムのファイルを書く。
 pub fn write_program(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::write(path, bytes)?;
-    #[cfg(unix)]
-    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    allow_to_run(path)
+}
+
+/// 誰でも実行できる許可を付ける（Unix。Windows のファイルにこの許可は無い）。
+#[cfg(unix)]
+pub fn allow_to_run(path: &Path) -> std::io::Result<()> {
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+}
+
+/// 誰でも実行できる許可を付ける（Unix。Windows のファイルにこの許可は無い）。
+#[cfg(not(unix))]
+pub fn allow_to_run(_: &Path) -> std::io::Result<()> {
     Ok(())
 }
 

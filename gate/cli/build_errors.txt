@@ -1,0 +1,28 @@
+# build_errors.txt — ファイルを作るコマンドの禁止の形（full_compile_plan.md 8-9）。scripts/platforms/cli_errors.py が走らせる。
+#
+# 1 行に 1 つ: <arrow の引数> => <エラーの表示に入る文> [| <文> ..]
+#   どれも、終了コードが 1 で、エラーを標準エラー出力に書き、標準出力には何も書かず、ファイルを 1 つも作らないこと。
+# 走らせる所: `arrow` だけを写した空のフォルダ（相手の部品も、この機械の部品も無い）。`hello.ar`（正しいプログラム）だけがある。
+#   {other} は、この機械ではない相手の名前（`linux-riscv64` など）。
+
+# 知らない相手
+--compile hello.ar --target linux-z80 => unknown target 'linux-z80' | (the targets are windows-x86_64, | usage: arrow --compile <file.ar>
+--standalone hello.ar -o out --target linux => unknown target 'linux' | usage: arrow --standalone <entry.ar>
+--standalone-exe hello.ar -o out --target Linux-x86_64 => unknown target 'Linux-x86_64' | usage: arrow --standalone-exe <entry.ar>
+--bundle out -o hello.exe --target win-x64 => unknown target 'win-x64' | usage: arrow --bundle
+
+# 相手の部品が無い（どこから取るかを示す）
+--compile hello.ar --target {other} => arrow has no parts for {other} | (installed: none) | -target-{other}.tar.gz | cross_build.py {other} --parts
+--standalone hello.ar -o out --target {other} => arrow has no parts for {other} | (installed: none) | -target-{other}.tar.gz | cross_build.py {other} --parts
+--standalone-exe hello.ar -o out --target {other} => arrow has no parts for {other} | (installed: none) | -target-{other}.tar.gz | cross_build.py {other} --parts
+
+# この機械の部品が無い
+--standalone hello.ar -o out => arrow_launcher | does not exist | cargo build --release
+--standalone-exe hello.ar -o out => arrow_standalone_rt | does not exist | cargo build --release
+
+# 引数の書き方
+--compile hello.ar --target => '--target' needs a target, such as linux-aarch64 | usage:
+--standalone hello.ar -o out --target {other} --target {other} => '--target' is written twice | usage:
+--standalone hello.ar -o out --fast => unknown option '--fast' | usage:
+--standalone hello.ar --target {other} => '-o <output folder>' is missing | usage:
+--compile-cs hello.dll --target {other} => '--target' does not work with this command | usage: arrow --compile-cs <file.dll>

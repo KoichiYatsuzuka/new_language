@@ -6,6 +6,7 @@
 #   1. 期待との照合（gate_expect と同じ・Test-GateResult）: 正常系は exit 0 で診断 0 件、禁止の形は期待したエラーで止まる
 #   2. VM に載らない構文が無いか（force_gate と同じ・stderr の VmForceError）
 #   3. 静的なエラーと警告の全部の種類に期待を持つテストがあるか（gate_kinds.ps1）
+#       → `--compile`・`--standalone` などが、だめな引数と足りない部品を断るか（platforms/cli_errors.py・約 1 秒・Python が要る）
 # 1 つでも落ちたら exit 1。最後の行は `GATES-EVERY-TIME: OK` か `GATES-EVERY-TIME: FAILED (…)`。
 #
 # - examples/ は対象にしない（利用者向けの見本・D-13 / D-16。リリースのときに scripts/release.ps1 が確かめる）。
@@ -89,6 +90,12 @@ if ($hits.Count -gt 0) { $failed += "force_gate $($hits.Count)" }
 & (Join-Path $PSScriptRoot 'gate_kinds.ps1') 6>&1 | Where-Object { "$_" -notmatch '^UNREACHABLE' } | ForEach-Object { Write-Host "$_" }
 if ($LASTEXITCODE -ne 0) { $failed += 'gate_kinds' }
 $times['judge'] = $sw.Elapsed.TotalSeconds
+
+# ── 4. ファイルを作るコマンドの禁止の形 ─────────────────────────────────────
+$sw = [Diagnostics.Stopwatch]::StartNew()
+& python -B -X utf8 (Join-Path $PSScriptRoot 'platforms\cli_errors.py') --bin (Split-Path -Parent $exe) | ForEach-Object { Write-Host "$_" }
+if ($LASTEXITCODE -ne 0) { $failed += 'cli_errors' }
+$times['cli_errors'] = $sw.Elapsed.TotalSeconds
 
 # ── まとめ ──────────────────────────────────────────────────────────────────
 Write-Host ''

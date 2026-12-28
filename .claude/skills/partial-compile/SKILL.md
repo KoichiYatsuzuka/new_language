@@ -2078,7 +2078,11 @@ machine). `--bundle` reads the target from the folder (`standalone.json`'s `runt
 `build_id::target_of_runtime`); a `--target` that disagrees is an error (8-5).
 For another machine clang gets `--target=.. -fuse-ld=lld` and links with the parts' `lib/` only (`TargetParts::module_link_args` / `program_link_args`, `-nostdlib`), so the build
 machine needs clang and lld, no C library or SDK of the target. A module that cannot be compiled is then an error, not a source-only `.arc`.
-Test: `scripts/platforms/platform_gate.py --make <dir> --target <os>-<cpu>` here, `--made <dir> --parts goal1,goal2` there.
+Test: `scripts/platforms/platform_gate.py --make <dir> --target <os>-<cpu>` here, `--made <dir> --parts goal1,goal2` there. Tested build machines: Windows x86-64 (all targets)
+and Linux x86-64 (for Linux AArch64, with only clang and lld visible; 8-8). Building for the machine itself uses clang's default linker, so a packaged Linux arrow needs GNU ld there.
+Errors for unknown targets, missing parts and unused arguments: `gate/cli/build_errors.txt`, run by `scripts/platforms/cli_errors.py` (part of `gates_every_time.ps1`; 8-9). ⚠ Add a line there with
+every new way a build command can refuse.
+⚠ On Unix the program always gets permission to run (`linker::allow_to_run`): parts unpacked on Windows and copied over have none.
 
 ### The parts a program is built from (`src/target_parts.rs`, `src/build_id.rs`, full_compile_plan.md 8-3)
 
