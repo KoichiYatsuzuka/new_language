@@ -1,0 +1,5 @@
+# import したモジュールのメタ関数の本体も検査する（metafn_env_plan.md 2-2）。エラーはモジュールのファイルの位置に出る。
+# expect-file: static RuntimeNameInMetafunction "hits"
+import metafn_body_mods.broken as broken
+
+print("unreachable")

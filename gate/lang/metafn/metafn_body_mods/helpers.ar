@@ -1,0 +1,7 @@
+# `metafn_body.ar` が使うモジュール
+const SUFFIX = "_id"
+
+exprconst fn tagged(name: str) -> Code:
+    let n = name + "_tag"
+    return code:
+        let <! n !> = 1

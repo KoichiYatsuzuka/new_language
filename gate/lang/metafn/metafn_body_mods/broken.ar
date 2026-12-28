@@ -1,0 +1,7 @@
+# `metafn_body_module_error.ar` が使うモジュール。呼ばれないメタ関数の本体に誤りがある
+let hits = 0
+
+exprconst fn uses_runtime(n: int) -> Code:
+    print(hits)
+    return code:
+        let a = <! n !>

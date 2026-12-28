@@ -177,6 +177,17 @@ fn terminal_width() -> usize {
         .unwrap_or(120)
 }
 
+/// 静的なエラーが 1 つでもあれば、診断を出して `Err`（表の形の文面）を返す。
+fn stop_on_static_errors(errors: &[type_check::StaticTypeError]) -> Result<(), String> {
+    for e in errors {
+        diag_out::static_diag("static", e.kind.name(), e.span.as_ref(), &e.detail_str());
+    }
+    if errors.is_empty() {
+        return Ok(());
+    }
+    Err(format_static_errors(errors))
+}
+
 /// 静的型エラーをテーブル形式にフォーマットして返す。
 fn format_static_errors(errors: &[type_check::StaticTypeError]) -> String {
     const R: &str = "\x1b[31m";
@@ -320,6 +331,8 @@ pub(super) fn prepare(entry: &Entry) -> Result<Option<Prepared>, String> {
     // ⚠⚠ **構文カバレッジより後**（上の早期 return）。展開すると `MetaFnDef` / `Quote` /
     //    `MetaDecorated` / `CodeBlock` が AST から消えるので、先に展開すると
     //    `syntax_cov` が「その構文は一度も書かれていない」と報告してしまう。
+    // メタ関数の本体は、展開の前に検査する（呼ばれないメタ関数も見る・metafn_env_plan.md 2-2）。
+    stop_on_static_errors(&meta_expand::check_bodies(&stmts))?;
     // ⚠ 消したメタ関数の一覧も受け取る。通常コードから呼ばれていたら実行時に `NameError` に
     //   なるので、その文面に理由を書き添える（タスク 3-8。下の実行ループ）。
     let (expanded, metafns) =
@@ -349,12 +362,7 @@ pub(super) fn prepare(entry: &Entry) -> Result<Option<Prepared>, String> {
         eprintln!("Warning: {w}");
         diag_out::static_diag("warning", w.kind.name(), w.span.as_ref(), &w.detail_str());
     }
-    for e in &type_errors {
-        diag_out::static_diag("static", e.kind.name(), e.span.as_ref(), &e.detail_str());
-    }
-    if !type_errors.is_empty() {
-        return Err(format_static_errors(&type_errors));
-    }
+    stop_on_static_errors(&type_errors)?;
 
     // 読むだけの関数の解析（copy_alloc_speed_plan.md 4-1・4-6）。`let` 仮引数・`let self` が `mut` の値を受けるときの複製を
     // 省くのに使う（`Interpreter::readonly_fns` → `Chunk::readonly_name` / `confined_writer_name` → `bind_call_arg`）。

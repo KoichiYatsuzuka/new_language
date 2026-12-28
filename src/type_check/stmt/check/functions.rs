@@ -160,6 +160,8 @@ impl TypeChecker {
         }
         self.check_params_annotated(name, params);
         match return_type {
+            // 純粋メタ関数の戻り値の型は省略できる（ファクトリ・補助の関数）
+            None if self.meta.is_some() => {}
             None => self.report_error(StaticTypeError {
                 kind: TypeErrorKind::Annotation(AnnotationError::MissingReturnTypeAnn { func_name: name.to_string() }),
                 span: None,
@@ -373,6 +375,10 @@ impl TypeChecker {
 
     /// 注釈の無い仮引数を報告する（`self` と可変長は除く）。`fn` と `gen` で共通。
     fn check_params_annotated(&mut self, func_name: &str, params: &[Param]) {
+        // メタ関数の仮引数の型は、まだ省略できる（metafn_env_plan.md 2-5 で必須にする）
+        if self.meta.is_some() {
+            return;
+        }
         for param in params.iter().filter(|p| p.name != "self" && !p.variadic && p.type_ann.is_none()) {
             self.report_error(StaticTypeError {
                 kind: TypeErrorKind::Annotation(AnnotationError::MissingParamTypeAnn {

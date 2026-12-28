@@ -1,0 +1,3 @@
+[33m<repl:5>:2:11[0m: [31mStaticTypeError[0m: argument 0 of '[1;35mone[0m' expects '[1;35mint[0m' but got '[1;35mstr[0m'
+[33m<repl:6>:2:11[0m: [31mStaticTypeError[0m: '[1;35mhits[0m' is declared at run time, so a metafunction cannot read it (it can use literals, its own parameters, results of other metafunctions, and `const`s)
+5

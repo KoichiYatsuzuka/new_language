@@ -119,6 +119,8 @@ pub(crate) fn infer_binop_result(
             (Str, Str) => Str,
             // bytes の連結（タスク 3-1）。`b"a" + "b"` は TypeError（CPython と同じ）。
             (Bytes, Bytes) => Bytes,
+            // メタ関数の中の断片の連結
+            (Code, Code) => Code,
             // 実測: `[1] + [2]` → `[1, 2]` ／ `(1,) + (2,)` → `(1, 2)`
             // ⚠ 要素型は合成する（連結なのでどちらの要素も現れる）。
             (ListOf(a), ListOf(b)) => ListOf(Box::new(join2(a, b))),

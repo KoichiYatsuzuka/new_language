@@ -38,7 +38,13 @@
         TypeChecker::check(&stmts)
     }
 
+    /// メタ関数の本体の型検査のエラーの種類（展開の前に走る検査・本番と同じ入口）。
+    fn body_kinds(source: &str) -> Vec<&'static str> {
+        let stmts = Parser::new(Lexer::new(source, "").tokenize(), None).parse_program().expect("parse error");
+        crate::meta_expand::check_bodies(&stmts).iter().map(|e| e.kind.name()).collect()
+    }
 
+mod metafn_bodies;
 mod variables;
 mod ptr_types;
 mod access;

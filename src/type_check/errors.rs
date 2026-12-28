@@ -186,6 +186,8 @@ pub enum TypeErrorKind {
     /// ⚠ 判定は保守的（`type_check::names` の doc）。プログラムのどこかで束縛される名前・組み込みの名前・
     ///   クラスや関数の名前は通す。
     UndefinedName { name: String },
+    /// メタ関数の本体で、実行時の宣言（最上位の `let` / `fn` / `class` など）を読んでいる（metafn_env_plan.md 2-2）。
+    RuntimeNameInMetafunction { name: String },
     /// クラスのメンバー（フィールド・`const`・`static mut`・メソッド）を**裸の名前で**読んでいる
     /// （name_scope_plan.md の 1-3）。実行時は `NameError`。メンバーは `self.x` / `C.K` で読む。
     BareClassMember {
@@ -252,6 +254,7 @@ impl TypeErrorKind {
             Self::NoSuchMember { .. } => "NoSuchMember",
             Self::AmbiguousTraitField { .. } => "AmbiguousTraitField",
             Self::UndefinedName { .. } => "UndefinedName",
+            Self::RuntimeNameInMetafunction { .. } => "RuntimeNameInMetafunction",
             Self::BareClassMember { .. } => "BareClassMember",
             Self::ModuleHasNoMember { .. } => "ModuleHasNoMember",
             Self::CannotImportName { .. } => "CannotImportName",
@@ -390,6 +393,11 @@ impl TypeErrorKind {
                 hl_q(name)
             ),
             Self::UndefinedName { name } => format!("name {} is not defined", hl_q(name)),
+            Self::RuntimeNameInMetafunction { name } => format!(
+                "{} is declared at run time, so a metafunction cannot read it (it can use literals, its own parameters, \
+                 results of other metafunctions, and `const`s)",
+                hl_q(name)
+            ),
             Self::BareClassMember { name, class_name, spelled } => format!(
                 "name {} is not defined ({} is a member of {}; write `{}`)",
                 hl_q(name),

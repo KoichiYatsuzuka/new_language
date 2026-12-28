@@ -254,10 +254,9 @@ impl TypeChecker {
             }),
 
             Stmt::MetaFnDef { name, return_type, is_placing, .. } => {
-                self.declare_meta_fn(name, return_type.as_deref(), *is_placing);
+                crate::type_check::meta_bodies::declare_meta_fn(self, name, return_type.as_deref(), *is_placing);
             }
-            // `quote` の検査も 1-5。式は `Code` 型でなければならない。
-            Stmt::Quote(_) => {}
+            Stmt::Quote(expr) => self.walk(expr),
             Stmt::TagDef { .. } => unreachable!("{}", crate::dep_syntax::not_lowered()),
             // ⚠ `!装飾子` は**包みなので透かして対象を検査する**。透かさないと
             //   装飾された宣言だけが型検査から抜け落ち、退行が緑のまま通る。

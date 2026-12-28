@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::ast::{Accessibility, Expr, FieldKind, Param, Stmt, TemplateParam};
+use crate::ast::{Accessibility, CodeLine, CodePiece, Expr, FieldKind, Param, Stmt, TemplateParam};
 pub use crate::type_check::meta_members::Projection;
 use crate::type_check::{refine::checked, without_values, MetaKind};
 
@@ -316,8 +316,7 @@ fn src_of(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaVal
 /// ⚠ 行の段数は**宣言の先頭からの相対**にする（§1.2 の B-1）。`quote` で置き直したとき、
 /// 置き先の段数に揃えられるように。
 /// ⚠ `Newline` / `Indent` / `Dedent` は行と段数に写して捨てる（`code:` の行と同じ形）。
-fn code_lines_of(r: &crate::ast::SrcRange) -> Vec<crate::ast::CodeLine> {
-    use crate::ast::{CodeLine, CodePiece};
+fn code_lines_of(r: &crate::ast::SrcRange) -> Vec<CodeLine> {
     use crate::token::Token;
     let mut lines: Vec<CodeLine> = Vec::new();
     let mut depth: i32 = 0;
@@ -475,7 +474,6 @@ fn param_record(p: &Param) -> Value {
 /// `code` は確かめる式（`if not <! c.code !>:` と差し込む）、`text` は書いたままの形、`message` は文面の文字列リテラル
 /// （`raise ValueError(<! c.message !>)`）。
 fn condition_record(m: &MetaValue, c: checked::Condition) -> Result<Value, String> {
-    use crate::ast::{CodeLine, CodePiece};
     use crate::token::{Span, Spanned, Token};
     let span = match &*m.decl {
         Stmt::FnDef { src: Some(r), .. } => r.tokens[r.start].span.clone(),

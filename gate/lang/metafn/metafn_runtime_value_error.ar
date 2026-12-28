@@ -9,24 +9,20 @@
 # それ以外（`let` / `mut` / 関数の返り値など）は**実行時にならないと値が無い**。
 # メタ関数は実行より前に走るので、読もうとしても存在しない。
 #
-# ⚠ そのままだと `NameError: 'runtime_v' is not defined` になり、
-#   「定義したのに無いと言われた」と読めてしまう。⇒ 実行時の宣言だと分かっている名前は
-#   そう言い直す。
+# メタ関数の本体の型検査が、実行時の宣言だと分かっている名前にそう言う（展開の前・metafn_env_plan.md 2-2）。
 #
 # ⚠ 成功例は `metafn.ar`（仮引数と `const` を使う）。
 #
 # 期待されるエラー:
-#   MetaError: while expanding 'choose': 'runtime_v' is declared at run time,
-#              so it is not available while expanding. ...
+#   'runtime_v' is declared at run time, so a metafunction cannot read it ...
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_runtime_value_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: expand MetaError "MetaError: while expanding 'choose': 'runtime_v' is declared"
 
 let runtime_v = 5
 
 exprconst !fn choose() -> None:
     # ⚠ ここが不正。`runtime_v` は実行時の変数。
-    if runtime_v > 3:
+    if runtime_v > 3:  # expect: static RuntimeNameInMetafunction
         quote code:
             print("big")
     quote code:

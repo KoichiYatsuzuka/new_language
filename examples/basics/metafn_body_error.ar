@@ -1,0 +1,21 @@
+# metafn_body_error.ar — メタ関数の本体の型検査。
+#
+# 本体は、展開を始める前に普通の関数と同じ規則で検査される。呼ばれないメタ関数の誤りも見つかる。
+#
+# 期待されるエラー:
+#   'title' is declared 'str' but initialized with 'list[meta_member]'
+#   'meta_function' has no member 'fields'
+#   'Code' has no member 'indnt'
+
+exprconst !fn wrong_type(m: meta_class) -> None:
+    let title: str = m.fields          # ⚠ `.fields` はフィールドの列。名前は `m.name`
+    quote m.code()
+
+exprconst !fn wrong_kind(m: meta_function) -> None:
+    print(m.fields)                    # ⚠ `.fields` を持つのは `meta_class`
+    quote m.code()
+
+exprconst !fn wrong_method(m: meta_class) -> None:
+    quote m.code().indnt()             # ⚠ `indent` の書き間違い
+
+print("unreachable")

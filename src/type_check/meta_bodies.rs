@@ -1,0 +1,136 @@
+// type_check/meta_bodies.rs — メタ関数の本体を検査するときだけの規則（metafn_env_plan.md 2-2）。
+//
+// 本体は普通の関数と同じ検査にかける（検査するプログラムは `meta_expand/body_check.rs` が作る）。ここに置くのは、展開のときにしか無い
+// もの: メタ情報と `Code` の属性・`^対象` の種別・`code:` の中の差し込み・実行時の名前を読んだときのエラー。
+//
+// ⚠ どれも [`MetaScope`] があるときと、メタ情報の型の値だけに働く。普通の関数の検査は変わらない。
+
+use std::collections::{HashMap, HashSet};
+
+use super::errors::{StaticTypeError, TypeErrorKind};
+use super::meta_members::{MetaAccess, META_MEMBERS};
+use super::types::{FnTypeParam, InferredType, MetaKind};
+use super::TypeChecker;
+use crate::ast::{CodeLine, CodePiece, Expr, Stmt};
+use crate::token::Span;
+
+/// 展開のときの見え方。
+#[derive(Default)]
+pub struct MetaScope {
+    /// 実行時の宣言の名前（最上位の `let` / `fn` / `class` など）。
+    pub runtime_names: HashSet<String>,
+    /// 最上位の宣言の、`^名前` の種別。
+    pub kinds: HashMap<String, MetaKind>,
+    /// 型は分からないが見える名前: 型の構築子と、メタ関数を持つモジュールから来たもの（モジュールそのものと、その `const`）。
+    pub untyped: Vec<String>,
+    /// 先頭から何個の文が、シグネチャを使うだけのもの（前口上・REPL の前のブロック）か。
+    pub unchecked: usize,
+}
+
+/// メタ関数を普通の関数に写した `view` を検査し、関数の本体のエラーを返す。
+///
+/// ⚠ `const` の初期化子のエラーは返さない（展開した後の型検査が同じ文を検査する）。警告も返さない（どれも実行の形についてのもの）。
+pub(crate) fn check(view: &[Stmt], scope: MetaScope) -> Vec<StaticTypeError> {
+    let lowered = super::refine::lower::lowered(view);
+    let view = lowered.as_ref().map_or(view, |l| &l.core);
+    let mut tc = TypeChecker::new(view);
+    for name in &scope.untyped {
+        tc.declare(name.clone(), InferredType::Unresolved, false);
+    }
+    let unchecked = scope.unchecked;
+    tc.meta = Some(Box::new(scope));
+    for (i, st) in view.iter().enumerate() {
+        let mark = tc.diags.mark();
+        tc.check_stmts(std::slice::from_ref(st));
+        if i < unchecked || !matches!(st, Stmt::FnDef { .. }) {
+            tc.diags.rollback(mark);
+        }
+    }
+    tc.diags.into_parts().0
+}
+
+/// 見えない名前 `name` のエラーの種類。メタ関数の本体で実行時の宣言を読んだなら、そう言う。
+pub(super) fn undefined_name(tc: &TypeChecker, name: &str) -> TypeErrorKind {
+    let name = name.to_string();
+    match &tc.meta {
+        Some(m) if m.runtime_names.contains(&name) => TypeErrorKind::RuntimeNameInMetafunction { name },
+        _ => TypeErrorKind::UndefinedName { name },
+    }
+}
+
+/// `^target` の型。宣言が見つからない・メタ情報を持たない対象は、展開のときに止まるので、ここでは分からないとする。
+pub(super) fn info_type(tc: &TypeChecker, target: &Expr) -> InferredType {
+    let kinds = tc.meta.as_ref().map(|m| &m.kinds);
+    let name = match target {
+        Expr::Ident { name, .. } => name,
+        Expr::TemplateInstantiate { .. } => return InferredType::Meta(MetaKind::Class),
+        _ => return InferredType::Unresolved,
+    };
+    kinds.and_then(|k| k.get(name)).map_or(InferredType::Unresolved, |k| InferredType::Meta(*k))
+}
+
+/// `code:` の中の差し込みの式を検査する。
+pub(super) fn check_splices(tc: &mut TypeChecker, lines: &[CodeLine]) {
+    // メタ関数の外の `code:` は構文のエラー。型検査がここへ来るのは、本体を検査するときと、展開できなかったプログラムの型を拡張が読むとき
+    if tc.meta.is_none() {
+        return;
+    }
+    for piece in lines.iter().flat_map(|l| &l.pieces) {
+        if let CodePiece::Splice(e) = piece {
+            tc.walk(e);
+        }
+    }
+}
+
+/// メタ情報・`Code`・型の値の属性 `attr` の型。ほかの型の値なら `None`。無い名前は報告して、分からない型を返す。
+pub(super) fn attr_type(tc: &mut TypeChecker, ty: &InferredType, attr: &str, is_callee: bool, span: &Span) -> Option<InferredType> {
+    let method = |params: Vec<InferredType>, ret: InferredType| InferredType::Function {
+        params: Some(params.into_iter().map(|ty| FnTypeParam { name: String::new(), mutable: false, ty, has_default: false }).collect()),
+        return_type: Box::new(ret),
+        mutates_immutable: None,
+    };
+    let found = match ty {
+        InferredType::Meta(kind) => META_MEMBERS.iter().find(|m| m.name == attr && m.of.contains(kind)).and_then(|m| match m.access {
+            MetaAccess::Projection(_) | MetaAccess::Element => Some(m.ty.to_inferred()),
+            // 呼ぶ形だけ（値として読むと、展開のときに `AttributeError`）
+            MetaAccess::Method(params) => is_callee.then(|| method(params.iter().map(|p| p.to_inferred()).collect(), m.ty.to_inferred())),
+        }),
+        InferredType::Code => (is_callee && matches!(attr, "indent" | "dedent")).then(|| method(Vec::new(), InferredType::Code)),
+        InferredType::TypeVal if tc.meta.is_some() && attr == "name" => Some(InferredType::Str),
+        _ => return None,
+    };
+    if found.is_none() {
+        tc.report_error(StaticTypeError {
+            kind: TypeErrorKind::NoSuchMember { class_name: ty.to_string(), member: attr.to_string() },
+            span: Some(span.clone()),
+        });
+    }
+    Some(found.unwrap_or(InferredType::Unresolved))
+}
+
+/// メタ関数の名前を宣言する。
+///
+/// ⚠ メタ関数の**本体には触れない**（本体は展開時に走るので通常の型検査の対象外）。
+/// ⚠⚠ ただし**純粋メタ関数は戻り値の型付きで宣言する**（タスク 1-6）。
+///   `code:` がメタ関数の外で書けなくなった（1-6）ので、`Code` が通常コードへ
+///   漏れる経路は「純粋メタ関数の返り値を束縛する」（`let f = frag()`）だけになった。
+///   `Unresolved` で宣言していると 1-5 の束縛点検査がそれを見逃す（実測）。
+///   ⚠ 展開しないエディタではこれが唯一の網。CLI では展開でメタ関数が消えるので、
+///     実行時の `NameError` に説明を添える側（3-8）が受け持つ。
+///   ⚠ 配置メタ関数は値を返さない（§1.1）ので従来どおり `Unresolved`。
+pub(super) fn declare_meta_fn(tc: &mut TypeChecker, name: &str, return_type: Option<&str>, is_placing: bool) {
+    let ty = if is_placing {
+        InferredType::Unresolved
+    } else {
+        InferredType::Function {
+            params: None,
+            return_type: Box::new(
+                return_type
+                    .and_then(InferredType::from_ann)
+                    .unwrap_or(InferredType::Unresolved),
+            ),
+            mutates_immutable: None,
+        }
+    };
+    tc.declare(name.to_string(), ty, false);
+}

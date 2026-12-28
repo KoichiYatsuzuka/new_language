@@ -60,7 +60,7 @@ impl TypeChecker {
             return true;
         }
         self.report_error(StaticTypeError {
-            kind: TypeErrorKind::UndefinedName { name: name.to_string() },
+            kind: super::super::meta_bodies::undefined_name(self, name),
             span: None,
         });
         false
@@ -90,7 +90,7 @@ impl TypeChecker {
         let Some(pos) = self.stmt_pos.as_ref() else { return false };
         self.diags.errors_with_stmt().any(|(e, at)| {
             let same_name = match &e.kind {
-                TypeErrorKind::UndefinedName { name: n } | TypeErrorKind::BareClassMember { name: n, .. } => n == name,
+                TypeErrorKind::UndefinedName { name: n } | TypeErrorKind::BareClassMember { name: n, .. } | TypeErrorKind::RuntimeNameInMetafunction { name: n } => n == name,
                 _ => false,
             };
             same_name && at.is_some_and(|s| s.file == pos.file && s.line == pos.line && s.col == pos.col)

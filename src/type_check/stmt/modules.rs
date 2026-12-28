@@ -157,6 +157,8 @@ impl TypeChecker {
             InferredType::DictOf(k, _) => (**k).clone(),
             // 文字列の反復は 1 文字ずつの `str` を返す。
             InferredType::Str => InferredType::Str,
+            // 1 行ずつの `Code`（`for line in m.code():`）
+            InferredType::Code => InferredType::Code,
             _ => InferredType::Unresolved,
         }
     }

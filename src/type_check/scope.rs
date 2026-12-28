@@ -158,7 +158,12 @@ impl TypeChecker {
         if self.state.in_home_copy {
             return self.state.lookup_depth(name).is_some_and(|d| d > 0);
         }
-        self.lookup(name).is_some() || super::names::is_runtime_global_name(name) || self.cli_args_type(name).is_some()
+        if self.meta.is_some() && self.builtin_globals.contains_key(name) {
+            // メタ関数の中では、組み込みの大域の名前（`last` など）のローカルを宣言してよい（展開用インタプリタは止めない）
+            return self.state.lookup_depth(name).is_some_and(|d| d > 0);
+        }
+        self.lookup(name).is_some()
+            || self.meta.is_none() && (super::names::is_runtime_global_name(name) || self.cli_args_type(name).is_some())
     }
 
     /// `block_return` 障壁の内側で `f` を実行する（`block`/`if`/`match` 式・関数本体用）。

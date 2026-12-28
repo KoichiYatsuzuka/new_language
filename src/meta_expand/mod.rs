@@ -27,6 +27,7 @@
 //   （`src/vm/compiler/`）。⇒ 展開器のためだけの評価器は要らない。
 
 
+mod body_check;
 mod code;
 mod modules;
 mod local_templates;
@@ -40,6 +41,7 @@ pub use method_templates::{add_late, drop_unused, share as share_methods, LateMe
 // ⚠ エディタ（wasm）用。CLI は展開器の中で単相化するので、ルート crate では使わない。
 #[allow(unused_imports)]
 pub use monomorph::monomorphize;
+pub use body_check::check_bodies;
 mod ordinary;
 mod signature;
 // 単独で動くプログラム（`--standalone` のビルドと実行）だけが使う。
@@ -52,6 +54,7 @@ use walk::{decorator_label, expand_stmts, CHECKED};
 
 use crate::ast::{CodeLine, Stmt};
 use crate::interpreter::{Interpreter, Value};
+use crate::parser::{Parser, TraitInfo};
 use crate::token::Span;
 
 /// 展開器が最初に読み込む前口上（設計書 タスク 3-1）。
@@ -252,7 +255,7 @@ struct Expander {
     ///
     /// ⚠ 装飾子でメンバーが増えたクラスは、**展開後に** `finalize_class_body` を
     /// 走らせないと自動 `__init__` に増えたフィールドが入らない。
-    known_traits: std::collections::HashMap<String, crate::parser::TraitInfo>,
+    known_traits: std::collections::HashMap<String, TraitInfo>,
     /// このプログラムが**メタ関数を持つか**（最上位に `exprconst` があるか）。
     ///
     /// ⚠ 偽なら次の 2 つを**やらない**（どちらも全文の複製を伴う）:
@@ -293,7 +296,7 @@ struct Expander {
 impl Expander {
     fn new(
         node_counter: std::rc::Rc<std::cell::Cell<u32>>,
-        known_traits: std::collections::HashMap<String, crate::parser::TraitInfo>,
+        known_traits: std::collections::HashMap<String, TraitInfo>,
     ) -> Self {
         let mono = monomorph::Mono::new(std::rc::Rc::clone(&node_counter));
         Self {
@@ -375,11 +378,7 @@ impl Expander {
         self.interp
             .meta_declare(PLACING_ARMED, true, Value::Bool(false))
             .map_err(|e| format!("MetaError: internal — {e}"))?;
-        let tokens = crate::lexer::Lexer::new(PRELUDE, "<meta-prelude>").tokenize();
-        let mut parser = crate::parser::Parser::new(tokens, None);
-        parser.use_detached_node_ids();
-        let stmts = parser
-            .parse_program()
+        let stmts = parse_internal(PRELUDE, "<meta-prelude>", None)
             .map_err(|e| format!("MetaError: internal — the expander prelude does not parse: {e}"))?;
         for st in &stmts {
             self.interp
@@ -409,7 +408,7 @@ impl Expander {
     /// ⚠ `Stmt::MetaFnDef` のまま `exec` へ渡すと「展開されていない」エラーになるので、
     /// ここで [`Stmt::FnDef`] へ写す。本体はそのまま（`code:` / `quote` は VM が扱う）。
     fn define_metafn(&mut self, def: &Stmt) -> Result<(), String> {
-        let Stmt::MetaFnDef { name, params, return_type, body, is_placing } = def else {
+        let Stmt::MetaFnDef { name, body, is_placing, .. } = def else {
             return Err("MetaError: internal — define_metafn on a non-metafunction".to_string());
         };
         self.metafns.insert(name.clone(), *is_placing);
@@ -420,28 +419,12 @@ impl Expander {
         let mut body = body.clone();
         if *is_placing {
             let src = format!("__enter_placing(\"{name}\")\n");
-            let tokens = crate::lexer::Lexer::new(&src, "<meta-prologue>").tokenize();
-            let mut parser = crate::parser::Parser::new(tokens, None);
-            parser.set_node_counter(std::rc::Rc::clone(&self.node_counter));
-            let mut prologue = parser
-                .parse_program()
+            let mut prologue = parse_internal(&src, "<meta-prologue>", Some(&self.node_counter))
                 .map_err(|e| format!("MetaError: internal — the placing prologue does not parse: {e}"))?;
             prologue.append(&mut body);
             body = prologue;
         }
-        // ⚠ メタ関数のコピーは展開専用の内部表現。元のソース範囲は持たない。
-        let as_fn = Stmt::FnDef { dep: None, src: None,
-            name: name.clone(),
-            template_params: Vec::new(),
-            params: params.clone(),
-            body,
-            decorators: Vec::new(),
-            return_type: return_type.clone(),
-            is_static: false,
-            is_class_method: false,
-            is_abstract: false,
-            access: crate::ast::Accessibility::Public,
-        };
+        let as_fn = body_check::as_fn(def, name, body).expect("a metafunction");
         self.interp.exec(&as_fn)?;
         if *is_placing {
             if let Some(Value::Function(f)) = self.interp.vm_load_name(name) {
@@ -531,6 +514,16 @@ impl Expander {
     }
 }
 
+/// 展開器の中で作ったソース `src`（`name` は診断に出すファイルの名前）を読む。式の番号は `counter` から（無ければ切り離した番号）。
+fn parse_internal(src: &str, name: &str, counter: Option<&std::rc::Rc<std::cell::Cell<u32>>>) -> Result<Vec<Stmt>, String> {
+    let mut parser = Parser::new(crate::lexer::Lexer::new(src, name).tokenize(), None);
+    match counter {
+        Some(c) => parser.set_node_counter(std::rc::Rc::clone(c)),
+        None => parser.use_detached_node_ids(),
+    }
+    parser.parse_program()
+}
+
 /// 実行時の `NameError` が**展開で消えたメタ関数**を指していたら、理由を書き添える（タスク 3-8）。
 ///
 /// ⚠⚠ メタ関数は展開後の AST から消える。⇒ 通常コードから呼ぶ（§1.1 の表で「不可」）と、
@@ -596,7 +589,7 @@ pub(crate) fn prints_shown() -> bool {
 pub(crate) fn expand_program_with_metafns(
     stmts: Vec<Stmt>,
     node_counter: std::rc::Rc<std::cell::Cell<u32>>,
-    known_traits: std::collections::HashMap<String, crate::parser::TraitInfo>,
+    known_traits: std::collections::HashMap<String, TraitInfo>,
 ) -> Result<(Vec<Stmt>, std::collections::HashMap<String, bool>), String> {
     let mut ex = Expander::new(node_counter, known_traits);
     let out = expand_with(&mut ex, stmts)?;
@@ -611,7 +604,7 @@ pub(crate) fn expand_program_with_metafns(
 pub fn expand_program(
     stmts: Vec<Stmt>,
     node_counter: std::rc::Rc<std::cell::Cell<u32>>,
-    known_traits: std::collections::HashMap<String, crate::parser::TraitInfo>,
+    known_traits: std::collections::HashMap<String, TraitInfo>,
 ) -> Result<Vec<Stmt>, String> {
     let mut ex = Expander::new(node_counter, known_traits);
     expand_with(&mut ex, stmts)
@@ -635,6 +628,8 @@ pub fn mentions_meta(stmts: &[Stmt]) -> bool {
 pub struct Session {
     ex: Expander,
     started: bool,
+    /// 前のブロックまでのメタ関数の定義（展開で消えるので、本体の検査のために控える）
+    metafns: Vec<Stmt>,
     /// 実行したブロックまでに求められた、テンプレートのメソッドの具体化の数（[`Self::keep_block`]）
     kept_requests: usize,
 }
@@ -655,6 +650,7 @@ impl Session {
                 std::collections::HashMap::new(),
             ),
             started: false,
+            metafns: Vec::new(),
             kept_requests: 0,
         }
     }
@@ -668,9 +664,14 @@ impl Session {
         &mut self,
         stmts: Vec<Stmt>,
         node_counter: std::rc::Rc<std::cell::Cell<u32>>,
-        known_traits: std::collections::HashMap<String, crate::parser::TraitInfo>,
+        known_traits: std::collections::HashMap<String, TraitInfo>,
         previous: &[Stmt],
     ) -> Result<Block, String> {
+        let errors = body_check::check_block(&stmts, previous, &self.metafns);
+        if !errors.is_empty() {
+            return Err(errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"));
+        }
+        let defined: Vec<Stmt> = stmts.iter().filter(|st| matches!(st, Stmt::MetaFnDef { .. })).cloned().collect();
         let ex = &mut self.ex;
         // 止まったブロックで求められた具体化は忘れる（そのブロックの型の名前を持つことがある）
         ex.mono.requests.truncate(self.kept_requests);
@@ -694,6 +695,7 @@ impl Session {
             ex.mono.scan_type_names(previous);
         }
         let stmts = expand_body(ex, stmts)?;
+        self.metafns.extend(defined);
         Ok(Block { stmts, late: std::mem::take(&mut ex.mono.late_methods) })
     }
 

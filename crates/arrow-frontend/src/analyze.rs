@@ -412,6 +412,9 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<PathBuf>) -> St
     //   使う展開は失敗する。CLI はその import で止まる（展開まで進まない）ので、展開の失敗は報告しない
     //   （import のエラーは出している）。
     let unloaded_import = has_unloaded_import(&stmts);
+    // メタ関数の本体は、CLI と同じく展開の前に検査する。エラーがあれば CLI はそこで止まるので、展開の失敗も型のエラーも出さない
+    // （metafn_env_plan.md 2-2）。
+    let body_errors = if unloaded_import { Vec::new() } else { crate::meta_expand::check_bodies(&stmts) };
     let (stmts, meta_error) = if crate::meta_expand::mentions_meta(&stmts) {
         match crate::meta_expand::expand_program(
             stmts.clone(),
@@ -436,6 +439,9 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<PathBuf>) -> St
         match &meta_error {
             // 読めなかった import による展開の失敗は報告しない（上の注意）。型エラーも出さない（展開前の AST のエラーは当てにならない）。
             Some(_) if unloaded_import => {}
+            _ if !body_errors.is_empty() => {
+                diagnostics.extend(diagnostics::type_errors(&cols, filename, &stmts, &body_errors, &[]));
+            }
             Some(e) => diagnostics.push(diagnostics::meta_error(&cols, filename, e)),
             None => diagnostics.extend(diagnostics::type_errors(&cols, filename, &stmts, &errors, &warnings)),
         }

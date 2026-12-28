@@ -110,7 +110,7 @@ impl TypeChecker {
         if let Expr::Ident { name, .. } = object {
             self.check_ffi_unsupported_use(&format!("{name}.{attr}"), name, Some(span.clone()));
         }
-        if let Some(ty) = name_attr_type(&obj_ty, attr) {
+        if let Some(ty) = name_attr_type(&obj_ty, attr).or_else(|| super::super::meta_bodies::attr_type(self, &obj_ty, attr, is_callee, span)) {
             self.annotations.set_resolved(node_id, ty.clone());
             return ty;
         }

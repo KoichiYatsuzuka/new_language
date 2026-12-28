@@ -1,0 +1,59 @@
+# メタ関数の本体の型検査（metafn_env_plan.md 2-2・2026-12-28）が、正しい本体を止めないこと。
+from ...lib.check import check_eq
+from .metafn_body_mods.helpers import SUFFIX, tagged
+import metafn_body_mods.helpers as helpers
+
+const LIMIT = 2
+
+class Point:
+    let x: int
+    let y: int
+
+# 後ろの純粋メタ関数・`const`・モジュールのメタ関数と `const`・型の構築子・組み込みの大域と同じ名前のローカル（`last`）を読む
+exprconst !fn describe(m: meta_class, prefix: str) -> None:
+    let last = m.fields[len(m.fields) - 1]
+    let names: list[str] = [f.name for f in m.fields]
+    let t = Option[last.type]
+    if len(names) > LIMIT:
+        compile_error("too many fields: " + str(len(names)))
+    mut body = code:
+    for line in later(last).indent().dedent():
+        body = body + line
+    let own = gensym(prefix + last.name + SUFFIX)
+    quote body + tagged(prefix) + helpers.tagged(prefix + "_too") + code:
+        let <! own !> = 1
+        let maybe: <! t !> = None
+        let own_name_known = <! own.startswith(prefix) !>
+
+exprconst fn later(f: meta_member) -> Code:
+    # `quote` も値を返して抜ける
+    fn piece(let name: str) -> Code:
+        quote code:
+            let <! name + "_seen" !> = True
+    return piece(f.name)
+
+describe(^Point, "p")
+check_eq([y_seen, own_name_known, p_tag, p_too_tag], [True, True, 1, 1], "placed names")
+check_eq(maybe, None, "a composed type")
+
+# 仮引数の型を書かないときは、何が来るか分からないものとして通す
+exprconst !fn untyped(m) -> None:
+    let n = len(m.fields)
+    quote code:
+        let field_count = <! n !>
+
+untyped(^Point)
+check_eq(field_count, 2, "a parameter without a type")
+
+# `^` の対象の種別で、本体の中の値にも型が付く
+exprconst !fn caret() -> None:
+    let kinds = [(^Point).kind, (^describe_me).kind]
+    let count: int = len((^describe_me).params)
+    quote code:
+        let caret_ok = <! kinds == ["meta_class", "meta_function"] and count == 1 !>
+
+fn describe_me(let n: int) -> int:
+    return n
+
+caret()
+check_eq(caret_ok, True, "`^` in a body")

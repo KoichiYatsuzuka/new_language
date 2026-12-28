@@ -418,6 +418,19 @@ Generator functions (`gen`) are subject to the same requirement; the missing ann
 
 ---
 
+## Metafunction bodies (`meta_expand/body_check.rs`, `type_check/meta_bodies.rs`)
+
+Bodies of `exprconst fn` / `exprconst !fn` are checked **before** expansion (`meta_expand::check_bodies`, called by the CLI, the
+wasm frontend and the REPL session), called or not, imported modules included. `body_check.rs` copies each metafunction to an ordinary
+`Stmt::FnDef` (the same copy the expander runs) and builds a program that holds only what is visible while expanding: the prelude
+(`compile_error` / `gensym`), other metafunctions, `const`s and names of modules that have metafunctions. `TypeChecker::meta`
+(`MetaScope`) is set only during this check. Any other top-level name is `RuntimeNameInMetafunction`.
+
+- What `^X`, its elements and `Code` have (names, types, which kinds) is one table: `type_check/meta_members.rs`. The runtime
+  (`Projection::from_name`) and the checker (`meta_bodies::attr_type`) both read it; `meta_expand/tests/meta_members.rs` compares it
+  with real values.
+- A parameter without a type is `Unresolved` (nothing about it is checked).
+
 ## Class and Trait Type System
 
 ### Signature collection (pre-pass)

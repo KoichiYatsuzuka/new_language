@@ -20,6 +20,7 @@ mod overload_groups;
 mod method_instances;
 pub(crate) mod names;
 pub(crate) mod builtin_members;
+pub(crate) mod meta_bodies;
 pub(crate) mod meta_members;
 // 組み込みの値のメソッドのシグネチャの表（型検査と VS Code 拡張が読む・open_bugs.md #66）
 pub mod builtin_method_sigs;
@@ -229,6 +230,8 @@ pub struct TypeChecker {
     new_type_reads: Vec<u32>,
     /// 識別子を使っている位置ごとの結び付き（[`NameUse`]・記録するときだけ）。
     uses: Option<Vec<NameUse>>,
+    /// メタ関数の本体を検査しているときの、展開のときの見え方（`meta_bodies`）。
+    meta: Option<Box<meta_bodies::MetaScope>>,
 }
 
 /// 識別子を**使っている位置**（`Expr::Ident` の node-id）が、どの束縛を指すか（VS Code 拡張の hover /
@@ -458,6 +461,7 @@ impl TypeChecker {
             exhaustive_matches: std::collections::HashSet::new(),
             new_type_reads: Vec::new(),
             uses: None,
+            meta: None,
         }
     }
 

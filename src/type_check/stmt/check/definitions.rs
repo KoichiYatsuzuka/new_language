@@ -217,31 +217,4 @@ impl TypeChecker {
         //   型・可変性はレジストリ（`class_field_details` / `field_is_mutable`）が持ち、`self.x` / `C.K` は
         //   そちらから引く。裸の名前で読むと `BareClassMember` になる（`check_name_defined`）。
     }
-
-    /// メタ関数の名前を宣言する。
-    ///
-    /// ⚠ メタ関数の**本体には触れない**（本体は展開時に走るので通常の型検査の対象外）。
-    /// ⚠⚠ ただし**純粋メタ関数は戻り値の型付きで宣言する**（タスク 1-6）。
-    ///   `code:` がメタ関数の外で書けなくなった（1-6）ので、`Code` が通常コードへ
-    ///   漏れる経路は「純粋メタ関数の返り値を束縛する」（`let f = frag()`）だけになった。
-    ///   `Unresolved` で宣言していると 1-5 の束縛点検査がそれを見逃す（実測）。
-    ///   ⚠ 展開しないエディタではこれが唯一の網。CLI では展開でメタ関数が消えるので、
-    ///     実行時の `NameError` に説明を添える側（3-8）が受け持つ。
-    ///   ⚠ 配置メタ関数は値を返さない（§1.1）ので従来どおり `Unresolved`。
-    pub(super) fn declare_meta_fn(&mut self, name: &str, return_type: Option<&str>, is_placing: bool) {
-        let ty = if is_placing {
-            InferredType::Unresolved
-        } else {
-            InferredType::Function {
-                params: None,
-                return_type: Box::new(
-                    return_type
-                        .and_then(InferredType::from_ann)
-                        .unwrap_or(InferredType::Unresolved),
-                ),
-                mutates_immutable: None,
-            }
-        };
-        self.declare(name.to_string(), ty, false);
-    }
 }
