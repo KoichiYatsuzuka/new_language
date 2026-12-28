@@ -46,10 +46,11 @@
 - D-9: 置いたコードから、メタ関数を書いたモジュールの関数を呼ぶ仕組みは入れない。置いたコードの名前は、今までどおり使う側のファイルの名前として読む。
 - D-10: `std_lib` を探索パスに入れる（`from std_lib.class_tools import delegate`）。リリースのときに `arrow.exe` と同じ階層へ `std_lib` フォルダを作り、`arrow.exe` はそれを読む。
 - D-11: 拡張は、VSIX に入れた同じ版の `std_lib` を読む（拡張には `arrow.exe` の場所の設定が無いため）。
+- D-12: 可変長をそのまま渡す書き方 `f(... = *xs)` を言語に足す（6-3）。メタ情報には `.params` とは別に `.args` / `.kwargs` を足す（中身は Q-1）。
 
 ## 4. タスク
 
-番号順に進める。各タスクで `gates_every_time.ps1`、`src/` を変えたら `structure_check.ps1`。lexer / parser / type_check を触ったら wasm を作り直して `compare_wasm_frontend.ps1`。禁止を足したら `_error` のテストも書く。
+番号順に進める。各タスクは、ステージしてから `gate_worktree.ps1`（別の作業ツリーで構造の検査・ビルド・毎回のゲート・wasm の比較を通す）を裏で走らせ、待つ間に次のタスクを進める。通ったらコミットする。禁止を足したら `_error` のテストも書く。
 
 ### フェーズ 1: 試験と、土台の不具合
 
@@ -103,7 +104,7 @@
 |---|---|
 | 6-1 | 探索（`module_path.rs`・D-10）: エントリのディレクトリの次に、`arrow.exe` の隣の `std_lib` を探す。モジュールの名前は置き場所によらず `std_lib.class_tools`。`--compile` / `--standalone` 系でも使えること。開発中の `target/release/arrow.exe` がリポジトリの `std_lib` を読む方法も決める |
 | 6-2 | `release.ps1`: `std_lib` を写す・前の版を `old/v<版>/` へ移す・`release_smoke.ps1` で import を確かめる |
-| 6-3 | 仮引数の既定値を読む射影（今は `.has_default` だけなので、中継すると省略できなくなる） |
+| 6-3 | `... = *xs` と `.args` / `.kwargs`（D-12）、仮引数の既定値を読む射影（今は `.has_default` だけなので、中継すると省略できなくなる） |
 | 6-4 | `std_lib/class_tools` に `!delegate("engine", ^Engine)` を入れる。扱う形は下の表 |
 | 6-5 | `gate/` のテスト・`examples/` の見本・文書 |
 
@@ -130,4 +131,4 @@
 
 ## 5. 未決事項
 
-- Q-1: 可変長の仮引数（`...`）の中継。受け取った `local::args` を、そのままほかの関数の `...` に渡す書き方が今の言語に無い（`... = *xs` は `ParseError`、`f(*xs)` は実行時のエラー）。`... = *xs` を足すか、可変長のメソッドは `delegate` の対象から外して `compile_error` にするか。6-4 までに決める。検体は中継する形で書いてある。
+- Q-1: 仮引数の列 `.params` とは別に足す `.args` / `.kwargs`（D-12）が何を返すか。Arrow の仮引数に `**kwargs` は無い。4-1 までに確かめる。
