@@ -1,0 +1,76 @@
+# class_tools — クラスの宣言にコードを足す装飾子（メタ関数）
+#
+#   from ..std_lib.class_tools import default_constructor   # 実行するファイルからの相対（std_lib は探索パスに無い）
+#
+#   !default_constructor
+#   class Player:
+#       let name: str
+#       mut hp: int
+#       mut items: list[str]
+#
+#   mut p = Player("ann", 10, ["key"])
+#
+# ⚠ 言語が自動で作る `__init__` を無くすための段階的な置き換え。今は両方あり、この装飾子を付けたクラスでは、言語のほうは
+#   作られない（同じシグネチャの `__init__` があるため）。
+
+# trait から継いだフィールドを受け取る仮引数の列。無ければ空。
+# ⚠ `.fields` には trait から継いだフィールドが入らないので、言語が自動で作る `__init__`（trait のフィールド、自分のフィールドの
+#   順に受け取る。`.methods` の最後に並ぶ）の仮引数から読む。自動の `__init__` を無くす前に、別の取り方が要る。
+exprconst fn _inherited_params(m):
+    if len(m.bases) == 0 or len(m.methods) == 0:
+        return []
+    let last = m.methods[len(m.methods) - 1]
+    if last.name != "__init__":
+        return []
+    let params = last.params[1:]
+    let count = len(params) - len(m.fields)
+    if count < 0 or [p.name for p in params[count:]] != [f.name for f in m.fields]:
+        return []
+    return params[:count]
+
+# 全部の let / mut フィールドの値を受け取って初期化する `__init__` を足す装飾子（デフォルトコンストラクタ）。
+#
+#   fn __init__(mut self, let name: str, mut hp: int, mut items: list[str]) -> None:
+#       self.name = name
+#       self.hp = hp
+#       self.items = items
+#
+# - 引数は trait から継いだフィールド、自分のフィールドの順。`let` / `mut` と型はフィールドに合わせる。
+# - `const` / `static mut` は受け取らない。フィールドの無いクラスには、引数の無い `__init__` を足す。
+# - ほかの引数の `__init__` を書いたクラスでは、オーバーロードとして並ぶ。同じシグネチャのものがあれば型検査のエラーになる。
+# - `private:` / `protected:` のフィールドも受け取る。足す `__init__` は public。
+# - ⚠ フィールドに `!装飾子` を付けたクラスには使えない（`.fields` に出ないので、型検査が初期化の漏れをエラーにする）。
+# - ⚠ 値テンプレートを持つクラス（`class Vec<|N: int|>`）にも使えない（`self.N = ..` を置くための情報がメタ情報に無い。型検査のエラー）。
+# - ⚠ 生成は、言語が自動で作る `__init__` より遅い（手で書いた `__init__` と同じ扱いで、直接格納の経路に乗らない）。
+exprconst !fn default_constructor(m) -> None:
+    if m.kind != "meta_class":
+        compile_error("default_constructor can only be applied to a class, but " + m.name + " is a " + m.kind)
+
+    mut params = code:
+        mut self
+    mut body = code:
+    let inherited = _inherited_params(m)
+    for p in inherited:
+        if p.mutable:
+            params = code:
+                <! params !>, mut <! p.name !>: <! p.type !>
+        else:
+            params = code:
+                <! params !>, let <! p.name !>: <! p.type !>
+        body = body + code:
+            self.<! p.name !> = <! p.name !>
+    for f in m.fields:
+        # フィールドの宣言（`mut hp: int`）は、そのまま仮引数の宣言になる。型を値で差し込むと `list[int]<|N|>` の長さが落ちる。
+        params = code:
+            <! params !>, <! f.code() !>
+        body = body + code:
+            self.<! f.name !> = <! f.name !>
+    if len(inherited) + len(m.fields) == 0:
+        body = code:
+            pass
+
+    # クラスの最後の区切りが private: / protected: でも public にする。
+    let head = code:
+        public:
+        fn __init__(<! params !>) -> None:
+    quote m.code() + (head + body.indent()).indent()
