@@ -9,7 +9,7 @@
 #
 # ⚠ **メンバーを消したいなら空の `Code` を `quote` する**（設計書 §1.2 の B-2）:
 #
-#     exprconst !fn drop_it(target) -> None:
+#     exprconst !fn drop_it(target: meta_member) -> None:
 #         let empty = code:
 #         quote empty
 #
