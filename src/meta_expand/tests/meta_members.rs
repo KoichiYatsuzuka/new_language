@@ -27,6 +27,7 @@ fn type_matches(v: &Value, ty: MetaType) -> bool {
         (MetaType::Meta(kind), v) => crate::interpreter::ops::typecheck::runtime_type_name(v) == kind.to_string(),
         (MetaType::Names, Value::List(items)) => items.borrow().iter().all(|v| type_matches(&v, MetaType::Str)),
         (MetaType::Ints, Value::List(items)) => items.borrow().iter().all(|v| type_matches(&v, MetaType::Int)),
+        (MetaType::Codes, Value::List(items)) => items.borrow().iter().all(|v| type_matches(&v, MetaType::Code)),
         (MetaType::ListOf(kind), Value::List(items)) => items.borrow().iter().all(|v| type_matches(&v, MetaType::Meta(kind))),
         _ => false,
     }

@@ -35,6 +35,7 @@ pub enum Projection {
     Mutable,
     HasDefault,
     DeclaredAt,
+    Preconditions,
 }
 
 /// 名前が返す値の型。
@@ -55,6 +56,8 @@ pub enum MetaType {
     Names,
     /// `list[int]`
     Ints,
+    /// `list[Code]`
+    Codes,
     /// 種別 1 つのメタ情報の列。
     ListOf(MetaKind),
 }
@@ -74,6 +77,7 @@ impl MetaType {
             MetaType::Meta(kind) => InferredType::Meta(kind),
             MetaType::Names => InferredType::ListOf(Box::new(InferredType::Str)),
             MetaType::Ints => InferredType::ListOf(Box::new(InferredType::Int)),
+            MetaType::Codes => InferredType::ListOf(Box::new(InferredType::Code)),
             MetaType::ListOf(kind) => InferredType::ListOf(Box::new(InferredType::Meta(kind))),
         }
     }
@@ -128,6 +132,7 @@ pub const META_MEMBERS: &[MetaMember] = &[
     projection("is_class_method", &[Function], P::IsClassMethod, MetaType::Bool, "`class_method fn` か"),
     projection("is_abstract", &[Function], P::IsAbstract, MetaType::Bool, "trait の本体の無いメソッドか"),
     projection("conditions", &[Function], P::Conditions, MetaType::ListOf(Condition), "呼ぶ側が示す条件の列"),
+    projection("preconditions", &[Function], P::Preconditions, MetaType::Codes, "`{ }` に書いた前提条件の式の列"),
     projection("decorators", &[Function], P::Decorators, MetaType::Names, "`@` 装飾子の名前の列"),
     projection("access", &[Function, Member], P::Access, MetaType::Str, "`\"public\"` / `\"private\"` / `\"protected\"`"),
     projection("fields", &[Class], P::Fields, MetaType::ListOf(Member), "`let` / `mut` フィールドの列"),

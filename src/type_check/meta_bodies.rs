@@ -255,7 +255,11 @@ pub(super) fn attr_type(tc: &mut TypeChecker, ty: &InferredType, attr: &str, is_
             types.dedup();
             Some(if types.len() == 1 { types.remove(0) } else { InferredType::Union(types) })
         }
-        InferredType::Code => (is_callee && matches!(attr, "indent" | "dedent")).then(|| method(Vec::new(), InferredType::Code)),
+        InferredType::Code => match attr {
+            "indent" | "dedent" if is_callee => Some(method(Vec::new(), InferredType::Code)),
+            "replace_name" if is_callee => Some(method(vec![InferredType::Str, InferredType::Code], InferredType::Code)),
+            _ => None,
+        },
         InferredType::TypeVal if tc.meta.is_some() && attr == "name" => Some(InferredType::Str),
         InferredType::TypeVal if tc.meta.is_some() && attr == "without_values" => Some(InferredType::TypeVal),
         _ => return None,

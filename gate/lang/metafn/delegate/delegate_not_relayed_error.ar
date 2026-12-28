@@ -1,0 +1,33 @@
+# delegate_not_relayed_error.ar — 中継しないメソッド（metafn_env_plan.md 6-4・2026-12-29）
+from std_lib.class_tools import delegate
+
+trait Part:
+    protected:
+    fn inner(self) -> int:
+        return 4
+
+class Engine(Part):
+    mut rpm: int
+    fn open(self) -> int:
+        return self.rpm
+    fn rev(mut self) -> None:
+        self.rpm += 1
+    static fn make() -> int:
+        return 1
+    class_method fn kind(let cls: type[Self]) -> int:
+        return 2
+    private:
+    fn secret(self) -> int:
+        return 3
+
+!delegate("engine", ^Engine)
+class Car:
+    let engine: Engine
+
+mut c = Car(Engine(1))
+print(c.open())
+print(c.make())          # expect: static NoSuchMember "make"
+print(c.kind())          # expect: static NoSuchMember "kind"
+print(c.secret())        # expect: static NoSuchMember "secret"
+print(c.inner())         # expect: static NoSuchMember "inner"
+c.rev()                  # expect: static NoSuchMember "rev"

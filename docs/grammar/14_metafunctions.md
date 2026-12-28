@@ -154,6 +154,7 @@ let body = code:
 | `a + b` | 行をつなぐ（インデントはそれぞれの断片の先頭からの相対のまま） |
 | `c.indent()` / `c.dedent()` | 全行を 1 段ずらす。**0 段より左へ出る行ができる `.dedent()` は `MetaError`** |
 | `for line in c:` | 1 行ずつ取り出す（各要素は 1 行の `Code`） |
+| `c.replace_name(名前, by)` | 名前（`str`）を、1 行の `Code` の `by` に置き換える。属性の名前（`x.名前`）と名前つき引数の名前（`f(名前=1)`）は変えない |
 | `m.code()` | 宣言の**元のコード**（[5.3](#53-メソッド)） |
 
 `.indent()` はメソッドなので `+` より強く結合します（`a + b.indent()` は `a + (b.indent())`）。
@@ -318,6 +319,7 @@ print(Point_info)     # 2
 | `.return_type` | `meta_function` | 戻り値の型（型の値。注釈が無ければ `None`） |
 | `.is_static` / `.is_class_method` / `.is_abstract` | `meta_function` | `bool` |
 | `.conditions` | `meta_function` | 呼ぶ側が示す条件の列（`meta_condition`・[5.4](#54-条件-conditions)） |
+| `.preconditions` | `meta_function` | `{ }` に書いた前提条件の式の列（`Code`・[5.4](#54-条件-conditions)） |
 | `.access` | `meta_function` / `meta_member` | `"public"` / `"private"` / `"protected"` |
 | `.decorators` | `meta_function` | `@` 装飾子の名前の列（`!` 装飾子は展開で消えるので出ない） |
 | `.fields` | `meta_class` | フィールドの列（`meta_member`） |
@@ -450,6 +452,12 @@ print(last_or([1, 2]), last_or([]))      # 2 -1
 
 実行時に確かめられない条件（`Option` の中の長さなど）があれば `MetaError` です。例外を投げる版でよければ、組み込みの
 装飾子 `!checked` が使えます（[15_dependent_types.md 5.1](15_dependent_types.md#51-checked)）。
+
+**`.preconditions`** は、宣言の `{ }` に書いた条件だけを、`and` で分けた式の列で返します。同じ条件を持つ別の関数を作るときに使います。
+
+- 関数の値テンプレート（`N`）は書いたままです。クラスの値テンプレートは `self.N` に直してあります（`^V<|3|>` なら `3`）。
+- `self` を別の式にするには `.replace_name` を使います（`c.replace_name("self", part)`。`part` が `self.engine` なら、`i < self.n` は
+  `i < self.engine.n` になります）。
 
 ---
 
@@ -660,6 +668,38 @@ print(A(0).method_count(), B(0).method_count())     # 2 1（自動の `__init__`
 - 引数を取る装飾子（`![repeat(2), logged]`）と `!checked` も並べられます。空の `![]`・入れ子・`*` の展開は `ParseError` です。
 - 縦の並びと混ぜられます。`![a, b]` の行は、1 つの装飾子として順次適用に入ります。
 
+### 7.5 付属の装飾子（`std_lib.class_tools`）
+
+```ar
+from std_lib.class_tools import delegate, default_constructor
+
+class Engine:
+    mut rpm: int
+    fn rev(mut self, let by: int = 100) -> None:
+        self.rpm += by
+    fn speed(self) -> int:
+        return self.rpm
+
+!delegate("engine", ^Engine)
+class Car:
+    let name: str
+    mut engine: Engine
+
+mut c = Car("ann", Engine(0))
+c.rev()               # c.engine.rev() と同じ
+print(c.speed())      # 100
+```
+
+- **`!delegate(フィールドの名前, ^クラス)`** は、フィールドの持つ public なメソッド（`gen` と trait から継いだものも）を、そのフィールドへ渡すメソッドとして
+  足します。仮引数・戻り値の型・前提条件・テンプレート・オーバーロードは元の宣言のとおりです。
+  - `__init__`・`private:` / `protected:` のメソッド・`static fn`・`class_method fn` は足しません。クラスに同じ名前のメソッドがあれば、クラスのものが残ります。
+    フィールドが `let` なら、`mut self` のメソッドも足しません。
+  - 2 つのフィールドから足すときは `![delegate("a", ^A), delegate("b", ^B)]` と並べます。同じ名前のメソッドを足せば `MetaError` です。
+  - フィールドが無い・型が違う・足せるメソッドが 1 つも無いのは `MetaError` です。
+  - ⚠ 渡せるのは同じファイルのクラスだけです（`^` は import した名前に使えない）。trait の `...` のメソッドを、足したメソッドで満たすこともまだ
+    できません（open_bugs.md #14）。
+- **`!default_constructor`** は、全部の `let` / `mut` フィールドの値を受け取る `__init__` を足します。
+
 ---
 
 ## 8. 展開の順序と見えるもの
@@ -866,6 +906,9 @@ default_of(^Pair[str, int])
 | 同時適用 `![a, b]` の空・入れ子 | parse | `metafn_together_empty_error.ar`・`metafn_together_nested_error.ar` |
 | 同時適用の装飾子が、同じ名前を足す | expand | `metafn_together_same_name_error.ar`・`metafn_together_same_statement_error.ar`・`metafn_together_checked_error.ar` |
 | 同時適用の装飾子が、同じものを違う形に変える | expand | `metafn_together_member_error.ar`・`metafn_together_function_error.ar`・`metafn_together_head_error.ar`・`metafn_together_binding_error.ar` |
+| `.replace_name` の引数の型・個数が違う | static | `metafn_code_replace_name_error.ar` |
+| `.replace_name` に 2 行以上の `Code` を渡す | expand | `metafn_code_replace_lines_error.ar` |
+| `!delegate` のフィールドが無い・型が違う・足すメソッドが無い・2 つが同じ名前を足す | expand | `delegate/delegate_missing_field_error.ar`・`delegate_wrong_type_error.ar`・`delegate_nothing_error.ar`・`delegate_conflict_error.ar` |
 | `private:` / `protected:` のメンバーに付けた装飾子が足したメンバーを、外から読む | static | `metafn_member_access_error.ar` |
 | 装飾子が関数のシグネチャを変えた | expand | `metafn_decorator_signature_error.ar` |
 | `compile_error` | expand | `metafn_compile_error.ar` |

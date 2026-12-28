@@ -54,6 +54,18 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
             }
             _ => Err(wrong_kind(m, "a function or generator")),
         },
+        Projection::Preconditions => match &*m.decl {
+            // `gen` に条件は書けない
+            Stmt::GenDef { .. } => Ok(list(Vec::new())),
+            Stmt::FnDef { .. } => {
+                let found = interp.meta_scene(m.owner.as_deref(), |scene| checked::preconditions(scene, &m.decl));
+                let codes = found.map_err(|why| format!("MetaError: {why}"))?.into_iter().map(|e| {
+                    expr_code(m, &e).ok_or_else(|| format!("MetaError: the condition `{}` of '{}' cannot be written as code", crate::dep_syntax::shown(&e), m.name))
+                });
+                Ok(list(codes.collect::<Result<_, _>>()?))
+            }
+            _ => Err(wrong_kind(m, "a function or generator")),
+        },
         Projection::Decorators => Ok(list(
             fn_of(m)?.5.iter().map(|d| Value::str(decorator_name(d))).collect(),
         )),
@@ -283,6 +295,10 @@ fn members_of(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Met
         }
         let Some(kind) = MetaValue::kind_of(st) else { continue };
         let Some(name) = MetaValue::name_of(st) else { continue };
+        // `x::Named.f()` のために置いた、trait の実装の写し（`Named::f`）。書いたメンバーではない（open_bugs.md #13・2026-12-29）
+        if name.contains("::") {
+            continue;
+        }
         out.push(Value::Meta(crate::interpreter::value::ShRc::new(MetaValue {
             kind,
             name,
@@ -559,30 +575,38 @@ fn default_code(r: &crate::ast::SrcRange, m: &MetaValue, p: &Param) -> Result<Va
     }
 }
 
+/// 宣言 `m` の位置に置いた、字句 1 行の `Code`。
+fn tokens_code(m: &MetaValue, tokens: Vec<crate::token::Token>) -> Value {
+    use crate::token::{Span, Spanned};
+    let span = match &*m.decl {
+        Stmt::FnDef { src: Some(r), .. } => r.tokens[r.start].span.clone(),
+        _ => Span::unknown(),
+    };
+    let pieces = tokens.into_iter().map(|token| CodePiece::Token(Spanned { token, span: span.clone() })).collect();
+    Value::Code(crate::interpreter::value::ShRc::new(vec![CodeLine { pieces, indent: 0, span }]))
+}
+
+/// 式 `e` を書いた 1 行の `Code`（要るときは括弧で包む）。書けない形は `None`。
+fn expr_code(m: &MetaValue, e: &Expr) -> Option<Value> {
+    use crate::token::Token;
+    let tokens = crate::lexer::Lexer::new(&crate::dep_syntax::enclosed(e)?, "<condition>").tokenize().into_iter().map(|t| t.token);
+    Some(tokens_code(m, tokens.filter(|t| !matches!(t, Token::Newline | Token::Eof)).collect()))
+}
+
 /// 呼ぶ側が示す条件 1 つの記録。
 ///
 /// `code` は確かめる式（`if not <! c.code !>:` と差し込む）、`text` は書いたままの形、`message` は文面の文字列リテラル
 /// （`raise ValueError(<! c.message !>)`）。
 fn condition_record(m: &MetaValue, c: checked::Condition) -> Result<Value, String> {
-    use crate::token::{Span, Spanned, Token};
-    let span = match &*m.decl {
-        Stmt::FnDef { src: Some(r), .. } => r.tokens[r.start].span.clone(),
-        _ => Span::unknown(),
-    };
-    let code = |tokens: Vec<Token>| {
-        let pieces = tokens.into_iter().map(|token| CodePiece::Token(Spanned { token, span: span.clone() })).collect();
-        Value::Code(crate::interpreter::value::ShRc::new(vec![CodeLine { pieces, indent: 0, span: span.clone() }]))
-    };
-    let Some(source) = crate::dep_syntax::enclosed(&c.code) else {
+    let Some(code) = expr_code(m, &c.code) else {
         return Err(format!("MetaError: the condition `{}` of '{}' is not one that can be checked", c.text, m.name));
     };
-    let tokens = crate::lexer::Lexer::new(&source, "<condition>").tokenize().into_iter().map(|t| t.token);
     Ok(record(
         MetaKind::Condition,
         vec![
-            ("code", code(tokens.filter(|t| !matches!(t, Token::Newline | Token::Eof)).collect())),
+            ("code", code),
             ("text", Value::str(c.text.as_str())),
-            ("message", code(vec![Token::Str(c.message)])),
+            ("message", tokens_code(m, vec![crate::token::Token::Str(c.message)])),
         ],
     ))
 }

@@ -1,0 +1,35 @@
+# metafn_delegate.ar — フィールドのメソッドを自分のメソッドにする !delegate（std_lib.class_tools）
+#
+# `!delegate("engine", ^Engine)` は、Engine の public なメソッドを、`self.engine` へ渡すメソッドとしてクラスに足す。
+# 仮引数（let / mut・既定値・可変長）・戻り値の型・前提条件は、元の宣言のとおり。
+from std_lib.class_tools import delegate
+
+class Engine:
+    mut rpm: int
+    fn rev(mut self, let by: int = 100) -> None:
+        self.rpm += by
+    fn speed(self) -> int:
+        return self.rpm
+    fn label(self) -> str:
+        return "engine"
+
+class Radio:
+    let stations: list[str]
+    fn station(self, let i: int) {0 <= i} -> str:
+        return self.stations[i % len(self.stations)]
+
+# 2 つのフィールドから中継する。クラスに書いたメソッド（label）はそのまま残る
+![delegate("engine", ^Engine), delegate("radio", ^Radio)]
+class Car:
+    let name: str
+    mut engine: Engine
+    let radio: Radio
+    fn label(self) -> str:
+        return self.name
+
+mut c = Car("ann", Engine(0), Radio(["fm", "am"]))
+c.rev()
+c.rev(50)
+print(c.speed())          # 150
+print(c.label())          # ann
+print(c.station(1))       # am

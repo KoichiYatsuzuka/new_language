@@ -1,0 +1,51 @@
+# delegate_conditions.ar — テンプレート・値テンプレート・前提条件を持つメソッドの中継（metafn_env_plan.md 6-4・2026-12-29）
+from ....lib.check import check_eq
+from std_lib.class_tools import delegate
+
+trait Named:
+    let name: str
+trait Sized2:
+    let size: int
+
+class Tag(Named, Sized2):
+    let k: int
+
+class Row:
+    let base: int
+    fn conv[T](self, let x: T) -> list[T]:
+        return [x]
+    fn both[T: Named and Sized2, U: Named](self, let x: T, let y: U) -> str:
+        return x.name + y.name + str(x.size)
+    fn last<|N: int|>(self, let xs: list[int]<|N|>) {N > 0} -> int:
+        return xs[N - 1]
+    # 条件の `self` は、渡す先のフィールドになる
+    fn over(self, let i: int) {i > self.base and i < 100} -> int:
+        return i - self.base
+
+!delegate("row", ^Row)
+class Holder:
+    let row: Row
+
+let h = Holder(Row(3))
+let tag = Tag("t", 5, 1)
+check_eq(h.conv[int](1), [1], "a template")
+check_eq(h.both[Tag, Tag](tag, tag), "tt5", "constraints")
+check_eq(h.last([4, 5]), 5, "a value template")
+if h.row.base == 3:
+    check_eq(h.over(5), 2, "a condition on the field")
+
+# 値テンプレートを持つクラス
+class V<|N: int|>:
+    let x: list[int]<|N|>
+    fn at(self, let i: int) {0 <= i and i < N} -> int:
+        return self.x[i]
+    fn all(self) -> list[int]<|N|>:
+        return self.x
+
+!delegate("v", ^V<|3|>)
+class Three:
+    let v: V<|3|>
+
+let three = Three(V<|3|>([1, 2, 3]))
+let xs: list[int]<|3|> = three.all()
+check_eq([three.at(2), len(xs)], [3, 3], "a class with a value template")

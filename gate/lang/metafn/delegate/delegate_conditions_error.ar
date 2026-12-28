@@ -1,0 +1,21 @@
+# delegate_conditions_error.ar — 中継したメソッドの条件も、呼ぶ所で照らす（metafn_env_plan.md 6-4・2026-12-29）
+from std_lib.class_tools import delegate
+
+class Row:
+    let base: int
+    fn at(self, let i: int) {0 <= i} -> int:
+        return i
+    fn over(self, let i: int) {i > self.base} -> int:
+        return i
+
+!delegate("row", ^Row)
+class Holder:
+    let row: Row
+
+let h = Holder(Row(1))
+print(h.at(0))
+print(h.over(5))
+print(h.at(-1))          # expect: static ConditionFalse "requires `0 <= i`"
+
+fn far(let holder: Holder) -> int:
+    return holder.over(5)          # expect: static ConditionUnproven "requires `i > self.row.base`"

@@ -40,6 +40,12 @@ pub(crate) fn conditions(scene: Scene, def: &Stmt) -> Result<Vec<Condition>, Str
     Reader::new(scene, def)?.conditions()
 }
 
+/// `{ }` に書いた前提条件の式（書いた順）。クラスの値テンプレート `N` は `self.N`、関数の値テンプレートは書いたまま。
+pub(crate) fn preconditions(scene: Scene, def: &Stmt) -> Result<Vec<Expr>, String> {
+    let reader = Reader::new(scene, def)?;
+    Ok(reader.f.conds.iter().map(|c| reader.on_self(c)).collect())
+}
+
 /// `f` の条件を実行時に確かめてから `f` を呼ぶ関数 `f_checked`。確かめるものが無い・呼び直せない形なら、その理由。
 ///
 /// ⚠ 足した式の番号は仮のもの。呼ぶ側がファイルの番号に振り直す（`template_subst::subst_stmt_renumbered`）。
@@ -97,7 +103,12 @@ impl Reader {
 
     /// 値テンプレートの名前を、引数から求める式に直した写し。
     fn resolved(&self, e: &Expr) -> Expr {
-        let mut e = replaced(&self.at, e, &self.defs);
+        self.on_self(&replaced(&self.at, e, &self.defs))
+    }
+
+    /// クラスの値テンプレートの名前 `N` を `self.N` に直した写し。
+    fn on_self(&self, e: &Expr) -> Expr {
+        let mut e = self.at.copy(e);
         replace_names(&mut e, &|n| self.class_values.iter().any(|v| v == n).then(|| self.at.attr(self.at.ident("self"), n)));
         e
     }

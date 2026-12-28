@@ -50,7 +50,7 @@ mod signature;
 #[cfg_attr(feature = "editor", allow(dead_code))]
 pub mod shared_instances;
 
-pub use code::{code_concat, code_lines_as_values, code_shift, fill_splices, splice_count, Context};
+pub use code::{code_concat, code_lines_as_values, code_method, fill_splices, splice_count, Context};
 pub(crate) use code::canonical_type;
 use apply::{decorator_label, CHECKED};
 use walk::expand_stmts;

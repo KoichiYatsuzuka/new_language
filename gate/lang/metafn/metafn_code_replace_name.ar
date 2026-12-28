@@ -1,0 +1,61 @@
+# metafn_code_replace_name.ar — `Code` の `.replace_name(名前, コード)` と、`{ }` に書いた前提条件の射影 `.preconditions`
+# （metafn_env_plan.md 6-4・2026-12-29）
+from ...lib.check import check_eq
+
+class Row:
+    let base: int
+    fn at(self, let i: int, let j: int = 0) {0 <= i and i + j > self.base} -> int:
+        return i
+
+class V<|N: int|>:
+    let x: list[int]<|N|>
+    fn at(self, let i: int) {0 <= i and i < N} -> int:
+        return self.x[i]
+
+fn plain(let i: int) -> int:
+    return i
+
+fn last<|N: int|>(let xs: list[int]<|N|>) {N > 0} -> int:
+    return xs[N - 1]
+
+fn named(let self_: int, let base: int) -> int:
+    return self_ - base
+
+exprconst !fn read_all() -> None:
+    let row = (^Row).methods[0].preconditions
+    let sized = (^V).methods[0].preconditions
+    let fixed = (^V<|3|>).methods[0].preconditions
+    let of_last = (^last).preconditions
+    # 属性の名前（`.base`）と、名前つき引数の名前（`base=`）は変えない
+    let line = code:
+        named(base, base=base) + r.base
+    let ten = code:
+        10
+    let r = code:
+        r
+    let v = code:
+        v
+    let one = code:
+        1
+    quote code:
+        fn row_ok(let r: Row, let i: int, let j: int) -> bool:
+            return <! row[0].replace_name("self", r) !> and <! row[1].replace_name("self", r) !>
+        fn sized_ok(let v: V, let i: int) -> bool:
+            return <! sized[0] !> and <! sized[1].replace_name("self", v) !>
+        fn fixed_ok(let i: int) -> bool:
+            return <! fixed[1] !>
+        fn last_ok(let N: int) -> bool:
+            return <! of_last[0] !>
+        fn replaced(let r: Row) -> int:
+            return <! line.replace_name("base", ten) !>
+        let counts = [<! len(row) !>, <! len((^plain).preconditions) !>]
+        let untouched = <! one.replace_name("base", ten) !>
+
+read_all()
+check_eq([row_ok(Row(1), 1, 1), row_ok(Row(1), 1, 0)], [True, False], "`self` in a condition")
+check_eq([sized_ok(V([1, 2]), 1), sized_ok(V([1, 2]), 2)], [True, False], "a class's value template is `self.N`")
+check_eq([fixed_ok(2), fixed_ok(3)], [True, False], "a given value template")
+check_eq([last_ok(1), last_ok(0)], [True, False], "a function's value template stays as written")
+check_eq(replaced(Row(5)), 5, "names of attributes and keyword arguments stay")
+check_eq(counts, [2, 0], "the number of conditions")
+check_eq(untouched, 1, "a `Code` without the name")

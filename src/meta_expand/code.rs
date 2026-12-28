@@ -154,11 +154,26 @@ pub fn code_concat(a: &[CodeLine], b: &[CodeLine]) -> Vec<CodeLine> {
     out
 }
 
+/// `Code` のメソッドを呼ぶ。
+pub fn code_method(lines: &[CodeLine], method: &str, args: &[Value]) -> Result<Vec<CodeLine>, String> {
+    match (method, args) {
+        ("indent", []) => code_shift(lines, 1),
+        ("dedent", []) => code_shift(lines, -1),
+        ("indent" | "dedent", _) => Err(format!("TypeError: {method}() takes no arguments")),
+        ("replace_name", [Value::Str(name), Value::Code(by)]) => code_replace_name(lines, name, by),
+        ("replace_name", _) => Err("TypeError: replace_name() takes a name (`str`) and a `Code`".to_string()),
+        _ => Err(format!(
+            "AttributeError: 'Code' has no method '{method}' \
+             (Code supports `+`, `.indent()`, `.dedent()`, `.replace_name()` and iteration)"
+        )),
+    }
+}
+
 /// `.indent()` / `.dedent()` — 全行の段数を `delta` だけずらす（設計書 §1.2）。
 ///
 /// ⚠⚠ **0 未満になる行が生じる操作はエラー**（§1.2）。黙って 0 で止めると、
 /// 入れ子の関係が崩れた断片が「それらしく」置かれてしまう。
-pub fn code_shift(lines: &[CodeLine], delta: i32) -> Result<Vec<CodeLine>, String> {
+fn code_shift(lines: &[CodeLine], delta: i32) -> Result<Vec<CodeLine>, String> {
     let mut out = Vec::with_capacity(lines.len());
     for l in lines {
         let indent = l.indent + delta;
@@ -172,6 +187,37 @@ pub fn code_shift(lines: &[CodeLine], delta: i32) -> Result<Vec<CodeLine>, Strin
         out.push(CodeLine { pieces: l.pieces.clone(), indent, span: l.span.clone() });
     }
     Ok(out)
+}
+
+/// `.replace_name(name, by)` — 名前 `name` を 1 行の `by` に置き換える（metafn_env_plan.md 6-4）。
+///
+/// 例: `self.n < k` の `self` を `self.engine` にすると `self.engine.n < k`。属性の名前（`x.name`）と名前つき引数の名前
+/// （`f(name=1)`）は、同じ綴りでも別のものなので変えない。
+fn code_replace_name(lines: &[CodeLine], name: &str, by: &[CodeLine]) -> Result<Vec<CodeLine>, String> {
+    let [by] = by else {
+        return Err(format!("`.replace_name()` needs a one-line `Code` to put in place of `{name}` (got {} lines)", by.len()));
+    };
+    let one_line = |l: &CodeLine| {
+        let token = |i: Option<usize>| match i.and_then(|i| l.pieces.get(i)) {
+            Some(CodePiece::Token(t)) => Some(&t.token),
+            _ => None,
+        };
+        let is_name = |i: usize| {
+            let before = token(i.checked_sub(1));
+            matches!(token(Some(i)), Some(Token::Ident(n)) if n == name)
+                && before != Some(&Token::Dot)
+                && !(matches!(before, Some(Token::LParen | Token::Comma)) && token(Some(i + 1)) == Some(&Token::Eq))
+        };
+        let mut pieces = Vec::with_capacity(l.pieces.len());
+        for (i, p) in l.pieces.iter().enumerate() {
+            match is_name(i) {
+                true => pieces.extend(by.pieces.iter().cloned()),
+                false => pieces.push(p.clone()),
+            }
+        }
+        CodeLine { pieces, indent: l.indent, span: l.span.clone() }
+    };
+    Ok(lines.iter().map(one_line).collect())
 }
 
 /// 1 行ずつの反復（設計書 §1.2）。各要素は**1 行だけの `Code`**。

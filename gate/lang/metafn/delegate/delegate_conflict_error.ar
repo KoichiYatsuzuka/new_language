@@ -1,0 +1,18 @@
+# delegate_conflict_error.ar — 並べた 2 つの中継が、同じ名前を足す（metafn_env_plan.md 6-4・2026-12-29）
+# expect-file: expand MetaError "both add 'show' to 'Both'"
+from std_lib.class_tools import delegate
+
+class A:
+    let x: int
+    fn show(self) -> int:
+        return self.x
+
+class B:
+    let y: int
+    fn show(self) -> int:
+        return self.y
+
+![delegate("a", ^A), delegate("b", ^B)]
+class Both:
+    let a: A
+    let b: B

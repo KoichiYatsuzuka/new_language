@@ -1,0 +1,22 @@
+# metafn_delegate_error.ar — 2 つの !delegate が同じ名前のメソッドを足す
+#
+# 期待されるエラー（展開時）:
+#   MetaError: .. both add 'show' to 'Both' ..
+#
+# どちらかを使いたいときは、クラスに `fn show` を書く（クラスのものが残る）。
+from std_lib.class_tools import delegate
+
+class A:
+    let x: int
+    fn show(self) -> int:
+        return self.x
+
+class B:
+    let y: int
+    fn show(self) -> int:
+        return self.y
+
+![delegate("a", ^A), delegate("b", ^B)]
+class Both:
+    let a: A
+    let b: B

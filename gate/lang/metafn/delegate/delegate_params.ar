@@ -1,0 +1,41 @@
+# delegate_params.ar — 中継したメソッドの仮引数は、元の宣言のとおり（`mut`・既定値・可変長・metafn_env_plan.md 6-3 / 6-4・2026-12-29）
+from ....lib.check import check_eq
+from std_lib.class_tools import delegate
+
+const LIMIT: int = 3
+
+class Tool:
+    let base: int
+    fn push(self, mut xs: list[int]) -> None:
+        xs.append(self.base)
+    fn add(self, let a: int, let b: int = LIMIT * 2, let c: list[int] = [1, 2]) -> int:
+        return self.base + a + b + len(c)
+    fn total(self, let ...: int) -> int:
+        mut n = self.base
+        if local::args is not None:
+            for v in local::args:
+                n += v
+        return n
+    fn mixed(self, let a: int, mut b: list[int], let c: int = 1, mut ...: int) -> int:
+        b.append(a)
+        if local::args is None:
+            return a + c
+        return a + c + len(local::args)
+    gen pairs(self, let n: int = 2) -> tuple[int, str]:
+        for item in range(n):
+            yield (item, "p")
+
+!delegate("tool", ^Tool)
+class Box:
+    let tool: Tool
+
+let b = Box(Tool(1))
+mut xs = [0]
+b.push(xs)
+check_eq(xs, [0, 1], "a `mut` parameter shares the caller's list")
+check_eq([b.add(1), b.add(1, 2), b.add(1, c=[]), b.add(a=1, b=0)], [10, 6, 8, 4], "default values and names")
+check_eq([b.total(), b.total(... = 1, 2)], [1, 4], "variadic")
+mut ys = [0]
+check_eq([b.mixed(1, ys), b.mixed(2, ys, 5, ... = 6, 7)], [2, 9], "all together")
+check_eq(ys, [0, 1, 2], "the `mut` list of the last calls")
+check_eq([p for p in b.pairs()], [(0, "p"), (1, "p")], "a default value of a generator")
