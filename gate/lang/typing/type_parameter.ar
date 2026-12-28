@@ -1,0 +1,41 @@
+# 型の値を `type` の型として照らす（open_bugs.md #8・2026-12-28）
+# 以前は `x is type` がいつも偽で、型の分からない関数の値ごしに `type` の仮引数へ渡すと `TypeError` だった。
+from ...lib.check import check_eq
+
+trait Named:
+    fn name(self) -> str:
+        return "n"
+
+enum Color:
+    Red
+    Blue
+
+class Point(Named):
+    let x: int
+
+protocol Sized2:
+    fn size(self) -> int:
+        ...
+
+new_type Meter: float
+
+fn shown(let t: type) -> str:
+    return str(t)
+
+let h: function = shown
+let types: list[Any] = [int, list[int], Point, Named, Color, Sized2, Meter, ValueError, object]
+check_eq([t is type for t in types], [True for t in types], "is type")
+check_eq([isinstance(t, type) for t in types], [True for t in types], "isinstance")
+check_eq([h(t) for t in types], [str(t) for t in types], "a parameter of type `type`")
+
+# 値と組み込みの関数は型ではない
+let others: list[Any] = [3, "a", None, Point(1), Color.Red, len, shown]
+check_eq([v is type for v in others], [False for v in others], "not a type")
+check_eq([isinstance(v, type) for v in others], [False for v in others], "not an instance of type")
+for v in others:
+    mut got = ""
+    try:
+        h(v)
+    except TypeError as e:
+        got = str(e)
+    check_eq("expects 'type'" in got, True, "a value is rejected")

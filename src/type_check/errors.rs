@@ -192,6 +192,10 @@ pub enum TypeErrorKind {
     QuoteNotCode { got: InferredType },
     /// `<! !>` に、字句に変えられない値を渡している。
     NotSpliceable { got: InferredType },
+    /// `!装飾子` の 1 つ目の仮引数が、付けた宣言の種別を受け取らない（metafn_env_plan.md 2-4）。
+    MetaDecoratorTarget { decorator: String, expected: InferredType, target: String, got: InferredType },
+    /// `!装飾子` が、宣言 1 つだけを渡しては呼べない。
+    MetaDecoratorArity { decorator: String, takes: usize },
     /// クラスのメンバー（フィールド・`const`・`static mut`・メソッド）を**裸の名前で**読んでいる
     /// （name_scope_plan.md の 1-3）。実行時は `NameError`。メンバーは `self.x` / `C.K` で読む。
     BareClassMember {
@@ -261,6 +265,8 @@ impl TypeErrorKind {
             Self::RuntimeNameInMetafunction { .. } => "RuntimeNameInMetafunction",
             Self::QuoteNotCode { .. } => "QuoteNotCode",
             Self::NotSpliceable { .. } => "NotSpliceable",
+            Self::MetaDecoratorTarget { .. } => "MetaDecoratorTarget",
+            Self::MetaDecoratorArity { .. } => "MetaDecoratorArity",
             Self::BareClassMember { .. } => "BareClassMember",
             Self::ModuleHasNoMember { .. } => "ModuleHasNoMember",
             Self::CannotImportName { .. } => "CannotImportName",
@@ -405,6 +411,18 @@ impl TypeErrorKind {
                 hl_q(name)
             ),
             Self::QuoteNotCode { got } => format!("`quote` places a `Code`, but this is {}", hl_q(got)),
+            Self::MetaDecoratorTarget { decorator, expected, target, got } => format!(
+                "decorator {} takes {}, but {} is {}",
+                hl_q(format!("!{decorator}")),
+                hl_q(expected),
+                hl_q(target),
+                hl_q(got)
+            ),
+            Self::MetaDecoratorArity { decorator, takes } => format!(
+                "decorator {} is called with the declaration as its only argument, but it takes {takes} (to pass more, write a \
+                 metafunction that returns the decorator and use `!name(..)`)",
+                hl_q(format!("!{decorator}"))
+            ),
             Self::NotSpliceable { got } => format!(
                 "`<! !>` cannot splice {} (str, int, float, bool, types and one-line `Code` can be spliced)",
                 hl_q(got)

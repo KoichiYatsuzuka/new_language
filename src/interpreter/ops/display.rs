@@ -74,7 +74,7 @@ impl Interpreter {
             Value::Class(c) => format!("<class '{}'>", c.name),
             Value::Instance(i) => self.display_instance(i),
             // 組み込み関数を値として取り出したもの（`repr` / `len` …・タスク 1-7）は CPython と同じ表示。
-            Value::Type(name) if crate::interpreter::eval::is_builtin_function_name(name) => {
+            Value::Type(name) if !super::typecheck::is_type_value(val) => {
                 let name = crate::builtin_names::builtin_instance_base(name).unwrap_or(name);
                 format!("<built-in function {name}>")
             }

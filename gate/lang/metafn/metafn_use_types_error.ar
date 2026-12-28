@@ -1,0 +1,56 @@
+# メタ関数を使う側の型の検査（metafn_env_plan.md 2-4・2026-12-28）。以前は、`n: int` に文字列を渡しても、
+# `m: meta_class` の装飾子を `fn` に付けても通った。
+import metafn_body_mods.helpers as helpers
+
+mut counter = 1
+
+class P:
+    let x: int
+
+exprconst !fn bind(name: str, value: int) -> None:
+    quote code:
+        let <! name !> = <! value !>
+
+exprconst !fn only_function(m: meta_function) -> None:
+    quote code:
+
+exprconst !fn only_class(m: meta_class) -> None:
+    quote m.code()
+
+exprconst fn repeat(times: int):
+    fn deco(m: meta_function) -> None:
+        quote m.code()
+    return deco
+
+bind("a", "1")                        # expect: static CallArgTypeMismatch
+bind("a")                             # expect: static CallArgCountMismatch
+bind("a", counter)                    # expect: static RuntimeNameInMetafunction
+only_function(^P)                     # expect: static CallArgTypeMismatch
+helpers.place_flag(1)                 # expect: static CallArgTypeMismatch
+
+!only_class                           # expect: static MetaDecoratorTarget
+fn f() -> int:
+    return 1
+
+!only_function                        # expect: static MetaDecoratorTarget
+class Q:
+    let x: int
+
+!bind                                 # expect: static MetaDecoratorArity
+let v = 1
+
+!repeat("2")                          # expect: static CallArgTypeMismatch
+fn g() -> int:
+    return 1
+
+!helpers.mark_as                      # expect: static MetaDecoratorTarget
+class R:
+    let x: int
+
+class S:
+    !only_class                       # expect: static MetaDecoratorTarget
+    let n: int
+    !only_class                       # expect: static MetaDecoratorTarget
+    fn m(self) -> int:
+        return 1
+    only_function(^P)                 # expect: static CallArgTypeMismatch

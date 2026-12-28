@@ -138,6 +138,8 @@ pub(crate) fn primitive_ann_matches(ann: &str, val: &Value) -> Option<bool> {
         "frozenset" => matches!(val, Value::FrozenSet(_)),
         "tuple" => matches!(val, Value::Tuple(_)),
         "slice" => matches!(val, Value::Slice(_)),
+        // 以前は表に無く、`x is type` がいつも偽、`let g: function = f` ごしに `type` の仮引数へ渡すと `TypeError` だった（open_bugs.md #8・2026-12-28）
+        "type" => is_type_value(val),
         // ⚠ `__call__` を持つインスタンス・クラスも「呼べる」ので `function`。
         //    以前は `value_matches_type_ann` が `JsProcFn` を含み `value_is_type` が
         //    含まないという**もう 1 つの食い違い**があった。
@@ -181,6 +183,15 @@ pub(crate) fn primitive_ann_matches(ann: &str, val: &Value) -> Option<bool> {
         _ => return None,
     };
     Some(r)
+}
+
+/// 型の値か（組み込みの型・クラス・trait・protocol）。`len` などの組み込みの関数も `Value::Type` で持っているが、型ではない。
+pub(super) fn is_type_value(val: &Value) -> bool {
+    match val {
+        Value::Class(_) | Value::Trait(_) | Value::Protocol(_) => true,
+        Value::Type(name) => !crate::interpreter::eval::is_builtin_function_name(name),
+        _ => false,
+    }
 }
 
 /// 値が型の名前に合うかの答えと、その決まり方（[`Interpreter::type_answer`]）。書いた場所に答えを覚える
@@ -748,7 +759,7 @@ impl Interpreter {
                 .map(|(_, n)| n.clone())
                 .unwrap_or_else(|| "object".to_string()),
             Value::ResultVal { ok, inner } => format!("{}({})", if *ok { "Ok" } else { "Err" }, self.type_name_of(inner)),
-            _ => "unknown".to_string(),
+            other => runtime_type_name(other).to_string(),
         }
     }
 

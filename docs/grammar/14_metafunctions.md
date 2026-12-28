@@ -104,7 +104,9 @@ exprconst !fn sized(m: meta_class) -> None:
 - `quote` の値は `Code`、`<! !>` の値は [4](#4-スプライス--) の表の型でなければなりません。`.type` / `.return_type`（`Option[type]`）の
   ように差し込める型を含む `Union` は通し、`None` だったときは展開のときに `MetaError` にします。
 - 戻り値は、書いた型と照らします。純粋メタ関数は、ほかのメタ関数を手伝うために `Code` でない値（`list[str]` など）を返すこともできます。
-- `quote` で置いたメタ関数の本体は、今までどおり展開のときに確かめます。
+- **使う側**も、メタ関数のシグネチャと照らします: 配置メタ関数の呼び出しの実引数（個数と型）と、装飾子を付けた宣言の種別
+  （`m: meta_class` の装飾子は `fn` に付けられない）。import したモジュールのメタ関数（`gm.greet(2)` / `!gm.tagged`）も同じです。
+- `quote` で置いたメタ関数の本体・呼び出し・装飾子は、展開のときに同じ規則で確かめます（合わなければ `MetaError`）。
 
 ---
 
@@ -430,7 +432,8 @@ print(xs, maybe)      # [1, 2] None
 `!装飾子名` を宣言の直前の行に置くと、展開時にメタ関数を呼び、**対象の宣言を、メタ関数が `quote` した
 コードで置き換えます**。
 
-- 対象は**第一引数**として渡ります。値は `^対象` と同じメタ情報です。
+- 対象は**第一引数**として渡ります。値は `^対象` と同じメタ情報です。第一引数の型に合わない種別の宣言に付けると静的なエラーです。
+  ほかの仮引数があるなら、既定値が要ります（値を渡すときは [7.3](#73-引数を取る装飾子装飾子ファクトリ)）。
 - 付けられる対象は **クラス・関数・クラスのフィールド・変数の束縛**です（それ以外は `ParseError`）。
 - 装飾子に使えるのは配置メタ関数（`exprconst !fn`）、またはメタ関数が返したクロージャです
   （宣言されていない名前・呼べないものは `MetaError`）。
@@ -739,6 +742,8 @@ default_of(^Pair[str, int])
 | メタ関数の中の配置メタ関数の呼び出し | expand | `metafn_nested_placing_error.ar` |
 | メタ関数の本体の型の誤り（[1](#1-メタ関数の-2-種類)） | static | `metafn_body_error.ar`・`metafn_body_module_error.ar` |
 | `Code` でない値の `quote`・差し込めない値の `<! !>` | static | `metafn_quote_splice_error.ar` |
+| 呼び出しの実引数・装飾子を付けた宣言が、メタ関数の仮引数に合わない | static | `metafn_use_types_error.ar` |
+| 置いたコードの中の呼び出しの実引数が合わない | expand | `metafn_placed_use_error.ar` |
 | 実行時の値を読む | static | `metafn_runtime_value_error.ar` |
 | 展開時の I/O | expand | `metafn_io_error.ar` |
 | 宣言に付けられない `!装飾子` | parse | `metafn_decorator_error.ar` |
@@ -751,7 +756,7 @@ default_of(^Pair[str, int])
 | 展開が終わらない（文の数） | expand | `metafn_budget_error.ar` |
 | メタ関数が終わらない（命令数） | expand | `metafn_endless_error.ar` |
 
-正常系のテストは `metafn.ar`（全体）・`metafn_body.ar`（本体の型検査）・`metafn_type_values.ar`・`metafn_template.ar`・`metafn_expansion_print.ar` と
+正常系のテストは `metafn.ar`（全体）・`metafn_body.ar`（本体の型検査）・`metafn_use_types.ar`（使う側の型検査）・`metafn_type_values.ar`・`metafn_template.ar`・`metafn_expansion_print.ar` と
 `gate/modules/metafn_module.ar`。利用者向けの例題は `examples/basics/metafn*.ar`。
 
 ---

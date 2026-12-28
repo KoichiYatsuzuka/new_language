@@ -6,13 +6,17 @@
 // 展開のときに見えるもの: 前口上（`compile_error` / `gensym`）・組み込みの名前・ほかのメタ関数・最上位の `const`・メタ関数を持つモジュールの
 // 名前。ほかの最上位の名前は実行時の宣言で、読めば `RuntimeNameInMetafunction` になる。
 //
-// ⚠ 見るのは書いてある本体だけ。`quote` で置いたメタ関数の本体は、今までどおり展開のときに確かめる。
+// 使う側（最上位とクラス・trait の本体の、配置メタ関数の呼び出しと `!装飾子`）の実引数と対象の種別も、同じシグネチャと照らす（2-4）。
+//
+// ⚠ 見るのは書いてあるものだけ。`quote` で置いたメタ関数の本体・呼び出し・装飾子は、展開のときに確かめる（`Expander::call_for_code`）。
 
 use std::collections::{HashMap, HashSet};
 
-use super::ordinary;
-use crate::ast::Stmt;
-use crate::type_check::{meta_bodies, meta_bodies::MetaScope, MetaKind, StaticTypeError};
+use super::{decorator_label, ordinary};
+use crate::ast::{Expr, Stmt};
+use crate::token::Span;
+use crate::type_check::meta_bodies::{self, MetaScope, MetaUse};
+use crate::type_check::{MetaKind, StaticTypeError};
 
 /// 前口上（`super::PRELUDE`）の、利用者が呼べる関数のシグネチャ。本体は見ない。
 const PRELUDE_SIGNATURES: &str = "\
@@ -79,6 +83,8 @@ fn check_file(stmts: &[Stmt], earlier: &[Stmt]) -> Vec<StaticTypeError> {
     for st in stmts {
         add(st, true, &mut view, &mut scope);
     }
+    let known = Known::of(&view, earlier.iter().chain(stmts));
+    stmts.iter().for_each(|st| known.uses(st, &mut scope.uses));
     meta_bodies::check(&view, scope)
 }
 
@@ -96,23 +102,115 @@ fn add(st: &Stmt, checked: bool, view: &mut Vec<Stmt>, scope: &mut MetaScope) {
         }
         // 展開のときに値が決まる。初期化子のエラーは、展開した後の型検査が出す
         Stmt::Const(..) => view.push(st.clone()),
-        Stmt::Import { bind, body, .. } if ordinary::mentions_meta(body) => {
-            scope.untyped.extend(bind.as_ref().map(|b| b.name.clone()));
-        }
-        Stmt::FromImport { names, body, .. } if ordinary::mentions_meta(body) => {
-            for (name, alias) in names {
-                let local = alias.as_ref().unwrap_or(name);
-                let found = body.iter().find(|s| matches!(s, Stmt::MetaFnDef { name: n, .. } if n == name));
-                match found {
-                    Some(def) => view.extend(as_fn(def, local, Vec::new())),
-                    // モジュールの `const` など。型は読まない（展開のときに見えないものなら、展開が止める）
-                    None => scope.untyped.extend([local.clone()]),
-                }
+        // メタ関数と `const` だけを型の付いた名前として持つモジュールに写す（本体は `check_modules` が検査する）
+        Stmt::Import { body, .. } | Stmt::FromImport { body, .. } if ordinary::mentions_meta(body) => {
+            let mut shown = st.clone();
+            if let Stmt::Import { body, .. } | Stmt::FromImport { body, .. } = &mut shown {
+                *body = module_view(body);
             }
+            view.push(shown);
         }
         _ => crate::decl_names::each_declared_name(st, &mut |n, _, _| {
             scope.runtime_names.insert(n.to_string());
         }),
+    }
+}
+
+/// import したモジュールの本体 `body` を、使う側から見える形に写す: メタ関数はシグネチャだけの関数、`const` はそのまま。
+///
+/// ⚠ ほかの名前は型の分からない名前にする。展開のときに見えないもの（実行時の宣言）を読めば、展開が止める。
+fn module_view(body: &[Stmt]) -> Vec<Stmt> {
+    let mut view = Vec::new();
+    for st in body {
+        match st {
+            Stmt::MetaFnDef { name, .. } => view.extend(as_fn(st, name, Vec::new())),
+            Stmt::Const(..) => view.push(st.clone()),
+            _ => crate::decl_names::each_declared_name(st, &mut |n, _, _| {
+                // 宣言でないものへの `^` の型は分からない（`meta_bodies::info_type`）
+                let unknown = Expr::MetaInfo(Box::new(Expr::None));
+                view.push(Stmt::Let(n.to_string(), None, unknown, Span::unknown()));
+            }),
+        }
+    }
+    view
+}
+
+/// 使う側から名前で引けるもの。
+struct Known {
+    /// メタ関数の名前（モジュールのものは `m.f`）と、配置メタ関数か。
+    metafns: HashMap<String, bool>,
+    /// 式の先頭に書ける名前（メタ関数・`const`・メタ関数を持つモジュール）。
+    roots: HashSet<String>,
+}
+
+impl Known {
+    fn of<'a>(view: &[Stmt], stmts: impl Iterator<Item = &'a Stmt>) -> Self {
+        let mut metafns = HashMap::new();
+        for st in stmts {
+            let of_module = |body: &'a [Stmt]| {
+                body.iter().filter_map(|s| match s {
+                    Stmt::MetaFnDef { name, is_placing, .. } => Some((name, *is_placing)),
+                    _ => None,
+                })
+            };
+            match st {
+                Stmt::MetaFnDef { name, is_placing, .. } => {
+                    metafns.insert(name.clone(), *is_placing);
+                }
+                // ⚠ `import a.b` が束縛するのは `a`。そのメンバーは引かない（展開器も同じ・`bind_import`）
+                Stmt::Import { bind: Some(b), module, body, .. } if b.module == *module => {
+                    metafns.extend(of_module(body).map(|(f, placing)| (format!("{}.{f}", b.name), placing)));
+                }
+                Stmt::FromImport { names, body, .. } => {
+                    for (f, placing) in of_module(body) {
+                        let bound = names.iter().filter(|(n, _)| n == f);
+                        metafns.extend(bound.map(|(n, alias)| (alias.as_ref().unwrap_or(n).clone(), placing)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut roots = HashSet::new();
+        for st in view {
+            crate::decl_names::each_declared_name(st, &mut |n, _, _| {
+                roots.insert(n.to_string());
+            });
+        }
+        Known { metafns, roots }
+    }
+
+    /// 文 `st` と、クラス・trait の本体の中の使う側を集める。
+    fn uses(&self, st: &Stmt, out: &mut Vec<MetaUse>) {
+        match st {
+            Stmt::Expr(Expr::Call { func, .. }, _) if self.metafns.get(&decorator_label(func)) == Some(&true) => {
+                out.push(MetaUse::Call(st.clone()));
+            }
+            Stmt::MetaDecorated { decorators, spans, target } => {
+                if let Some((name, kind)) = declared_kind(target) {
+                    // ⚠ 関数の装飾子は関数を置く（`signature::cannot_stand_for`）。ほかの宣言では、内側の装飾子が種別を変えうるので、
+                    //   外側は展開のときに照らす
+                    let sure = if kind == MetaKind::Function { decorators.len() } else { 1 };
+                    for (deco, span) in decorators.iter().zip(spans).rev().take(sure) {
+                        if self.roots.contains(root_name(deco)) {
+                            let (deco, label, span) = (deco.clone(), decorator_label(deco), span.clone());
+                            out.push(MetaUse::Decorator { deco, label, span, kind, target: name.to_string() });
+                        }
+                    }
+                }
+                self.uses(target, out);
+            }
+            Stmt::ClassDef { body, .. } | Stmt::TraitDef { body, .. } => body.iter().for_each(|m| self.uses(m, out)),
+            _ => {}
+        }
+    }
+}
+
+/// 装飾子の式の先頭の名前（`gm.repeat(3)` なら `gm`）。名前で始まらなければ空。
+fn root_name(e: &Expr) -> &str {
+    match e {
+        Expr::Ident { name, .. } => name,
+        Expr::Call { func: e, .. } | Expr::Attr { object: e, .. } => root_name(e),
+        _ => "",
     }
 }
 
@@ -137,15 +235,22 @@ pub(super) fn as_fn(def: &Stmt, name: &str, body: Vec<Stmt>) -> Option<Stmt> {
     })
 }
 
-/// `st` が宣言する名前の、`^名前` の種別。`!装飾子` は種別を変えないので、中を見る。
+/// `st` が宣言する名前の、`^名前` の種別。
 fn note_kinds(st: &Stmt, kinds: &mut HashMap<String, MetaKind>) {
-    let (name, kind) = match st {
-        Stmt::MetaDecorated { target, .. } => return note_kinds(target, kinds),
+    if let Some((name, kind)) = declared_kind(st) {
+        kinds.insert(name.to_string(), kind);
+    }
+}
+
+/// 宣言 `st` の名前と種別。ほかの宣言（protocol・import など）の種別は、展開のときに決まる。
+fn declared_kind(st: &Stmt) -> Option<(&str, MetaKind)> {
+    Some(match st {
+        // `!装飾子` は種別を変えないので、中を見る
+        Stmt::MetaDecorated { target, .. } => return declared_kind(target),
         Stmt::ClassDef { name, .. } | Stmt::TraitDef { name, .. } | Stmt::EnumDef { name, .. } => (name, MetaKind::Class),
         Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } => (name, MetaKind::Function),
         Stmt::Let(name, ..) | Stmt::Mut(name, ..) | Stmt::Const(name, ..) => (name, MetaKind::Instance),
-        // ほかの宣言（protocol・import など）の種別は、展開のときに決まる
-        _ => return,
-    };
-    kinds.insert(name.clone(), kind);
+        Stmt::Field { name, .. } => (name, MetaKind::Member),
+        _ => return None,
+    })
 }

@@ -1,0 +1,12 @@
+# `quote` で置いた呼び出しの実引数は、展開のときに同じ規則で照らす（metafn_env_plan.md 2-4・2026-12-28）。以前は "1" が識別子の
+# 検査まで進み、型の合わない値がそのまま使われた。
+# expect-file: expand MetaError "parameter 'value' of 'bind' expects 'int', but got 'str'"
+exprconst !fn bind(name: str, value: int) -> None:
+    quote code:
+        let <! name !> = <! value !>
+
+exprconst !fn place() -> None:
+    quote code:
+        bind("a", "b")
+
+place()

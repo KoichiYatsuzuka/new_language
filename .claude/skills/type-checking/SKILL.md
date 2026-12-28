@@ -431,6 +431,10 @@ wasm frontend and the REPL session), called or not, imported modules included. `
   with real values.
 - `quote` takes `Code` (`QuoteNotCode`) and counts as returning it; `<! !>` takes what `meta_expand::code::splice_tokens` can turn into
   tokens (`NotSpliceable`). A `Union` with one such member passes (`.type` is `Option[type]`); `None` then stops the expansion.
+- Uses in ordinary code (placing calls and `!decorators`, `MetaUse`) are checked against the same signatures: a call as an ordinary call,
+  a decorator by `check_decorator` (`MetaDecoratorTarget` / `MetaDecoratorArity`). Modules that have metafunctions are imported into
+  the program with only their metafunctions and `const`s typed (`module_view`). Uses placed by `quote` are checked while expanding, by the
+  run-time rule (`Interpreter::check_arg_types`).
 - A parameter without a type is `Unresolved` (nothing about it is checked).
 
 ## Class and Trait Type System

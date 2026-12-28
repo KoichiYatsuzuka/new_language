@@ -489,7 +489,11 @@ impl Expander {
                 .meta_assign_main_global(PLACING_ARMED, Value::Bool(true))
                 .map_err(|e| format!("MetaError: internal — {e}"))?;
         }
-        let result = self.interp.call_value_evaled(callee, evaled, name, None, 0);
+        // 引数の型は、書いてある呼び出しなら型検査が照らした（`body_check.rs`）。置いたコードの中の呼び出しはここで照らす（同じ規則）
+        let result = match self.interp.check_arg_types(&callee, &evaled) {
+            Ok(()) => self.interp.call_value_evaled(callee, evaled, name, None, 0),
+            Err(e) => Err(e),
+        };
         if armed {
             self.interp
                 .meta_assign_main_global(PLACING_ARMED, Value::Bool(false))

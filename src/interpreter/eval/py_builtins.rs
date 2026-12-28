@@ -34,7 +34,6 @@ impl Interpreter {
                     _ => matches!(x, Value::Int(_) | Value::Bool(_)),
                 },
                 "NoneType" => matches!(x, Value::None),
-                "type" => matches!(x, Value::Class(_) | Value::Type(_)),
                 _ => self.value_is_type(x, name),
             }),
             Value::Trait(t) => Ok(matches!(x, Value::Instance(inst) if inst.borrow().class_desc().is_or_descends(*t))),

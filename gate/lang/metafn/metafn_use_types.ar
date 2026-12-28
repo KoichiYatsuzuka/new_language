@@ -1,0 +1,84 @@
+# メタ関数を使う側の型の検査で、通るべき形（metafn_env_plan.md 2-4・2026-12-28）
+from ...lib.check import check_eq
+import metafn_body_mods.helpers as helpers
+from metafn_body_mods.helpers import mark_as
+
+const LIMIT = 3
+class P:
+    let x: int
+    let y: int
+
+exprconst !fn bind(name: str, value: int, t: type = int) -> None:
+    quote code:
+        let <! name !>: <! t !> = <! value !>
+
+exprconst !fn count(m: meta_class) -> None:
+    quote code:
+        let <! m.name + "_fields" !> = <! len(m.fields) !>
+
+# 引数に書けるのは、`const`・ほかのメタ関数の結果・`^`
+exprconst fn prefixed(name: str) -> str:
+    return "got_" + name
+
+bind("a", LIMIT)
+bind(prefixed("b"), len("xyz") + 1, int)
+count(^P)
+check_eq([a, got_b, P_fields], [3, 4, 2], "calls")
+
+# 装飾子: 種別の合う宣言・残りの仮引数に既定値がある・型を書かない仮引数・ファクトリ・`const` に束縛したもの・モジュールのもの
+exprconst !fn note_kind(m: meta_function, suffix: str = "_kind") -> None:
+    quote m.code() + code:
+        let <! m.name + suffix !> = True
+
+exprconst !fn any_kind(m) -> None:
+    quote m.code() + code:
+        let <! m.name + "_any" !> = True
+
+exprconst fn repeat(times: int):
+    fn deco(m: meta_function) -> None:
+        quote m.code() + code:
+            let <! m.name + "_times" !> = <! times !>
+    return deco
+
+!note_kind
+fn f() -> int:
+    return 1
+
+!any_kind
+class Q:
+    let x: int
+
+!repeat(LIMIT)
+fn g() -> int:
+    return 1
+
+!mark_as
+fn h() -> int:
+    return 1
+
+!helpers.mark_as
+fn k() -> int:
+    return 1
+
+check_eq([f_kind, Q_any], [True, True], "decorators")
+check_eq([g_times, h_marked, k_marked], [3, True, True], "a factory and a module")
+
+# メンバー: フィールドは `meta_member`、メソッドは `meta_function`
+exprconst !fn getter(m: meta_member) -> None:
+    quote m.code() + code:
+        fn <! "get_" + m.name !>(self) -> <! m.type !>:
+            return self.<! m.name !>
+
+exprconst !fn doubled(m: meta_function) -> None:
+    quote m.code() + code:
+        fn <! m.name + "_twice" !>(self) -> int:
+            return self.<! m.name !>() * 2
+
+class R:
+    !getter
+    let n: int
+    !doubled
+    fn value(self) -> int:
+        return self.n + 1
+
+check_eq([R(4).get_n(), R(4).value_twice()], [4, 10], "members")

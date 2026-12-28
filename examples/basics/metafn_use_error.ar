@@ -1,0 +1,20 @@
+# metafn_use_error.ar — メタ関数を使う側の型の検査。
+#
+# 期待されるエラー:
+#   argument 1 of 'bind' expects 'int' but got 'str'
+#   decorator '!only_class' takes 'meta_class', but 'f' is 'meta_function'
+
+exprconst !fn bind(name: str, value: int) -> None:
+    quote code:
+        let <! name !> = <! value !>
+
+exprconst !fn only_class(m: meta_class) -> None:
+    quote m.code()
+
+bind("a", "1")          # ⚠ `value` は `int`
+
+!only_class             # ⚠ クラスの装飾子を関数に付けている
+fn f() -> int:
+    return 1
+
+print("unreachable")

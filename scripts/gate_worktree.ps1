@@ -106,7 +106,8 @@ Wait-Steps @(Start-Step 'every_time' (Get-ScriptCommand 'gates_every_time.ps1'))
 # ⚠ ここからは .arc を作り直さないものだけなので並べてよい（compare_wasm は gate/ の .arc を読む）
 $steps = @(Start-Step 'stale_refs' (Get-ScriptCommand 'stale_doc_refs.ps1'))
 # 毎回のゲートは単体テストのビルドだけを見る。ビルドは済んでいるので、走らせるのは十数秒
-$steps += Start-Step 'unit_tests' 'cargo test --lib'
+# 本物の DxLib.h は git で追跡していないので、この作業ツリーには無い（このテストは手元の cargo test が走らせる）
+$steps += Start-Step 'unit_tests' 'cargo test --lib -- --skip test_real_dxlib_header_structs'
 if ($Skip -notcontains 'repl') { $steps += Start-Step 'repl' (Get-ScriptCommand 'repl_session.ps1') }
 if ($withWasm) { $steps += Start-Step 'compare_wasm' (Get-ScriptCommand ('compare_wasm_frontend.ps1 -Wasm "' + $wasmDir + '\wasm32-unknown-unknown\release\arrow_frontend.wasm"')) }
 $steps += Start-Step 'metafn_env' (Get-ScriptCommand $(if ($withWasm) { 'metafn_env.ps1 -Reasons' } else { 'metafn_env.ps1 -Reasons -CliOnly' }))

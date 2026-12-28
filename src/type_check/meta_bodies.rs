@@ -25,19 +25,29 @@ pub struct MetaScope {
     pub untyped: Vec<String>,
     /// 先頭から何個の文が、シグネチャを使うだけのもの（前口上・REPL の前のブロック）か。
     pub unchecked: usize,
+    /// メタ関数を使う所。
+    pub uses: Vec<MetaUse>,
+}
+
+/// 普通のコードがメタ関数を使う所。
+pub enum MetaUse {
+    /// 配置メタ関数の呼び出し文。
+    Call(Stmt),
+    /// `!deco` を、種別 `kind` の宣言 `target` に付けている。`label` は診断に出す名前。
+    Decorator { deco: Expr, label: String, span: Span, kind: MetaKind, target: String },
 }
 
 /// メタ関数を普通の関数に写した `view` を検査し、関数の本体のエラーを返す。
 ///
 /// ⚠ `const` の初期化子のエラーは返さない（展開した後の型検査が同じ文を検査する）。警告も返さない（どれも実行の形についてのもの）。
-pub(crate) fn check(view: &[Stmt], scope: MetaScope) -> Vec<StaticTypeError> {
+pub(crate) fn check(view: &[Stmt], mut scope: MetaScope) -> Vec<StaticTypeError> {
     let lowered = super::refine::lower::lowered(view);
     let view = lowered.as_ref().map_or(view, |l| &l.core);
     let mut tc = TypeChecker::new(view);
     for name in &scope.untyped {
         tc.declare(name.clone(), InferredType::Unresolved, false);
     }
-    let unchecked = scope.unchecked;
+    let (unchecked, uses) = (scope.unchecked, std::mem::take(&mut scope.uses));
     tc.meta = Some(Box::new(scope));
     for (i, st) in view.iter().enumerate() {
         let mark = tc.diags.mark();
@@ -46,7 +56,33 @@ pub(crate) fn check(view: &[Stmt], scope: MetaScope) -> Vec<StaticTypeError> {
             tc.diags.rollback(mark);
         }
     }
+    for used in uses {
+        match used {
+            MetaUse::Call(st) => tc.check_stmts(std::slice::from_ref(&st)),
+            MetaUse::Decorator { deco, label, span, kind, target } => {
+                tc.stmt_pos = Some(span);
+                check_decorator(&mut tc, &deco, label, kind, target);
+            }
+        }
+    }
     tc.diags.into_parts().0
+}
+
+/// `!deco` が、種別 `kind` の宣言 `target` を 1 つ目の引数に取れるか。
+fn check_decorator(tc: &mut TypeChecker, deco: &Expr, decorator: String, kind: MetaKind, target: String) {
+    // ⚠ 呼べない値・型の分からない関数の値（注釈の無いファクトリの結果など）は、展開のときに確かめる
+    let InferredType::Function { params: Some(params), .. } = tc.infer(deco) else { return };
+    let got = InferredType::Meta(kind);
+    let kind = match params.split_first() {
+        Some((first, rest)) if rest.iter().all(|p| p.has_default) => {
+            if tc.check_expected(&got, &first.ty, false, "decorated declaration") {
+                return;
+            }
+            TypeErrorKind::MetaDecoratorTarget { decorator, expected: first.ty.clone(), target, got }
+        }
+        _ => TypeErrorKind::MetaDecoratorArity { decorator, takes: params.len() },
+    };
+    tc.report_error(StaticTypeError { kind, span: None });
 }
 
 /// 見えない名前 `name` のエラーの種類。メタ関数の本体で実行時の宣言を読んだなら、そう言う。
