@@ -3,7 +3,7 @@
 
     python scripts/platforms/check_package.py <arrow-<版>-<OS>-<CPU>.zip | .tar.gz> [--target-parts <arrow-<版>-target-<相手>.tar.gz>] [--require py,js,clang]
 
-空白と日本語を含む一時フォルダに展開し、リポジトリの外のスクリプトを走らせる。VSIX は Node.js で解析器を動かして見る。
+空白と日本語を含む一時フォルダに展開し、リポジトリの外のスクリプトを走らせる。VSIX は Node.js で、解析器と、PATH の `arrow` を探す所を動かして見る。
 Python 3.12・Node.js・clang が無い機械では、それを使う確かめを飛ばす（`--require` に書いたものは、無ければ失敗）。
 Python 3.8 以降の標準ライブラリだけを使う。最後の行は `CHECK-PACKAGE (<名前>): a/b`。落ちたものがあれば exit 1。
 """
@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import traceback
 import zipfile
 
 WINDOWS = os.name == "nt"
@@ -51,7 +52,8 @@ const count = (f) => {
     const r = front.analyze(require('fs').readFileSync(f, 'utf8'), f);
     return r.ok ? r.diagnostics.length : r.parseError;
 };
-console.log(JSON.stringify([count(good), count(bad)]));
+const arrow = require(path.join(ext, 'out', 'arrow_program.js')).findArrow('');
+console.log(JSON.stringify([count(good), count(bad), arrow === null ? null : path.basename(path.dirname(arrow))]));
 """
 
 
@@ -116,6 +118,13 @@ class Package:
             # The log is only readable after signing in, annotations are public.
             text = problem.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
             print(f"::error title={self.name} {what}::{text}", flush=True)
+
+    def attempt(self, check, *args):
+        """確かめ 1 つ。途中で例外になっても、理由を書いて次の確かめへ進む"""
+        try:
+            check(*args)
+        except Exception:
+            self.note(check.__name__, traceback.format_exc())
 
     def project(self, name, files):
         folder = os.path.join(self.work, "作業 用", name)
@@ -199,7 +208,7 @@ class Package:
         self.note(f"--target {target}", None if r.returncode == 0 and len(made) == 1 else f"exit {r.returncode}, made {made}\n{r.stderr[-1500:]}")
 
     def vsix(self):
-        """中の版と、解析器が動くか（VS Code の中の動きは見ない）"""
+        """中の版と、解析器が動くか、REPL が使う `arrow` を PATH から見つけるか（VS Code の中の動きは見ない）"""
         ext = os.path.join(self.work, "vsix")
         extract_zip = zipfile.ZipFile(os.path.join(self.folder, f"arrow-{self.version}.vsix"))
         extract_zip.extractall(ext)
@@ -208,13 +217,13 @@ class Package:
             found = json.load(f)["version"]
         self.note("the version of the VSIX", None if found == self.version else f"{found}, not {self.version}")
         if not shutil.which("node"):
-            self.skipped.append("the analysis of the VSIX (no Node.js)")
+            self.skipped.append("the program of the VSIX (no Node.js)")
             return
         cwd = self.project("vsix", {"hello.ar": HELLO, "helper.ar": HELPER, "wrong.ar": WRONG})
         probe = os.path.join(self.work, "probe.js")
         write(self.work, {"probe.js": VSIX_PROBE})
         r = self.run(["node", probe, ext, os.path.join(cwd, "hello.ar"), os.path.join(cwd, "wrong.ar")], cwd, tools=["node"])
-        self.expect("the analysis of the VSIX", r, "[0,1]")
+        self.expect("the VSIX: errors in a file, and arrow on PATH", r, f'[0,1,"{self.name}"]')
 
 
 def main():
@@ -227,18 +236,17 @@ def main():
     with tempfile.TemporaryDirectory(prefix="arrow_package_") as work:
         p = Package(os.path.abspath(a.archive), os.path.realpath(work))
         have = {"py": p.python, "js": shutil.which("node"), "clang": shutil.which("clang")}
-        p.files()
-        p.run_and_repl()
-        p.vsix()
+        for check in (p.files, p.run_and_repl, p.vsix):
+            p.attempt(check)
         for tool, check in (("py", p.python_import), ("js", p.js_import), ("clang", p.build_programs)):
             if have[tool]:
-                check()
+                p.attempt(check)
             elif tool in required:
                 p.note(tool, "not found on this machine")
             else:
                 p.skipped.append(tool)
         if a.target_parts:
-            p.build_for(os.path.abspath(a.target_parts))
+            p.attempt(p.build_for, os.path.abspath(a.target_parts))
     if p.skipped:
         print(f"  skipped: {', '.join(p.skipped)}")
     summary = f"CHECK-PACKAGE ({p.name}): {len(p.passed)}/{len(p.passed) + len(p.failed)}"

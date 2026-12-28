@@ -152,9 +152,20 @@ Get-ChildItem "$root\icons\*.svg" | ForEach-Object {
 # -------------------------------------------------------
 # Zip → .vsix
 # -------------------------------------------------------
+# Not ZipFile::CreateFromDirectory: on Windows PowerShell it writes `extension\out\..` as the names, and outside Windows
+# such a name is one file, not a file in folders (the zip format wants `/`).
+Add-Type -Assembly System.IO.Compression
 Add-Type -Assembly System.IO.Compression.FileSystem
-[System.IO.Compression.ZipFile]::CreateFromDirectory($tmp, $vsix,
-    [System.IO.Compression.CompressionLevel]::Optimal, $false)
+$zip = [System.IO.Compression.ZipFile]::Open($vsix, [System.IO.Compression.ZipArchiveMode]::Create)
+try {
+    # -LiteralPath: `[Content_Types].xml` is not a pattern. (Get-Item).FullName: the same spelling of $tmp as the files have.
+    $prefix = (Get-Item -LiteralPath $tmp).FullName.Length + 1
+    foreach ($f in Get-ChildItem -LiteralPath $tmp -Recurse -File) {
+        $name = $f.FullName.Substring($prefix).Replace('\', '/')
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.FullName, $name,
+            [System.IO.Compression.CompressionLevel]::Optimal)
+    }
+} finally { $zip.Dispose() }
 
 Remove-Item $tmp -Recurse -Force
 

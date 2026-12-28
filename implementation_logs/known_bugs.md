@@ -474,3 +474,4 @@ Python のコードを Arrow で動かす作業（[python_builtins_plan.md](pyth
 
 | # | 旧 | 内容 | 直したこと | 起票した日 |
 |---|---|---|---|---|
+| 6 | − | **何も変えていなくても、`cargo build` のたびに `arrow-core`・`arrow-runtime`・`arrow-standalone` を作り直す（release で約 3 分）**（2026-12-28 に起票・ビルド・1.0.0 のリリースの準備で見つけた。full_compile_plan.md 6-3 から）。`build.rs` の `cargo:rerun-if-changed=build.rs` は、そのパッケージのフォルダから見た名前。`crates/arrow-core` は `build = "../../build.rs"` でルートの `build.rs` を使うので、`crates/arrow-core/build.rs` という無いファイルを指し、cargo は毎回「変わった」と見なす（`CARGO_LOG=cargo::core::compiler::fingerprint=info` の表示は `MissingFile`）。できるものは正しい。直し方の案: この行を消す（同じスクリプトが、`build.rs` を絶対パスでも渡している） | 2026-12-29: `build.rs` のその行を消した（同じスクリプトが `build.rs` を絶対パスで渡している）。何も変えずにもう一度走らせた `cargo build --release -p arrow -p arrow-runtime -p arrow-launcher -p arrow-standalone` は 0.2 秒 | 2026-12-28 |

@@ -41,8 +41,9 @@ description: Use when the user asks to raise Arrow's version (e.g. "v0.4.1 に�
 - **版のタグを push する前に、同じコミットを `package-<番号>` のタグで push して試す**（公開せずに、作って確かめるだけ）。公開した版のファイルは差し替えない。
 - 1 つの圧縮ファイルに入るもの: `arrow` と作るための部品・`lib/`・`bridge/js_bridge.cjs`・`ar_config.json`・`arrow-<版>.vsix`・`INSTALL.md`・`third_party/`。
   別の OS・CPU 向けの部品（`arrow-<版>-target-*.tar.gz`）は別のファイル。
-- ⚠ **この PC で作った圧縮ファイルは公開しない**: 実行ファイルの中に、作った人のフォルダの名前（利用者の名前）が残る。VSIX はリポジトリのものをそのまま入れるので、
-  `make-vsix.ps1` がフォルダの名前を消して作る（`--remap-path-prefix`）。
+- ⚠ **この PC で作った圧縮ファイルは公開しない**: 実行ファイルの中に、作った人のフォルダの名前（利用者の名前）が残る。VSIX もワークフローがタグのソースから
+  作る（`make-vsix.ps1`）。⚠ 以前はリポジトリの VSIX（前に版を上げたときのもの）をそのまま入れていて、そのあとの拡張の修正が入っていなかった。リポジトリの VSIX も
+  公開されるので、`make-vsix.ps1` はフォルダの名前を消して作る（`--remap-path-prefix`）。
 
 ## Linux・Windows AArch64・macOS 向け（この PC で作るとき）
 
