@@ -1,0 +1,11 @@
+# metafn_type_lengths_error.ar — 型の値に残った `N` が、置いた先のどの宣言にも無い（metafn_env_plan.md 4-2）
+# expect-file: expand MetaError "a type spliced here reads 'N', which the declaration it was taken from declares"
+exprconst !fn length_of_first(m: meta_class) -> None:
+    quote code:
+        fn first_length(let x: <! m.fields[0].type !>) -> int:
+            return len(x)
+
+class V<|N: int|>:
+    let x: list[int]<|N|>
+
+length_of_first(^V)

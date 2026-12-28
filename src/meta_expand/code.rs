@@ -131,9 +131,10 @@ fn splice_tokens(v: &Value, span: &Span) -> Result<Vec<Spanned>, String> {
 /// エラー（壊れた型を黙って置かない）。⚠ 読み方は型注釈と同じパーサ、判定は型検査と同じ `from_ann`
 /// （自前の規則を書かない）。綴りを揃えるので、同じ型の値どうしは `==` で等しい。
 pub(crate) fn canonical_type(t: &str) -> Result<String, String> {
-    let not_a_type = |why: String| format!("TypeError: '{t}' is not a type ({why})");
+    let not_a_type = |why: String| format!("TypeError: '{}' is not a type ({why})", crate::dep_syntax::without_bound(t));
     let canon = crate::parser::canonical_type_text(t).map_err(not_a_type)?;
-    match crate::type_check::InferredType::from_ann(&canon) {
+    // 型検査が読むのは値テンプレートを消した型（その中の式は、置いた後の検査が見る）
+    match crate::type_check::InferredType::from_ann(&crate::dep_syntax::strip_values(&canon)) {
         Some(ty) if !matches!(ty, crate::type_check::InferredType::Unresolved) => Ok(canon),
         _ => Err(not_a_type("the type checker cannot read it".to_string())),
     }
@@ -220,6 +221,45 @@ pub(super) struct Visible<'a> {
     /// テンプレートの名前と、テンプレートのメソッドの名前（`Box[int]` / `c.conv[int]` を添字でなく具体化と読む）
     pub(super) templates: Vec<String>,
     pub(super) methods: &'a std::collections::HashSet<String>,
+    /// クラスの本体に置くとき、そのクラスの宣言（本体は空）
+    pub(super) owner: Option<&'a Stmt>,
+}
+
+/// `lines[at]` に置いた型の値テンプレートが読む名前 `name`（[`BOUND`](crate::dep_syntax::BOUND) の付いていたもの）が、置いた所で見えるか。
+///
+/// 見えるのは、その行の宣言・それを囲む宣言・置き先のクラスの値テンプレートと仮引数、同じブロックで先に束縛した変数。最上位の名前は
+/// 数えない: 元の宣言の `N` とは別のもの（`const N = 5`）を黙って読むことになる（metafn_env_plan.md 4-2）。
+fn is_bound_at(lines: &[CodeLine], at: usize, name: &str, owner: Option<&Stmt>) -> bool {
+    let by_owner = match owner {
+        Some(Stmt::ClassDef { dep, .. } | Stmt::TraitDef { dep, .. }) => dep.iter().flat_map(|d| &d.values).any(|v| v.name == name),
+        _ => false,
+    };
+    // `N: int`・`for N in ..`（宣言とループの行）、`let N ..`（束縛の行）
+    let binds = |line: &CodeLine, header: bool| {
+        let tokens = |i: usize| match line.pieces.get(i) {
+            Some(CodePiece::Token(t)) => Some(&t.token),
+            _ => None,
+        };
+        let has = |wanted: fn(&Token) -> bool| (0..line.pieces.len()).filter_map(tokens).any(wanted);
+        let declares = has(|t| matches!(t, Token::Fn | Token::Gen | Token::Class | Token::Trait | Token::For));
+        (0..line.pieces.len()).any(|i| {
+            matches!(tokens(i), Some(Token::Ident(n)) if n == name)
+                && match header {
+                    true => declares && matches!(tokens(i + 1), Some(Token::Colon | Token::In | Token::Comma)),
+                    false => i > 0 && matches!(tokens(i - 1), Some(Token::Let | Token::Mut | Token::Const)),
+                }
+        })
+    };
+    let mut depth = lines[at].indent;
+    let around = lines[..at].iter().rev().any(|line| {
+        let outside = line.indent < depth;
+        depth = depth.min(line.indent);
+        match outside {
+            true => binds(line, true),
+            false => line.indent == depth && depth > 0 && binds(line, false),
+        }
+    });
+    by_owner || around || binds(&lines[at], true)
 }
 
 /// 置き先の文脈。**読み方が変わる**ので区別が要る（タスク 2-0）。
@@ -262,7 +302,7 @@ pub(super) fn code_to_stmts(
     // 末尾の `Dedent` / `Eof` に使う位置。⚠ 位置不明のまま出すと、置いたコードの
     // 構文エラーが「どこで間違えたのか分からない」診断になる（タスク 2-3）。
     let mut last_span = Span::unknown();
-    for line in lines {
+    for (at, line) in lines.iter().enumerate() {
         last_span = line.span.clone();
         while depth < line.indent {
             tokens.push(Spanned { token: Token::Indent, span: line.span.clone() });
@@ -274,6 +314,17 @@ pub(super) fn code_to_stmts(
         }
         for piece in &line.pieces {
             match piece {
+                CodePiece::Token(Spanned { token: Token::Ident(marked), span }) if marked.ends_with(crate::dep_syntax::BOUND) => {
+                    let name = marked.trim_end_matches(crate::dep_syntax::BOUND);
+                    if !is_bound_at(lines, at, name, visible.as_ref().and_then(|v| v.owner)) {
+                        return Err(format!(
+                            "MetaError: a type spliced here reads '{name}', which the declaration it was taken from declares, but no \
+                             declaration around it in the placed `Code` declares '{name}' (at {span}); declare it there, e.g. \
+                             `fn f<|{name}: int|>(..)` (`.value_params` lists the value templates of a declaration)"
+                        ));
+                    }
+                    tokens.push(Spanned { token: Token::Ident(name.to_string()), span: span.clone() });
+                }
                 CodePiece::Token(t) => tokens.push(t.clone()),
                 // `Op::MakeCode` を通っていれば穴は残らない。残っているのは
                 // 「スプライス付きの `Code` を評価せずに配置しようとした」ときだけ。

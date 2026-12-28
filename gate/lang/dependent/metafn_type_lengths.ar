@@ -1,0 +1,98 @@
+# `.type` / `.return_type` は値テンプレート `<|N|>` を残す（metafn_env_plan.md 4-2）。
+# 置く先から見えない名前: metafn_type_lengths_error.ar / metafn_type_captured_error.ar / metafn_type_owner_error.ar
+from ...lib.check import check_eq
+
+const K = 2
+
+# クラスの中: クラス自身の `N`
+exprconst !fn with_getters(m: meta_class) -> None:
+    mut out = m.code()
+    for f in m.fields:
+        let getter = code:
+            fn <! "get_" + f.name !>(self) -> <! f.type !>:
+                return self.<! f.name !>
+        out = out + getter.indent()
+    quote out
+
+!with_getters
+class V<|N: int|>:
+    let x: list[int]<|N|>
+    let y: dict[str, list[int]<|N + K|>]
+    let z: list[int]<|K|>
+
+let v = V<|3|>([1, 2, 3], {"a": [1, 2, 3, 4, 5]}, [8, 9])
+let xs: list[int]<|3|> = v.get_x()
+let ys: dict[str, list[int]<|5|>] = v.get_y()
+let zs: list[int]<|2|> = v.get_z()
+check_eq(xs, [1, 2, 3], "a getter that keeps the length")
+check_eq(ys, {"a": [1, 2, 3, 4, 5]}, "a length inside an element")
+check_eq(zs, [8, 9], "a length that is a top-level const")
+
+# 関数: 置く関数が宣言する `N`、仮引数、局所変数
+exprconst !fn twin(m: meta_function) -> None:
+    let p = m.params[0]
+    quote m.code() + code:
+        fn <! m.name + "_twin" !><|N: int|>(let <! p.name !>: <! p.type !>) -> <! m.return_type !>:
+            return <! m.name !>(<! p.name !>)
+
+!twin
+fn doubled<|N: int|>(let xs: list[int]<|N|>) -> list[int]<|N|>:
+    return [xs[i] * 2 for i in range(N)]
+
+let two: list[int]<|2|> = doubled_twin([1, 2])
+check_eq(two, [2, 4], "a twin that keeps the length")
+
+exprconst !fn counted(m: meta_function) -> None:
+    quote m.code() + code:
+        fn <! m.name + "_again" !>(let n: int) {n >= 0} -> <! m.return_type !>:
+            let out: <! m.return_type !> = <! m.name !>(n)
+            return out
+        fn <! m.name + "_of_three" !>() -> int:
+            let n: int = 3
+            if n > 2:
+                let out: <! m.return_type !> = <! m.name !>(n)
+                return len(out)
+            return 0
+
+!counted
+fn zeros(let n: int) {n >= 0} -> list[int]<|n|>:
+    return [0 for i in range(n)]
+
+let four: list[int]<|4|> = zeros_again(4)
+check_eq(four, [0, 0, 0, 0], "a parameter in the length")
+check_eq(zeros_of_three(), 3, "a local variable in the length")
+
+# 装飾子を付けたメンバー: 置き先のクラスの `N`
+exprconst !fn with_copy(m: meta_function) -> None:
+    quote m.code() + code:
+        fn <! m.name + "_copy" !>(self) -> <! m.return_type !>:
+            return self.<! m.name !>()
+
+class W<|N: int|>:
+    let x: list[int]<|N|>
+
+    !with_copy
+    fn all(self) -> list[int]<|N|>:
+        return self.x
+
+let all: list[int]<|2|> = W<|2|>([5, 6]).all_copy()
+check_eq(all, [5, 6], "a method of a class with N")
+
+# 型の値として: 長さも含めて比べる。合成しても残る
+exprconst !fn compared(m: meta_class) -> None:
+    let x = m.fields[0].type
+    quote code:
+        let names = <! literal(x.name + " " + str(x)) !>
+        let same = [<! x == m.fields[0].type !>, <! x == m.fields[1].type !>, <! x == list[int] !>]
+        let bare = [<! x.without_values == list[int] !>, <! m.fields[1].type.without_values == dict[str, list[int]] !>, <! int.without_values == int !>]
+        fn any_length(let xs: <! x.without_values !>) -> int:
+            return len(xs)
+        fn lengths<|N: int|>(let xs: <! list[x] !>) -> int:
+            return N * len(xs)
+
+compared(^V)
+check_eq(names, "list[int]<|N|> <class 'list[int]<|N|>'>", "the name of the type")
+check_eq(same, [True, False, False], "comparing types")
+check_eq(bare, [True, True, True], "types without lengths")
+check_eq(any_length([1, 2, 3, 4]), 4, "a parameter that takes any length")
+check_eq(lengths([[1, 2], [3, 4], [5, 6]]), 6, "a list of the type")

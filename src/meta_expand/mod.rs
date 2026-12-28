@@ -371,6 +371,7 @@ impl Expander {
             imported: &templates.traits,
             templates: templates.spellings(),
             methods: &self.mono.method_names,
+            owner: self.owner.as_deref().filter(|_| ctx == Context::TypeBody),
         };
         code::code_to_stmts(code, ctx, Some(std::rc::Rc::clone(&self.node_counter)), Some(visible))
     }

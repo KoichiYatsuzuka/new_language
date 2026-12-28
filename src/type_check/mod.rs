@@ -28,8 +28,6 @@ pub mod annotations;
 pub mod builtins;
 // 制限付き依存型の検査（dependent_types_plan.md）。
 pub(crate) mod refine;
-/// 型の文字列から値テンプレート `<|..|>` を除く。
-pub(crate) use refine::ty::strip_values as without_values;
 
 // 型チェッカの公開 API 面。`FnTypeParam` / `TypeErrorKind` / `TypeWarningKind` は
 // bin からは未使用だが frontend_tests が使うため、narrowing しないこと。

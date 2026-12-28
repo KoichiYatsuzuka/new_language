@@ -457,6 +457,10 @@ print(xs, maybe)      # [1, 2] None
 
 - **比較**（`t == int`）、**合成**（`list[t]` / `dict[str, t]` / `Option[t]`）、**差し込み**（`<! t !>`）がそのまま書けます。
   名前が要るときは `t.name`（`"int"`）。
+- **長さ（値テンプレート・`<|N|>`）も型の一部です**。フィールド `x: list[int]<|N|>` の `.type` は `list[int]<|N|>` で、`list[int]` とは
+  等しくありません。差し込んだ `N` は、置いた所で見えている `N`（それを囲む宣言の値テンプレートか仮引数・同じブロックで先に束縛した変数・置き先の
+  クラスの値テンプレート）を読みます。どれにも無ければ `MetaError` です（最上位に別の `const N` があっても読みません）。
+  長さを問わない型が要るときは `t.without_values`（`list[int]`）。
 - `list` / `dict` / `Option` などの型の構築子は、展開中にだけ値として使えます。型の合成の型引数は型に限ります
   （`list[3]` は `MetaError`）。
 - 合成した型・差し込んだ型は、型注釈と同じパーサで読めるかを確かめます（壊れた型は展開時のエラー）。
@@ -772,6 +776,7 @@ default_of(^Pair[str, int])
 | 識別子でない `str` のスプライス | expand | `metafn_splice_name_error.ar` |
 | `str` でない値の `literal` | static | `metafn_literal_error.ar` |
 | 型の構築子に型でない引数 | expand | `metafn_type_values_error.ar` |
+| 型の長さが読む `N` が、置いた所に無い | expand | `gate/lang/dependent/metafn_type_lengths_error.ar`・`metafn_type_captured_error.ar`・`metafn_type_owner_error.ar` |
 | テンプレート型パラメータを持つメタ関数 | parse | `metafn_template_error.ar` |
 | 関数の中のメタ関数の定義 | expand | `metafn_nested_def_error.ar` |
 | 宣言より前の呼び出し | expand | `metafn_forward_call_error.ar` |

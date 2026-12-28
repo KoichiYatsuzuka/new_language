@@ -1,0 +1,11 @@
+# metafn_type_owner_error.ar — 値テンプレートの無いクラスのメンバーに、`N` を読む型を置く（metafn_env_plan.md 4-2）
+# expect-file: expand MetaError "a type spliced here reads 'N', which the declaration it was taken from declares"
+class V<|N: int|>:
+    let x: list[int]<|N|>
+
+exprconst !fn same_field(m: meta_class) -> None:
+    quote code:
+        let copied: <! m.fields[0].type !>
+
+class Plain:
+    same_field(^V)

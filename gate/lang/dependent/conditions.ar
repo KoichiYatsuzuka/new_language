@@ -5,6 +5,12 @@
 # 禁止の形: conditions_error.ar。
 from ...lib.check import check_eq
 
+# 長さを問わない版の型（`list[int]<|N|>` なら `list[int]`）
+exprconst fn shown_type(t: Option[type]) -> Option[type]:
+    if t is None:
+        return None
+    return t.without_values
+
 # 仮引数の並び（`typed` なら `xs: list[int], key: int`、でなければ `xs, key`）
 exprconst fn listed(m: meta_function, typed: bool) -> Code:
     mut out = code:
@@ -14,7 +20,7 @@ exprconst fn listed(m: meta_function, typed: bool) -> Code:
             <! p.name !>
         if typed:
             item = code:
-                <! item !>: <! p.type !>
+                <! item !>: <! shown_type(p.type) !>
         if first:
             out = item
         else:
@@ -26,7 +32,7 @@ exprconst fn listed(m: meta_function, typed: bool) -> Code:
 # 条件が合わなければ `None` を返す版
 exprconst !fn or_none(m: meta_function) -> None:
     let head = code:
-        fn <! m.name + "_or_none" !>(<! listed(m, True) !>) -> Option[<! m.return_type !>]:
+        fn <! m.name + "_or_none" !>(<! listed(m, True) !>) -> Option[<! shown_type(m.return_type) !>]:
     mut body = code:
     for c in m.conditions:
         body = body + code:

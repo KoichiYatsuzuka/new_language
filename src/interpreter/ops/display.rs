@@ -78,7 +78,7 @@ impl Interpreter {
                 let name = crate::builtin_names::builtin_instance_base(name).unwrap_or(name);
                 format!("<built-in function {name}>")
             }
-            Value::Type(name) => format!("<class '{name}'>"),
+            Value::Type(name) => format!("<class '{}'>", crate::dep_syntax::without_bound(name)),
             Value::Trait(t) => format!("<trait '{}'>", t.name()),
             Value::Protocol(p) => format!("<protocol '{}'>", p.name()),
             Value::TemplateFn(t) => format!("<template function '{}'>", t.name),

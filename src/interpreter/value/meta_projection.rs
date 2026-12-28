@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use crate::ast::{Accessibility, CodeLine, CodePiece, Expr, FieldKind, Param, Stmt, TemplateParam};
 pub use crate::type_check::meta_members::Projection;
-use crate::type_check::{refine::checked, without_values, MetaKind};
+use crate::type_check::{refine::checked, MetaKind};
 
 use super::core::Value;
 use super::meta::MetaValue;
@@ -35,9 +35,9 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
         Projection::Name => Ok(Value::str(m.name.as_str())),
         Projection::Kind => Ok(Value::str(m.kind.name())),
 
-        Projection::Params => Ok(list(params_of(m)?.iter().map(param_record).collect())),
+        Projection::Params => Ok(list(params_of(m)?.iter().map(|p| param_record(m, p)).collect())),
         Projection::ReturnType => Ok(match fn_of(m)? {
-            (_, Some(rt), ..) => type_value(rt),
+            (_, Some(rt), ..) => type_value(m, rt),
             _ => Value::None,
         }),
         Projection::IsStatic => Ok(Value::Bool(fn_of(m)?.2)),
@@ -72,7 +72,7 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
                 Stmt::GenDef { .. } | Stmt::EnumDef { .. } => None,
                 _ => return Err(wrong_kind(m, "a class, trait, enum, function or generator")),
             };
-            let one = |p: &crate::ast::ValueParam| record(MetaKind::ValueParam, vec![("name", Value::str(p.name.as_str())), ("type", type_value(&p.ty))]);
+            let one = |p: &crate::ast::ValueParam| record(MetaKind::ValueParam, vec![("name", Value::str(p.name.as_str())), ("type", type_value(m, &p.ty))]);
             Ok(list(dep.iter().flat_map(|d| &d.values).map(one).collect()))
         }
         Projection::Bases => Ok(list(
@@ -84,7 +84,7 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
         Projection::VariantValues => Ok(list(interp.enum_values(variants_of(m)?)?.into_iter().map(|(_, v)| Value::Int(v)).collect())),
 
         Projection::BaseType => match &*m.decl {
-            Stmt::NewTypeDef { original, .. } => Ok(type_value(original)),
+            Stmt::NewTypeDef { original, .. } => Ok(type_value(m, original)),
             _ => Err(wrong_kind(m, "a new_type")),
         },
         Projection::Type => binding_or_field_type(m),
@@ -196,13 +196,13 @@ fn field_of(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaV
 /// スプライスされたときに壊れた型注釈が黙って通る。
 fn binding_or_field_type(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>) -> Result<Value, String> {
     match &*m.decl {
-        Stmt::Field { type_ann, .. } => Ok(type_value(type_ann)),
+        Stmt::Field { type_ann, .. } => Ok(type_value(m, type_ann)),
         Stmt::Let(_, Some(t), ..) | Stmt::Mut(_, Some(t), ..) | Stmt::Const(_, Some(t), ..) | Stmt::Static(_, Some(t), ..) => {
-            Ok(type_value(t))
+            Ok(type_value(m, t))
         }
         Stmt::Let(..) | Stmt::Mut(..) | Stmt::Const(..) | Stmt::Static(..) => {
             match &m.binding_type {
-                Some(t) => Ok(type_value(t)),
+                Some(t) => Ok(type_value(m, t)),
                 None => Err(format!(
                     "the type of '{}' could not be inferred at expansion time \
                      (annotate it, e.g. `let {}: int = ...`)",
@@ -435,13 +435,26 @@ fn list(items: Vec<Value>) -> Value {
 /// ⚠⚠ 以前は型を**文字列**で返していた（`m.type` が `"int"`）。型は型の値で扱う ——
 ///   比較（`m.type == int`）・合成（`list[m.type]`）・差し込み（`<! m.type !>`）がそのまま書け、
 ///   文字列の連結で壊れた型が作られることも無い。名前が要るときは `.name`（`"int"`）。
-fn type_value(t: &str) -> Value {
+///
+/// ⚠ 値テンプレート（`list[int]<|N|>`）も残す（metafn_env_plan.md 4-2）。中の名前のうち、`m` とそのクラスの値テンプレート・仮引数を指すものには
+///   印を付け、置いた先でその名前が見えるかを `Code` を文に戻すとき（`meta_expand/code.rs`）に確かめる。
+fn type_value(m: &MetaValue, t: &str) -> Value {
     // ⚠ 綴りを揃える（`canonical_type`）。展開時型推論の結果（型検査の表示）は `dict[str, int]` の
     //   ように型注釈と綴りが違うことがある。読めない綴りはそのまま（差し込むときに弾かれる）。
-    // ⚠ 値テンプレート（`list[int]<|N|>`）は型の値に含めない（dependent_types_plan.md 2 節の後半）。中の式は宣言した場所の名前を
-    //   読むので、差し込んだ先では別のものを指しうる。
-    let t = without_values(t);
-    Value::Type(crate::meta_expand::canonical_type(&t).unwrap_or_else(|_| t.to_string()))
+    let t = crate::meta_expand::canonical_type(t).unwrap_or_else(|_| t.to_string());
+    if !t.contains("<|") {
+        return Value::Type(t);
+    }
+    let mut names = Vec::new();
+    for decl in [Some(&m.decl), m.owner.as_ref()].into_iter().flatten() {
+        if let Stmt::ClassDef { dep, .. } | Stmt::TraitDef { dep, .. } | Stmt::FnDef { dep, .. } = &**decl {
+            names.extend(dep.iter().flat_map(|d| &d.values).map(|v| v.name.as_str()));
+        }
+        if let Stmt::FnDef { params, .. } | Stmt::GenDef { params, .. } = &**decl {
+            names.extend(params.iter().map(|p| p.name.as_str()));
+        }
+    }
+    Value::Type(crate::dep_syntax::mark_bound(&t, &names))
 }
 
 /// 射影の値としてだけ現れるメタ情報（種別 `kind`）を、名前つきの値の組で作る。
@@ -466,7 +479,7 @@ impl NamespaceData {
 ///
 /// ⚠ **既定値そのものは出さない**（`has_default` だけ）。式のまま渡しても使えず、
 /// 展開時に評価するなら「いつ・どの環境で」を決める必要がある。⇒ 別途。
-fn param_record(p: &Param) -> Value {
+fn param_record(m: &MetaValue, p: &Param) -> Value {
     record(
         MetaKind::Param,
         vec![
@@ -474,7 +487,7 @@ fn param_record(p: &Param) -> Value {
             (
                 "type",
                 match &p.type_ann {
-                    Some(t) => type_value(t),
+                    Some(t) => type_value(m, t),
                     None => Value::None,
                 },
             ),

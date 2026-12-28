@@ -1,0 +1,28 @@
+# metafn_type_lengths.ar — `.type` / `.return_type` は長さ `<|N|>` を残す。
+#
+#   - 差し込んだ先で `N` が見えていれば（そのクラスや、置いた関数が宣言していれば）、その `N` を読む。
+#   - 見えなければ展開時のエラー（metafn_type_lengths_error.ar）。
+
+# フィールドごとに、同じ長さの型を返す `get_<名前>` を足す
+exprconst !fn with_getters(m: meta_class) -> None:
+    mut out = m.code()
+    for f in m.fields:
+        let getter = code:
+            fn <! "get_" + f.name !>(self) -> <! f.type !>:
+                return self.<! f.name !>
+        out = out + getter.indent()
+    quote out
+
+!with_getters
+class Samples<|N: int|>:
+    let xs: list[float]<|N|>
+    let ys: list[float]<|N|>
+
+fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float:
+    mut total = 0.0
+    for i in range(N):
+        total += a[i] * b[i]
+    return total
+
+let s = Samples<|2|>([1.0, 2.0], [3.0, 4.0])
+print(dot(s.get_xs(), s.get_ys()))     # 11.0（長さが等しいことを、走らせる前に確かめている）

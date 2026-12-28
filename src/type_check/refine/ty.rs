@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use super::linear::{Atom, Poly};
 use crate::ast::Expr;
+pub(crate) use crate::dep_syntax::strip_values;
 
 /// 型注釈の構造。`<| |>` もタグも関係しない部分は [`Ty::Plain`]。
 #[derive(Debug, Clone)]
@@ -442,42 +443,6 @@ pub(crate) fn is_container(name: &str) -> bool {
     matches!(name, "list" | "dict" | "tuple")
 }
 
-/// 型の文字列から `<| |>` を除いたもの。無ければそのまま。
-///
-/// 例: `dict[str,list[int]<|N|>]` → `dict[str,list[int]]`
-pub(crate) fn strip_values(ann: &str) -> std::borrow::Cow<'_, str> {
-    if !ann.contains("<|") {
-        return std::borrow::Cow::Borrowed(ann);
-    }
-    let mut out = String::with_capacity(ann.len());
-    let mut depth = 0usize;
-    // 区切り `<|` / `|>` の 2 文字目の位置
-    let mut skip = None;
-    crate::dep_syntax::each_char(ann, &mut |i, c, quoted| {
-        if skip == Some(i) {
-            return;
-        }
-        match delimiter(ann, i, quoted) {
-            Some(open) => {
-                depth = if open { depth + 1 } else { depth.saturating_sub(1) };
-                skip = Some(i + 1);
-            }
-            None if depth == 0 => out.push(c),
-            None => {}
-        }
-    });
-    std::borrow::Cow::Owned(out)
-}
-
-/// `ann` の位置 `i` から値テンプレートの区切りが始まるか（`<|` なら `true`・`|>` なら `false`）。文字列の中（`quoted`）は見ない。
-fn delimiter(ann: &str, i: usize, quoted: bool) -> Option<bool> {
-    match ann.as_bytes().get(i..i + 2) {
-        Some(b"<|") if !quoted => Some(true),
-        Some(b"|>") if !quoted => Some(false),
-        _ => None,
-    }
-}
-
 /// 型の文字列を [`Ty`] にした結果の表（同じ注釈を何度も読まない）。
 #[derive(Default)]
 pub(crate) struct TyCache(HashMap<String, Rc<Ty>>);
@@ -572,7 +537,7 @@ impl<'a> TyParser<'a> {
     fn values(&mut self) -> Option<Vec<Expr>> {
         let rest = self.rest();
         let (mut depth, mut end) = (0usize, None);
-        crate::dep_syntax::each_char(rest, &mut |i, _, quoted| match delimiter(rest, i, quoted) {
+        crate::dep_syntax::each_char(rest, &mut |i, _, quoted| match crate::dep_syntax::delimiter(rest, i, quoted) {
             Some(true) => depth += 1,
             Some(false) if depth == 0 => end = end.or(Some(i)),
             Some(false) => depth -= 1,

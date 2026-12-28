@@ -224,6 +224,87 @@ pub(crate) fn each_char(ty: &str, f: &mut dyn FnMut(usize, char, bool)) {
     }
 }
 
+/// 型の文字列から `<| |>` を除いたもの。無ければそのまま。
+///
+/// 例: `dict[str,list[int]<|N|>]` → `dict[str,list[int]]`
+pub(crate) fn strip_values(ann: &str) -> std::borrow::Cow<'_, str> {
+    if !ann.contains("<|") {
+        return std::borrow::Cow::Borrowed(ann);
+    }
+    let mut out = String::with_capacity(ann.len());
+    let mut depth = 0usize;
+    // 区切り `<|` / `|>` の 2 文字目の位置
+    let mut skip = None;
+    each_char(ann, &mut |i, c, quoted| {
+        if skip == Some(i) {
+            return;
+        }
+        match delimiter(ann, i, quoted) {
+            Some(open) => {
+                depth = if open { depth + 1 } else { depth.saturating_sub(1) };
+                skip = Some(i + 1);
+            }
+            None if depth == 0 => out.push(c),
+            None => {}
+        }
+    });
+    std::borrow::Cow::Owned(out)
+}
+
+/// `ann` の位置 `i` から値テンプレートの区切りが始まるか（`<|` なら `true`・`|>` なら `false`）。文字列の中（`quoted`）は見ない。
+pub(crate) fn delimiter(ann: &str, i: usize, quoted: bool) -> Option<bool> {
+    match ann.as_bytes().get(i..i + 2) {
+        Some(b"<|") if !quoted => Some(true),
+        Some(b"|>") if !quoted => Some(false),
+        _ => None,
+    }
+}
+
+/// 値テンプレートの中の名前が、書いた宣言の値テンプレートか仮引数を指すことの印（名前の後ろに付ける・metafn_env_plan.md 4-2）。
+///
+/// `^` の `.type` が付け、別の場所へ置くときに照らして外す。型の値の中とそれを差し込んだ `Code` の中にだけ現れる。名前の一部として字句に
+/// なる文字なので、型の値を組み立て直しても失われない。
+pub(crate) const BOUND: char = '\u{A78F}';
+
+/// 型の文字列から [`BOUND`] を除いたもの（利用者に見せる形）。
+pub(crate) fn without_bound(ty: &str) -> std::borrow::Cow<'_, str> {
+    if ty.contains(BOUND) { ty.replace(BOUND, "").into() } else { ty.into() }
+}
+
+/// 型の文字列の `<| |>` の中にある名前のうち、`names` にあるものに [`BOUND`] を付ける。
+///
+/// 例: `names` が `N` なら、`dict[N,list[int]<|N + K|>]` の `<| |>` の中の `N` だけに付く。
+pub(crate) fn mark_bound(ty: &str, names: &[&str]) -> String {
+    let mut out = String::with_capacity(ty.len());
+    // 読んでいる途中の名前の始まり（`out` の中の位置）と、`.` の後か
+    let mut word: Option<(usize, bool)> = None;
+    let mut depth = 0usize;
+    let mut last = ' ';
+    let finish = |out: &mut String, word: &mut Option<(usize, bool)>| {
+        if let Some((at, false)) = word.take() {
+            if names.contains(&&out[at..]) {
+                out.push(BOUND);
+            }
+        }
+    };
+    each_char(ty, &mut |at, c, in_text| {
+        let part_of_name = !in_text && depth > 0 && (c.is_alphanumeric() || c == '_');
+        if !part_of_name {
+            finish(&mut out, &mut word);
+        } else if word.is_none() {
+            word = Some((out.len(), last == '.'));
+        }
+        match delimiter(ty, at, in_text) {
+            Some(true) => depth += 1,
+            Some(false) => depth = depth.saturating_sub(1),
+            None => {}
+        }
+        out.push(c);
+        last = c;
+    });
+    out
+}
+
 /// 比較の結び付き（[`strength`]）。
 const COMPARE: u8 = 4;
 /// 括弧の要らない式（名前・リテラル・呼び出し・添字）の結び付き（[`strength`]）。

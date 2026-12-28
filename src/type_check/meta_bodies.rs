@@ -253,6 +253,7 @@ pub(super) fn attr_type(tc: &mut TypeChecker, ty: &InferredType, attr: &str, is_
         }
         InferredType::Code => (is_callee && matches!(attr, "indent" | "dedent")).then(|| method(Vec::new(), InferredType::Code)),
         InferredType::TypeVal if tc.meta.is_some() && attr == "name" => Some(InferredType::Str),
+        InferredType::TypeVal if tc.meta.is_some() && attr == "without_values" => Some(InferredType::TypeVal),
         _ => return None,
     };
     if found.is_none() {

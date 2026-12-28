@@ -643,3 +643,11 @@ fn checked_adds_a_function_after_the_original() {
     assert!(params[1].default.is_some(), "既定値を写す");
     assert_eq!(body.len(), 3, "条件 2 つと `return`");
 }
+
+/// 印は `<| |>` の中の名前だけに付く（型の名前・`.` の後・別の名前の一部・文字列の中には付かない・metafn_env_plan.md 4-2）。
+#[test]
+fn only_names_inside_value_templates_are_marked() {
+    let marked = crate::dep_syntax::mark_bound("dict[N,list[N]<|N + KN * c.N + size(N, \"N\")|>]", &["N"]);
+    assert_eq!(marked.replace(crate::dep_syntax::BOUND, "'"), "dict[N,list[N]<|N' + KN * c.N + size(N', \"N\")|>]");
+    assert_eq!(crate::dep_syntax::without_bound(&marked), "dict[N,list[N]<|N + KN * c.N + size(N, \"N\")|>]");
+}
