@@ -1,0 +1,30 @@
+# 中継しないもの: `private:` / `protected:`・`static fn`・`class_method fn`（計画の 6-4）
+from std_lib.class_tools import delegate
+
+trait Part:
+    protected:
+    fn inner(self) -> int:
+        return 4
+
+class Engine(Part):
+    let rpm: int
+    fn open(self) -> int:
+        return self.rpm
+    static fn make() -> int:
+        return 1
+    class_method fn kind(let cls: type[Self]) -> int:
+        return 2
+    private:
+    fn secret(self) -> int:
+        return 3
+
+!delegate("engine", ^Engine)
+class Car:
+    let engine: Engine
+
+let c = Car(Engine(1))
+print(c.open())                       # OK
+print(c.make())                       # wants: error "make"
+print(c.kind())                       # wants: error "kind"
+print(c.secret())                     # wants: error "secret"
+print(c.inner())                      # wants: error "inner"

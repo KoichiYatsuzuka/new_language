@@ -1,0 +1,62 @@
+# 呼ばれないメタ関数の本体も、走らせる前に型を照らす（計画の 2-1・2-2）
+mut counter = 0
+
+exprconst !fn var_type(m: meta_class) -> None:
+    let x: int = "abc"                # wants: error "'x'"
+    quote m.code()
+
+exprconst !fn projection_type(m: meta_class) -> None:
+    let q: str = m.fields             # wants: error "'q'"
+    quote m.code()
+
+exprconst !fn undefined(m: meta_class) -> None:
+    let y = undefined_name + 1        # wants: error "undefined_name"
+    quote m.code()
+
+exprconst !fn runtime_value(m: meta_class) -> None:
+    let c = counter                   # wants: error "counter"
+    quote m.code()
+
+exprconst !fn no_projection(m: meta_class) -> None:
+    let z = m.no_such                 # wants: error "no_such"
+    quote m.code()
+
+exprconst !fn wrong_kind(m: meta_function) -> None:
+    let z = m.fields                  # wants: error "fields"
+    quote m.code()
+
+exprconst !fn element(m: meta_class) -> None:
+    for f in m.fields:
+        print(f.nope)                 # wants: error "nope"
+    quote m.code()
+
+exprconst !fn param_element(m: meta_function) -> None:
+    for p in m.params:
+        print(p.nope)                 # wants: error "nope"
+    quote m.code()
+
+exprconst !fn method_arg(m: meta_class) -> None:
+    print(m.has_field(3))             # wants: error "has_field"
+    quote m.code()
+
+exprconst !fn code_method(m: meta_class) -> None:
+    quote m.code().indnt()            # wants: error "indnt"
+
+exprconst !fn code_operand(m: meta_class) -> None:
+    quote m.code() + 1                # wants: error
+
+exprconst fn pure(n: int) -> Code:
+    return n                          # wants: error "Code"
+
+exprconst !fn wrong_call(m: meta_class) -> None:
+    let c = pure("a")                 # wants: error "pure"
+    quote m.code()
+
+exprconst !fn fine(m: meta_class) -> None:
+    let n: int = len(m.fields)        # OK
+    let first: str = m.fields[0].name # OK
+    let t = list[m.fields[0].type]    # OK
+    print(gensym("a"), t.name)        # OK
+    if n > 3:
+        compile_error("too many")     # OK
+    quote m.code() + pure(n)          # OK

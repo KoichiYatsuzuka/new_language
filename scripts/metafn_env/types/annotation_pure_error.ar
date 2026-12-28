@@ -1,0 +1,4 @@
+# 純粋メタ関数の仮引数も必須（D-7・計画の 2-5）
+exprconst fn half(size) -> Code:      # wants: any "'size'"
+    return code:
+        <! size !>

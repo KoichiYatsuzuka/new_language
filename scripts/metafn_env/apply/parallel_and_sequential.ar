@@ -1,0 +1,28 @@
+# 縦に並べた修飾子は順次（内側の結果を見る）、`![a, b]` は同時（全部が元の宣言を見る）（D-4・計画の 5-3・5-4）
+from ....gate.lib.check import check_eq
+
+exprconst !fn add_helper(m: meta_class) -> None:
+    let helper = code:
+        fn helper(self) -> int:
+            return 1
+    quote m.code() + helper.indent()
+
+exprconst !fn add_count(m: meta_class) -> None:
+    let count = code:
+        fn method_count(self) -> int:
+            return <! len(m.methods) !>
+    quote m.code() + count.indent()
+
+!add_count
+!add_helper
+class Sequential:
+    let x: int
+
+![add_count, add_helper]
+class Parallel:
+    let x: int
+
+let s = Sequential(1)
+let p = Parallel(1)
+check_eq([s.helper(), p.helper()], [1, 1], "both forms keep every addition")
+check_eq(s.method_count() - p.method_count(), 1, "only the sequential form sees `helper`")

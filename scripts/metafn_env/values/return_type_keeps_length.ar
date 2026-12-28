@@ -1,0 +1,15 @@
+# `.return_type` も長さを保つ（計画の 4-2）
+from ....gate.lib.check import check_eq
+
+exprconst !fn twin(m: meta_function) -> None:
+    let p = m.params[0]
+    quote m.code() + code:
+        fn <! m.name + "_twin" !><|N: int|>(let <! p.name !>: <! p.type !>) -> <! m.return_type !>:
+            return <! m.name !>(<! p.name !>)
+
+!twin
+fn doubled<|N: int|>(let xs: list[int]<|N|>) -> list[int]<|N|>:
+    return [xs[i] * 2 for i in range(N)]
+
+let ys: list[int]<|2|> = doubled_twin([1, 2])
+check_eq(ys, [2, 4], "a twin that keeps the length")

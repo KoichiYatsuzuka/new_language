@@ -1,0 +1,46 @@
+# 文字列リテラルの差し込み `<! literal(s) !>`（D-8・計画の 3-1）。`<! s !>` は今までどおり識別子
+from ....gate.lib.check import check_eq
+
+exprconst !fn bind(name: str, value: str) -> None:
+    quote code:
+        let <! name !> = <! literal(value) !>
+
+bind("plain", "abc")
+bind("words", "use g instead")
+bind("quotes", "a'b\"c")
+bind("lines", "a\nb\tc")
+bind("slash", "a\\n")
+bind("braces", "{x}")
+bind("empty", "")
+bind("japanese", "日本語")
+
+check_eq(plain, "abc", "plain")
+check_eq(words, "use g instead", "spaces")
+check_eq(quotes, "a'b\"c", "quotes")
+check_eq(lines, "a\nb\tc", "newline and tab")
+check_eq(slash, "a\\n", "backslash")
+check_eq(braces, "{x}", "braces")
+check_eq(empty, "", "empty")
+check_eq(japanese, "日本語", "non-ASCII")
+
+# フィールド名つきの表示（`P(x=1, y='a')`）が作れる
+exprconst !fn auto_repr(m: meta_class) -> None:
+    mut body = code:
+        mut out = <! literal(m.name + "(") !>
+    mut sep = ""
+    for f in m.fields:
+        body = body + code:
+            out = out + <! literal(sep + f.name + "=") !> + repr(self.<! f.name !>)
+        sep = ", "
+    let head = code:
+        fn __repr__(self) -> str:
+    let last = code:
+        return out + ")"
+    quote m.code() + (head + (body + last).indent()).indent()
+
+!auto_repr
+class P:
+    let x: int
+    let y: str
+
+check_eq(repr(P(1, "a")), "P(x=1, y='a')", "repr with field names")

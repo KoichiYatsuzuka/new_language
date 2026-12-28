@@ -1,0 +1,9 @@
+# `^` の種別を仮引数の型と照らす（計画の 2-4）
+class P:
+    let x: int
+
+exprconst !fn only_function(m: meta_function) -> None:
+    quote code:
+        let seen = 1
+
+only_function(^P)                     # wants: error "meta_function"

@@ -1,0 +1,15 @@
+# 関数への同時適用（D-4・計画の 5-3）: 元の関数は 1 つだけ置かれ、足した関数が全部残る
+from ....gate.lib.check import check_eq
+
+exprconst fn also(suffix: str, factor: int):
+    fn deco(m: meta_function) -> None:
+        quote m.code() + code:
+            fn <! m.name + suffix !>(let x: int) -> int:
+                return <! m.name !>(x) * <! factor !>
+    return deco
+
+![also("_twice", 2), also("_thrice", 3)]
+fn inc(let x: int) -> int:
+    return x + 1
+
+check_eq([inc(1), inc_twice(1), inc_thrice(1)], [2, 4, 6], "additions of both")

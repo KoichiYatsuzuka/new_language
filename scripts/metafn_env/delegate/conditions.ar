@@ -1,0 +1,18 @@
+# 値テンプレートと前提条件を持つメソッド（計画の 6-4・フェーズ 4 を使う）
+from ....gate.lib.check import check_eq
+from std_lib.class_tools import delegate
+
+class V<|N: int|>:
+    let x: list[int]<|N|>
+    fn at(self, let i: int) {0 <= i and i < N} -> int:
+        return self.x[i]
+    fn all(self) -> list[int]<|N|>:
+        return self.x
+
+!delegate("v", ^V<|3|>)
+class Holder:
+    let v: V<|3|>
+
+let h = Holder(V<|3|>([1, 2, 3]))
+let xs: list[int]<|3|> = h.all()
+check_eq([h.at(2), len(xs)], [3, 3], "conditions and lengths")

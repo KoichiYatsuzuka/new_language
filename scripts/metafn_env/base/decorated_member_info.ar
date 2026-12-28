@@ -1,0 +1,41 @@
+# `!` を付けたメンバーも `.fields` / `.methods` に出る（open_bugs.md #4・2026-12-28・計画の 1-3）
+from ....gate.lib.check import check_eq
+
+exprconst !fn keep_field(m: meta_member) -> None:
+    quote m.code()
+
+exprconst !fn keep_method(m: meta_function) -> None:
+    quote m.code()
+
+# クラスの後ろの `^` で数える
+exprconst !fn count(m: meta_class) -> None:
+    let has_g = m.has_method("g")
+    quote code:
+        let <! m.name + "_fields" !> = <! len(m.fields) !>
+        let <! m.name + "_has_g" !> = <! has_g !>
+
+# クラスの修飾子でも数える
+exprconst !fn counted(m: meta_class) -> None:
+    quote m.code() + code:
+        let <! m.name + "_fields" !> = <! len(m.fields) !>
+
+class A:
+    let id: int
+    !keep_field
+    mut hp: int
+    !keep_method
+    fn g(self) -> int:
+        return self.id
+
+count(^A)
+
+!counted
+class B:
+    !keep_field
+    let id: int
+    !keep_field
+    mut hp: int
+
+check_eq(A_fields, 2, "fields seen by ^A")
+check_eq(A_has_g, True, "a decorated method seen by ^A")
+check_eq(B_fields, 2, "fields seen by a class decorator")

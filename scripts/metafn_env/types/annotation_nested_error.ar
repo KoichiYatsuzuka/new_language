@@ -1,0 +1,5 @@
+# ファクトリが返す修飾子の仮引数も必須（D-7・計画の 2-5）
+exprconst fn repeat(times: int):
+    fn deco(m) -> None:               # wants: any "'m'"
+        quote m.code()
+    return deco

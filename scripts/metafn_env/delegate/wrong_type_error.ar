@@ -1,0 +1,14 @@
+# フィールドの型が、渡したクラスと違う（計画の 6-4）
+from std_lib.class_tools import delegate
+
+class Engine:
+    let rpm: int
+    fn speed(self) -> int:
+        return self.rpm
+
+class Wheel:
+    let size: int
+
+!delegate("wheel", ^Engine)           # wants: error "Engine"
+class Car:
+    let wheel: Wheel

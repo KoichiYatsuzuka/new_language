@@ -1,0 +1,15 @@
+# 具体化のメタ情報（計画の 4-3）
+from ....gate.lib.check import check_eq
+
+exprconst !fn declare_first(m: meta_class) -> None:
+    quote code:
+        let first: <! m.fields[0].type !> = [1, 2, 3]
+
+class V<|N: int|>:
+    let x: list[int]<|N|>
+
+fn need3(let xs: list[int]<|3|>) -> int:
+    return len(xs)
+
+declare_first(^V<|3|>)
+check_eq(need3(first), 3, "the length of an instance")

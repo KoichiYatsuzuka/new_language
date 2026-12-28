@@ -1017,6 +1017,7 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   generate-codebase-map.ps1 (115)
   handle_census.ps1 (209)
   hash_eq_identity.ps1 (151)
+  metafn_env.ps1 (178)
   native_coverage.ps1 (138)
   native_slowdown.ps1 (117)
   obj_census.ps1 (176)
@@ -1066,7 +1067,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
   IMPORT_RESOLUTION_PLAN.md (103)
-  known_bugs.md (478)
+  known_bugs.md (476)
   KNOWN_BUGS_LOG.md (285)
   known_problems.md (12)
   layout_plan.md (52)
@@ -1098,8 +1099,8 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
 
 (repo root)
   ar_config.json (38)
-  CLAUDE.md (251)
-  README.md (406)
+  CLAUDE.md (247)
+  README.md (366)
 ```
-_Generated 2026-12-29 by generate-codebase-map.ps1_
+_Generated 2026-12-28 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

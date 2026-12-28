@@ -1,0 +1,27 @@
+# 仮引数を元の宣言のとおりに中継する: `mut`・既定値・可変長（計画の 6-3・6-4）
+from ....gate.lib.check import check_eq
+from std_lib.class_tools import delegate
+
+class Tool:
+    let base: int
+    fn push(self, mut xs: list[int]) -> None:
+        xs.append(self.base)
+    fn add(self, let a: int, let b: int = 10) -> int:
+        return self.base + a + b
+    fn total(self, let ...: int) -> int:
+        mut n = self.base
+        if local::args is not None:
+            for v in local::args:
+                n += v
+        return n
+
+!delegate("tool", ^Tool)
+class Box:
+    let tool: Tool
+
+let b = Box(Tool(1))
+mut xs = [0]
+b.push(xs)
+check_eq(xs, [0, 1], "a `mut` parameter shares the caller's list")
+check_eq([b.add(1), b.add(1, 2)], [12, 4], "a default value can be omitted")
+check_eq([b.total(), b.total(... = 1, 2)], [1, 4], "variadic")

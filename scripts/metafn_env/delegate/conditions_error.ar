@@ -1,0 +1,15 @@
+# 中継したメソッドの条件も、呼ぶ所で照らす（計画の 6-4）
+from std_lib.class_tools import delegate
+
+class Row:
+    let x: list[int]
+    fn at(self, let i: int) {0 <= i} -> int:
+        return self.x[i]
+
+!delegate("row", ^Row)
+class Holder:
+    let row: Row
+
+let h = Holder(Row([1, 2, 3]))
+print(h.at(0))                        # OK
+print(h.at(-1))                       # wants: error "Holder.at"

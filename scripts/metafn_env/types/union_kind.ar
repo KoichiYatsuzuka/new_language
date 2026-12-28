@@ -1,0 +1,22 @@
+# 複数の種別を受ける修飾子は Union と書き、`.kind` で絞り込む（計画の 2-5）
+from ....gate.lib.check import check_eq
+
+exprconst !fn sized(m: Union[meta_class, meta_function]) -> None:
+    mut n = 0
+    if m.kind == "meta_class":
+        n = len(m.fields)
+    else:
+        n = len(m.params)
+    quote m.code() + code:
+        let <! m.name + "_size" !> = <! n !>
+
+!sized
+class P:
+    let x: int
+    let y: int
+
+!sized
+fn f(let a: int, let b: int, let c: int) -> int:
+    return a + b + c
+
+check_eq([P_size, f_size], [2, 3], "sizes")

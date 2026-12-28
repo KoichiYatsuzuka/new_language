@@ -1,0 +1,21 @@
+# `gen` とオーバーロード（計画の 6-4）
+from ....gate.lib.check import check_eq
+from std_lib.class_tools import delegate
+
+class Source:
+    let n: int
+    gen each(self) -> int:
+        for i in range(self.n):
+            yield i
+    fn show(self, let v: int) -> str:
+        return "int"
+    fn show(self, let v: str) -> str:
+        return "str"
+
+!delegate("source", ^Source)
+class Holder:
+    let source: Source
+
+let h = Holder(Source(3))
+check_eq([v for v in h.each()], [0, 1, 2], "gen")
+check_eq([h.show(1), h.show("a")], ["int", "str"], "overloads")

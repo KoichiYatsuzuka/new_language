@@ -1,0 +1,24 @@
+# 中継の基本: `self` / `mut self`、自分のメソッドを残す（計画の 6-4）
+from ....gate.lib.check import check_eq
+from std_lib.class_tools import delegate
+
+class Engine:
+    mut rpm: int
+    fn rev(mut self, let by: int) -> None:
+        self.rpm += by
+    fn speed(self) -> int:
+        return self.rpm
+    fn label(self) -> str:
+        return "engine"
+
+!delegate("engine", ^Engine)
+class Car:
+    let name: str
+    mut engine: Engine
+    fn label(self) -> str:
+        return self.name
+
+mut c = Car("ann", Engine(1))
+c.rev(5)
+check_eq(c.speed(), 6, "a `mut self` method writes the field")
+check_eq(c.label(), "ann", "the class's own method stays")

@@ -1,0 +1,19 @@
+# `.type` から作り直したメソッドが長さを保つ（計画の 4-2）。以前は `list[int]` になった
+from ....gate.lib.check import check_eq
+
+exprconst !fn with_getters(m: meta_class) -> None:
+    mut out = m.code()
+    for f in m.fields:
+        let getter = code:
+            fn <! "get_" + f.name !>(self) -> <! f.type !>:
+                return self.<! f.name !>
+        out = out + getter.indent()
+    quote out
+
+!with_getters
+class V<|N: int|>:
+    let x: list[int]<|N|>
+
+let v = V<|3|>([1, 2, 3])
+let xs: list[int]<|3|> = v.get_x()
+check_eq(xs, [1, 2, 3], "a getter that keeps the length")

@@ -1,0 +1,20 @@
+# 同時適用の結果は、書く順で変わらない（D-4・計画の 5-3）。引数を取る修飾子も並べられる
+from ....gate.lib.check import check_eq
+
+exprconst fn constant(name: str, value: int):
+    fn deco(m: meta_class) -> None:
+        let one = code:
+            fn <! name !>(self) -> int:
+                return <! value !>
+        quote m.code() + one.indent()
+    return deco
+
+![constant("a", 1), constant("b", 2)]
+class P:
+    let x: int
+
+![constant("b", 2), constant("a", 1)]
+class Q:
+    let x: int
+
+check_eq([P(0).a(), P(0).b(), Q(0).a(), Q(0).b()], [1, 2, 1, 2], "either order")

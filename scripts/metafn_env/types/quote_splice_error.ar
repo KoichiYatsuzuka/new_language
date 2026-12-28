@@ -1,0 +1,19 @@
+# `quote` は `Code` だけ、`<! !>` は差し込める型だけ（計画の 2-3）
+exprconst !fn quote_int(m: meta_class) -> None:
+    quote 5                           # wants: error
+
+exprconst !fn splice_list(m: meta_class) -> None:
+    quote code:
+        let a = <! [1] !>             # wants: error
+
+exprconst !fn splice_meta(m: meta_class) -> None:
+    quote code:
+        let a = <! m !>               # wants: error
+
+exprconst !fn splice_none(m: meta_function) -> None:
+    quote code:
+        let a = <! None !>            # wants: error
+
+exprconst !fn fine(m: meta_class) -> None:
+    quote code:
+        let <! m.name !>: <! m.fields[0].type !> = <! len(m.fields) !>    # OK

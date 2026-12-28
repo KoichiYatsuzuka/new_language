@@ -1,0 +1,6 @@
+# 呼び出しの実引数を仮引数の型と照らす（計画の 2-4）。以前は "notint" が識別子として置かれた
+exprconst !fn make(name: str, n: int) -> None:
+    quote code:
+        let <! name !> = <! n !>
+
+make("a", "notint")                   # wants: error "make"

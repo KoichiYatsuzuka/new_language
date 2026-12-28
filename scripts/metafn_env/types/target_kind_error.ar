@@ -1,0 +1,7 @@
+# 修飾子の対象の種別を照らす（計画の 2-4）。以前は通った
+exprconst !fn only_class(m: meta_class) -> None:
+    quote m.code()
+
+!only_class                           # wants: error "meta_class"
+fn f() -> int:
+    return 1

@@ -1,0 +1,38 @@
+# `private:` / `protected:` の中のメンバーは、修飾子を通しても外から読めない。修飾子が足したメンバーも同じ
+# （open_bugs.md #3・2026-12-28・D-6・計画の 1-4）
+exprconst !fn keep_method(m: meta_function) -> None:
+    quote m.code()
+
+exprconst !fn getter(m: meta_member) -> None:
+    quote m.code() + code:
+        fn <! "get_" + m.name !>(self) -> <! m.type !>:
+            return self.<! m.name !>
+
+trait Unit:
+    protected:
+    !getter
+    mut mp: int
+
+class A(Unit):
+    !getter
+    let id: int
+    private:
+    !getter
+    mut hp: int
+    !keep_method
+    fn secret(self) -> int:
+        return self.hp
+    public:
+    fn __init__(mut self, id: int, hp: int, mp: int) -> None:
+        self.id = id
+        self.hp = hp
+        self.mp = mp
+
+let a = A(1, 10, 5)
+print(a.id)                           # OK
+print(a.get_id())                     # OK
+print(a.hp)                           # wants: error "private"
+print(a.secret())                     # wants: error "private"
+print(a.get_hp())                     # wants: error "private"
+print(a.mp)                           # wants: error "protected"
+print(a.get_mp())                     # wants: error "protected"

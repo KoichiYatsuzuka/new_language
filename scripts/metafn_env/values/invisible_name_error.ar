@@ -1,0 +1,11 @@
+# 置く先から見えない `N` を含む型は、別の `N` を指さずにエラーになる（計画の 4-2）
+# wants-file: error "N"
+exprconst !fn length_of_first(m: meta_class) -> None:
+    quote code:
+        fn first_length(let x: <! m.fields[0].type !>) -> int:
+            return len(x)
+
+class V<|N: int|>:
+    let x: list[int]<|N|>
+
+length_of_first(^V)
