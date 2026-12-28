@@ -1,7 +1,7 @@
 // meta_expand/walk.rs — 文の列を前から順に歩き、メタ関数の定義・配置呼び出し・`!装飾子` を展開する。
 
 use super::{modules, monomorph, ordinary, render_trail, signature, Context, Expander, Frame, Stage, Value, MAX_TRAIL, STEP_BUDGET};
-use crate::ast::{Expr, Stmt};
+use crate::ast::{member_access_mut, Expr, Stmt};
 use crate::token::Span;
 
 /// クラス・trait の本体を展開した後に残った呼び出しの文（配置メタ関数でない呼び出し・`print(1)` など）をエラーにする
@@ -509,6 +509,9 @@ fn apply_decorators(
     trail: &std::rc::Rc<Vec<Frame>>,
 ) -> Result<Vec<Stmt>, String> {
     let mut current = vec![target];
+    // クラスの本体なら、置いたメンバーは全部、元の宣言の区切り（`private:` など）に入る（open_bugs.md #3・2026-12-28。例外を設けないのは
+    // 利用者の決定・metafn_env_plan.md D-6）。⚠ 置いたコードには区切りを書けないので、読み直したままだと public になる。
+    let access = member_access_mut(&mut current[0]).cloned();
     // ⚠ 位置が欠けていても装飾子は落とさない（`zip` だと短い方で黙って切れる）。
     let spans = spans.into_iter().map(Some).chain(std::iter::repeat(None));
     for (deco, span) in decorators.into_iter().zip(spans).collect::<Vec<_>>().into_iter().rev() {
@@ -590,6 +593,11 @@ fn apply_decorators(
             return Err(format!("MetaError: decorator '!{name}' changes the signature: {why}") + &render_trail(&frames));
         }
         current = placed;
+        if let Some(access) = &access {
+            for slot in current.iter_mut().filter_map(member_access_mut) {
+                *slot = access.clone();
+            }
+        }
     }
     Ok(current)
 }

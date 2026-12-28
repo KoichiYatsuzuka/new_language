@@ -1,0 +1,61 @@
+# `!装飾子` を付けたメンバーと、装飾子が足したメンバーは、元の宣言の区切りに入る（open_bugs.md #3・2026-12-28）
+# 外から読めないことは metafn_member_access_error.ar。ここは、クラスの中から読めることと、メタ情報の `.access`。
+from ...lib.check import check_eq
+
+exprconst !fn getter(m: meta_member) -> None:
+    quote m.code() + code:
+        fn <! "get_" + m.name !>(self) -> <! m.type !>:
+            return self.<! m.name !>
+
+exprconst !fn keep(m) -> None:
+    quote m.code()
+
+# 重ねた装飾子の外側も、内側が置いた宣言の区切りを読む
+exprconst !fn tell(m: meta_member) -> None:
+    let shown = "shown_" + m.access
+    quote m.code() + code:
+        fn <! shown !>(self) -> int:
+            return 1
+
+trait Unit:
+    protected:
+    !getter
+    let mp: int
+    public:
+    fn mana(self) -> int:
+        return self.get_mp()
+
+class A(Unit):
+    !getter
+    let id: int
+    private:
+    !getter
+    mut hp: int
+    !tell
+    !keep
+    mut rest: int
+    !keep
+    gen each(self) -> int:
+        yield self.hp
+    public:
+    !keep
+    fn total(self) -> int:
+        mut n = self.get_hp() + self.shown_private()
+        for v in self.each():
+            n += v
+        return n
+
+let a = A(5, 1, 10, 0)
+check_eq([a.id, a.get_id(), a.total(), a.mana()], [1, 1, 21, 5], "members read inside the class")
+check_eq([hasattr(a, "get_hp"), hasattr(a, "get_id")], [False, True], "hasattr sees only the public ones")
+
+exprconst !fn accesses(m: meta_class) -> None:
+    mut names = ""
+    for f in m.methods:
+        if f.access == "private":
+            names = names + f.name + "_"
+    quote code:
+        let <! "private_" + names !> = True
+
+accesses(^A)
+check_eq(private_get_hp_shown_private_, True, "the access of placed members")

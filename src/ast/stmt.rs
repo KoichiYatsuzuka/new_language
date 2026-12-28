@@ -509,6 +509,15 @@ pub enum Stmt {
     },
 }
 
+/// クラス・trait のメンバー（フィールド・`fn`・`gen`）の区切り（`private:` など）。`!装飾子` の包みは中の宣言を見る。メンバーでない文は `None`。
+pub fn member_access_mut(stmt: &mut Stmt) -> Option<&mut Accessibility> {
+    match stmt {
+        Stmt::MetaDecorated { target, .. } => member_access_mut(target),
+        Stmt::Field { access, .. } | Stmt::FnDef { access, .. } | Stmt::GenDef { access, .. } => Some(access),
+        _ => None,
+    }
+}
+
 impl Stmt {
     /// **文の位置**（先頭のトークン・フェーズ10 10-17）。位置を持たない文・合成した文（行 0）は `None`。
     ///

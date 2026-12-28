@@ -6,6 +6,7 @@
 #   `GATE-WORKTREE: OK <tree>` を見てから、その tree をコミットにする（index と手元のファイルは動かない）:
 #   git update-ref HEAD $(git commit-tree <tree> -p HEAD -F <文面のファイル>)
 #
+#   -Tree <tree>     # ステージした内容でなく、前に `git write-tree` で控えた tree を試す（タスクを続けて試すとき）
 #   -Path <dir>      # 作業ツリーの置き場（既定は リポジトリの隣の nl_gate。無ければ作る。このスクリプト専用で、中の変更は捨てる）
 #   -Skip <名前,..>  # 飛ばす段: wasm（wasm のビルドと、それを使う compare_wasm / metafn_env の拡張の側）・repl
 #
@@ -16,7 +17,7 @@
 # ⚠ 作業ツリーの vscode-extension\node_modules は手元のものへのジャンクション。作業ツリーを消すときは、先にこれを `cmd /c rmdir` で外す
 #   （そのまま中身ごと消すと、手元の node_modules が消える）。
 # ⚠ このファイルは日本語コメントを含むので UTF-8 BOM 付きで保存すること（PS5.1 は BOM 無しを ANSI で読む）。
-param([string]$Path = '', [string[]]$Skip = @(), [int]$TimeoutSec = 3600)
+param([string]$Tree = '', [string]$Path = '', [string[]]$Skip = @(), [int]$TimeoutSec = 3600)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -33,7 +34,7 @@ function Invoke-GitHere {
 }
 
 # ── ステージした内容を、ブランチに載せないコミットにして取り出す ──────────────────────────────
-$tree = Invoke-GitHere -C $repo write-tree
+$tree = if ($Tree) { $Tree } else { Invoke-GitHere -C $repo write-tree }
 $commit = Invoke-GitHere -C $repo commit-tree $tree -p HEAD -m 'gate_worktree snapshot'
 $mark = Join-Path $Path 'target\gate_worktree'
 if (-not (Test-Path -LiteralPath $Path)) {

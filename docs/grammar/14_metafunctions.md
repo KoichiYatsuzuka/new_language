@@ -474,6 +474,9 @@ print(p.title, p.views, p.hits)     # top 3 0
 
 自動で作る `__init__` は**展開の後**に作るので、装飾子が足したフィールドも引数に入ります。
 
+`private:` / `protected:` の中のメンバーに付けたとき、装飾子が置いたメンバーは全部その区切りに入ります（`!getter` が足す
+`get_hp` も外から呼べません）。public なものを足すには、`public:` の中のメンバーに付けます。
+
 メンバーに装飾子を付けたクラスのメタ情報は、読む場所で変わります。
 
 - **クラスの装飾子**は、メンバーの装飾子の展開より前に走ります。`.fields` / `.methods` には、付けた宣言そのものが出ます
@@ -708,6 +711,7 @@ default_of(^Pair[str, int])
 | 宣言されていない装飾子 | expand | `metafn_decorator_member_error.ar` |
 | 呼べないものを装飾子に使う | expand | `metafn_decorator_callable_error.ar` |
 | 重ねた装飾子の内側が 2 文を置いた | expand | `metafn_decorator_stack_error.ar` |
+| `private:` / `protected:` のメンバーに付けた装飾子が足したメンバーを、外から読む | static | `metafn_member_access_error.ar` |
 | 装飾子が関数のシグネチャを変えた | expand | `metafn_decorator_signature_error.ar` |
 | `compile_error` | expand | `metafn_compile_error.ar` |
 | 展開が終わらない（文の数） | expand | `metafn_budget_error.ar` |
