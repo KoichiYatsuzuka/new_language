@@ -193,11 +193,12 @@ python -m impl_python examples/basics/control_flow.ar
     の番号（2026-12-21 に区切って移した）。残っているコールバックと未着手のタスクは
     [remaining_callbacks_plan.md](implementation_plans/remaining_callbacks_plan.md)。
 - **不具合を見つけたら open_bugs.md に起票する**（表の末尾に次の番号・番号は使い回さない）。直したら、行を
-  [implementation_logs/known_bugs.md](implementation_logs/known_bugs.md) の「open_bugs.md（2026-12-18 からの番号）から移したもの」へ移す。
+  [implementation_logs/known_bugs.md](implementation_logs/known_bugs.md) の「open_bugs.md（2026-12-28 からの番号）から移したもの」へ移す。
   - ⚠ known_bugs.md の最初の表は 2026-12-01 までの記録（アーカイブ）。ソースのコメントの「known_bugs.md の #N」はその表の番号で、
     open_bugs.md の番号とは別（2026-12-01 に未対応の 16 件を open_bugs.md の #1〜#16 に振り直した）。
-  - ⚠ 2026-12-18 に open_bugs.md の番号を #1 から振り直した（残っていた 2 件・利用者の指示）。**2026-12-18 より前に書いた
-    「open_bugs.md #N」は振り直す前の番号**で、known_bugs.md の「open_bugs.md（2026-12-01〜12-18 の番号）から移したもの」の表にある。
+  - ⚠ open_bugs.md の番号は 2026-12-18 と 2026-12-28 に #1 から振り直した（利用者の指示）。**2026-12-28 より前に書いた
+    「open_bugs.md #N」（この文書・ルール・ソース）は振り直す前の番号**で、known_bugs.md の「open_bugs.md（2026-12-18〜12-28 の番号）から
+    移したもの」（2026-12-18 より前に書いたものは「2026-12-01〜12-18 の番号」）の表にある。2026-12-28 からの番号を書くときは日付も添える。
 
 ## 計画書の目標の決め方（起票の前に必ず行う）
 
