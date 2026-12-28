@@ -4,7 +4,8 @@
 #   extension: VS Code の拡張を、このソースから作る（どの OS・CPU でも同じ 1 つのファイル）
 #   package: Windows x86-64 の機械が 7 つの向け先の圧縮ファイルを作る（scripts/platforms/cross_build.py --package --parts）
 #   try:     相手の機械が、展開して PATH に足すだけで使えるかを見る（scripts/platforms/check_package.py）
-#   publish: 全部が通ったときだけ、Releases に置く（説明は packaging/INSTALL.md）
+#   tried:   7 つの相手のどれもが 1 台以上で通り、落ちたものが無いことを見る
+#   publish: tried が通ったときだけ、Releases に置く（説明は packaging/INSTALL.md）
 # ⚠ 開発の PC で作ったファイルは置かない: 実行ファイルの中に、作った人のフォルダの名前が残る。
 # ⚠ 言語そのもののテスト（gate/・目標 1・2）はここでは走らせない（platforms.yml・made_programs.yml）。
 
@@ -114,7 +115,7 @@ jobs:
           retention-days: 1
 
   try:
-    name: try ${{ matrix.target }}
+    name: try ${{ matrix.target }} (${{ matrix.os }})
     needs: package
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -122,11 +123,14 @@ jobs:
       fail-fast: false
       matrix:
         # other: この機械の上で作ってみる、別の相手（部品の圧縮ファイルの確かめ）
+        # macOS は 2 つの版で走らせる: 混んでいると、機械が 15 分割り当てられずに取り消される
         include:
           - { target: windows-x86_64, os: windows-2022, other: linux-aarch64 }
           - { target: windows-aarch64, os: windows-11-arm, other: windows-x86_64 }
           - { target: macos-aarch64, os: macos-15, other: "" }
+          - { target: macos-aarch64, os: macos-26, other: "" }
           - { target: macos-x86_64, os: macos-15-intel, other: "" }
+          - { target: macos-x86_64, os: macos-26-intel, other: "" }
           - { target: linux-x86_64, os: ubuntu-24.04, other: macos-aarch64 }
           - { target: linux-aarch64, os: ubuntu-24.04-arm, other: windows-aarch64 }
           # RISC-V の機械は無いので、命令の翻訳（QEMU）で走らせる
@@ -188,9 +192,41 @@ jobs:
             apt-get install -y -qq --no-install-recommends clang lld libpython3.12t64 python3 nodejs >/dev/null &&
             python3 -X utf8 /work/scripts/platforms/check_package.py /work/packages/arrow-[0-9]*[0-9]-linux-riscv64.tar.gz --require py,js,clang'
 
-  publish:
+      - name: Result
+        if: always()
+        run: |
+          mkdir result
+          touch "result/${{ matrix.target }}.${{ job.status == 'success' && 'passed' || 'failed' }}"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ matrix.target }}-${{ matrix.os }}
+          path: result
+          if-no-files-found: error
+          retention-days: 1
+
+  tried:
     needs: try
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: results
+          merge-multiple: true
+      - name: Every target passed on a machine, none failed
+        run: |
+          ls results
+          test "$(ls results/*.passed | wc -l)" = 7
+          test "$(ls results | wc -l)" = 7
+
+  publish:
+    needs: tried
+    # `!cancelled()`: 機械が割り当てられなかった `try` があっても、`tried` が通っていれば進む
+    if: ${{ !cancelled() && needs.tried.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

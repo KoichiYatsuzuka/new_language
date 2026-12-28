@@ -35,10 +35,12 @@ description: Use when the user asks to raise Arrow's version (e.g. "v0.4.1 に�
 ## GitHub Releases に置く（全部の OS・CPU）
 
 版のタグ（`v1_0_1`）を push すると、[.github/workflows/release.yml](../../../.github/workflows/release.yml) が 7 つの向け先の圧縮ファイルを GitHub の機械で作り、
-それぞれの機械で「展開して PATH に足すだけで使えるか」を確かめ（`scripts/platforms/check_package.py`）、全部が通ったときだけ Releases に公開する
+それぞれの機械で「展開して PATH に足すだけで使えるか」を確かめ（`scripts/platforms/check_package.py`）、7 つの向け先がどれも通ったときだけ Releases に公開する
 （約 40 分・手で置くファイルは無い）。説明の文は `packaging/INSTALL.md`（圧縮ファイルの中にも入る）、設定のひな形は `packaging/ar_config.json`。
 
 - **版のタグを push する前に、同じコミットを `package-<番号>` のタグで push して試す**（公開せずに、作って確かめるだけ）。公開した版のファイルは差し替えない。
+- macOS の機械は混んでいると割り当てられず、その `try` は 15 分で取り消される。2 つの版（macOS 15・26）で走らせ、1 台で通ればよい。どちらも取り消されたら、GitHub の
+  Actions の頁で「Re-run failed jobs」を押すか、同じコミットを次の番号のタグで push し直す（作ったファイルは 1 日で消える）。
 - 1 つの圧縮ファイルに入るもの: `arrow` と作るための部品・`lib/`・`bridge/js_bridge.cjs`・`ar_config.json`・`arrow-<版>.vsix`・`INSTALL.md`・`third_party/`。
   別の OS・CPU 向けの部品（`arrow-<版>-target-*.tar.gz`）は別のファイル。
 - ⚠ **この PC で作った圧縮ファイルは公開しない**: 実行ファイルの中に、作った人のフォルダの名前（利用者の名前）が残る。VSIX もワークフローがタグのソースから
