@@ -116,8 +116,15 @@ if (Get-Command cargo -ErrorAction SilentlyContinue) {
         # Relax the preference around the call and judge the result by $LASTEXITCODE.
         $prevEAP = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
+        # Panic messages inside the .wasm hold source paths: do not ship this machine's home folder (the user's name).
+        $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+        $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE '.rustup' }
+        $repoRoot = (Resolve-Path (Join-Path $root '..')).Path
+        $env:CARGO_ENCODED_RUSTFLAGS = @("--remap-path-prefix=$cargoHome=.cargo", "--remap-path-prefix=$rustupHome=.rustup",
+            "--remap-path-prefix=$repoRoot=arrow") -join [char]0x1f
         cargo build --release --target wasm32-unknown-unknown 2>&1 | ForEach-Object { Write-Host "  $_" }
         $buildExit = $LASTEXITCODE
+        $env:CARGO_ENCODED_RUSTFLAGS = $null
         $ErrorActionPreference = $prevEAP
         if ($buildExit -ne 0) { throw "arrow-frontend wasm build failed (exit $buildExit)" }
     } finally { Pop-Location }

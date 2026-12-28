@@ -134,9 +134,12 @@ jobs:
       # `.arc` は、比べる相手（`arrow <テスト>.ar`）が使うので、この機械で先に作る
       - name: Run the programs
         run: |
-          mkdir -p target/ci/arrow
-          # arrow-<版>-target-<相手>.tar.gz（部品）ではないほう
-          tar -xzf target/ci/package/arrow-[0-9]*[0-9]-${{ matrix.target }}.tar.gz --strip-components=1 -C target/ci/arrow
+          # arrow-<版>-target-<相手>.tar.gz（部品）ではないほう。Windows のものは .zip
+          case ${{ matrix.target }} in
+            windows-*) unzip -q target/ci/package/arrow-[0-9]*[0-9]-${{ matrix.target }}.zip -d target/ci/unpacked ;;
+            *) mkdir -p target/ci/unpacked; tar -xzf target/ci/package/arrow-[0-9]*[0-9]-${{ matrix.target }}.tar.gz -C target/ci/unpacked ;;
+          esac
+          mv target/ci/unpacked/arrow-* target/ci/arrow
           ls -la target/ci/arrow target/ci/package
           python -X utf8 scripts/platforms/platform_gate.py --bin target/ci/arrow --made target/ci/made --parts arcs,goal1,goal2 --list-failed 60 2>&1 | tee target/ci/gate.log
 

@@ -17,9 +17,9 @@ fn find_js_config(search_dirs: &[PathBuf])
     -> Result<(PathBuf, PathBuf, PathBuf), String>
 {
     let cwd = std::env::current_dir().ok();
-    let extra: &[PathBuf] = cwd.as_slice();
+    let shared = crate::ar_config::arrow_config().map(|(_, dir)| dir);
 
-    for dir in search_dirs.iter().chain(extra.iter()) {
+    for dir in search_dirs.iter().chain(&cwd).chain(&shared) {
         let cfg_path = dir.join("ar_config.json");
         if !cfg_path.exists() { continue; }
         let text = match std::fs::read_to_string(&cfg_path) {
@@ -40,13 +40,13 @@ fn find_js_config(search_dirs: &[PathBuf])
             .unwrap_or("node");
         let node_exe = PathBuf::from(node_exe);
 
-        // bridge_script: 絶対パスまたは ar_config.json からの相対パス
-        let bridge_script = js.get("bridge_script")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| "ar_config.json: javascript.bridge_script is missing".to_string())?;
-        let bridge_script = {
-            let p = PathBuf::from(bridge_script);
-            if p.is_absolute() { p } else { dir.join(p) }
+        // bridge_script: 絶対パスまたは ar_config.json からの相対パス。省けば `arrow` と一緒に配られたもの
+        let bridge_script = match js.get("bridge_script").and_then(|v| v.as_str()) {
+            Some(p) => dir.join(p),
+            None => crate::import_fs::arrow_dir()
+                .map(|d| d.join("bridge").join("js_bridge.cjs"))
+                .filter(|p| p.exists())
+                .ok_or_else(|| "ar_config.json: javascript.bridge_script is missing".to_string())?,
         };
         if !bridge_script.exists() {
             return Err(format!(
@@ -55,13 +55,11 @@ fn find_js_config(search_dirs: &[PathBuf])
             ));
         }
 
+        // 省けば設定のあるフォルダ。`arrow` のフォルダの設定なら、プログラムの側（import の起点）
+        let own = if Some(dir) == shared.as_ref() { search_dirs.first().unwrap_or(dir) } else { dir };
         let bridge_root = js.get("bridge_root")
             .and_then(|v| v.as_str())
-            .map(|s| {
-                let p = PathBuf::from(s);
-                if p.is_absolute() { p } else { dir.join(p) }
-            })
-            .unwrap_or_else(|| dir.clone());
+            .map_or_else(|| own.clone(), |s| dir.join(s));
 
         return Ok((node_exe, bridge_script, bridge_root));
     }

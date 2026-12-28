@@ -62,8 +62,8 @@ pub struct TargetParts {
 impl TargetParts {
     /// この arrow のフォルダから探す。無い・リンクに要るものがそろっていなければ、置き方のエラー。
     pub fn find(target: Target) -> Result<Self, String> {
-        let exe = std::env::current_exe().map_err(|e| format!("Error: cannot find arrow's own file: {e}"))?;
-        Self::under(exe.parent().unwrap_or(Path::new("")), target)
+        let home = crate::import_fs::arrow_dir().ok_or("Error: cannot find arrow's own folder")?;
+        Self::under(&home, target)
     }
 
     fn under(home: &Path, target: Target) -> Result<Self, String> {
@@ -159,7 +159,7 @@ impl TargetParts {
         }
         if self.target == Target::HOST && name.starts_with("lib/") {
             return Err(format!(
-                "Error: '{}' does not exist, but other files of that folder do; unpack arrow-{}-{}.tar.gz again, or remove the folder to link \
+                "Error: '{}' does not exist, but other files of that folder do; unpack this arrow's archive (arrow-{}-{}) again, or remove the folder to link \
                  with this system's own C library",
                 path.display(),
                 env!("ARROW_VERSION"),

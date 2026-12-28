@@ -9,7 +9,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/placeholder/arrow"
+    "url": "https://github.com/KoichiYatsuzuka/new_language"
   },
   "categories": [
     "Programming Languages"
@@ -28,6 +28,17 @@
         "category": "Arrow"
       }
     ],
+    "configuration": {
+      "title": "Arrow",
+      "properties": {
+        "arrow.executablePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Path of the arrow program that \"Send to REPL\" starts. When empty, arrow is looked for on PATH."
+        }
+      }
+    },
     "keybindings": [
       {
         "command": "arrow.sendToRepl",

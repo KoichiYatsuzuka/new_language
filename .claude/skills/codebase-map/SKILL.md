@@ -21,6 +21,7 @@ Two layers, maintained differently:
 - `implementation_logs/` — 計画・実装ログ・引き継ぎ文書（`BYTECODE_VM_PLAN.md` / `IMPLEMENTATION_LOG.md` / `FUTURE_FEATURE.md` ほか）
 - `docs/spec.md` — 言語仕様の概要（日本語）。⚠ **残タスクはここに書かない**（正本は `implementation_logs/FUTURE_FEATURE.md`）
 - `ar_config.json` — interpreter config (e.g. `rust.crates_path` for `import[rs]`)
+- `packaging/` — 配る圧縮ファイル（GitHub Releases）に入れるもの: `INSTALL.md`（入れ方。Releases の説明にも使う）・`ar_config.json`（設定のひな形）。作るのは `scripts/platforms/cross_build.py --package`
 - `_archive/` — 役目を終えたスクリプトの退避先（理由と代替は `_archive/README.md`）
 - `scripts/` — 検証・計測スクリプト（何をいつ走らせるかは `CLAUDE.md`）。`generate-codebase-map.ps1` もここ
 
@@ -115,9 +116,9 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (677 files, 254146 lines)
+src/  (677 files, 254219 lines)
   alloc.rs (112)
-  ar_config.rs (301)
+  ar_config.rs (326)
   arc_format.rs (376)
   ast_rewrite.rs (319)
   build_id.rs (107)
@@ -133,7 +134,7 @@ src/  (677 files, 254146 lines)
   diag_out.rs (306)
   expr_walk.rs (208)
   image_codec.rs (754)
-  import_fs.rs (591)
+  import_fs.rs (617)
   init_moves.rs (285)
   interpreter.rs (1611)
   lib.rs (685)
@@ -188,7 +189,7 @@ src/  (677 files, 254146 lines)
   cli/
     build_args.rs (135)
   cpp_header/
-    config.rs (369)
+    config.rs (385)
     mod.rs (19)
     target.rs (207)
     typedef_loader.rs (414)
@@ -324,7 +325,7 @@ src/  (677 files, 254146 lines)
       dispatch.rs (254)
       exceptions_async.rs (446)
       methods.rs (261)
-      mod.rs (360)
+      mod.rs (358)
       modules.rs (1000)
       native_body.rs (251)
       native_module.rs (478)
@@ -558,7 +559,7 @@ src/  (677 files, 254146 lines)
     imports/
       ar_modules.rs (419)
       cpp.rs (402)
-      cs_js_modules.rs (258)
+      cs_js_modules.rs (259)
       dispatch.rs (414)
       editor_kinds.rs (254)
       mod.rs (84)
@@ -580,8 +581,8 @@ src/  (677 files, 254146 lines)
   partial_compiler/
     linker.rs (199)
     mod.rs (27)
-    module_compiler.rs (721)
-    standalone.rs (928)
+    module_compiler.rs (725)
+    standalone.rs (931)
     stub_gen.rs (414)
     llvm_codegen/
       blk.rs (970)
@@ -947,15 +948,16 @@ impl_python/  (50 files, 16992 lines)
     type_utils.py (82)
     types.py (335)
 
-vscode-extension/  (10 files, 3665 lines; src/ + syntaxes/ only)
+vscode-extension/  (11 files, 3741 lines; src/ + syntaxes/ only)
   src/
     analysis_store.ts (564)
+    arrow_program.ts (33)
     debug_runner.ts (352)
-    extension.ts (266)
+    extension.ts (294)
     frontend.ts (288)
     receiver_types.ts (133)
     vscode_mock.ts (292)
-    wasm_host.ts (251)
+    wasm_host.ts (266)
     wasm_providers.ts (839)
   syntaxes/
     arrow.tmLanguage.json (672)
@@ -1057,7 +1059,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   enum_member_type_plan.md (224)
   eval_core_extraction_plan.md (186)
   ffi_value_exchange_plan.md (1851)
-  full_compile_log.md (1983)
+  full_compile_log.md (1984)
   full_compile_plan.md (86)
   FUTURE_FEATURE.md (558)
   gate_speed_plan.md (856)
@@ -1095,8 +1097,8 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
 
 (repo root)
   ar_config.json (38)
-  CLAUDE.md (249)
-  README.md (397)
+  CLAUDE.md (250)
+  README.md (406)
 ```
 _Generated 2026-12-29 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

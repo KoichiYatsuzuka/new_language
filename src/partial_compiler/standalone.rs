@@ -570,9 +570,12 @@ fn python_part(found: &[(PathBuf, PathBuf)], root_dir: &Path) -> Result<PythonPa
 
     // `python.search_paths` の探索先のうち、写したファイルがあるものを、設定ファイルのディレクトリからの相対で書く
     let mut config = None;
-    if let Some((cfg_path, cfg_dir)) = crate::ar_config::find_ancestor_config(&module_path::absolute(root_dir)) {
-        let cfg_dir = module_path::absolute(&cfg_dir);
-        let used: Vec<String> = crate::ar_config::read_python_search_paths(&cfg_path, &cfg_dir)
+    let root_dir = module_path::absolute(root_dir);
+    if let Some((cfg_path, cfg_dir)) = crate::ar_config::find_ancestor_config(&root_dir) {
+        let paths = crate::ar_config::read_python_search_paths(&cfg_path, &cfg_dir);
+        // `arrow` のフォルダの設定は、作ったプログラムからは見えないので、入口のディレクトリに書く
+        let cfg_dir = if root_dir.starts_with(&cfg_dir) { module_path::absolute(&cfg_dir) } else { root_dir };
+        let used: Vec<String> = paths
             .iter()
             .map(|p| module_path::absolute(p))
             .filter(|p| dirs.contains(p))

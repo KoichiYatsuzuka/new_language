@@ -64,12 +64,16 @@ function loadModule(moduleName) {
         path.resolve(__dirname, relPath),
         path.resolve(__dirname, relPath + '.js'),
         path.resolve(__dirname, relPath + '.cjs'),
-        moduleName,   // bare npm package / Node.js built-in
     ];
 
     let mod, lastErr;
     for (const c of candidates) {
         try { mod = require(c); break; } catch (e) { lastErr = e; }
+    }
+    // A Node.js built-in or an npm package: `node_modules` of BRIDGE_ROOT and the folders above it, then of this script's
+    for (const paths of [[BRIDGE_ROOT], [__dirname]]) {
+        if (mod !== undefined) break;
+        try { mod = require(require.resolve(moduleName, { paths })); } catch (e) { lastErr = e; }
     }
     if (mod === undefined) throw lastErr;
 

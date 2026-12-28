@@ -43,6 +43,7 @@ Rust frontend and expose it through the analysis JSON.
 | File | Responsibility |
 |------|-----------------|
 | `extension.ts` | Entry point (`activate`): loads the wasm frontend + the built-in prelude (from the wasm), registers the seven providers and the Send-to-REPL command, schedules debounced diagnostics |
+| `arrow_program.ts` | Finds the user's `arrow` (setting `arrow.executablePath`, else PATH): the REPL runs it (`cargo run -- --repl` only for files inside the Arrow repository), and its folder's `ar_config.json` is the last one import resolution reads (`setHostArrowDir`) |
 | `frontend.ts` | Loads `arrow_frontend.wasm` and exposes `analyze(source, fsPath?) → JSON` and `invalidateModules()`. Owns the raw C ABI (`ar_alloc` / `ar_analyze_at` / `ar_result_ptr` / …) |
 | `wasm_host.ts` | The host functions the wasm imports (`arrow_host`: stat / read / read_dir / realpath / env_path / cwd / python_lib_dirs / path / take) and the path-form conversion. No `vscode` dependency — `crates/arrow-frontend/dump_diags.js` (the `compare_wasm_frontend` gate) drives the wasm through it too |
 | `wasm_providers.ts` | All seven providers, built on the analysis JSON: hover, inlay hints, semantic tokens, completion, signature help, go-to-definition, document symbols, diagnostics |
@@ -203,6 +204,7 @@ cd ../crates/arrow-frontend && cargo build --release --target wasm32-unknown-unk
 | No provider throws / no regressions | `ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" stress.js` | `threw: 0`, `hover misses: 0`, `def misses: 0` |
 | One file in detail | `node run_debug.js <file.ar>` | see `vscode-debug-runner` |
 | Completion offers types / keywords by position | `ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" completion_check.js` (after `npm run compile:debug`) | `COMPLETION: OK` — hand-written positions (annotation, type argument, statement start, between operands, next to comments and strings) with the names that must / must not be offered |
+| The REPL starts the right program | `node arrow_program_check.js` (after `npm run compile`) | `ARROW-PROGRAM: OK` — a file inside the Arrow repository starts `cargo run`, any other file the installed `arrow`; the setting wins over PATH; a clear message when there is none |
 | Enter indents / outdents the right lines | `ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" on_enter_check.js` | `ON-ENTER: OK` — the `onEnterRules` of `language-configuration.json` against hand-written cases and every `.ar` under `gate/` + `examples/` (a line whose next line is deeper must get `indent`; 96.8% / 28 false as of 2026-12-18). Only the regexes: the keypress itself needs VS Code |
 
 ⚠ The `node` on PATH may be too old to compile the wasm (it needs post-MVP opcodes). VS Code

@@ -14,6 +14,9 @@
 // | `exec::find_js_config` | `javascript.*` | 探索の起点から祖先へ → cwd の順に**最初に見つかったもの** | ブリッジは 1 つだけ要るため |
 // | `Parser::load_cs_lib_paths` | `csharp.lib_paths` | エントリのディレクトリから**祖先を root まで**・最初の 1 個 | `python` 側と同じ（#73 で読み取りを共有化） |
 //
+// **どの読み手も、最後に `arrow` のフォルダの設定（[`arrow_config`]）を見る**: 配布物を展開しただけで、どこに置いたスクリプトからも
+// JS の中継などが使えるようにするため。作ったプログラム（`--standalone` など）は見ない（`import_fs::arrow_dir`）。
+//
 // ⚠⚠ **`python` の 2 つは #74 で揃えた**（どちらも祖先ウォーク）。揃える前は
 // `examples/interop/py_subdir/` から、変換して読む方の `import[py] cfg_probe` が **ParseError** になる一方
 // CPython で読む方（当時の `import[py-int]`）は通る、という食い違いが実際にあった。
@@ -66,7 +69,7 @@ pub(crate) fn load_python_search_paths(source_dir: &Path) -> Vec<PathBuf> {
 /// `start` から**祖先へ遡って**最初の `ar_config.json` を探す（#74 で切り出し）。
 ///
 /// 返すのは `(設定ファイルのパス, その置き場所)`。**相対パスの基準は後者**。
-/// 見つからなければドライブ root まで遡って `None`。
+/// 見つからなければドライブ root まで遡り、最後に `arrow` のフォルダ（[`arrow_config`]）を見て、無ければ `None`。
 ///
 /// ⚠ **最初に見つかったところで打ち切る**（上位の設定が下位を上書きしない）。
 /// `cpp_bridge::config::load_cpp_config` だけは**全部レイヤーマージ**する — 打ち切りだと
@@ -78,13 +81,22 @@ pub(crate) fn load_python_search_paths(source_dir: &Path) -> Vec<PathBuf> {
 pub(crate) fn find_ancestor_config(start: &Path) -> Option<(PathBuf, PathBuf)> {
     let mut walk: Option<&Path> = Some(start);
     while let Some(d) = walk {
-        let cfg_path = d.join("ar_config.json");
-        if crate::import_fs::exists(&cfg_path) {
-            return Some((cfg_path, d.to_path_buf()));
+        if let Some(found) = config_in(d) {
+            return Some(found);
         }
         walk = d.parent();
     }
-    None
+    arrow_config()
+}
+
+/// `arrow` のフォルダの `ar_config.json`（配布物に入っている設定・`packaging/ar_config.json`）。どの読み手も最後に見る。
+pub(crate) fn arrow_config() -> Option<(PathBuf, PathBuf)> {
+    config_in(&crate::import_fs::arrow_dir()?)
+}
+
+fn config_in(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    let cfg_path = dir.join("ar_config.json");
+    crate::import_fs::exists(&cfg_path).then(|| (cfg_path, dir.to_path_buf()))
 }
 
 /// `ar_config.json` **1 個**から `python.search_paths` を読む（#61・#72 で共有化）。
@@ -259,6 +271,19 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert_eq!(got[0], PathBuf::from(abs), "absolute path must pass through");
         assert_eq!(got[1], Path::new("/BASE").join("rel"));
+    }
+
+    /// 配布物に入れる設定のひな形: JS の中継のほかは、書いていないのと同じ
+    #[test]
+    fn the_packaged_config_only_sets_the_js_bridge() {
+        let text = include_str!("../packaging/ar_config.json");
+        let b = Path::new("/BASE");
+        assert!(read(text, b).is_empty());
+        assert!(super::read_cs_lib_paths_from_str(text, b).is_none());
+        let root: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert!(root.get("os").is_none(), "the same file is packaged for every system");
+        assert_eq!(root["javascript"]["bridge_script"], "bridge/js_bridge.cjs");
+        assert!(root["javascript"].get("bridge_root").is_none());
     }
 
     /// `python` セクションが無い / `search_paths` が無い → 空（エラーにしない）。

@@ -395,7 +395,7 @@ import[rs] sha2           # RustCrypto hash crate (digest pattern auto-detected)
 
 #### Step 1 — Find crate source (`find_config`, rs_loader.rs:202)
 
-Looks for `ar_config.json` in the entry file's directory and its ancestors (then the CWD). ⚠ It used to look in `source_dir` and `root_dir` only. Reads the `rust.crates_path` key, which may be a single string or an array of strings.
+Looks for `ar_config.json` in the entry file's directory and its ancestors (then the CWD, then `arrow`'s own folder). ⚠ It used to look in `source_dir` and `root_dir` only. Reads the `rust.crates_path` key, which may be a single string or an array of strings.
 
 ```json
 {
@@ -677,7 +677,11 @@ Node.js 組み込みのモジュール（`path` など）も、使う関数を `
 
 #### `find_js_config`（`src/interpreter/exec/mod.rs`）
 
-`ar_config.json` を**探索の起点から祖先へ**（その後 CWD）探し、`javascript` キーを読みます。
+`ar_config.json` を**探索の起点から祖先へ**（その後 CWD、最後に `arrow` のフォルダ）探し、`javascript` キーを読みます。
+**`ar_config.json` のどの読み手も、最後に `arrow` のフォルダを見ます**（`ar_config::arrow_config` / `import_fs::arrow_dir`。配布物の
+`packaging/ar_config.json` を、どこに置いたスクリプトにも効かせるため。作ったプログラム（feature `vm` 無し）では `None`）。拡張では
+`arrow_program.ts` が見つけた `arrow` のフォルダを `setHostArrowDir` が渡す。`bridge_script` を省くと `arrow` のフォルダの `bridge/js_bridge.cjs`、
+`bridge_root` を省くと設定のあるフォルダ（`arrow` のフォルダの設定ならエントリのディレクトリ）。
 ⚠ 以前はエントリのディレクトリ（`python_search_dirs`）だけを見ていた。
 
 ```rust

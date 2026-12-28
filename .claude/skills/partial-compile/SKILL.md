@@ -2130,7 +2130,7 @@ On RISC-V 64 the IR is first rewritten by `llvm_codegen/int_ext.rs` (7-6): its C
 
 `clang` is located by:
 1. Calling `clang --version` — if it exits 0, use `clang` from `PATH`.
-2. Otherwise, reading `ar_config.json` → `llvm.path` → `<path>/bin/clang[.exe]`.
+2. Otherwise, reading `ar_config.json` (the current directory's, then the one in `arrow`'s folder) → `llvm.path` → `<path>/bin/clang[.exe]`.
 
 If neither is found, native compilation is skipped and a v0 `.arc` is written.
 

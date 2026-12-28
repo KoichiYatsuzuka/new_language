@@ -76,6 +76,10 @@ import[js-proc] out_debug.analysis as ana    # Node.js IPC サブプロセス経
 cpp の設定（`cpp.*` と最上位の `"os"`）だけは、**ヘッダのディレクトリから祖先へ**（最後にカレントディレクトリ）見つかった
 ものをすべて重ね、近いものがキーごとに勝ちます（ヘッダの隣の `ar_config.json` で上書きできる・`cpp_header::load_cpp_config`）。
 
+どの設定も、上の場所に無ければ最後に **`arrow` のフォルダの `ar_config.json`** を見ます（配布された `arrow` に入っている、全部のスクリプトに効く設定。
+cpp ではいちばん遠い層）。`--standalone` などで作ったプログラムは、走らせる機械の `arrow` の設定を見ません（`python.search_paths` で見つけた
+モジュールは、作るときにプログラムへ写します）。
+
 > ⚠ 2026-10-02 午前の版では「ドット無しも書いたファイルのディレクトリから探し、エントリの
 > ディレクトリは探さない」でしたが、CPython 準拠に改めました。それ以前は「書いたファイルの
 > ディレクトリ → エントリのディレクトリ」の順で、サブディレクトリのファイルをエントリにすると
@@ -600,7 +604,7 @@ pandas_import_plan.md の 2-13・`examples/interop/py_int_generator_params.ar`�
 ## Rust crate (`[rs]`)
 
 `ar_config.json` で `rust.crates_path` を設定すると Rust crate を直接読み込めます。
-`ar_config.json` はエントリのディレクトリから祖先へ遡って探します（見つからなければカレントディレクトリ）。
+`ar_config.json` はエントリのディレクトリから祖先へ遡って探します（見つからなければカレントディレクトリ、次に `arrow` のフォルダ）。
 `import[rs]` はクレート名を取るので、相対の書き方（`import[rs] ..x`）はエラーです。
 
 ```json
@@ -1042,11 +1046,12 @@ let err: str = math.renderSVGToFile("\\frac{1}{2}", True, "out/frac.svg", 1.5, "
 | キー | 説明 |
 |------|------|
 | `node_path` | Node.js 実行ファイルのパスまたはコマンド名 |
-| `bridge_script` | IPC サーバースクリプト（通常 `bridge/js_bridge.cjs`）への相対パス |
-| `bridge_root` | モジュール解決のルートディレクトリ。`import[js-proc] a.b` は `{bridge_root}/a/b.js` を探す |
+| `bridge_script` | IPC サーバースクリプトへの、設定ファイルからの相対パス。省くと `arrow` のフォルダの `bridge/js_bridge.cjs` |
+| `bridge_root` | モジュール解決のルートディレクトリ。`import[js-proc] a.b` は `{bridge_root}/a/b.js` を探す。省くと設定ファイルのあるフォルダ（`arrow` のフォルダの設定なら、エントリのディレクトリ） |
 
 `ar_config.json` は import 文の探索の起点（ドット無しはエントリのディレクトリ）から祖先へ遡って探し、
-見つからなければカレントディレクトリを見ます。設定が無い・Node.js を起動できない・モジュールを読めないときは `ImportError` です。
+見つからなければカレントディレクトリ、最後に `arrow` のフォルダを見ます。配布された `arrow` のフォルダには、`node_path` が `node`（PATH の Node.js）の
+設定が入っているので、設定を書かずに使えます。設定が無い・Node.js を起動できない・モジュールを読めないときは `ImportError` です。
 
 ### モジュール解決
 
@@ -1061,7 +1066,7 @@ let err: str = math.renderSVGToFile("\\frac{1}{2}", True, "out/frac.svg", 1.5, "
 2. `{bridge_root}/{module_path}.js`
 3. `{bridge_root}/{module_path}.cjs`
 4. ブリッジスクリプト自身のディレクトリ (`bridge/`) に対して同様に試行
-5. 裸の `require(moduleName)` — npm パッケージ・Node.js 組み込みモジュールのフォールバック
+5. Node.js 組み込みモジュールか npm パッケージ — `{bridge_root}` から上の `node_modules`、次に `bridge/` から上の `node_modules`
 
 **例**: `bridge_root = "vscode-extension"` のとき
 

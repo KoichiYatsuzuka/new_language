@@ -25,7 +25,7 @@
  *   拡張の外から読み込み、**拡張と同じホスト**で wasm を動かして CLI と突き合わせる。
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.hostImports = exports.setHostCwd = exports.displayPaths = exports.toHostPath = exports.toWasmPath = void 0;
+exports.hostImports = exports.setHostArrowDir = exports.setHostCwd = exports.displayPaths = exports.toHostPath = exports.toWasmPath = void 0;
 const child_process = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -97,23 +97,44 @@ function setHostCwd(dir) {
     cwd = dir;
 }
 exports.setHostCwd = setHostCwd;
+/** 利用者の `arrow` のフォルダ（ホストの形）。null なら無い。 */
+let arrowDir = null;
+/**
+ * 利用者の `arrow` のフォルダを決める。CLI は、最後にそこの `ar_config.json` も見る（`src/ar_config.rs` の `arrow_config`）。
+ * 拡張は `arrow_program.ts` が見つけたものを渡す。
+ */
+function setHostArrowDir(dir) {
+    arrowDir = dir;
+}
+exports.setHostArrowDir = setHostArrowDir;
 /** Python の標準ライブラリと site-packages の場所（1 度だけ調べる）。 */
 let pythonDirs = null;
 /**
- * Python に `sysconfig` を尋ねる。
+ * Python に `sysconfig` を尋ねる。`version`（`3.12`）は `arrow` が実行に使う版で、その版の Python を選ぶ。どれも違うときだけ、はじめに
+ * 答えたものを使う（空なら版を見ない）。以前は版を見なかったので、新しい版も入れた機械で `py` がそちらを答えると、実行に使う版にだけ
+ * 入れた numpy などの型が見つからなかった（open_bugs.md の #177）。
  *
  * ⚠ CLI の `import_fs::python_lib_dirs`（`src/import_fs.rs`）と**同じ問い合わせ**（候補の実行ファイルの順・
  *   スクリプト）。片方だけ変えると、拡張と CLI で `import[py]` の探索先がずれる。
  */
-function queryPythonDirs() {
+function queryPythonDirs(version) {
     // ⚠ CLI の `import_fs::python_lib_dirs` と**同じ問い合わせ**（標準ライブラリ・ユーザーの site-packages・site-packages の順）。
-    const script = "import os, site, sysconfig; " +
+    const script = "import os, site, sys, sysconfig; " +
+        "print('%d.%d' % sys.version_info[:2]); " +
         "u = site.getusersitepackages(); " +
         "user = [u] if site.ENABLE_USER_SITE and os.path.isdir(u) else []; " +
-        "paths = [sysconfig.get_path('stdlib')] + user + [sysconfig.get_path('purelib')]; " +
-        "print('\\n'.join(p for p in paths if p))";
-    const candidates = isWindows ? ['py', 'python', 'python3'] : ['python3', 'python'];
-    for (const exe of candidates) {
+        "site_dirs = [p for p in site.getsitepackages() if p.endswith('-packages') and os.path.isdir(p)]; " +
+        "paths = [sysconfig.get_path('stdlib')] + user + [sysconfig.get_path('purelib')] + site_dirs; " +
+        "print('\\n'.join(dict.fromkeys(p for p in paths if p)))";
+    const names = isWindows ? ['py', 'python', 'python3'] : [...(version ? [`python${version}`] : []), 'python3', 'python'];
+    const candidates = names.map(n => () => n);
+    if (isWindows && version)
+        candidates.push(() => registeredPython(version));
+    let other = null;
+    for (const candidate of candidates) {
+        const exe = candidate();
+        if (exe === null)
+            continue;
         try {
             const out = child_process.execFileSync(exe, ['-c', script], {
                 encoding: 'utf8',
@@ -121,15 +142,40 @@ function queryPythonDirs() {
                 timeout: 10000,
                 windowsHide: true,
             });
-            const dirs = out.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
-            if (dirs.length > 0)
+            const [found, ...dirs] = out.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
+            if (dirs.length === 0)
+                continue;
+            if (version === '' || found === version)
                 return dirs;
+            other !== null && other !== void 0 ? other : (other = dirs);
         }
         catch {
             // 次の候補へ（見つからない・失敗した）。
         }
     }
-    return [];
+    return other !== null && other !== void 0 ? other : [];
+}
+/** `version` の Python を登録した場所の `python.exe`（PEP 514・CLI の `import_fs::registered_python_dir` と同じキー）。無ければ null。 */
+function registeredPython(version) {
+    var _a;
+    for (const root of ['HKCU', 'HKLM']) {
+        try {
+            const key = `${root}\\Software\\Python\\PythonCore\\${version}\\InstallPath`;
+            const out = child_process.execFileSync('reg', ['query', key, '/ve'], {
+                encoding: 'utf8',
+                stdio: ['ignore', 'pipe', 'ignore'],
+                timeout: 10000,
+                windowsHide: true,
+            });
+            const dir = (_a = /REG_SZ\s+(.+)/.exec(out)) === null || _a === void 0 ? void 0 : _a[1].trim();
+            if (dir)
+                return path.join(dir, 'python.exe');
+        }
+        catch {
+            // 登録が無い。
+        }
+    }
+    return null;
 }
 /**
  * wasm の `arrow_host` モジュールとして渡す関数一式。
@@ -202,10 +248,14 @@ function hostImports(memory) {
         host_cwd() {
             return putText(toWasmPath(cwd !== null && cwd !== void 0 ? cwd : process.cwd()));
         },
+        /** `arrow` のフォルダ（`setHostArrowDir`）。無ければ負。 */
+        host_arrow_dir() {
+            return arrowDir === null ? NOT_FOUND : putText(toWasmPath(arrowDir));
+        },
         /** Python の標準ライブラリと site-packages の場所（`\n` 区切り・無ければ空）。 */
-        host_python_lib_dirs() {
+        host_python_lib_dirs(ptr, len) {
             if (pythonDirs === null)
-                pythonDirs = queryPythonDirs();
+                pythonDirs = queryPythonDirs(str(ptr, len));
             return putText(pythonDirs.map(toWasmPath).join('\n'));
         },
         /** 動いている OS（`process.platform`・C の型の幅を決める・ffi_value_exchange_plan.md 7-32）。 */

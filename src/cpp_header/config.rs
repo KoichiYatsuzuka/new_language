@@ -89,7 +89,7 @@ impl Default for CppBuildConfig {
 // ── Config loader ─────────────────────────────────────────────────────────────
 
 /// `start_dir` から親ディレクトリへと遡りながら `ar_config.json` を検索してロードする。
-/// 見つからなければ現在のワーキングディレクトリも確認する。
+/// 見つからなければ現在のワーキングディレクトリも確認する。いちばん遠い層は `arrow` のフォルダの設定（`ar_config::arrow_config`）。
 ///
 /// 途中の全ディレクトリの設定を**レイヤーマージ**する（遠い方から順に適用し、
 /// 近い方がキー単位で上書き）。例: リポジトリルートの `cpp.msvc` は
@@ -112,6 +112,11 @@ pub fn load_cpp_config(start_dir: &Path) -> CppBuildConfig {
     if let Some(cwd) = crate::import_fs::current_dir() {
         if !search.contains(&cwd) {
             search.push(cwd);
+        }
+    }
+    if let Some((_, dir)) = crate::ar_config::arrow_config() {
+        if !search.contains(&dir) {
+            search.push(dir);
         }
     }
 
@@ -354,6 +359,17 @@ mod tests {
 #[cfg(test)]
 mod os_tests {
     use super::*;
+
+    /// 配布物に入れる設定のひな形（`packaging/ar_config.json`）は、C++ の既定を変えない
+    #[test]
+    fn the_packaged_config_keeps_the_cpp_defaults() {
+        let mut cfg = CppBuildConfig::default();
+        parse_tl_config_json(include_str!("../../packaging/ar_config.json"), &mut cfg);
+        let d = CppBuildConfig::default();
+        assert_eq!((cfg.msvc, cfg.os, cfg.cxx), (d.msvc, d.os, d.cxx));
+        assert_eq!((cfg.msvc_search_paths, cfg.precompile_macros), (d.msvc_search_paths, d.precompile_macros));
+        assert_eq!((cfg.system_headers, cfg.system_libs), (d.system_headers, d.system_libs));
+    }
 
     /// 最上位の `"os"`（7-32）は `cpp` の節が無いファイルでも読み、近いファイルが上書きする
     #[test]

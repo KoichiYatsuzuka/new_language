@@ -13,8 +13,8 @@
 #   4. tag      an annotated tag on that commit
 #   5. deploy   move <DeployDir>\{arrow.exe, arrow-<prev>.vsix, ar_config.json} (and arrow_runtime.dll /
 #               arrow_launcher.exe / arrow_standalone_rt.lib / arrow_standalone.exe when there) to <DeployDir>\old\v<prev>\,
-#               then copy the new exe / DLL / launcher / VSIX and a deploy config (scripts/release_files.py config: the repo's
-#               ar_config.json, keeping the deployed machine-specific values, without the "test" section).
+#               then copy the new exe / DLL / launcher / VSIX and the deployed ar_config.json, with the sections it lacks added from
+#               packaging/ar_config.json (scripts/release_files.py config; every script reads this file, so no development paths).
 #               bridge\js_bridge.cjs is replaced too when it changed (the old one goes to old\v<prev>\bridge\).
 #               lib\ (start.o, windows.lib) is made by scripts/platforms/windows_parts.py: with it, building a program needs clang + lld
 #               but no Visual Studio / Windows SDK (full_compile_plan.md D-30; an old one goes to old\v<prev>\lib\).
@@ -260,7 +260,7 @@ foreach ($f in $runtimeFiles) {
     Copy-Item $src (Join-Path $DeployDir $f)
     $pairs += , @($src, $f)
 }
-Invoke-Limited 'python' ('-X utf8 "{0}" config "{1}" "{2}" "{3}"' -f $helper, (Join-Path $repo 'ar_config.json'), (Join-Path $backup 'ar_config.json'), (Join-Path $DeployDir 'ar_config.json'))
+Invoke-Limited 'python' ('-X utf8 "{0}" config "{1}" "{2}" "{3}"' -f $helper, (Join-Path $repo 'packaging\ar_config.json'), (Join-Path $backup 'ar_config.json'), (Join-Path $DeployDir 'ar_config.json'))
 foreach ($pair in $pairs) {
     $a = (Get-FileHash $pair[0]).Hash; $b = (Get-FileHash (Join-Path $DeployDir $pair[1])).Hash
     if ($a -ne $b) { throw "copy mismatch: $($pair[1])" }

@@ -93,8 +93,8 @@ pub(crate) use stubs::*;
 
 pub(crate) fn find_config(module_name: &str, version: Option<&str>, search_dirs: &[PathBuf]) -> Result<CrateSource, String> {
     let cwd = crate::import_fs::current_dir();
-    let extra: &[PathBuf] = cwd.as_slice();
-    for dir in search_dirs.iter().chain(extra.iter()) {
+    let shared = crate::ar_config::arrow_config().map(|(_, dir)| dir);
+    for dir in search_dirs.iter().chain(&cwd).chain(&shared) {
         let p = dir.join("ar_config.json");
         if !crate::import_fs::exists(&p) { continue; }
 

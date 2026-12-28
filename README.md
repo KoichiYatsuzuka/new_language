@@ -64,7 +64,16 @@ overloadを実装しています。型注釈用のものではなく、インス
 
 ---
 
-## クイックスタート（Quick Start）
+## 入れ方（Install）
+
+ビルド済みのファイルは [Releases](https://github.com/KoichiYatsuzuka/new_language/releases) にあります。自分の OS と CPU の圧縮ファイル（`arrow-<版>-<OS>-<CPU>`）を展開し、
+そのフォルダを PATH に足し、中の `arrow-<版>.vsix` を VS Code に入れれば使えます。手順と、機能ごとに要るもの（Python・Node.js・clang など）は
+[packaging/INSTALL.md](packaging/INSTALL.md) にあります（圧縮ファイルの中にも入っています）。/
+Ready-built files are on the [Releases](https://github.com/KoichiYatsuzuka/new_language/releases) page. Unpack the archive for your system (`arrow-<version>-<OS>-<CPU>`), add
+that folder to PATH, and install the `arrow-<version>.vsix` in it into VS Code. The steps, and what some features need (Python, Node.js, clang …), are in
+[packaging/INSTALL.md](packaging/INSTALL.md), which is also in the archive.
+
+## ソースからのビルド（Quick Start from source）
 
 ⚠ **ビルドの前に `.cargo/config.toml` を作ってください。** [.cargo/config_template.toml](.cargo/config_template.toml) を `.cargo/config.toml` に写し、
 `<...>` の部分（Python 3.12 の `python.exe` の絶対パス）を自分の環境の値に書き換えます。このファイルは機械ごとに違うので git で追跡しません。

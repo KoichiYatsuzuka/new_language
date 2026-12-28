@@ -148,7 +148,7 @@ impl Parser {
     /// ar_config.json の `csharp.lib_paths` を読んでパスリストを返す。
     ///
     /// ⚠ JSON の読み取りは [`crate::ar_config`] へ委譲（#73）。ここが持つのは
-    /// **探索方針（エントリのディレクトリから祖先へ遡り、最初に読めた設定で確定）**だけ。
+    /// **探索方針（エントリのディレクトリから祖先へ遡り、最初に読めた設定で確定。無ければ `arrow` のフォルダの設定）**だけ。
     /// ⚠ `cfg.exists()` でも読めなかった場合は**さらに上へ遡る**（`python` 側は空を返して打ち切る）。
     /// 既存の挙動なのでそのまま保存してある。
     pub(crate) fn load_cs_lib_paths(&self) -> Option<Vec<PathBuf>> {
@@ -164,7 +164,7 @@ impl Parser {
             }
             if !dir.pop() { break; }
         }
-        None
+        crate::ar_config::arrow_config().and_then(|(cfg, base)| crate::ar_config::read_cs_lib_paths_from_str(&crate::import_fs::read_to_string(&cfg).ok()?, &base))
     }
 
     /// Python モジュールの検索ディレクトリリストを返す（ドット無しの import 用）。

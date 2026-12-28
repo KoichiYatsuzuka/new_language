@@ -32,7 +32,19 @@ description: Use when the user asks to raise Arrow's version (e.g. "v0.4.1 に�
 | 6 | 動作確認 | `scripts/release_smoke.ps1 -ArrowDir <DeployDir>`: 配布先の exe で 1 行のスクリプトを実行し（`3` が出るか）、同じスクリプトを `--standalone` で一時フォルダにビルドして、PATH を System32 だけにして出来た `<名前>.exe` を走らせる（`3` が出るか）。付属 DLL・起動用 exe が無い・別のビルドのものなら落ちる。`--standalone-exe` で 1 つの exe にもし、そのフォルダに exe だけがあり `3` が出るかを見る（`arrow_standalone_rt.lib` が無い・別のビルドなら落ちる・full_compile_plan.md 6-7）。フォルダを `--bundle` で 1 つの exe にもして、`3` が出るかを見る（`arrow_standalone.exe`・4-1）。単独でも走らせられる（既定は `target/release`） |
 | 7 | タグの push | `git push <Remote> refs/tags/<Tag>:refs/tags/<Tag>`。**タグだけで、ブランチは push しない**。リモートに同じコミットのタグがもうあれば飛ばす。違うコミットのタグがあれば上書きせずに止まる。最後の段なので、ビルドや配置が失敗したときはタグが公開されない。`-NoPushTag` で飛ばせる |
 
-## Linux・Windows AArch64・macOS 向け
+## GitHub Releases に置く（全部の OS・CPU）
+
+版のタグ（`v1_0_1`）を push すると、[.github/workflows/release.yml](../../../.github/workflows/release.yml) が 7 つの向け先の圧縮ファイルを GitHub の機械で作り、
+それぞれの機械で「展開して PATH に足すだけで使えるか」を確かめ（`scripts/platforms/check_package.py`）、全部が通ったときだけ Releases に公開する
+（約 40 分・手で置くファイルは無い）。説明の文は `packaging/INSTALL.md`（圧縮ファイルの中にも入る）、設定のひな形は `packaging/ar_config.json`。
+
+- **版のタグを push する前に、同じコミットを `package-<番号>` のタグで push して試す**（公開せずに、作って確かめるだけ）。公開した版のファイルは差し替えない。
+- 1 つの圧縮ファイルに入るもの: `arrow` と作るための部品・`lib/`・`bridge/js_bridge.cjs`・`ar_config.json`・`arrow-<版>.vsix`・`INSTALL.md`・`third_party/`。
+  別の OS・CPU 向けの部品（`arrow-<版>-target-*.tar.gz`）は別のファイル。
+- ⚠ **この PC で作った圧縮ファイルは公開しない**: 実行ファイルの中に、作った人のフォルダの名前（利用者の名前）が残る。VSIX はリポジトリのものをそのまま入れるので、
+  `make-vsix.ps1` がフォルダの名前を消して作る（`--remap-path-prefix`）。
+
+## Linux・Windows AArch64・macOS 向け（この PC で作るとき）
 
 `release.ps1` が作って置くのは Windows x86-64 のものだけ。ほかの OS・CPU のものと、相手向けの部品（`--target` が使う）は、版を上げた後に手で作る（1 つの向け先で約 8 分）:
 
@@ -40,7 +52,7 @@ description: Use when the user asks to raise Arrow's version (e.g. "v0.4.1 に�
 python scripts/platforms/cross_build.py linux-x86_64 linux-aarch64 linux-riscv64 windows-aarch64 macos-aarch64 macos-x86_64 windows-x86_64 --package <DeployDir>\platforms --parts <DeployDir>
 ```
 
-`arrow-<版>-<OS>-<CPU>.tar.gz` が 1 つずつできる。`--parts` は、その OS・CPU 向けのプログラムを作るための部品を `<DeployDir>\targets\<OS>-<CPU>\` に置き、
+`arrow-<版>-<OS>-<CPU>.tar.gz`（Windows は `.zip`）が 1 つずつできる。`--parts` は、その OS・CPU 向けのプログラムを作るための部品を `<DeployDir>\targets\<OS>-<CPU>\` に置き、
 `arrow-<版>-target-<OS>-<CPU>.tar.gz` にも入れる（full_compile_plan.md 8-3。使う人は arrow のフォルダで展開する）。`windows-x86_64` の部品は、ほかの機械から Windows x86-64 向けに作る人が使う。
 ⚠ 配るときは、7 つの `arrow-<版>-target-*.tar.gz` を全部置く: 部品が無いときのエラーが、このファイルの名前を示す（8-9）。⚠ 部品は、使う `arrow` と
 **同じソース・同じ版**から作ること（違えば `arrow` が断る）。改行の違い（`core.autocrlf`）は影響しない。Linux の試験は `scripts/platforms/vm.py` と `platform_gate.py`、macOS と Windows AArch64 の試験は CI
@@ -60,15 +72,8 @@ python scripts/platforms/cross_build.py linux-x86_64 linux-aarch64 linux-riscv64
 - ⚠ **配布先の `lib/` を、`cargo build` しただけの `arrow` の隣に写さない**: その静的ライブラリは VC++ の関数を呼ぶので、`--standalone-exe` のリンクが落ちる。
   `lib/` を作る処理には Windows SDK が要る（名前を読むだけで、SDK のファイルは配らない）。
 - ⚠ リリースの後の初めの `cargo build --release` は、C の指定が変わるので約 7 分かかる（`arrow` まで作り直す）。
-- ⚠ **配布先の `ar_config.json` はリポジトリのものと違う**。そのまま写すと配布先の JS ブリッジが動かなくなる。
-  `release_files.py config` はリポジトリの設定を元に、次の 3 点を変えて配布用の設定を作る。
-  - `javascript.node_path` は配布先の値を残す。配布先は同梱の Node 26 の絶対パスで、リポジトリの値は PATH 上の `node`。
-  - `javascript.bridge_root` は配布先に無いので消す。リポジトリの値 `vscode-extension` は配布先に無い場所で、
-    既定（設定ファイルのある場所）が正しい。
-  - `test` 節は消す。テストの資源の場所で、配布先では要らない。
-
-  配布先に固有の値が増えたら、`release_files.py` の `DEPLOY_LOCAL` に足す。
-  何を残し何を消したかは実行時に表示される。
+- ⚠ **配布先の `ar_config.json` は、どこに置いたスクリプトからも最後に読まれる**（`docs/grammar/10_imports.md`）。リポジトリの設定（開発機のパス）は写さない。
+  `release_files.py config` は、配布先に今ある設定をそのまま残し、ひな形（`packaging/ar_config.json`）にあって配布先に無い節だけを足す。何を足したかは実行時に表示される。
 - ⚠ **VSIX は作るたびにバイト列が変わる**（zip の時刻）。版を上げずに `make-vsix.ps1` を走らせると、
   追跡中の VSIX に差分が出る。スクリプトが VSIX を作るのは版を上げたときだけ。
 - ⚠ **失敗した後の再実行**: 版がもう上がっていて、その VSIX がコミット済みなら、1・3 段を飛ばす。
@@ -94,5 +99,6 @@ python scripts/platforms/cross_build.py linux-x86_64 linux-aarch64 linux-riscv64
 - 新しいコミットとタグ（`git log --oneline -1`・`git tag --points-at HEAD`）。
 - 配布先と退避先の中身（`Get-ChildItem <DeployDir>, <DeployDir>\old\<前の版>`）。付属 DLL・起動用 exe を初めて置いた版では、退避先に無いのが正しい。
 - 動作確認の結果（`RELEASE-SMOKE: ok`）。
-- `ar_config.json` で残した値・消した値（スクリプトの表示）。
+- `ar_config.json` に足した節（スクリプトの表示）。
 - タグを push したこと（`git ls-remote --tags origin <Tag>`）と、ブランチは push していないこと。
+- GitHub Releases に 14 個の圧縮ファイルが公開されたこと（1 つを取って `check_package.py` で確かめる）。

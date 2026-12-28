@@ -1,0 +1,196 @@
+# release.yml — 配る圧縮ファイル（OS・CPU ごとの arrow 一式と、`--target` 用の部品）を作り、それぞれの機械で確かめて、GitHub Releases に置く。
+#
+# 走らせ方: 版のタグ（`v1_0_1`）を push すると、作る → 確かめる → 公開する。`package-` で始まるタグは、公開せずに作って確かめるだけ。
+#   package: Windows x86-64 の機械が 7 つの向け先の圧縮ファイルを作る（scripts/platforms/cross_build.py --package --parts）
+#   try:     相手の機械が、展開して PATH に足すだけで使えるかを見る（scripts/platforms/check_package.py）
+#   publish: 全部が通ったときだけ、Releases に置く（説明は packaging/INSTALL.md）
+# ⚠ 開発の PC で作ったファイルは置かない: 実行ファイルの中に、作った人のフォルダの名前が残る。
+# ⚠ 言語そのもののテスト（gate/・目標 1・2）はここでは走らせない（platforms.yml・made_programs.yml）。
+
+name: release
+
+on:
+  push:
+    tags: ["v*", "package-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  # arrow は、違う依存の版から作った部品を断る。7 つの向け先を同じ版で作るために、依存の版をここで 1 回だけ決める
+  lock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo generate-lockfile
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lock
+          path: Cargo.lock
+          retention-days: 1
+
+  package:
+    name: package ${{ matrix.target }}
+    needs: lock
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - { target: windows-x86_64, rust: x86_64-pc-windows-msvc }
+          - { target: windows-aarch64, rust: aarch64-pc-windows-msvc }
+          - { target: macos-aarch64, rust: aarch64-apple-darwin }
+          - { target: macos-x86_64, rust: x86_64-apple-darwin }
+          - { target: linux-x86_64, rust: x86_64-unknown-linux-gnu }
+          - { target: linux-aarch64, rust: aarch64-unknown-linux-gnu }
+          - { target: linux-riscv64, rust: riscv64gc-unknown-linux-gnu }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: lock
+
+      - name: Settings of this machine
+        shell: python
+        run: |
+          import sys
+          text = open(".cargo/config_template.toml", encoding="utf-8").read()
+          text = text.replace("<python.exe の絶対パス>", sys.executable.replace("\\", "\\\\"))
+          open(".cargo/config.toml", "w", encoding="utf-8").write(text)
+
+      - name: Build and package
+        run: |
+          mkdir -p target/ci
+          rustup target add ${{ matrix.rust }}
+          rustc -vV
+          clang --version
+          python -X utf8 scripts/platforms/cross_build.py ${{ matrix.target }} --parts target/ci/parts --package target/ci/package 2>&1 | tee target/ci/build.log
+
+      - name: Failures as annotations
+        if: failure()
+        run: |
+          python -X utf8 scripts/platforms/ci_annotate.py target/ci/build.log target/ci/none.log target/platform_gate
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.target }}
+          path: target/ci/package
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  try:
+    name: try ${{ matrix.target }}
+    needs: package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # other: この機械の上で作ってみる、別の相手（部品の圧縮ファイルの確かめ）
+        include:
+          - { target: windows-x86_64, os: windows-2022, other: linux-aarch64 }
+          - { target: windows-aarch64, os: windows-11-arm, other: windows-x86_64 }
+          - { target: macos-aarch64, os: macos-15, other: "" }
+          - { target: macos-x86_64, os: macos-15-intel, other: "" }
+          - { target: linux-x86_64, os: ubuntu-24.04, other: macos-aarch64 }
+          - { target: linux-aarch64, os: ubuntu-24.04-arm, other: windows-aarch64 }
+          # RISC-V の機械は無いので、命令の翻訳（QEMU）で走らせる
+          - { target: linux-riscv64, os: ubuntu-24.04, other: "" }
+    defaults:
+      run:
+        shell: bash
+    env:
+      OTHER: ${{ matrix.other }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: packages
+          merge-multiple: true
+
+      # Linux は OS の Python 3.12（arrow は OS の共有ライブラリを使う）
+      - name: Python, clang (Linux)
+        if: runner.os == 'Linux' && matrix.target != 'linux-riscv64'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang lld libpython3.12t64
+
+      - name: Python (Windows, macOS)
+        if: runner.os != 'Linux'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: clang (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          if ! command -v clang; then
+            curl -fsSLo llvm.exe https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.8/LLVM-20.1.8-woa64.exe
+            ./llvm.exe //S
+            echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+          fi
+
+      - name: Unpack, add to PATH, use
+        if: matrix.target != 'linux-riscv64'
+        run: |
+          py=python; [ "$RUNNER_OS" = Linux ] && py=/usr/bin/python3
+          $py -X utf8 scripts/platforms/check_package.py packages/arrow-[0-9]*[0-9]-${{ matrix.target }}.* --require py,js,clang \
+            ${OTHER:+--target-parts packages/arrow-*-target-$OTHER.tar.gz}
+
+      - uses: docker/setup-qemu-action@v3
+        if: matrix.target == 'linux-riscv64'
+        with:
+          platforms: riscv64
+
+      - name: Unpack, add to PATH, use (RISC-V 64)
+        if: matrix.target == 'linux-riscv64'
+        run: |
+          docker run --rm --platform linux/riscv64 -e GITHUB_ACTIONS -v "$PWD:/work:ro" -w /tmp riscv64/ubuntu:24.04 sh -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq &&
+            apt-get install -y -qq --no-install-recommends clang lld libpython3.12t64 python3 nodejs >/dev/null &&
+            python3 -X utf8 /work/scripts/platforms/check_package.py /work/packages/arrow-[0-9]*[0-9]-linux-riscv64.tar.gz --require py,js,clang'
+
+  publish:
+    needs: try
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: packages
+          merge-multiple: true
+
+      # タグの版（v1_0_1）と、ファイルの名前の版が同じこと。7 つの向け先の、arrow と部品がそろっていること
+      - name: Publish
+        run: |
+          version=${TAG#v}; version=${version//_/.}
+          cd packages
+          ls -la
+          test "$(ls "arrow-$version-"* | wc -l)" = 14
+          test "$(ls | wc -l)" = 14
+          sha256sum arrow-* > SHA256SUMS.txt
+          sed "s/{version}/$version/g; 1d" ../packaging/INSTALL.md > ../notes.md
+          gh release create "$TAG" --verify-tag --title "Arrow $version" --notes-file ../notes.md arrow-* SHA256SUMS.txt

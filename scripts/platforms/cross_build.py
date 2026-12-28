@@ -3,7 +3,8 @@
     python scripts/platforms/cross_build.py linux-x86_64 [linux-aarch64 linux-riscv64 windows-aarch64 windows-x86_64 macos-aarch64 macos-x86_64] [--check] [--parts <arrow のフォルダ>] [--package <フォルダ>]
 
 出力: target/<rust の target>/release/ の arrow・libarrow_runtime.so・arrow_launcher・arrow_standalone・libarrow_standalone_rt.a
-（Windows では arrow.exe・arrow_runtime.dll など）。--package は、それを <フォルダ>/arrow-<版>-<OS>-<CPU>.tar.gz に入れる（配るときの形）
+（Windows では arrow.exe・arrow_runtime.dll など）。--package は、それと VS Code の拡張・設定のひな形・入れ方（packaging/）を
+<フォルダ>/arrow-<版>-<OS>-<CPU>.tar.gz（Windows は .zip）に入れる（配るときの形・確かめるのは check_package.py）
 --parts は、その OS・CPU 向けのプログラムを作るための部品（target_parts.py・8-3）を <arrow のフォルダ>/targets/<OS>-<CPU>/ に置く。--package も
 付けると、それを <フォルダ>/arrow-<版>-target-<OS>-<CPU>.tar.gz にも入れる（使う人は arrow のフォルダで展開する）
 
@@ -323,21 +324,28 @@ def version():
 
 
 def archive(path, files):
-    """アーカイブの中の名前 → ファイル を 1 つの .tar.gz にする"""
+    """アーカイブの中の名前 → ファイル を 1 つの .tar.gz か .zip にする"""
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    if path.endswith(".zip"):
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+            for arc, src in files.items():
+                z.write(src, arc)
+        print(f"{path} ({os.path.getsize(path) / 1e6:.0f} MB)")
+        return
     with tarfile.open(path, "w:gz", compresslevel=6) as tar:
         for arc, src in files.items():
             info = tar.gettarinfo(src, arc)
             info.uid = info.gid = 0
             info.uname = info.gname = ""
-            info.mode = 0o644 if arc.endswith((".a", ".lib", ".o", ".tbd", ".cjs", ".txt", ".html")) else 0o755
+            info.mode = 0o644 if arc.endswith((".a", ".lib", ".o", ".tbd", ".cjs", ".txt", ".html", ".json", ".md", ".vsix")) else 0o755
             with open(src, "rb") as f:
                 tar.addfile(info, f)
     print(f"{path} ({os.path.getsize(path) / 1e6:.0f} MB)")
 
 
 def package(name, t, out):
-    """配るもの 1 組（arrow と、--standalone・--standalone-exe・--bundle が使うもの・リンクに使う lib/・JS の中継・ライセンス）"""
+    """配るもの 1 組（arrow と、--standalone・--standalone-exe・--bundle が使うもの・リンクに使う lib/・JS の中継・設定のひな形・VS Code の
+    拡張・入れ方・ライセンス）。展開して PATH に足し、拡張を入れるだけで使える"""
     root = f"arrow-{version()}-{name}"
     files = {f"{root}/{f}": os.path.join(REPO, "target", t.triple, "release", f) for f in [t.arrow, *t.built]}
     # `lib/` があれば、その機械の上で作るプログラムもそれとリンクする: Linux では古い glibc で動き、Windows では SDK も VC++ も要らない
@@ -346,10 +354,21 @@ def package(name, t, out):
         t.make_lib(t.link_libs)
         files.update({f"{root}/lib/{f}": os.path.join(t.link_libs, f) for f in sorted(os.listdir(t.link_libs))})
     files[f"{root}/bridge/js_bridge.cjs"] = os.path.join(REPO, "bridge", "js_bridge.cjs")
+    files[f"{root}/ar_config.json"] = os.path.join(REPO, "packaging", "ar_config.json")
+    vsix = f"arrow-{version()}.vsix"
+    files[f"{root}/{vsix}"] = os.path.join(REPO, "vscode-extension", vsix)
+    files[f"{root}/INSTALL.md"] = install_guide(os.path.join(WORK, "INSTALL.md"))
     notices = os.path.join(WORK, "third_party", name)
     target_parts.write_third_party(t.triple, notices)
     files.update({f"{root}/third_party/{f}": os.path.join(notices, f) for f in sorted(os.listdir(notices))})
-    archive(os.path.join(out, root + ".tar.gz"), files)
+    archive(os.path.join(out, root + (".zip" if isinstance(t, Windows) else ".tar.gz")), files)
+
+
+def install_guide(out):
+    """入れ方（packaging/INSTALL.md）に版を入れて書く。GitHub Releases の説明にも使う（.github/workflows/release.yml）"""
+    with open(os.path.join(REPO, "packaging", "INSTALL.md"), encoding="utf-8") as f:
+        write_file(out, f.read().replace("{version}", version()).encode())
+    return out
 
 
 def package_parts(name, folder, out):
@@ -367,7 +386,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("targets", nargs="+", choices=list(TARGETS))
     ap.add_argument("--check", action="store_true", help="cargo check だけ")
-    ap.add_argument("--package", default="", help="できたものを <フォルダ> に 1 つの .tar.gz にまとめる")
+    ap.add_argument("--package", default="", help="できたものを <フォルダ> に 1 つの .tar.gz（Windows は .zip）にまとめる")
     ap.add_argument("--parts", default="", help="プログラムを作るための部品を、この arrow のフォルダの targets/ に置く")
     ap.add_argument("--no-build", action="store_true", help="前にビルドしたものから --package と --parts だけをする")
     a = ap.parse_args()

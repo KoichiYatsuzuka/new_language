@@ -97,6 +97,17 @@ export function setHostCwd(dir: string | null): void {
     cwd = dir;
 }
 
+/** 利用者の `arrow` のフォルダ（ホストの形）。null なら無い。 */
+let arrowDir: string | null = null;
+
+/**
+ * 利用者の `arrow` のフォルダを決める。CLI は、最後にそこの `ar_config.json` も見る（`src/ar_config.rs` の `arrow_config`）。
+ * 拡張は `arrow_program.ts` が見つけたものを渡す。
+ */
+export function setHostArrowDir(dir: string | null): void {
+    arrowDir = dir;
+}
+
 /** Python の標準ライブラリと site-packages の場所（1 度だけ調べる）。 */
 let pythonDirs: string[] | null = null;
 
@@ -230,6 +241,10 @@ export function hostImports(memory: () => HostMemory): Record<string, (...args: 
         /** カレントディレクトリ（`setHostCwd`）。 */
         host_cwd(): number {
             return putText(toWasmPath(cwd ?? process.cwd()));
+        },
+        /** `arrow` のフォルダ（`setHostArrowDir`）。無ければ負。 */
+        host_arrow_dir(): number {
+            return arrowDir === null ? NOT_FOUND : putText(toWasmPath(arrowDir));
         },
         /** Python の標準ライブラリと site-packages の場所（`\n` 区切り・無ければ空）。 */
         host_python_lib_dirs(ptr: number, len: number): number {

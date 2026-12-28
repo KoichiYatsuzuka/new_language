@@ -28,7 +28,6 @@ mod py_elf;
 mod py_macho;
 
 fn main() {
-    println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=PYO3_PYTHON");
     println!("cargo:rustc-check-cfg=cfg(ar_lazy_python)");
     emit_build_id();

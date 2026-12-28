@@ -4,7 +4,7 @@
 # （BOM と改行コードはそのまま残す）。
 #
 #   python -X utf8 scripts/release_files.py bump    <repo> <old> <new>
-#   python -X utf8 scripts/release_files.py config  <repo_config> <deployed_config|-> <out>
+#   python -X utf8 scripts/release_files.py config  <template> <deployed_config|-> <out>
 #   python -X utf8 scripts/release_files.py message <out> <prev> <new> <deploy_dir> [<trailer>]
 
 import json
@@ -24,13 +24,6 @@ VERSION_SITES = [
     ("vscode-extension/make-vsix.ps1", r'(arrow-){v}(\.vsix)', 1),
     ("vscode-extension/make-vsix.ps1", r'(Id="arrow" Version="){v}(")', 1),
 ]
-
-# 配布先の ar_config.json で、配布先の機械に合わせて書かれた値（リポジトリの値で上書きしない）。
-# 配布先に無ければ配布用の設定からも消す（例: `bridge_root` はリポジトリでは `vscode-extension`
-# （node_modules の場所）だが、配布先にその場所は無く、既定（設定ファイルの場所）が正しい）。
-DEPLOY_LOCAL = [("javascript", "node_path"), ("javascript", "bridge_root")]
-# テストだけが使う節（ar_config::require_test_resource）。配布先には要らない。
-DROP_SECTIONS = ["test"]
 
 
 def read_text(path: Path):
@@ -60,24 +53,15 @@ def bump(repo: str, old: str, new: str):
         print(f"  {rel}: {old} -> {new}")
 
 
-def config(repo_config: str, deployed: str, out: str):
-    new = json.loads(read_text(Path(repo_config))[0])
-    old = json.loads(read_text(Path(deployed))[0]) if deployed != "-" else {}
-    for sec in DROP_SECTIONS:
-        if new.pop(sec, None) is not None:
-            print(f"  dropped section '{sec}' (tests only)")
-    for sec, key in DEPLOY_LOCAL:
-        if sec not in new:
-            continue
-        if key in old.get(sec, {}):
-            if new[sec].get(key) != old[sec][key]:
-                print(f"  kept deployed {sec}.{key} = {json.dumps(old[sec][key], ensure_ascii=False)}"
-                      f" (repo: {json.dumps(new[sec].get(key), ensure_ascii=False)})")
-            new[sec][key] = old[sec][key]
-        elif key in new[sec]:
-            print(f"  removed {sec}.{key} (not set in the deployed config; repo: {json.dumps(new[sec][key], ensure_ascii=False)})")
-            del new[sec][key]
-    write_text(Path(out), json.dumps(new, indent=2, ensure_ascii=False) + "\n", False)
+def config(template: str, deployed: str, out: str):
+    # 配布先の設定は利用者のもの: そのまま残し、ひな形にあって配布先に無い節だけを足す
+    new = json.loads(read_text(Path(template))[0])
+    kept = json.loads(read_text(Path(deployed))[0]) if deployed != "-" else {}
+    for section, values in new.items():
+        if section not in kept:
+            kept[section] = values
+            print(f"  added section '{section}' (from {Path(template).name})")
+    write_text(Path(out), json.dumps(kept, indent=2, ensure_ascii=False) + "\n", False)
 
 
 def message(out: str, prev: str, new: str, deploy_dir: str, trailer: str = ""):

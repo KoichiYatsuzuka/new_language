@@ -13,36 +13,58 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.deactivate = exports.activate = void 0;
 const vscode = require("vscode");
+const fs = require("fs");
 const path = require("path");
 const wasm_providers_1 = require("./wasm_providers");
 const frontend_1 = require("./frontend");
+const arrow_program_1 = require("./arrow_program");
+const wasm_host_1 = require("./wasm_host");
 // ===== REPL terminal =====
 const REPL_SENTINEL = '##REPL_EXEC##';
 let replTerminal;
-function getReplTerminal(projectRoot) {
-    if (replTerminal && vscode.window.terminals.includes(replTerminal))
-        return replTerminal;
-    replTerminal = vscode.window.createTerminal({ name: 'Arrow REPL', cwd: projectRoot });
-    replTerminal.sendText('cargo run -- --repl');
-    return replTerminal;
+/** The user's `arrow`: the setting `arrow.executablePath`, or `arrow` on PATH. */
+function arrowProgram() {
+    var _a;
+    return (0, arrow_program_1.findArrow)((_a = vscode.workspace.getConfiguration('arrow').get('executablePath')) !== null && _a !== void 0 ? _a : '');
 }
 /**
- * Walk up from `dir` until a directory containing `Cargo.toml` is found.
- * Returns `undefined` when no Cargo project root exists above the given path.
+ * The running REPL terminal, or a new one: the source tree's own `arrow` for a file of the Arrow repository,
+ * the installed `arrow` for any other file. `undefined` (and an error message) when there is no `arrow`.
  */
-function findCargoRoot(dir) {
-    const { root } = path.parse(dir);
-    let current = dir;
-    while (true) {
+function getReplTerminal(fileDir) {
+    if (replTerminal && vscode.window.terminals.includes(replTerminal))
+        return replTerminal;
+    const repository = findArrowRepository(fileDir);
+    if (repository) {
+        replTerminal = vscode.window.createTerminal({ name: 'Arrow REPL', cwd: repository });
+        replTerminal.sendText('cargo run -- --repl');
+        return replTerminal;
+    }
+    const arrow = arrowProgram();
+    if (!arrow) {
+        vscode.window.showErrorMessage("Arrow REPL: 'arrow' was not found. Add its folder to PATH and restart VS Code, " +
+            'or write its path in the setting "arrow.executablePath".');
+        return undefined;
+    }
+    // The program itself is the terminal's process: no shell has to be started or to quote the path.
+    replTerminal = vscode.window.createTerminal({
+        name: 'Arrow REPL', cwd: fileDir, shellPath: arrow, shellArgs: ['--repl'],
+    });
+    return replTerminal;
+}
+/** The root of the Arrow repository that contains `dir` (its `Cargo.toml` defines the package `arrow`), if any. */
+function findArrowRepository(dir) {
+    for (let current = dir;; current = path.dirname(current)) {
         try {
-            require('fs').accessSync(path.join(current, 'Cargo.toml'));
-            return current;
+            const manifest = fs.readFileSync(path.join(current, 'Cargo.toml'), 'utf8');
+            if (/^name = "arrow"\r?$/m.test(manifest))
+                return current;
         }
         catch {
-            if (current === root)
-                return undefined;
-            current = path.dirname(current);
+            // No manifest here.
         }
+        if (current === path.dirname(current))
+            return undefined;
     }
 }
 // ===== Cell helpers =====
@@ -108,6 +130,11 @@ function activate(context) {
     // wasm が持っている（型検査器と同じ `builtins.ars`）。
     // 読めなくても言語機能は動く（組み込みが候補に出なくなるだけ）。
     (0, wasm_providers_1.loadPrelude)();
+    const useArrowFolder = () => {
+        const arrow = arrowProgram();
+        (0, wasm_host_1.setHostArrowDir)(arrow ? path.dirname(arrow) : null);
+    };
+    useArrowFolder();
     context.subscriptions.push(vscode.window.onDidCloseTerminal(t => { if (t === replTerminal)
         replTerminal = undefined; }), vscode.languages.registerInlayHintsProvider(ARROW_SELECTOR, { provideInlayHints: wasm_providers_1.provideInlayHints }), vscode.languages.registerHoverProvider(ARROW_SELECTOR, { provideHover: wasm_providers_1.provideHover }), vscode.languages.registerDocumentSemanticTokensProvider(ARROW_SELECTOR, { provideDocumentSemanticTokens: wasm_providers_1.provideDocumentSemanticTokens }, wasm_providers_1.SEMANTIC_TOKENS_LEGEND), vscode.languages.registerCompletionItemProvider(ARROW_SELECTOR, { provideCompletionItems: wasm_providers_1.provideCompletionItems }, '.'), vscode.languages.registerDocumentSymbolProvider(ARROW_SELECTOR, { provideDocumentSymbols: wasm_providers_1.provideDocumentSymbols }), vscode.languages.registerSignatureHelpProvider(ARROW_SELECTOR, { provideSignatureHelp: wasm_providers_1.provideSignatureHelp }, '(', ','), vscode.languages.registerDefinitionProvider(ARROW_SELECTOR, { provideDefinition: wasm_providers_1.provideDefinition }));
     // ---- Send-to-REPL command ----
@@ -118,11 +145,6 @@ function activate(context) {
             return;
         }
         const fileDir = path.dirname(editor.document.uri.fsPath);
-        const projectRoot = findCargoRoot(fileDir);
-        if (!projectRoot) {
-            vscode.window.showErrorMessage('Arrow REPL: could not find Cargo.toml above this file.');
-            return;
-        }
         const sel = editor.selection;
         let code;
         if (!sel.isEmpty) {
@@ -133,7 +155,9 @@ function activate(context) {
         }
         if (!code.trim())
             return;
-        const terminal = getReplTerminal(projectRoot);
+        const terminal = getReplTerminal(fileDir);
+        if (!terminal)
+            return;
         terminal.show(true);
         terminal.sendText(code, false);
         terminal.sendText('\n' + REPL_SENTINEL);
@@ -191,7 +215,12 @@ function activate(context) {
     };
     context.subscriptions.push(watcher, watcher.onDidChange(onImportedFileChanged), watcher.onDidCreate(onImportedFileChanged), watcher.onDidDelete(onImportedFileChanged), 
     // ワークスペースの外（Python の site-packages など）は見張らないので、手で読み直す口を残す。
-    vscode.commands.registerCommand('arrow.reloadImports', reloadImports));
+    vscode.commands.registerCommand('arrow.reloadImports', reloadImports), vscode.workspace.onDidChangeConfiguration(e => {
+        if (!e.affectsConfiguration('arrow.executablePath'))
+            return;
+        useArrowFolder();
+        reloadImports();
+    }));
     vscode.workspace.textDocuments.forEach(scheduleDiagnostics);
 }
 exports.activate = activate;

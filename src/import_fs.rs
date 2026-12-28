@@ -218,6 +218,26 @@ mod native {
         std::env::current_dir().ok()
     }
 
+    /// 動いている `arrow` のフォルダ（記号リンクは解く）。配布物の `ar_config.json` と JS の中継がある（`ar_config::arrow_config`）。
+    /// ⚠ 作ったプログラム（feature `vm` の無い lib）では `None`: 走らせる機械の設定で結果が変わらないようにする。
+    pub fn arrow_dir() -> Option<PathBuf> {
+        static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+        if !cfg!(feature = "vm") {
+            return None;
+        }
+        DIR.get_or_init(|| {
+            let exe = std::env::current_exe().ok()?;
+            let real = std::fs::canonicalize(&exe).unwrap_or(exe);
+            // `canonicalize` が付ける `\\?\` は、Node.js や clang に渡せない
+            let real = match real.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+                Some(s) => PathBuf::from(s.strip_prefix(r"UNC\").map_or(s.to_string(), |share| format!(r"\\{share}"))),
+                None => real,
+            };
+            real.parent().map(Path::to_path_buf)
+        })
+        .clone()
+    }
+
     /// 動いている OS の名前（`windows` / `linux` / `macos`・ffi_value_exchange_plan.md 7-32 の `cpp_header::target`）。
     /// CLI は Arrow を作った OS。ほかの OS は `None`。
     pub fn host_os() -> Option<String> {
@@ -411,6 +431,7 @@ mod host {
         fn host_path(ptr: *const u8, len: usize) -> i32;
         fn host_env_path(ptr: *const u8, len: usize, list: i32) -> i32;
         fn host_cwd() -> i32;
+        fn host_arrow_dir() -> i32;
         fn host_python_lib_dirs(version: *const u8, len: usize) -> i32;
         fn host_platform() -> i32;
         fn host_take(dst: *mut u8);
@@ -527,6 +548,11 @@ mod host {
 
     pub fn current_dir() -> Option<PathBuf> {
         take(unsafe { host_cwd() }).ok().map(|b| PathBuf::from(text(b)))
+    }
+
+    /// 利用者の `arrow` のフォルダ（ホストが設定 `arrow.executablePath` か PATH から決める）。無ければ `None`。
+    pub fn arrow_dir() -> Option<PathBuf> {
+        take(unsafe { host_arrow_dir() }).ok().map(|b| PathBuf::from(text(b)))
     }
 
     /// 動いている OS の名前（7-32）: ホストの `process.platform`（`win32` / `linux` / `darwin`）を CLI と同じ名前にする。

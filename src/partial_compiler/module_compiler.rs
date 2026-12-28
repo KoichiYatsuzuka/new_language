@@ -635,7 +635,8 @@ fn invoke_clang(ll_path: &Path, out_path: &Path, purpose: Purpose, target: Targe
     })
 }
 
-/// clang を走らせる（引数は `set_up` が足す）。PATH の `clang`、無ければ作業ディレクトリの `ar_config.json` の `llvm.path` のもの。
+/// clang を走らせる（引数は `set_up` が足す）。PATH の `clang`、無ければ作業ディレクトリか `arrow` のフォルダの `ar_config.json` の
+/// `llvm.path` のもの。
 pub(super) fn run_clang(set_up: impl FnOnce(&mut Command)) -> Result<(), String> {
     let clang_exe = if Command::new("clang").arg("--version").output()
         .is_ok_and(|o| o.status.success())
@@ -643,12 +644,15 @@ pub(super) fn run_clang(set_up: impl FnOnce(&mut Command)) -> Result<(), String>
         std::path::PathBuf::from("clang")
     } else {
         let ext = if cfg!(target_os = "windows") { ".exe" } else { "" };
-        let from_config = std::env::current_dir().ok()
-            .and_then(|d| std::fs::read_to_string(d.join("ar_config.json")).ok())
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .and_then(|j| j.get("llvm")?.get("path")?.as_str().map(|s| s.to_string()))
-            .map(|p| std::path::PathBuf::from(p).join("bin").join(format!("clang{ext}")));
-        from_config.filter(|p| p.exists()).unwrap_or_else(|| std::path::PathBuf::from("clang"))
+        let in_config = |dir: std::path::PathBuf| {
+            let text = std::fs::read_to_string(dir.join("ar_config.json")).ok()?;
+            let config: serde_json::Value = serde_json::from_str(&text).ok()?;
+            let clang = dir.join(config.get("llvm")?.get("path")?.as_str()?).join("bin").join(format!("clang{ext}"));
+            clang.exists().then_some(clang)
+        };
+        std::env::current_dir().ok().and_then(in_config)
+            .or_else(|| crate::import_fs::arrow_dir().and_then(in_config))
+            .unwrap_or_else(|| std::path::PathBuf::from("clang"))
     };
 
     let mut clang = Command::new(&clang_exe);

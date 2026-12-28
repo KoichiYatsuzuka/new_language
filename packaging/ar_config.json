@@ -1,0 +1,23 @@
+{
+  "python": {
+    "search_paths": []
+  },
+  "javascript": {
+    "node_path": "node",
+    "bridge_script": "bridge/js_bridge.cjs"
+  },
+  "csharp": {
+    "lib_paths": []
+  },
+  "cpp": {
+    "msvc_search_paths": [],
+    "precompile_macros": [],
+    "system_headers": []
+  },
+  "rust": {
+    "crates_path": []
+  },
+  "llvm": {
+    "path": ""
+  }
+}
