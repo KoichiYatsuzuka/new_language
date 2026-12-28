@@ -188,6 +188,10 @@ pub enum TypeErrorKind {
     UndefinedName { name: String },
     /// メタ関数の本体で、実行時の宣言（最上位の `let` / `fn` / `class` など）を読んでいる（metafn_env_plan.md 2-2）。
     RuntimeNameInMetafunction { name: String },
+    /// `quote` に `Code` でない値を渡している（metafn_env_plan.md 2-3）。
+    QuoteNotCode { got: InferredType },
+    /// `<! !>` に、字句に変えられない値を渡している。
+    NotSpliceable { got: InferredType },
     /// クラスのメンバー（フィールド・`const`・`static mut`・メソッド）を**裸の名前で**読んでいる
     /// （name_scope_plan.md の 1-3）。実行時は `NameError`。メンバーは `self.x` / `C.K` で読む。
     BareClassMember {
@@ -255,6 +259,8 @@ impl TypeErrorKind {
             Self::AmbiguousTraitField { .. } => "AmbiguousTraitField",
             Self::UndefinedName { .. } => "UndefinedName",
             Self::RuntimeNameInMetafunction { .. } => "RuntimeNameInMetafunction",
+            Self::QuoteNotCode { .. } => "QuoteNotCode",
+            Self::NotSpliceable { .. } => "NotSpliceable",
             Self::BareClassMember { .. } => "BareClassMember",
             Self::ModuleHasNoMember { .. } => "ModuleHasNoMember",
             Self::CannotImportName { .. } => "CannotImportName",
@@ -397,6 +403,11 @@ impl TypeErrorKind {
                 "{} is declared at run time, so a metafunction cannot read it (it can use literals, its own parameters, \
                  results of other metafunctions, and `const`s)",
                 hl_q(name)
+            ),
+            Self::QuoteNotCode { got } => format!("`quote` places a `Code`, but this is {}", hl_q(got)),
+            Self::NotSpliceable { got } => format!(
+                "`<! !>` cannot splice {} (str, int, float, bool, types and one-line `Code` can be spliced)",
+                hl_q(got)
             ),
             Self::BareClassMember { name, class_name, spelled } => format!(
                 "name {} is not defined ({} is a member of {}; write `{}`)",

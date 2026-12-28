@@ -84,7 +84,7 @@ impl Trim {
             | Stmt::TagDef { .. }
             | Stmt::Field { .. }
             | Stmt::MetaFnDef { .. }
-            | Stmt::Quote(_)
+            | Stmt::Quote(..)
             | Stmt::MetaDecorated { .. } => stmt.clone(),
             // 全体が機械語になる文。位置（文を見分ける名前）と、中の `fn` / `gen` の定義だけを持つ文に替える
             Stmt::Expr(..)

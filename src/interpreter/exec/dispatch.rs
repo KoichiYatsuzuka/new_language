@@ -73,7 +73,7 @@ impl Interpreter {
             // ⚠ メタ関数の外の `quote` はパースで弾く（1-6）ので、ここへ来るのは
             //   展開されなかったメタ関数の中身だけ。
             Stmt::TagDef { .. } => Err(crate::dep_syntax::not_lowered()),
-            Stmt::Quote(_) => Err(
+            Stmt::Quote(..) => Err(
                 "MetaError: `quote` reached run time (it is only valid inside a metafunction, \
                  which the expander removes before the program runs)"
                     .to_string(),

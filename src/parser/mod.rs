@@ -341,6 +341,7 @@ impl Parser {
             | Stmt::ClassDef { src, .. }
             | Stmt::TraitDef { src, .. }
             | Stmt::EnumDef { src, .. }
+            | Stmt::MetaFnDef { src, .. }
             | Stmt::Field { src, .. } => {
                 if src.is_none() {
                     *src = range();

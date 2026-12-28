@@ -353,7 +353,7 @@ pub(crate) fn stmt_to_value(stmt: &Stmt) -> Value {
         | Stmt::TagDef { .. }
         | Stmt::NewTypeDef { .. }
         | Stmt::EnumDef { .. } => definition_to_value(stmt),
-        Stmt::Quote(e) => ns("StmtQuote", vec![("value", expr_to_value(e))]),
+        Stmt::Quote(e, _) => ns("StmtQuote", vec![("value", expr_to_value(e))]),
 
         // ── import・イベント・デバッグ ──
         Stmt::Import { lang, module, alias, .. } => ns(
@@ -499,7 +499,7 @@ fn definition_to_value(stmt: &Stmt) -> Value {
                 ("target", stmt_to_value(target)),
             ],
         ),
-        Stmt::MetaFnDef { name, params, return_type, body, is_placing } => ns(
+        Stmt::MetaFnDef { name, params, return_type, body, is_placing, src: _ } => ns(
             "StmtMetaFnDef",
             vec![
                 ("name", Value::str(name.as_str())),

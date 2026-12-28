@@ -165,7 +165,7 @@ impl Lower<'_> {
             | Stmt::LoopYield(e, _)
             | Stmt::Yield(e, _)
             | Stmt::Static(_, _, e, ..)
-            | Stmt::Quote(e)
+            | Stmt::Quote(e, _)
             | Stmt::DebugLet(_, e) => self.expr(e),
             Stmt::AttrAssign { target, value, span: _ } | Stmt::AttrCompoundAssign { target, op: _, value, span: _ } => {
                 self.expr(target);

@@ -324,8 +324,7 @@ pub enum Stmt {
     },
     /// `new_type NewName: OriginalType` — 既存の型と構造的に同一だが名前が異なる新しい型を定義する。
     ///
-    /// バインドは常に `const`（再代入はパースエラー）。
-    /// 元の型がクラスの場合はクラス定義をコピー、プリミティブの場合はラッパークラスを自動生成する。
+    /// バインドは常に `const`（再代入はパースエラー）。元の型がクラスの場合はクラス定義をコピー、プリミティブの場合はラッパークラスを自動生成する。
     NewTypeDef {
         /// 新しい型の名前。
         name: String,
@@ -339,25 +338,23 @@ pub enum Stmt {
     /// 36 箇所の構築・照合を書き換えることになるうえ、「メタ関数をどう扱うか」を
     /// 各 walker に決めさせる強制（`language-dev-principles` §2）が働かない。
     MetaFnDef {
-        /// メタ関数名。
         name: String,
-        /// 仮引数リスト。
         params: Vec<Param>,
-        /// 戻り値型（`exprconst fn` は `Code`、`exprconst !fn` は `None`）。
         return_type: Option<String>,
         /// 本体の文リスト。展開時に実行される。
         body: Vec<Stmt>,
         /// `true` なら配置メタ関数（`exprconst !fn`）。`quote` で配置し `return` を使えない。
         is_placing: bool,
+        /// 元のソースの範囲（診断の位置に使う）。
+        src: Option<SrcRange>,
     },
     /// `tag Sorted by is_sorted` — 式で判定できない性質の名前（依存型・dependent_types_plan.md の D-11）。型検査の前に
     /// `pass` になる。
     TagDef { name: String, by: String, span: Span },
     /// `quote <Code 型の式>` — `Code` を AST に変換して**呼び出し位置へ配置**する。
-    ///
     /// ⚠ **`quote` は関数を抜ける**（設計書 §1.3）。以降の文は到達不能。
     /// メタ関数（`exprconst !fn`）の中でのみ書ける。
-    Quote(Expr),
+    Quote(Expr, Span),
     /// `!装飾子名` / `!装飾子名(引数...)` を宣言の直前行に置いた形（設計書 §1.6 / タスク 1-4）。
     ///
     /// 対象は**クラス宣言・関数宣言・クラスフィールド宣言・変数束縛**。
@@ -554,6 +551,7 @@ impl Stmt {
             | Stmt::Match { span, .. }
             | Stmt::Try { span, .. }
             | Stmt::Raise { span, .. }
+            | Stmt::Quote(_, span)
             | Stmt::BreakPoint { span }
             | Stmt::EventSubscribe { span, .. }
             | Stmt::EventUnsubscribe { span, .. } => span,
@@ -563,6 +561,7 @@ impl Stmt {
             | Stmt::ClassDef { src: Some(src), .. }
             | Stmt::TraitDef { src: Some(src), .. }
             | Stmt::EnumDef { src: Some(src), .. }
+            | Stmt::MetaFnDef { src: Some(src), .. }
             | Stmt::Field { src: Some(src), .. } => &src.tokens.get(src.start)?.span,
             _ => return None,
         };
@@ -583,6 +582,7 @@ impl Stmt {
             | Stmt::Continue(s)
             | Stmt::LoopYield(_, s)
             | Stmt::Yield(_, s)
+            | Stmt::Quote(_, s)
             | Stmt::AttrAssign { span: s, .. }
             | Stmt::AttrCompoundAssign { span: s, .. }
             | Stmt::If { span: s, .. }

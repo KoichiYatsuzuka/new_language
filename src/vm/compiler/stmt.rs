@@ -27,7 +27,7 @@ impl Compiler {
             }
             // `quote <Code>` は**関数を抜ける**（設計書 §1.3）。⇒ `return` と同じ形に落とす。
             // ⚠ 置く値が `Code` かどうかは型検査（1-5）と展開器が見る。VM は値を返すだけ。
-            Stmt::Return(Some(e), _) | Stmt::Quote(e) => {
+            Stmt::Return(Some(e), _) | Stmt::Quote(e, _) => {
                 self.compile_expr(e)?;
                 // #37: 開いている `finally` を**全部**走らせてから返す（内側から）。
                 // ⚠ 戻り値が 1 つ積まれた上で finally が走る（#40）。

@@ -69,9 +69,6 @@ fn check_modules(stmts: &[Stmt], seen: &mut HashSet<Vec<String>>, errors: &mut V
 
 /// 1 つのファイルのメタ関数を検査する。
 fn check_file(stmts: &[Stmt], earlier: &[Stmt]) -> Vec<StaticTypeError> {
-    if !stmts.iter().any(|st| matches!(st, Stmt::MetaFnDef { .. })) {
-        return Vec::new();
-    }
     // 展開のときだけ値として見える型の構築子（`Option[t]`）。`list` などは組み込みの名前として見える
     let mut scope = MetaScope { untyped: super::TYPE_CONSTRUCTORS.iter().map(|t| t.to_string()).collect(), ..Default::default() };
     let mut view = super::parse_internal(PRELUDE_SIGNATURES, "<meta-prelude>", None).expect("the signatures of the prelude parse");
@@ -89,7 +86,14 @@ fn check_file(stmts: &[Stmt], earlier: &[Stmt]) -> Vec<StaticTypeError> {
 fn add(st: &Stmt, checked: bool, view: &mut Vec<Stmt>, scope: &mut MetaScope) {
     note_kinds(st, &mut scope.kinds);
     match st {
-        Stmt::MetaFnDef { name, body, .. } => view.extend(as_fn(st, name, if checked { body.clone() } else { Vec::new() })),
+        Stmt::MetaFnDef { name, body, src, .. } => {
+            let mut shown = as_fn(st, name, if checked { body.clone() } else { Vec::new() });
+            // 宣言そのものについてのエラー（値を返さずに終わる など）の位置
+            if let Some(Stmt::FnDef { src: at, .. }) = &mut shown {
+                at.clone_from(src);
+            }
+            view.extend(shown);
+        }
         // 展開のときに値が決まる。初期化子のエラーは、展開した後の型検査が出す
         Stmt::Const(..) => view.push(st.clone()),
         Stmt::Import { bind, body, .. } if ordinary::mentions_meta(body) => {

@@ -1,0 +1,14 @@
+# metafn_quote_splice_error.ar — `quote` に渡せるのは `Code`、`<! !>` に差し込めるのは字句に変えられる値だけ。
+#
+# 期待されるエラー:
+#   `quote` places a `Code`, but this is 'str'
+#   `<! !>` cannot splice 'list[meta_member]'
+
+exprconst !fn quote_text(m: meta_class) -> None:
+    quote m.name                       # ⚠ 置くのは `Code`。名前の文字列は置けない
+
+exprconst !fn splice_list(m: meta_class) -> None:
+    quote code:
+        let fields = <! m.fields !>    # ⚠ 列は差し込めない。1 つずつ `<! f.name !>` と書く
+
+print("unreachable")

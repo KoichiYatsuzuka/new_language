@@ -135,7 +135,7 @@ pub(crate) fn in_stmt(r: &mut impl Rewriter, stmt: &mut Stmt) {
         | Stmt::LoopYield(e, _)
         | Stmt::Yield(e, _)
         | Stmt::DebugLet(_, e)
-        | Stmt::Quote(e) => in_expr(r, e),
+        | Stmt::Quote(e, _) => in_expr(r, e),
         Stmt::LetTuple { value, .. } | Stmt::Assign { value, .. } | Stmt::CompoundAssign { value, .. } => in_expr(r, value),
         Stmt::Return(e, _) | Stmt::Raise { exc: e, .. } | Stmt::Field { default: e, .. } => {
             if let Some(e) = e {

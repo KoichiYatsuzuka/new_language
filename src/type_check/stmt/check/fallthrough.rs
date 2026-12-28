@@ -18,7 +18,7 @@ impl TypeChecker {
     fn stmt_completes(&self, s: &Stmt) -> bool {
         match s {
             // `block_return` は囲みの式（か `block:` 文）へ値を渡して抜ける
-            Stmt::Return(..) | Stmt::Quote(_) | Stmt::Raise { .. } | Stmt::Break(_) | Stmt::Continue(_) | Stmt::BlockReturn(..) => false,
+            Stmt::Return(..) | Stmt::Quote(..) | Stmt::Raise { .. } | Stmt::Break(_) | Stmt::Continue(_) | Stmt::BlockReturn(..) => false,
             Stmt::If { branches, else_body, .. } => match else_body {
                 None => true,
                 Some(e) => branches.iter().any(|(_, b)| self.can_fall_through(b)) || self.can_fall_through(e),

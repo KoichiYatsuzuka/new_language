@@ -56,7 +56,7 @@ exprconst !fn 名前(仮引数...) -> None:   # 配置メタ関数。`quote` で
 | | 純粋（`exprconst fn`） | 配置（`exprconst !fn`） |
 |---|---|---|
 | 結果 | `Code` を `return` する | `quote` で呼び出し位置へ置く |
-| 戻り値の型 | `Code`（装飾子ファクトリはクロージャ・[7.3](#73-引数を取る装飾子装飾子ファクトリ)） | 常に `None`（値を返さないことの表明） |
+| 戻り値の型 | `Code`（補助の関数は別の型でもよい。装飾子ファクトリはクロージャ・[7.3](#73-引数を取る装飾子装飾子ファクトリ)） | 常に `None`（値を返さないことの表明） |
 | `return` | 使う | 使えない |
 | 通常のコードから呼ぶ | **不可**（`Code` を持ち出せない） | **可**（最上位の文としてだけ） |
 | メタ関数から呼ぶ | 可 | **不可**（置き先が無い） |
@@ -101,6 +101,9 @@ exprconst !fn sized(m: meta_class) -> None:
 
 - 仮引数に種別（`m: meta_class`）を書くと、射影の有無と型まで見ます。型を書かない仮引数からは何が来るか分からないので、
   その値の使い方は展開のときに確かめます。
+- `quote` の値は `Code`、`<! !>` の値は [4](#4-スプライス--) の表の型でなければなりません。`.type` / `.return_type`（`Option[type]`）の
+  ように差し込める型を含む `Union` は通し、`None` だったときは展開のときに `MetaError` にします。
+- 戻り値は、書いた型と照らします。純粋メタ関数は、ほかのメタ関数を手伝うために `Code` でない値（`list[str]` など）を返すこともできます。
 - `quote` で置いたメタ関数の本体は、今までどおり展開のときに確かめます。
 
 ---
@@ -217,7 +220,7 @@ print(answer)     # 42
   `MetaError`。型を差し込みたいときは文字列ではなく型の値を使います。
 - 差し込みは**字句の単位**です。`<! x !>_kind` は連結されず 2 つの字句になります。名前はメタ関数の中で
   組み立ててから差し込みます（`let n = m.name + "_kind"` → `<! n !>`）。
-- 上の表にない値（`list` など）と 2 行以上の `Code` は差し込めません（`MetaError`）。複数行の合成は `+` と `.indent()` で行います。
+- 上の表にない値（`list` など）は差し込めません（静的なエラー）。2 行以上の `Code` は `MetaError`。複数行の合成は `+` と `.indent()` で行います。
 - ⚠ `str` の値を文字列リテラルとして置く手段はまだありません（`str` は識別子になる）。
 
 `Code` を差し込むと、数の決まらない並びを組み立てられます。
@@ -735,6 +738,7 @@ default_of(^Pair[str, int])
 | 普通の関数の中のメタ関数の呼び出し | expand | `metafn_ordinary_call_error.ar` |
 | メタ関数の中の配置メタ関数の呼び出し | expand | `metafn_nested_placing_error.ar` |
 | メタ関数の本体の型の誤り（[1](#1-メタ関数の-2-種類)） | static | `metafn_body_error.ar`・`metafn_body_module_error.ar` |
+| `Code` でない値の `quote`・差し込めない値の `<! !>` | static | `metafn_quote_splice_error.ar` |
 | 実行時の値を読む | static | `metafn_runtime_value_error.ar` |
 | 展開時の I/O | expand | `metafn_io_error.ar` |
 | 宣言に付けられない `!装飾子` | parse | `metafn_decorator_error.ar` |

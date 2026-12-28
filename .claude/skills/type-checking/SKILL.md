@@ -429,6 +429,8 @@ wasm frontend and the REPL session), called or not, imported modules included. `
 - What `^X`, its elements and `Code` have (names, types, which kinds) is one table: `type_check/meta_members.rs`. The runtime
   (`Projection::from_name`) and the checker (`meta_bodies::attr_type`) both read it; `meta_expand/tests/meta_members.rs` compares it
   with real values.
+- `quote` takes `Code` (`QuoteNotCode`) and counts as returning it; `<! !>` takes what `meta_expand::code::splice_tokens` can turn into
+  tokens (`NotSpliceable`). A `Union` with one such member passes (`.type` is `Option[type]`); `None` then stops the expansion.
 - A parameter without a type is `Unresolved` (nothing about it is checked).
 
 ## Class and Trait Type System

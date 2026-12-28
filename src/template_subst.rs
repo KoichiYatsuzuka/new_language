@@ -682,7 +682,7 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
         Stmt::BlockReturn(e, span) => Stmt::BlockReturn(subst_expr(e, type_map), span.clone()),
         Stmt::LoopYield(e, sp) => Stmt::LoopYield(subst_expr(e, type_map), sp.clone()),
         Stmt::Yield(e, sp) => Stmt::Yield(subst_expr(e, type_map), sp.clone()),
-        Stmt::Quote(e) => Stmt::Quote(subst_expr(e, type_map)),
+        Stmt::Quote(e, span) => Stmt::Quote(subst_expr(e, type_map), span.clone()),
         Stmt::Freeze(name, span) => Stmt::Freeze(name.clone(), span.clone()),
         Stmt::Static(name, ann, e, span, args) => {
             // trait の既定のメソッドを入れたテンプレートの写し（`class Box[T](G[T])`）では、型引数の中の `T` を置き換える
@@ -815,12 +815,13 @@ fn subst_decl(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stmt {
             spans: spans.clone(),
             target: Box::new(subst_stmt(target, type_map)),
         },
-        Stmt::MetaFnDef { name, params, return_type, body, is_placing } => Stmt::MetaFnDef {
+        Stmt::MetaFnDef { name, params, return_type, body, is_placing, src } => Stmt::MetaFnDef {
             name: name.clone(),
             params: subst_params(params, type_map),
             return_type: subst_opt_type(return_type, type_map),
             body: subst_stmts(body, type_map),
             is_placing: *is_placing,
+            src: src.clone(),
         },
         Stmt::TagDef { name, by, span } => Stmt::TagDef { name: name.clone(), by: by.clone(), span: span.clone() },
         Stmt::FnDef { src,

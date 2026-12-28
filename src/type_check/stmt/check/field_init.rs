@@ -187,7 +187,7 @@ impl InitWalk<'_> {
             | Stmt::CompoundAssign { value: e, .. }
             | Stmt::LoopYield(e, _)
             | Stmt::Yield(e, _)
-            | Stmt::Quote(e)
+            | Stmt::Quote(e, _)
             | Stmt::DebugLet(_, e) => self.expr(e, at),
             Stmt::AttrCompoundAssign { target, value, .. } => {
                 let at = self.expr(target, at)?;

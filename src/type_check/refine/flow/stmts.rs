@@ -223,7 +223,7 @@ impl<'a> Flow<'a> {
             // クラスの本体のフィールドは `check_class` が見る
             Stmt::Field { .. } | Stmt::Pass | Stmt::BreakPoint { .. } => {}
             // 展開の後には残らない
-            Stmt::MetaFnDef { .. } | Stmt::Quote(_) | Stmt::MetaDecorated { .. } => {}
+            Stmt::MetaFnDef { .. } | Stmt::Quote(..) | Stmt::MetaDecorated { .. } => {}
             Stmt::TagDef { name, span, .. } => {
                 let bad = self.tables.tag_in(&self.module, name).and_then(|(_, t)| self.tables.tag_test(t).err());
                 if let Some(why) = bad {

@@ -1604,7 +1604,7 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> Elig {
         | Stmt::Import { .. }
         | Stmt::FromImport { .. }
         | Stmt::MetaFnDef { .. }
-        | Stmt::Quote(_)
+        | Stmt::Quote(..)
         | Stmt::MetaDecorated { .. }
         | Stmt::TagDef { .. } => Err("a declaration or meta statement inside a function".to_string()),
     }

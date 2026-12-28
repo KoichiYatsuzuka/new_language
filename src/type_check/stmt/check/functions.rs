@@ -50,7 +50,7 @@ impl TypeChecker {
     ///
     /// ⚠ 宣言が無い / 解決できない関数では何もしない。戻り値注釈そのものが無い場合は
     /// `MissingReturnTypeAnn` が別途出るので、ここで二重に鳴らさない。
-    pub(super) fn check_return_type(&mut self, got: &InferredType) {
+    pub(in crate::type_check) fn check_return_type(&mut self, got: &InferredType) {
         let Some(expected) = self.state.current_fn_return().cloned() else {
             return;
         };

@@ -82,7 +82,7 @@ impl Parser {
         let body = body?;
         reject_unreachable_after_quote(&name, &body)?;
 
-        Ok(Stmt::MetaFnDef { name, params, return_type, body, is_placing })
+        Ok(Stmt::MetaFnDef { name, params, return_type, body, is_placing, src: None })
     }
 
     /// `quote <式>` をパースして [`Stmt::Quote`] を返す。
@@ -109,7 +109,7 @@ impl Parser {
         ) {
             return Err("`quote` requires a `Code` value to place".to_string());
         }
-        Ok(Stmt::Quote(self.parse_expr()?))
+        Ok(Stmt::Quote(self.parse_expr()?, crate::token::Span::unknown()))
     }
 
     /// `code:` ブロックをパースして行のリストを返す。
@@ -346,7 +346,7 @@ fn brackets_end(tokens: &[crate::token::Spanned], start: usize) -> Result<usize,
 /// ⇒ ブロック単位で見て、入れ子のブロックへは別途降りる。
 fn reject_unreachable_after_quote(fn_name: &str, body: &[Stmt]) -> Result<(), String> {
     for (i, st) in body.iter().enumerate() {
-        if matches!(st, Stmt::Quote(_)) && i + 1 < body.len() {
+        if matches!(st, Stmt::Quote(..)) && i + 1 < body.len() {
             return Err(format!(
                 "`quote` exits metafunction `{fn_name}`, so the statement after it never runs \
                  (move it before the `quote`, or put the `quote` inside an `if`)"

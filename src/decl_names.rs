@@ -134,7 +134,7 @@ pub fn each_declared_name(stmt: &Stmt, f: &mut impl FnMut(&str, DeclOrigin, Opti
         //   「展開器が走っていない」という診断より前に無関係な NameError が出る。
         Stmt::MetaDecorated { target, .. } => each_declared_name(target, f),
         // `quote` は何も束縛しない。
-        Stmt::Quote(_) => {}
+        Stmt::Quote(..) => {}
         // 型検査の前に、述語を呼ぶ静的メソッドだけのクラスになる（`type_check::refine::lower`）
         Stmt::TagDef { name, .. } => f(name, DeclOrigin::Class, None),
 

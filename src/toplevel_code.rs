@@ -76,7 +76,7 @@ pub fn toplevel_code(stmt: &Stmt) -> ToplevelCode<'_> {
         | Stmt::FromImport { .. }
         | Stmt::Field { .. }
         | Stmt::MetaFnDef { .. }
-        | Stmt::Quote(_)
+        | Stmt::Quote(..)
         | Stmt::MetaDecorated { .. }
         | Stmt::TagDef { .. } => Definition(Vec::new()),
         Stmt::Let(_, _, e, _) | Stmt::Mut(_, _, e, _) | Stmt::Const(_, _, e, _) => Declaration(e),

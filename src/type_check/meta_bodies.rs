@@ -75,10 +75,48 @@ pub(super) fn check_splices(tc: &mut TypeChecker, lines: &[CodeLine]) {
     if tc.meta.is_none() {
         return;
     }
-    for piece in lines.iter().flat_map(|l| &l.pieces) {
-        if let CodePiece::Splice(e) = piece {
-            tc.walk(e);
+    let outer = tc.stmt_pos.clone();
+    for line in lines {
+        // リテラルなど、位置を持たない式の誤りは、`code:` の中の行を指す
+        tc.stmt_pos = Some(line.span.clone());
+        for piece in &line.pieces {
+            let CodePiece::Splice(e) = piece else { continue };
+            let got = tc.infer(e);
+            if !spliceable(&got) {
+                tc.report_error_at(e, StaticTypeError { kind: TypeErrorKind::NotSpliceable { got }, span: None });
+            }
         }
+    }
+    tc.stmt_pos = outer;
+}
+
+/// `<! !>` が字句に変えられる値の型か（値の側の規則は `meta_expand::code` の `splice_tokens`）。
+///
+/// ⚠ `Union` は、差し込める型が 1 つでもあれば通す。`.type` / `.return_type` は `Option[type]` で、`None` になるのは `self` と
+///   注釈の無い宣言だけなので、`self` を除いた列でも毎回 `if` を書かせることになる。`None` が来たら展開のときのエラーになる。
+fn spliceable(ty: &InferredType) -> bool {
+    match ty {
+        InferredType::Unresolved | InferredType::Any => true,
+        InferredType::Str | InferredType::Int | InferredType::Float | InferredType::Bool | InferredType::Code => true,
+        InferredType::TypeVal | InferredType::TypeValOf(_) => true,
+        InferredType::Union(members) => members.iter().any(spliceable),
+        _ => false,
+    }
+}
+
+/// `quote` の値と、書いてある関数の戻り値の型を検査する。
+pub(super) fn check_quote(tc: &mut TypeChecker, value: &Expr) {
+    let got = tc.infer(value);
+    // メタ関数の外では構文のエラー（`check_splices` と同じ理由）
+    if tc.meta.is_none() {
+        return;
+    }
+    if !tc.check_expected(&got, &InferredType::Code, false, "value of `quote`") {
+        tc.report_error_at(value, StaticTypeError { kind: TypeErrorKind::QuoteNotCode { got }, span: None });
+    }
+    // 囲む関数は `Code` を返して抜ける。`-> None` は「値を返さない」（置くだけ）の書き方なので照らさない
+    if tc.state.current_fn_return() != Some(&InferredType::None) {
+        tc.check_return_type(&InferredType::Code);
     }
 }
 

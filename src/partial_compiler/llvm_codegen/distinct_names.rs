@@ -293,7 +293,7 @@ fn each_name(s: &mut Stmt, f: &mut dyn FnMut(&mut String)) {
         | Stmt::Import { .. }
         | Stmt::FromImport { .. }
         | Stmt::MetaFnDef { .. }
-        | Stmt::Quote(_)
+        | Stmt::Quote(..)
         | Stmt::MetaDecorated { .. }
         | Stmt::TagDef { .. } => {}
     }
