@@ -9,6 +9,7 @@
 // | 書き方 | 探す場所 |
 // |---|---|
 // | `import a.b` | **エントリのディレクトリ**（CPython の `sys.path[0]`）→ 言語ごとの外部の探索先 |
+// | `import std_lib.a` | エントリのディレクトリ → **付属の標準ライブラリ**（`arrow.exe` の隣の `std_lib/`・[`arrow_search_dirs`]） |
 // | `import .a.b` / `from . import x` | import 文を書いたファイルのディレクトリ**だけ** |
 // | `import ..a.b` / `from ..m import y` | 1 つ上のディレクトリ**だけ**（ドットが 1 つ増えるごとにさらに 1 つ上） |
 //
@@ -152,6 +153,11 @@ const HOME_PREFIX: &str = "__home__";
 /// - `home_alias("m.heir", "m.tm")` == `"__home__0__tm"`（`m/heir.ar` を入口にすれば `home_alias("", "tm")` で、同じ）
 /// - `home_alias("m.heir", "tm")` == `"__home__1__tm"`
 ///
+/// 付属の標準ライブラリの外から、その中（`std_lib.…`）を指すときは、入口からの名前のまま使う: 名前はどの入口から見ても同じで、`from` との位置の
+/// 関係は決まっていない（`home_alias("pkg.m", "std_lib.tm")` == `"__home____main____std_lib__dot__tm"`）。
+/// ⚠ 名前だけで決めるので、エントリのディレクトリに自分で置いた `std_lib/` も同じ扱い。その trait を継ぐモジュールを `pkg/` の中で `--compile` すると、
+///   別名が合わず、名前が無いという実行時のエラーになる。
+///
 /// 単独で動くプログラムのモジュールを 1 つずつコンパイルするとき（[`with_program_module`]）、入口として読んでいるモジュール（空文字列）の
 /// 名前はプログラムの中での名前にする: `to` はプログラムの入口からの名前で、別名は走らせるプログラムのものと同じでなければならない。
 pub fn home_alias(from: &str, to: &str) -> String {
@@ -160,6 +166,9 @@ pub fn home_alias(from: &str, to: &str) -> String {
     let from: Vec<&str> = from.split('.').collect();
     let dir = &from[..from.len() - 1];
     let to: Vec<&str> = to.split('.').collect();
+    if to[0] == STD_LIB && from[0] != STD_LIB {
+        return format!("{HOME_PREFIX}{ENTRY_SEGMENT}__{}", to.join("__dot__"));
+    }
     let common = dir.iter().zip(&to[..to.len() - 1]).take_while(|(a, b)| a == b).count();
     let (dir, to) = (&dir[common..], &to[common..]);
     // `dir` が入口より上のディレクトリなら、`to` へ下りるディレクトリの名前が分からないので、入口からの名前のまま使う
@@ -256,6 +265,42 @@ pub fn strip_absolute(text: &str) -> std::borrow::Cow<'_, str> {
     }
     let entry = format!("{ABSOLUTE_PREFIX}{ENTRY_SEGMENT}.");
     std::borrow::Cow::Owned(text.replace(&entry, "").replace(ABSOLUTE_PREFIX, ""))
+}
+
+/// 付属の標準ライブラリのフォルダの名前で、そのモジュールの名前の頭（`std_lib.class_tools`・metafn_env_plan.md D-10）。
+pub const STD_LIB: &str = "std_lib";
+
+/// Arrow のモジュール `module` を探すディレクトリ（探す順）: 起点 `base`（[`import_base`]）と、ドット無しの `std_lib…` なら、付属の `std_lib/` が
+/// あるところ。
+///
+/// `base` に自分の `std_lib`（フォルダか `std_lib.ar`）があれば、それだけを見る（CPython で、先に見つけたパッケージが後のものを隠すのと同じ。
+/// 2 つを混ぜると、`std_lib` という 1 つの名前が 2 つのフォルダを指す）。
+pub fn arrow_search_dirs(level: u32, module: &[String], base: PathBuf) -> Vec<PathBuf> {
+    if !uses_external_paths(level) || module.first().is_none_or(|m| m != STD_LIB) {
+        return vec![base];
+    }
+    let own = base.join(STD_LIB);
+    let hidden = crate::import_fs::is_dir(&own) || ["ar", "arc"].iter().any(|e| crate::import_fs::exists(&own.with_extension(e)));
+    let home = crate::import_fs::std_lib_home().filter(|_| !hidden).map(Path::to_path_buf);
+    std::iter::once(base).chain(home).collect()
+}
+
+/// `path` が、`home` にある標準ライブラリの中なら、`home` からの相対（`std_lib/class_tools/__init__.ar`）。エントリのディレクトリ `root` も
+/// その中なら（標準ライブラリのファイルを入口にした）`None`: ふつうのプログラムと同じに扱う。
+fn in_std_lib<'a>(path: &'a Path, root: &Path, home: &Path) -> Option<&'a Path> {
+    let lib = home.join(STD_LIB);
+    (path.starts_with(&lib) && !absolute(root).starts_with(&lib)).then(|| path.strip_prefix(home).expect("the library is inside its home"))
+}
+
+/// 単独で動くプログラム（入口のディレクトリが `root`）の中での、ファイル `path` の置き場所。付属の標準ライブラリのファイルは、入口の隣の `std_lib/`
+/// にあるものとして置く（`arrow.exe` の場所は、別のドライブのこともあり、プログラムとは関係が無い）。ほかは元のまま。
+pub fn program_place(path: &Path, root: &Path) -> PathBuf {
+    std_lib_file(path, root).map_or_else(|| path.to_path_buf(), |rel| absolute(root).join(rel))
+}
+
+/// `path` が付属の標準ライブラリのファイルなら、`std_lib/` から書いた位置（[`in_std_lib`]）。
+pub fn std_lib_file<'a>(path: &'a Path, root: &Path) -> Option<&'a Path> {
+    crate::import_fs::std_lib_home().and_then(|home| in_std_lib(path, root, home))
 }
 
 /// パスを**字句的に**正規化する（`.` を消し、`..` を手前の部分と打ち消す）。fs は引かない。
@@ -404,10 +449,12 @@ fn is_ident(s: &str) -> bool {
 
 /// エントリのディレクトリ（`root`）からの相対で、モジュールの名前を作る。
 ///
-/// `identity` は [`module_identity`] の結果。`root` より上は [`PARENT_SEGMENT`] になる。
+/// `identity` は [`module_identity`] の結果。`root` より上は [`PARENT_SEGMENT`] になる。付属の標準ライブラリのモジュールは、置き場所によらず
+/// `std_lib.class_tools`（相対の書き方で届いても同じ）。
 /// 作れない（別のドライブ・識別子でないディレクトリ名を通る）ときは `None`。
 pub fn root_relative_name(identity: &Path, root: &Path) -> Option<Vec<String>> {
-    let root = absolute(root);
+    let placed = program_place(identity, root);
+    let (identity, root) = (&*placed, absolute(root));
     let file: Vec<Component> = identity.components().collect();
     let base: Vec<Component> = root.components().collect();
     let common = file.iter().zip(&base).take_while(|(a, b)| a == b).count();
@@ -524,6 +571,26 @@ mod tests {
         }
         assert_eq!(shown_type(&home_alias("", "a.b.tm")), "a.b.tm");
         assert_eq!(shown_type(&home_alias("__parent__.heir", "m.tm")), "m.tm");
+    }
+
+    #[test]
+    fn the_standard_library_has_the_same_names_everywhere() {
+        let (home, app) = (absolute(&p("arrow")), absolute(&p("work/app")));
+        let file = home.join("std_lib/tools/__init__.ar");
+        assert_eq!(in_std_lib(&file, &app, &home), Some(Path::new("std_lib/tools/__init__.ar")));
+        // 標準ライブラリの隣のファイル・標準ライブラリのファイルを入口にしたとき
+        assert_eq!(in_std_lib(&home.join("other.ar"), &app, &home), None);
+        assert_eq!(in_std_lib(&file, &home.join("std_lib/tools"), &home), None);
+        // 相対の書き方で届いたファイル（リポジトリの中のプログラムの `from ..std_lib.class_tools import ..`）も同じ名前
+        let real = crate::import_fs::std_lib_home().expect("this repository has std_lib/").join("std_lib");
+        assert_eq!(root_relative_name(&real.join("class_tools"), &app).unwrap(), ["std_lib", "class_tools"]);
+        assert_eq!(root_relative_name(&real, &app).unwrap(), ["std_lib"]);
+        assert_eq!(program_place(&real.join("class_tools/__init__.ar"), &app), app.join("std_lib/class_tools/__init__.ar"));
+        // 名前から作る別名も、使うモジュールの場所と、入口によらない
+        assert_eq!(home_alias("pkg.m", "std_lib.tools"), home_alias("", "std_lib.tools"));
+        assert_eq!(home_alias("std_lib.tools", "std_lib.other"), home_alias("", "other"));
+        assert_eq!(home_alias("std_lib.tools.a", "std_lib.other"), home_alias("", "__parent__.other"));
+        assert_eq!(resolve_home("pkg.m", &format!("{}.Tag", home_alias("pkg.m", "std_lib.tools"))), "std_lib.tools.Tag");
     }
 
     #[test]

@@ -191,6 +191,8 @@
     the language's external paths (Python `search_paths` / site-packages, C# `lib_paths`, the js-proc
     bridge). It does **not** search the importing file's directory (no implicit relative imports) — inside a
     package write `from . import util` or `import pkg.util`.
+    `import std_lib.x` also finds the standard library next to `arrow.exe`, unless the entry's directory has its own `std_lib`
+    (metafn_env_plan.md D-10); its modules are named `std_lib.x` wherever the exe is.
   - **Relative imports**: `from . import x`, `from .m import y`, `from ..m import y` (CPython), plus the Arrow
     extension `import .a` / `import ..a.b`. Each extra dot goes one directory up from the importing file.
     ⚠ Unlike CPython they also work from the entry file and may go above the entry directory.

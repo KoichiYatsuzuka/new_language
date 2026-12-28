@@ -13,6 +13,8 @@ use std::path::PathBuf;
 pub struct ScannedModule {
     /// 読んだファイル（`.ar` か `.arc`）の絶対パス
     pub path: PathBuf,
+    /// 出来たプログラムの中での位置（付属の標準ライブラリのほかは `path` と同じ・[`module_path::program_place`]）
+    pub place: PathBuf,
     /// ソース（`.arc` なら埋め込みのもの）
     pub source: String,
     /// 構文解析に渡したファイル名（エラーに出す `.ar` の名前）
@@ -28,7 +30,7 @@ pub struct ScannedModule {
 pub struct StandaloneScan {
     /// 読んだ順。同じモジュールを `.ar` と `.arc` の両方で読むと 2 つになる
     pub modules: Vec<ScannedModule>,
-    /// `__init__` の無いパッケージ（空の名前空間）のディレクトリの絶対パス
+    /// `__init__` の無いパッケージ（空の名前空間）の、[`ScannedModule::place`] と同じ形のディレクトリ
     pub namespace_dirs: Vec<PathBuf>,
     /// 最初の `import[py]` の位置
     pub python_import: Option<Span>,

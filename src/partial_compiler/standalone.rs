@@ -253,12 +253,13 @@ fn compile_program(entry: &Path, form: Form, target: Target) -> Result<Program, 
     keep_used_methods(&stmts, &mut instances);
     let scan = scan.take();
 
-    let entry_abs = entry_module.path.clone();
+    let entry_abs = entry_module.place.clone();
     let mut modules = vec![entry_module];
     modules.extend(scan.modules);
     let python = python_part(&scan.python_files, &root_dir)?;
     let mut dirs = scan.namespace_dirs.clone();
-    dirs.extend(python.files.iter().map(|f| f.parent().unwrap_or(Path::new("")).to_path_buf()));
+    let place = |f: &Path| module_path::program_place(f, &root_dir);
+    dirs.extend(python.files.iter().map(|f| place(f.parent().unwrap_or(Path::new("")))));
     dirs.extend(python.config.iter().map(|(dir, _)| dir.clone()));
     let base = common_dir(&modules, &dirs)?;
     let labels = module_labels(&modules, &base, form);
@@ -268,7 +269,7 @@ fn compile_program(entry: &Path, form: Form, target: Target) -> Result<Program, 
     let mut copies_in = Vec::new();
     for f in &python.files {
         let bytes = std::fs::read(f).map_err(|e| format!("Error reading {}: {e}", f.display()))?;
-        copies_in.push((rel_under(f, &base), bytes));
+        copies_in.push((rel_under(&place(f), &base), bytes));
     }
     if let Some((dir, text)) = &python.config {
         copies_in.push((rel_under(dir, &base).join(CONFIG_FILE), text.clone().into_bytes()));
@@ -292,8 +293,8 @@ fn module_labels(modules: &[ScannedModule], base: &Path, form: Form) -> Vec<Stri
     let mut used = HashSet::new();
     let mut named: HashMap<(PathBuf, &str), String> = HashMap::new();
     let label = |m| {
-        let ScannedModule { path, name, .. }: &ScannedModule = m;
-        let place = output_path(path, base);
+        let ScannedModule { place, name, .. }: &ScannedModule = m;
+        let place = output_path(place, base);
         let first = module_label(&place);
         if form == Form::Folder {
             return first;
@@ -328,9 +329,9 @@ fn program_image(
 ) -> Result<Vec<u8>, String> {
     use crate::image_codec::WritePaths;
     use crate::program_image::{write, CodePlace, ModuleCode, Prepared};
-    let entry_dir = modules[0].path.parent().unwrap_or(Path::new("")).to_path_buf();
+    let entry_dir = modules[0].place.parent().unwrap_or(Path::new("")).to_path_buf();
     // 付属 DLL が `.arc` を読むときに付けていた名前（`load_entry` / `ar_modules` の `shown_root`）と同じ
-    let shown = |m: &ScannedModule| target.path_text(&module_path::relative_to(&m.path, &entry_dir).with_extension("ar"));
+    let shown = |m: &ScannedModule| target.path_text(&module_path::relative_to(&m.place, &entry_dir).with_extension("ar"));
     let paths = WritePaths { files: modules.iter().map(|m| (m.filename.clone(), shown(m))).collect(), entry_dir: entry_dir.clone(), target };
     let warnings = warnings
         .iter()
@@ -343,7 +344,7 @@ fn program_image(
         })
         .collect();
     let code = |(m, label): (&ScannedModule, &String)| {
-        let arc = || output_path(&m.path, base).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let arc = || output_path(&m.place, base).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>();
         let code = match form {
             Form::Folder => CodePlace::Arc(arc().join("/")),
             Form::Linked => CodePlace::Linked(label.clone()),
@@ -480,7 +481,8 @@ fn read_entry(entry: &Path) -> Result<ScannedModule, String> {
         std::fs::read_to_string(entry).map_err(read)?
     };
     let filename = entry.with_extension("ar").to_string_lossy().into_owned();
-    Ok(ScannedModule { path: module_path::absolute(entry), source, filename, name: String::new(), lang: "" })
+    let path = module_path::absolute(entry);
+    Ok(ScannedModule { place: path.clone(), path, source, filename, name: String::new(), lang: "" })
 }
 
 /// 写した Python のファイルのための設定ファイル（`python.search_paths` だけを書く）。
@@ -596,7 +598,7 @@ fn rel_under(path: &Path, base: &Path) -> PathBuf {
 
 /// 全モジュールと、ほかに写すもののディレクトリ（名前空間のパッケージ・Python のファイル・設定）の、共通の祖先のディレクトリ。
 fn common_dir(modules: &[ScannedModule], namespace_dirs: &[PathBuf]) -> Result<PathBuf, String> {
-    let parent = |m: &ScannedModule| m.path.parent().unwrap_or(Path::new("")).to_path_buf();
+    let parent = |m: &ScannedModule| m.place.parent().unwrap_or(Path::new("")).to_path_buf();
     let mut common: Vec<Component> = Vec::new();
     let dirs: Vec<PathBuf> = modules.iter().map(parent).chain(namespace_dirs.iter().cloned()).collect();
     for (i, d) in dirs.iter().enumerate() {
@@ -625,7 +627,7 @@ fn output_path(path: &Path, base: &Path) -> PathBuf {
 fn distinct_modules(modules: Vec<ScannedModule>, labels: Vec<String>, base: &Path) -> Result<Vec<Job>, String> {
     let mut out: Vec<Job> = Vec::new();
     for (module, label) in modules.into_iter().zip(labels) {
-        let job = Job { rel: output_path(&module.path, base), label, module };
+        let job = Job { rel: output_path(&module.place, base), label, module };
         match out.iter().find(|j| j.rel == job.rel && j.label == job.label) {
             None => out.push(job),
             Some(first) if first.module.source.replace("\r\n", "\n") == job.module.source.replace("\r\n", "\n") => {}

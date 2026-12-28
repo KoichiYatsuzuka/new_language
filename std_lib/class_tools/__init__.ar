@@ -1,6 +1,6 @@
 # class_tools — クラスの宣言にコードを足す装飾子（メタ関数）
 #
-#   from ..std_lib.class_tools import default_constructor   # 実行するファイルからの相対（std_lib は探索パスに無い）
+#   from std_lib.class_tools import default_constructor   # `std_lib` は arrow.exe の隣から読む（どのフォルダからでも同じ）
 #
 #   !default_constructor
 #   class Player:
@@ -58,7 +58,7 @@ exprconst !fn default_constructor(m: meta_class) -> None:
         body = body + code:
             self.<! p.name !> = <! p.name !>
     for f in m.fields:
-        # フィールドの宣言（`mut hp: int`）は、そのまま仮引数の宣言になる。型を値で差し込むと `list[int]<|N|>` の長さが落ちる。
+        # フィールドの宣言（`mut hp: int`）は、そのまま仮引数の宣言になる
         params = code:
             <! params !>, <! f.code() !>
         body = body + code:

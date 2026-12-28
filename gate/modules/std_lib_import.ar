@@ -1,0 +1,20 @@
+# 付属の標準ライブラリ `std_lib` は、どのフォルダのファイルからでも、ドット無しの import で読める（metafn_env_plan.md 6-1・D-10）
+# 自分の `std_lib/` があるとき: gate/lang/own_std_lib/
+from std_lib.class_tools import default_constructor
+import std_lib.class_tools as ct
+import std_lib_import_mods.user as user
+from ..lib.check import check_eq
+
+!default_constructor
+class P:
+    let x: int
+    mut y: str
+
+!ct.default_constructor
+class Q:
+    let x: int
+
+let p = P(1, "a")
+check_eq([str(p.x), p.y], ["1", "a"], "from std_lib.class_tools import")
+check_eq(Q(2).x, 2, "import .. as")
+check_eq(user.total(), 9, "a module in another folder")

@@ -1,0 +1,2 @@
+# own_std_lib_error.ar — 入口のフォルダの `std_lib/` は、付属の標準ライブラリを隠す（metafn_env_plan.md 6-1）
+from std_lib.class_tools import default_constructor   # expect: parse - "cannot find module 'std_lib.class_tools'"

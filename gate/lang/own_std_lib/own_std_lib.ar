@@ -1,0 +1,6 @@
+# 入口のフォルダに自分の `std_lib/` があれば、`import std_lib…` はそれだけを見る（metafn_env_plan.md 6-1）
+# 付属の `std_lib` のモジュールは見えない: own_std_lib_error.ar
+from std_lib.mine import value
+from ...lib.check import check_eq
+
+check_eq(value, 7, "the std_lib next to the entry")

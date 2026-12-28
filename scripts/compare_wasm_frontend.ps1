@@ -196,7 +196,9 @@ $parseFailList = New-Object System.Collections.Generic.List[string]
 $skippedList = New-Object System.Collections.Generic.List[string]
 
 # --- wasm side: all files in one process (7-1), or one process per file (-PerFile) ------------
-$envv = if ($node.Electron) { @{ ELECTRON_RUN_AS_NODE = '1' } } else { $null }
+# AR_STD_LIB: where std_lib/ is (arrow.exe looks next to itself; the wasm asks its host, src/import_fs.rs)
+$envv = @{ AR_STD_LIB = $repo }
+if ($node.Electron) { $envv.ELECTRON_RUN_AS_NODE = '1' }
 $wasmByFile = @{}
 $swWasm = [Diagnostics.Stopwatch]::StartNew()
 if ($PerFile) {

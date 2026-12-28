@@ -27,6 +27,11 @@ Plan and decisions: `implementation_logs/IMPORT_RESOLUTION_PLAN.md`. The search 
   `from . import util` or `import pkg.util`. External paths: Python `python.search_paths` / `PYTHONPATH` /
   site-packages, C# `csharp.lib_paths`, js-proc bridge resolution; config files are looked up from the
   entry directory upward. Dotted (relative) imports never use external paths.
+- **`std_lib`** (the bundled standard library, metafn_env_plan.md D-10): `import std_lib…` without dots looks in the entry directory, then in
+  `std_lib/` next to `arrow.exe` (`module_path::arrow_search_dirs`, `import_fs::std_lib_home`; an exe built by Cargo reads the repository's folder,
+  the wasm host answers `AR_STD_LIB`). An own `std_lib` in the entry directory hides the bundled one completely. The module name is always
+  `std_lib.x` (`root_relative_name`), `--standalone` places it at `modules/std_lib/` (`module_path::program_place`), and compiled code names
+  its files `<compiled:std_lib:x>` (`llvm_codegen/src_names.rs`).
 - ⚠ Arrow extensions over CPython: `import .x` / `import ..x` exist; relative imports also work from the
   entry file and may go above the entry directory (needed so a file in a subdirectory can be the entry).
 - **Packages**: `import a.b.c` loads `a` → `a.b` → `a.b.c` in order. The parser emits **unbound
@@ -191,7 +196,7 @@ lang         → loader
 
 ## `.ar` / `.arc` Module Resolution (`load_tl_module`, `src/parser/imports/ar_modules.rs`)
 
-Search directory: **the search base only** (`module_search_dirs(level)` = `module_path::search_base(source_dir, level)`).
+Search directory: **the search base** (`module_path::import_base`), plus the bundled `std_lib` for `import std_lib…` (`module_search_dirs`).
 
 Candidates are tried in this order:
 

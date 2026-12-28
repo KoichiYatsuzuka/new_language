@@ -102,7 +102,7 @@
 
 | # | 内容 |
 |---|---|
-| 6-1 | 探索（`module_path.rs`・D-10）: エントリのディレクトリの次に、`arrow.exe` の隣の `std_lib` を探す。モジュールの名前は置き場所によらず `std_lib.class_tools`。`--compile` / `--standalone` 系でも使えること。開発中の `target/release/arrow.exe` がリポジトリの `std_lib` を読む方法も決める |
+| 6-1 | **済み（2026-12-29）** `import std_lib…` を探す（10_imports.md）。入口に自分の `std_lib` があればそれだけを見る。Cargo が作った exe はリポジトリの `std_lib` を読む。拡張のホストは環境変数 `AR_STD_LIB` で答える |
 | 6-2 | `release.ps1`: `std_lib` を写す・前の版を `old/v<版>/` へ移す・`release_smoke.ps1` で import を確かめる |
 | 6-3 | `... = *xs` と `.args` / `.kwargs`（D-12）、仮引数の既定値を読む射影（今は `.has_default` だけなので、中継すると省略できなくなる） |
 | 6-4 | `std_lib/class_tools` に `!delegate("engine", ^Engine)` を入れる。扱う形は下の表 |

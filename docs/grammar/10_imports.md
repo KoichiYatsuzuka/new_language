@@ -69,7 +69,20 @@ import[js-proc] out_debug.analysis as ana    # Node.js IPC サブプロセス経
 | `py` | `ar_config.json` の `python.search_paths` → `PYTHONPATH` → `$PYTHONHOME/Lib/site-packages` → Python の標準ライブラリ・ユーザーの site-packages（CPython が使うときだけ）・site-packages |
 | `cs-dll` / `cs-proc` | `ar_config.json` の `csharp.lib_paths` |
 | `js-proc` | ブリッジ側の解決（`bridge_root`・npm パッケージ・Node.js 組み込み） |
-| `.ar` / `.arc` / `cpp-*` | なし |
+| `.ar` / `.arc` | `std_lib` で始まる import だけ、付属の標準ライブラリ（下の節） |
+| `cpp-*` | なし |
+
+**付属の標準ライブラリ `std_lib`**:
+
+```ar
+from std_lib.class_tools import default_constructor
+```
+
+- `arrow.exe` と同じフォルダの `std_lib/` から読みます。使う側のファイルがどのフォルダ・どのドライブにあってもかまいません。
+- エントリのディレクトリに自分の `std_lib`（フォルダか `std_lib.ar`）があれば、**そちらだけ**を見ます（付属のものは隠れます）。
+- モジュールの名前と型の名前は、置き場所によらず `std_lib.class_tools` です。相対の書き方（`from ..std_lib.class_tools import ..`）で届いても同じです。
+- `--compile` / `--standalone` / `--standalone-exe` でも使えます。出来たプログラムには、使ったモジュールが `modules/std_lib/`（exe なら中）に入ります。
+- リポジトリでビルドした `target/release/arrow.exe` などは、リポジトリの `std_lib/` を直接読みます。
 
 `ar_config.json` は**エントリのディレクトリから祖先へ**遡って最初に見つかったものを使います
 （`python.search_paths` / `csharp.lib_paths` / `rust.crates_path` / `javascript`）。

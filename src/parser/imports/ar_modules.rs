@@ -8,13 +8,12 @@ use {
 };
 
 impl Parser {
-    /// モジュールの探索先（**起点 1 か所だけ**・[`crate::module_path`]）。
+    /// モジュール `module` の探索先（起点と、`std_lib…` なら付属の標準ライブラリ・[`crate::module_path`]）。
     ///
-    /// ⚠ **3 つのローダで完全に同じ**だったので #79 で 1 本化した。
     /// ⚠ 起点は [`crate::module_path::import_base`]: ドット無しはエントリのディレクトリ
     ///   （CPython の `sys.path[0]`）、ドット付きは書いたファイルのディレクトリから数える。
-    fn module_search_dirs(&self, level: u32) -> Vec<PathBuf> {
-        vec![self.import_base(level)]
+    fn module_search_dirs(&self, level: u32, module: &[String]) -> Vec<PathBuf> {
+        module_path::arrow_search_dirs(level, module, self.import_base(level))
     }
 
     /// 見つけたパスを、表示・読み込み用（字句的に正規化）と鍵用（絶対パス）に分ける。
@@ -142,7 +141,7 @@ impl Parser {
     pub(crate) fn ar_module_exists(&self, lang: &str, level: u32, module: &[String]) -> bool {
         let module_base: PathBuf = module.iter().collect();
         let kind = ArKind::of(lang);
-        self.module_search_dirs(level).iter().any(|dir| {
+        self.module_search_dirs(level, module).iter().any(|dir| {
             kind.candidates(&module_base, self.compiled_entry).iter().any(|(rel, _)| crate::import_fs::exists(&dir.join(rel)))
                 || crate::import_fs::is_dir(&dir.join(&module_base))
         })
@@ -151,7 +150,7 @@ impl Parser {
     /// 3 つのローダの共通部分（候補の並べ方だけが `kind` で違う）。
     fn load_ar(&mut self, kind: ArKind, level: u32, module: &[String]) -> Result<LoadedModule, String> {
         let module_base: PathBuf = module.iter().collect();
-        let search_dirs = self.module_search_dirs(level);
+        let search_dirs = self.module_search_dirs(level, module);
 
         // (探索先, パス, コンパイル済みか) の候補リスト — .arc が .ar より先になる
         let candidates: Vec<(PathBuf, PathBuf, bool)> = search_dirs
@@ -216,7 +215,7 @@ impl Parser {
             None => {
                 #[cfg(not(feature = "editor"))]
                 if let Some(scan) = &self.standalone {
-                    scan.borrow_mut().note_namespace_dir(module_path::absolute(dir));
+                    scan.borrow_mut().note_namespace_dir(module_path::program_place(&module_path::absolute(dir), &self.root_dir));
                 }
                 Ok(LoadedModule { body: Vec::new(), name: self.name_module_dir(dir, written, true)?, root: None })
             }
@@ -296,6 +295,7 @@ impl Parser {
         if let Some(scan) = &self.standalone {
             scan.borrow_mut().note_module(super::ScannedModule {
                 path: abs_path.clone(),
+                place: module_path::program_place(&abs_path, &self.root_dir),
                 source: source.clone(),
                 filename: filename.clone(),
                 name: name.join("."),

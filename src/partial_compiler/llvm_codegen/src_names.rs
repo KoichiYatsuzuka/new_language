@@ -8,7 +8,7 @@
 //
 // ⚠ 箇所の形は変えていないので、この表を出さない前の arrow の `.arc` は、以前と同じ `<compiled:名前>` のまま読める。
 
-use crate::module_path;
+use crate::module_path::{self, STD_LIB};
 use std::path::{Component, Path};
 
 const HEAD: &str = "<compiled:";
@@ -17,6 +17,7 @@ const HEAD: &str = "<compiled:";
 ///
 /// - 同じファイル … `<compiled:拡張子を除いた名前>`
 /// - ほかの `.ar`（import したモジュールのメタ関数が置いたコード）… `<compiled:モジュールのフォルダからの相対のパス>`
+/// - 付属の標準ライブラリのファイル … `<compiled:std_lib:その中での相対のパス>`（`arrow.exe` の場所は書かない。読み込む側の `std_lib` を指す）
 /// - `.ar` / `.arc` でない名前（`<stdin>` など）… そのまま
 ///
 /// 例: `baked_name("a/run.ar", "a/lib/m.ar")` → `<compiled:lib/m>`
@@ -31,15 +32,17 @@ pub(super) fn baked_name(src_file: &str, file: &str) -> String {
     }
     let dir = module_path::absolute(Path::new(src_file).parent().unwrap_or(Path::new("")));
     let target = module_path::absolute(path).with_extension("");
+    let slashed = |parts: &[Component]| parts.iter().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+    if let Some(rel) = module_path::std_lib_file(&target, &dir) {
+        return format!("{HEAD}{STD_LIB}:{}>", slashed(&rel.components().skip(1).collect::<Vec<_>>()));
+    }
     let (d, t): (Vec<Component>, Vec<Component>) = (dir.components().collect(), target.components().collect());
     let common = d.iter().zip(&t).take_while(|(a, b)| a == b).count();
     if common == 0 {
         // 別のドライブ: 相対にできないので絶対パス（[`shown_name`] はそのまま使う）
         return format!("{HEAD}{}>", target.display());
     }
-    let mut parts: Vec<String> = vec!["..".to_string(); d.len() - common];
-    parts.extend(t[common..].iter().map(|c| c.as_os_str().to_string_lossy().into_owned()));
-    format!("{HEAD}{}>", parts.join("/"))
+    format!("{HEAD}{}{}>", "../".repeat(d.len() - common), slashed(&t[common..]))
 }
 
 /// 書いてある名前 `baked` を、表示名 `module_file` で読み込んだモジュールの表示名に直す。[`baked_name`] の形でなければ `None`。
@@ -55,6 +58,10 @@ pub(crate) fn shown_name(baked: &str, module_file: &str) -> Option<String> {
     let module = Path::new(module_file);
     if module.file_stem().is_some_and(|s| s.to_string_lossy() == rel) {
         return Some(module_file.to_string());
+    }
+    if let Some(rel) = rel.strip_prefix(STD_LIB).and_then(|r| r.strip_prefix(':')) {
+        let home = crate::import_fs::std_lib_home().unwrap_or(Path::new(""));
+        return Some(format!("{}.ar", module_path::normalize(&home.join(STD_LIB).join(rel)).display()));
     }
     let path = module_path::normalize(&module.parent().unwrap_or(Path::new("")).join(rel));
     Some(format!("{}.ar", path.display()))
@@ -82,6 +89,14 @@ pub(super) fn name_table_ir(symbol: &str, names: &[(String, usize)], export: &st
 #[cfg(test)]
 mod tests {
     use super::{baked_name, shown_name};
+
+    #[test]
+    fn a_file_of_the_standard_library_is_the_one_of_the_arrow_that_reads_it() {
+        let home = crate::import_fs::std_lib_home().expect("this repository has std_lib/");
+        let file = home.join("std_lib").join("class_tools").join("__init__.ar").display().to_string();
+        assert_eq!(baked_name("a/run.ar", &file), "<compiled:std_lib:class_tools/__init__>");
+        assert_eq!(shown_name("<compiled:std_lib:class_tools/__init__>", "x/run.ar"), Some(file));
+    }
 
     #[test]
     fn a_name_is_baked_relative_to_the_module_and_shown_where_it_is_loaded() {

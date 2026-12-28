@@ -245,6 +245,7 @@ fn linked_modules_have_distinct_names() {
     let base = module_path::absolute(Path::new("app"));
     let module = |(path, name): (&str, &str)| ScannedModule {
         path: base.join(path),
+        place: base.join(path),
         source: String::new(),
         filename: path.to_string(),
         name: name.to_string(),

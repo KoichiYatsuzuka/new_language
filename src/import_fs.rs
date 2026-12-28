@@ -213,6 +213,24 @@ mod native {
         }
     }
 
+    /// 付属の標準ライブラリ `std_lib/` を置いたディレクトリ（絶対パス・metafn_env_plan.md D-10）。無ければ `None`。
+    ///
+    /// `arrow.exe` と同じ階層（リリースが置く）。Cargo が作った exe（`target/release/` など）の隣には無いので、exe の上のディレクトリのうち
+    /// `Cargo.toml` のあるもの（このリポジトリ）の `std_lib/` を、写さずに読む。
+    /// ⚠ 単独で動くプログラムの実行時（VM の無い lib）は、いつも `None`: 使うモジュールはプログラムの中の `std_lib/` に入っている。
+    pub fn std_lib_home() -> Option<&'static Path> {
+        static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
+        let find = || {
+            let exe = std::env::current_exe().ok().filter(|_| cfg!(any(feature = "vm", feature = "editor")))?;
+            // PATH に置いたシンボリックリンクから走らせても、本体の隣を見る（Windows の `canonicalize` は `\\?\` を付けるので使わない）
+            let exe = if cfg!(windows) { exe } else { std::fs::canonicalize(&exe).unwrap_or(exe) };
+            let has_lib = |d: &&Path| d.join(crate::module_path::STD_LIB).is_dir();
+            let beside = exe.parent().filter(has_lib);
+            beside.or_else(|| exe.ancestors().skip(2).find(|d| d.join("Cargo.toml").is_file() && has_lib(d))).map(Path::to_path_buf)
+        };
+        HOME.get_or_init(find).as_deref()
+    }
+
     /// カレントディレクトリ。取れなければ `None`。
     pub fn current_dir() -> Option<PathBuf> {
         std::env::current_dir().ok()
@@ -544,6 +562,12 @@ mod host {
 
     pub fn env_paths(name: &str) -> Vec<PathBuf> {
         env(name, true).unwrap_or_default()
+    }
+
+    /// ホストが環境変数 `AR_STD_LIB` で答える（拡張には `arrow.exe` の場所の設定が無い・metafn_env_plan.md D-11）。
+    pub fn std_lib_home() -> Option<&'static Path> {
+        static HOME: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+        HOME.get_or_init(|| env_path("AR_STD_LIB")).as_deref()
     }
 
     pub fn current_dir() -> Option<PathBuf> {

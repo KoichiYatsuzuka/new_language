@@ -1,0 +1,11 @@
+# std_lib_import.ar が使う。入口と違うフォルダのモジュールからも、同じ書き方で読む
+from std_lib.class_tools import default_constructor
+
+!default_constructor
+class Pair:
+    let a: int
+    let b: int
+
+fn total() -> int:
+    let p = Pair(4, 5)
+    return p.a + p.b
