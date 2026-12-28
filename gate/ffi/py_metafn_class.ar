@@ -1,0 +1,29 @@
+# Python のクラスにも、Arrow のクラスと同じに `^` と `!delegate` を使う（metafn_env_plan.md 8-5・2026-12-29）
+from ..lib.check import check_eq
+from std_lib.class_tools import delegate
+import[py] .test_modules.py_metafn_zoo as z
+from .test_modules.py_metafn_zoo import[py] Dog
+
+exprconst !fn look(m: meta_class, label: str) -> None:
+    mut out = m.name + " " + ",".join([f.name for f in m.fields])
+    for f in m.methods:
+        if f.name != "__init__":
+            out += " " + f.name + "/" + ",".join([p.name for p in f.params if p.name != "self"])
+    quote code:
+        const <! label !> = <! literal(out) !>
+
+look(^z.Dog, "A")
+look(^Dog, "B")
+check_eq(A, "Dog name,tag tagged/t make/ names/", "a class through its module")
+check_eq(B, A, "a class bound by `from .. import[py]`")
+
+class Owner:
+    !delegate
+    mut dog: z.Dog
+
+mut o = Owner(Dog("a"))
+check_eq(o.tagged(z.Tag(1)), 6, "a Python object as an argument")
+mut t = o.make()
+check_eq(t.n, 9, "a Python object as a result")
+mut ns = o.names()
+check_eq(ns => list[str], ["a"], "a Python list as a result")

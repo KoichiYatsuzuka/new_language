@@ -983,3 +983,14 @@ pub(crate) fn unshare_params(params: &[Param]) -> Vec<Param> {
 pub(crate) fn unshare_code(lines: &[CodeLine]) -> Vec<CodeLine> {
     subst_code(lines, &HashMap::new())
 }
+
+/// `^` の後に、名前でもテンプレートの具体化でもない式を書いたときの文面。
+pub(crate) const NOT_META_TARGET: &str = "MetaError: `^` takes a declared name or a template instantiation (such as `^Point`, `^m.Point` or `^Box[int]`)";
+
+/// `^` の対象の名前: `Engine`・`p.Engine`・`Box[int]`・`p.Box[int]`（具体化の名前は、展開時の単相化が置く宣言のもの）。ほかの式は `None`
+pub(crate) fn meta_target(target: &Expr) -> Option<String> {
+    match target {
+        Expr::TemplateInstantiate { base, type_args } => Some(instance_name(&base.dotted_path()?, type_args)),
+        _ => target.dotted_path(),
+    }
+}

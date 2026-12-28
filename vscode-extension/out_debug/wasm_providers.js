@@ -398,9 +398,10 @@ function provideCompletionItems(document, position) {
         return [...own.map(symbolItem), ...builtin];
     }
     if (context === 'meta_info') {
-        // `^` は前に宣言したものだけに付けられる。import した名前には付けられない。メタ関数の中では、型パラメータの名前などは見ない
-        const isTarget = (sym) => sym.scope === 0 && !sym.metafn && !sym.imported && !sym.container
-            && META_INFO_KINDS.has(sym.kind) && sym.at.line < position.line && analysis.symbols.includes(sym);
+        // `^` は前に宣言したもの（import した名前を含む。モジュールは `^m.名前` の入口）だけに付けられる。メタ関数の中では、
+        // 型パラメータの名前などは見ない
+        const isTarget = (sym) => sym.scope === 0 && !sym.metafn && !sym.container
+            && (META_INFO_KINDS.has(sym.kind) || (sym.imported && sym.kind === 'module')) && sym.at.line < position.line && analysis.symbols.includes(sym);
         return visible.filter(isTarget).map(symbolItem);
     }
     // 利用者が同じ名前を宣言していれば（`class Path:` など）そちらが勝つ。組み込みの関数（`fn int(..)`）は型に置き換える。

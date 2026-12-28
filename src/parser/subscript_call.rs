@@ -262,6 +262,7 @@ impl Parser {
     /// （open_bugs.md の #81）。
     pub(crate) fn note_imported_templates(&mut self, st: &Stmt) {
         for st in self.pending_stmts.iter().chain(std::iter::once(st)) {
+            self.meta_modules.note(st);
             for b in self.imported_templates.note(st) {
                 match b.home {
                     Some(home) => self.imported_traits.note(b.spelled, home),

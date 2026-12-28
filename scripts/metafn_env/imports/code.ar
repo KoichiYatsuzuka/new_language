@@ -1,0 +1,24 @@
+# import した関数とクラスの `.code()` を置く: 中の名前は、元のファイルのものを指す
+from ....gate.lib.check import check_eq
+from .part_mods.parts import boost, Engine, new_key
+
+const LIMIT = 1
+fn clamp(let n: int) -> int:
+    return -1
+
+exprconst !fn copy(f: meta_function, by: str) -> None:
+    let name = code:
+        <! by !>
+    quote f.code().replace_name(f.name, name)
+
+exprconst !fn copy_class(m: meta_class) -> None:
+    let name = code:
+        Turbine
+    quote m.code().replace_name(m.name, name)
+
+copy(^boost, "boost2")
+copy_class(^Engine)
+check_eq(boost2(Engine(3, new_key(1))), 10, "a copied function reads the names of its own file")
+mut t = Turbine(1, new_key(2))
+t.rev()
+check_eq([t.rpm, t.level() == t.level()], [11, True], "a copied class")

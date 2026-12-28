@@ -1,0 +1,15 @@
+# metafn_import_class.ar が import するクラス
+const STEP = 10
+
+class Key:
+    let num: int
+
+class Engine:
+    mut rpm: int
+    let key: Key
+    fn rev(mut self, let by: int = STEP) -> None:
+        self.rpm += by
+    fn speed(self) -> int:
+        return self.rpm
+    fn opens(self, let key: Key) -> bool:
+        return self.key.num == key.num

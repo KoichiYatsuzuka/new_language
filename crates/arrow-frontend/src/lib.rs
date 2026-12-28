@@ -69,6 +69,11 @@ pub mod template_imports;
 pub mod trait_home;
 #[path = "../../../src/trait_info.rs"]
 pub mod trait_info;
+// `import` した宣言のメタ情報（metafn_env_plan.md D-14）。
+#[path = "../../../src/meta_home.rs"]
+pub mod meta_home;
+#[path = "../../../src/module_names.rs"]
+pub mod module_names;
 // テンプレートの AST 置換（タスク 2-7）。単相化（2-8）を展開器・型検査から呼ぶため。
 #[path = "../../../src/template_subst.rs"]
 pub mod template_subst;

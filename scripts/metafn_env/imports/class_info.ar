@@ -1,0 +1,25 @@
+# 型からクラスのメタ情報へ: import したクラスと、そのフィールドの型（使う側が import していないクラス）
+from ....gate.lib.check import check_eq
+from .part_mods.parts import Engine
+import .part_mods.parts as p
+
+class Car:
+    mut engine: Engine
+    mut spare: p.Engine
+    let speeds: p.Vec<|3|>
+
+exprconst !fn look(m: meta_class) -> None:
+    mut found: list[str] = []
+    for f in m.fields:
+        let info = f.type.class_info
+        if info is not None:
+            found.append(info.name)
+            for g in info.fields:
+                let inner = g.type.class_info
+                if inner is not None:
+                    found.append(inner.name + ":" + ",".join([x.name for x in inner.methods if x.name != "__init__"]))
+    quote code:
+        const FOUND = <! literal(" ".join(found)) !>
+
+look(^Car)
+check_eq(FOUND, "Engine Key:same Engine Key:same Vec<|3|>", "the classes of the fields")

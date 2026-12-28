@@ -1,0 +1,10 @@
+# 制約に使う trait と、制約つきのテンプレートのメソッドを持つ trait
+class Other:
+    let k: int
+trait Named:
+    let name: str
+trait Conv:
+    fn conv[T: Named](self, let t: T) -> str:
+        return t.name
+fn show[T: Named](let t: T) -> str:
+    return t.name

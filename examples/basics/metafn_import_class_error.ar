@@ -1,0 +1,11 @@
+# metafn_import_class_error.ar — モジュールに無い名前に `^` を当てる
+#
+# 期待されるエラー（展開時）:
+#   MetaError: .. `^p.Motor` names nothing that has meta information ..
+import .metafn_modules.parts as p
+
+exprconst !fn describe(m: meta_class) -> None:
+    quote code:
+        print(<! literal(m.name) !>)
+
+describe(^p.Motor)

@@ -1,0 +1,5 @@
+# `parts.ar` だけが import するモジュール（使う側のファイルは import しない）
+class Key:
+    let num: int
+    fn same(self, let other: Key) -> bool:
+        return self.num == other.num

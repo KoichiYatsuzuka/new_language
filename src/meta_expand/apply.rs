@@ -264,7 +264,7 @@ fn meta_value_for(ex: &Expander, decl: &Stmt) -> Option<Value> {
     let name = MetaValue::name_of(decl)?;
     // ⚠ 装飾される宣言は**まだ展開済みの文に入っていない**（これから置き換える）。
     //   ⇒ 推論の前提に足して推論させる（タスク 4-4）。
-    ex.interp.make_meta_value(&name, std::rc::Rc::new(decl.clone()), true, ex.owner.clone())
+    ex.interp.make_meta_value(&name, std::rc::Rc::new(decl.clone()), true, ex.owner.clone(), None)
 }
 
 /// 組み込みの装飾子 `!checked`（dependent_types_plan.md の D-14）。条件を実行時に確かめる版 `<名前>_checked` を、元の関数の後に足す。
@@ -274,7 +274,7 @@ pub(super) const CHECKED: &str = "checked";
 
 /// `!checked` が足す関数。作れないなら、その理由。
 fn checked_version(ex: &Expander, decl: &Stmt) -> Result<Stmt, String> {
-    let made = ex.interp.meta_scene(ex.owner.as_deref(), |scene| crate::type_check::refine::checked::checked_fn(scene, decl))?;
+    let made = ex.interp.meta_scene(ex.owner.as_deref(), None, |scene| crate::type_check::refine::checked::checked_fn(scene, decl))?;
     // 写した既定値が元の式と番号を分け合わないように、ファイルの番号を振り直す（設計書 §0.3）
     Ok(crate::template_subst::subst_stmt_renumbered(&made, &std::collections::HashMap::new(), &ex.node_counter))
 }

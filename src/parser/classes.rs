@@ -121,7 +121,7 @@ impl Parser {
         if *self.current() == Token::LParen {
             self.advance();
             while *self.current() != Token::RParen && *self.current() != Token::Eof {
-                let spelled = self.parse_base_name()?;
+                let spelled = self.parse_dotted_name()?;
                 // 別のモジュールの trait（open_bugs.md #38）は、どのモジュールから書いても同じ綴りにする
                 let base_name = self.imported_traits.inherit(&spelled, &mut self.known_traits)?.unwrap_or_else(|| spelled.clone());
                 written.push(spelled);
@@ -201,8 +201,8 @@ impl Parser {
         })
     }
 
-    /// 基底に書いた名前（`Named`・`tm.Named`・`pkg.sub.Named`）。
-    fn parse_base_name(&mut self) -> Result<String, String> {
+    /// `.` でつないだ名前（基底・テンプレートの制約・`except` の型。`Named`・`tm.Named`・`pkg.sub.Named`）。
+    pub(super) fn parse_dotted_name(&mut self) -> Result<String, String> {
         let mut out = self.expect_ident()?;
         while *self.current() == Token::Dot {
             self.advance();

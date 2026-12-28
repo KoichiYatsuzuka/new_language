@@ -1,0 +1,7 @@
+# モジュールに無い名前
+import .part_mods.parts as p
+
+exprconst !fn look(m: meta_class) -> None:
+    quote m.code()
+
+look(^p.Motor)  # wants: error "Motor"

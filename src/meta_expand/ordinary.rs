@@ -246,10 +246,7 @@ impl Walker<'_> {
             // ⚠ `^` は展開時にしか評価できない。通常コードに残っていたら実行時に落ちる
             //   （3-9 の実行時の文面）ので、ここで先に止める。
             Expr::MetaInfo(target) => {
-                let shown = match &**target {
-                    Expr::Ident { name, .. } => format!("^{name}"),
-                    _ => "^...".to_string(),
-                };
+                let shown = crate::template_subst::meta_target(target).map_or("^...".to_string(), |name| format!("^{name}"));
                 return Err(format!(
                     "MetaError: `{shown}` is written {} in ordinary code — `^` can only be \
                      evaluated while the program is being expanded: inside a metafunction, or as \
@@ -354,6 +351,31 @@ fn stmt_mentions_meta(st: &Stmt) -> bool {
         };
     });
     found
+}
+
+/// `^` を当てた対象を全部 `each` に渡す（メタ関数の本体・呼び出しと装飾子の引数の中。`import` 先のモジュールの中は見ない）。
+pub(super) fn each_meta_target(stmts: &[Stmt], each: &mut dyn FnMut(&Expr)) {
+    use crate::stmt_walk::StmtPart as P;
+    for st in stmts {
+        crate::stmt_walk::each_subpart(st, &mut |part| match part {
+            P::Expr(e) | P::MatchPattern(e) => meta_targets_in(e, each),
+            P::TypeBody(b) | P::Control(b) | P::GenBody(b) | P::AsyncBody(b) | P::ProtocolBody(b) => each_meta_target(b, each),
+            P::FnBody { body, .. } => each_meta_target(body, each),
+            P::ModuleBody(_) | P::ForTarget(_) | P::ExceptAlias(_) | P::TargetName(_) => {}
+        });
+    }
+}
+
+fn meta_targets_in(e: &Expr, each: &mut dyn FnMut(&Expr)) {
+    if let Expr::MetaInfo(target) = e {
+        each(target);
+    }
+    use crate::expr_walk::SubPart as P;
+    crate::expr_walk::each_subpart(e, &mut |part| match part {
+        P::Plain(x) | P::Control(x) | P::MatchPattern(x) => meta_targets_in(x, each),
+        P::Body(b) => each_meta_target(b, each),
+        P::ForTarget(_) => {}
+    });
 }
 
 fn expr_mentions_meta(e: &Expr) -> bool {

@@ -1,0 +1,18 @@
+# import_meta.in — 対話 REPL: 前のブロックで import したクラスに、後のブロックで `^` と `!delegate` を使う（metafn_env_plan.md D-14・2026-12-29）。
+##REPL_EXEC##
+import gate.lang.metafn.imported.imported_mods.parts as p
+from std_lib.class_tools import delegate
+##REPL_EXEC##
+exprconst !fn show(m: meta_class) -> None:
+    quote code:
+        print(<! literal(m.name + ":" + ",".join([f.name for f in m.fields])) !>)
+show(^p.Engine)
+##REPL_EXEC##
+class Car:
+    !delegate
+    mut engine: p.Engine
+##REPL_EXEC##
+mut c = Car(p.Engine(1, p.new_key(7)))
+c.rev()
+print(c.engine.rpm, c.opens(p.new_key(7)))
+##REPL_EXEC##

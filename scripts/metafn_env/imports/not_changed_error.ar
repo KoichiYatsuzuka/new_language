@@ -1,0 +1,12 @@
+# import した宣言は読むだけ: `^Engine` を渡しても、元のクラスは変わらない
+from .part_mods.parts import Engine, new_key
+
+exprconst !fn add(m: meta_class) -> None:
+    quote code:
+        class Added:
+            let x: int
+
+add(^Engine)
+
+fn use(let e: Engine) -> int:
+    return e.x  # wants: error "no member"

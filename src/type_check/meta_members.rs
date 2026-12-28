@@ -191,7 +191,7 @@ pub const CODE_MEMBERS: &[MetaMember] = &[
 pub const TYPE_MEMBERS: &[MetaMember] = &[
     element("name", &[], MetaType::Str, "型の名前（`\"list[int]\"`）"),
     element("without_values", &[], MetaType::Type, "値テンプレートを除いた型（`list[int]<|N|>` なら `list[int]`）"),
-    element("class_info", &[], MetaType::OptionMeta(Class), "このファイルのクラス・trait・enum なら、そのメタ情報（ほかの型は `None`）"),
+    element("class_info", &[], MetaType::OptionMeta(Class), "クラス・trait・enum なら、そのメタ情報（import したものも。ほかの型は `None`）"),
 ];
 
 impl Projection {

@@ -328,6 +328,10 @@ pub(super) fn expand_stmts(
         }
         register_reshaped(ex, &out, ctx);
 
+        if ctx == Context::TopLevel {
+            out.splice(out_len_before..out_len_before, ex.home_imports.take());
+        }
+
         // テンプレートとクラスの宣言を覚える。テンプレートの宣言より前に書かれていた具体化は
         // ここで作り、宣言の後ろに置く（タスク 2-14）。
         if ctx == Context::TopLevel {

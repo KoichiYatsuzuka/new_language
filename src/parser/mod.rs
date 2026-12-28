@@ -125,6 +125,8 @@ pub struct Parser {
     ambiguous_names: HashSet<String>,
     /// クラス・trait・`enum` などの名前（`C`・import した `m.C`）。メンバーの `C.reg[k]()` は添字の呼び出し（open_bugs.md #149）。
     known_classes: HashSet<String>,
+    /// `import` したモジュールの名前（`^p.Engine` の `p.` を宣言の名前と読む）
+    meta_modules: crate::module_names::ModuleNames,
     /// Names declared with `protocol` — instantiation of these is a parse-time error.
     known_protocols: HashSet<String>,
     /// 現在パース中のファイルのディレクトリ（相対 import の起点・[`crate::module_path`]）。
@@ -268,6 +270,7 @@ impl Parser {
             known_variables,
             ambiguous_names,
             known_classes,
+            meta_modules: Default::default(),
             known_protocols: HashSet::new(),
             source_dir: resolved.clone(),
             has_source_dir,
@@ -405,6 +408,11 @@ impl Parser {
     pub(crate) fn set_known_traits(&mut self, known: std::collections::HashMap<String, TraitInfo>, imported: crate::trait_home::ImportedTraits) {
         self.known_traits.extend(known);
         self.imported_traits = imported;
+    }
+
+    /// 展開器が置いたコードから見えるモジュールの名前を渡す。パースを始める前に呼ぶ。
+    pub(crate) fn set_meta_modules(&mut self, names: crate::module_names::ModuleNames) {
+        self.meta_modules = names;
     }
 
     /// 展開器が置いたコードから見えるテンプレートと、テンプレートのメソッドの名前を渡す。パースを始める前に呼ぶ。

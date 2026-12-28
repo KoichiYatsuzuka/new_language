@@ -1,0 +1,22 @@
+# テンプレートの制約に、モジュールの名前を通した trait を書く（`[T: m.Named]`・関数・クラス・継いだ trait のメソッド。metafn_env_plan.md 8-3・2026-12-29）
+from ....lib.check import check_eq
+import .imported_mods.heir as h
+from .imported_mods.heir import show
+
+class A(h.Named):
+    let z: int
+
+# 継いだテンプレートのメソッド `conv[T: Named]` の `Named` は、trait を宣言したファイルの名前（使う側に `Named` は無い）
+class C(h.Conv):
+    let z: int
+
+fn twice[T: h.Named](let t: T) -> str:
+    return t.name + t.name
+
+class Box[T: h.Named]:
+    let item: T
+    fn label(self) -> str:
+        return self.item.name
+
+check_eq([twice[A](A("a", 1)), show[A](A("b", 1)), Box[A](A("c", 1)).label()], ["aa", "b", "c"], "a constraint through a module")
+check_eq(C(1).conv[A](A("d", 1)), "d", "the constraint of an inherited template method")

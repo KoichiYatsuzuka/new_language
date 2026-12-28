@@ -1,0 +1,41 @@
+# 使う側が import していない名前（`Key`・`LIMIT`・`clamp`・`is_small`）と、同じ名前の別の宣言があっても、元のものを指す
+from ....gate.lib.check import check_eq
+from .part_mods.parts import Engine, new_key
+
+class Key:
+    let other: str
+
+const LIMIT = 1000
+
+fn clamp(let n: int) -> int:
+    return -1
+
+exprconst !fn mirror(m: meta_class) -> None:
+    mut out = code:
+    for f in m.methods:
+        if f.name == "opens":
+            out = out + code:
+                fn opens(let e: Engine, let key: <! f.params[1].type !>) -> bool:
+                    return e.opens(key)
+        elif f.name == "to":
+            out = out + code:
+                fn to_default(let n: int = <! f.params[1].default !>) -> int:
+                    return n
+                fn fits(let n: int) -> bool:
+                    return <! f.preconditions[0] !>
+        elif f.name == "rev":
+            out = out + code:
+                fn by_default(let n: int = <! f.params[1].default !>) -> int:
+                    return n
+        elif f.name == "keys":
+            out = out + code:
+                fn keys_of(let e: Engine) -> <! f.return_type !>:
+                    return e.keys()
+    quote out
+
+mirror(^Engine)
+let e = Engine(1, new_key(3))
+check_eq([opens(e, new_key(3)), opens(e, new_key(4))], [True, False], "a type that this file does not import")
+check_eq([to_default(), by_default()], [10, 10], "default values read the names of their own file")
+check_eq([fits(99), fits(100)], [True, False], "a condition calls a function of its own file")
+check_eq(len(keys_of(e)), 1, "a type inside a container")

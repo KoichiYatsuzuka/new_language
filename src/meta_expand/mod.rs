@@ -56,10 +56,10 @@ pub(crate) use code::{canonical_type, exprs_of};
 use apply::{decorator_label, CHECKED};
 use walk::expand_stmts;
 
-use crate::ast::{CodeLine, Stmt};
+use crate::ast::{CodeLine, CodePiece, Stmt};
 use crate::interpreter::{value::ShRc, Interpreter, Value};
 use crate::parser::{Parser, TraitInfo};
-use crate::token::Span;
+use crate::token::{Span, Token};
 
 /// 展開器が最初に読み込む前口上（設計書 タスク 3-1）。
 ///
@@ -304,6 +304,8 @@ struct Expander {
     /// 今の文（クラスか trait）が、展開でメンバーの変わったものだったか。立っていれば、展開した後の形で登録し直す。後ろの `^クラス` が、
     /// 足されたメンバーと、展開の後に作った `__init__` を読めるようにするため（open_bugs.md #4・2026-12-28）。
     reshaped: bool,
+    /// 置いたコードが使う隠れた別名の `import` 文。今の最上位の文の前に足す。
+    home_imports: std::cell::RefCell<Vec<Stmt>>,
     /// 今のファイルがどこかで `checked` というメタ関数を宣言しているか（組み込みの [`CHECKED`] より優先する）。
     own_checked: bool,
     /// 展開時の単相化の状態（タスク 2-8）。テンプレートは**枠ごと**、具体化の数は全体で 1 つ。
@@ -330,6 +332,7 @@ impl Expander {
             module_cache: std::collections::HashMap::new(),
             owner: None,
             reshaped: false,
+            home_imports: Default::default(),
             own_checked: false,
             mono,
         }
@@ -370,12 +373,30 @@ impl Expander {
 
     /// 置き先の文脈に合わせて `Code` を文へ戻す（採番は本体と共有）。
     fn place(&self, code: &[CodeLine], ctx: Context) -> Result<Vec<Stmt>, String> {
+        let mut names = code.iter().flat_map(|l| &l.pieces).filter_map(|p| if let CodePiece::Token(t) = p { Some(&t.token) } else { None });
+        let has_caret = names.clone().any(|t| *t == Token::Caret);
+        let handle = self.interp.meta_prefix_handle();
+        let before = handle.borrow();
+        let mut modules = crate::module_names::ModuleNames::default();
+        if has_caret {
+            before.iter().for_each(|st| modules.note(st));
+        }
+        // `import` した宣言のメタ情報から来た型と `Code` は、元のモジュールを隠れた別名を通して読む（metafn_env_plan.md D-14）
+        let mut imports = self.home_imports.borrow_mut();
+        while let Some(alias) = names.by_ref().find_map(|t| if let Token::Ident(n) = t { Some(n).filter(|n| crate::module_path::is_home_alias(n)) } else { None }) {
+            let binds = |st: &Stmt| matches!(st, Stmt::Import { bind: Some(b), .. } if b.name == *alias);
+            if !before.iter().chain(imports.iter()).any(binds) {
+                imports.extend(self.interp.meta_file().import_stmt(alias));
+            }
+        }
+        drop(imports);
         let templates = &self.mono.templates;
         let visible = code::Visible {
             traits: &self.known_traits,
             imported: &templates.traits,
             templates: templates.spellings(),
             methods: &self.mono.method_names,
+            modules,
             owner: self.owner.as_deref().filter(|_| ctx == Context::TypeBody),
         };
         code::code_to_stmts(code, ctx, Some(std::rc::Rc::clone(&self.node_counter)), Some(visible))
@@ -750,7 +771,7 @@ fn expand_with(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String>
 
 /// 前口上とフラグの準備が済んだ展開器で、最上位の文の列を展開する（プログラム全体・REPL のブロック共通）。
 fn expand_body(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String> {
-    prescan_runtime_names(ex, &stmts);
+    prescan_runtime_names(ex, "", &stmts);
     ex.mono.scan_type_names(&stmts);
     let mut out = expand_stmts(ex, stmts, Context::TopLevel, std::rc::Rc::new(Vec::new()))?;
     monomorph::finish(&mut ex.mono, &mut out)?;
@@ -767,12 +788,14 @@ fn expand_body(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String>
 /// 診断専用の先行走査（設計書 §1.8 / タスク 3-0）。展開の可否や結果には影響しない。
 ///
 /// ⚠ モジュールの枠でも同じものを作る（タスク 2-12）。枠ごとに入れ替える。
-fn prescan_runtime_names(ex: &mut Expander, stmts: &[Stmt]) {
+fn prescan_runtime_names(ex: &mut Expander, module: &str, stmts: &[Stmt]) {
     let tags = stmts.iter().filter_map(|st| match st {
         Stmt::TagDef { name, .. } => Some(name.clone()),
         _ => None,
     });
-    ex.interp.meta_swap_tags(tags.collect());
+    let mut names = std::collections::HashSet::new();
+    stmts.iter().for_each(|st| crate::decl_names::each_declared_name(st, &mut |n, _, _| names.extend([n.to_string()])));
+    ex.interp.meta_swap_file(std::rc::Rc::new(crate::meta_home::MetaFile::new(module.to_string(), tags.collect(), names)));
     ex.own_checked = stmts.iter().any(|st| matches!(st, Stmt::MetaFnDef { name, .. } if name == CHECKED));
     for st in stmts {
         // ⚠ `const` は展開時に読めるはず（設計書 §1.7）なので**実行時の名前ではない**。

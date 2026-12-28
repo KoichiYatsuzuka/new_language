@@ -311,26 +311,10 @@ impl Interpreter {
             // `^対象`（設計書 §1.5 / タスク 4-0）。展開器が埋めた宣言表から引く。
             // ⚠ 通常実行では表が空なので、必ず「宣言されていない」と言って落ちる。
             //   1-3 の位置制限で通常コードには書けないので、ここへ来るのは展開漏れだけ。
-            Expr::MetaInfo(target) => match &**target {
-                Expr::Ident { name, .. } => self
-                    .meta_lookup(name)
-                    .ok_or_else(|| self.meta_lookup_error(name)),
-                // `^Box[int]` — 展開時の単相化（タスク 2-8）が置いた宣言 `Box[int]` を引く。
-                Expr::TemplateInstantiate { base, type_args }
-                    if matches!(**base, Expr::Ident { .. }) =>
-                {
-                    let Expr::Ident { name, .. } = &**base else {
-                        unreachable!("checked by the guard")
-                    };
-                    let n = crate::template_subst::instance_name(name, type_args);
-                    self.meta_lookup(&n).ok_or_else(|| self.meta_lookup_error(&n))
-                }
+            Expr::MetaInfo(target) => match crate::template_subst::meta_target(target) {
+                Some(name) => self.meta_lookup(&name).ok_or_else(|| self.meta_lookup_error(&name)),
                 // ⚠ それ以外の式は対象にできない。黙って別のものを返すより、扱えないと言う。
-                _ => Err(
-                    "MetaError: `^` takes a declared name or a template instantiation \
-                     (such as `^Point` or `^Box[int]`)"
-                        .to_string(),
-                ),
+                None => Err(crate::template_subst::NOT_META_TARGET.to_string()),
             },
             Expr::Int(n) => Ok(Value::Int(*n)),
             Expr::Float(f) => Ok(Value::Float(*f)),

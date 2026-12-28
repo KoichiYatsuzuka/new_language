@@ -10,6 +10,7 @@
 //
 // ⚠ 見るのは書いてあるものだけ。`quote` で置いたメタ関数の本体・呼び出し・装飾子は、展開のときに確かめる（`Expander::call_for_code`）。
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use super::{decorator_label, ordinary};
@@ -103,6 +104,7 @@ fn check_file(stmts: &[Stmt], earlier: &[Stmt], types: Option<&mut meta_bodies::
     for st in stmts {
         add(st, true, &mut view, &mut scope);
     }
+    note_imported_kinds(stmts, earlier, &mut scope.kinds);
     let known = Known::of(&view, earlier.iter().chain(stmts));
     stmts.iter().for_each(|st| known.uses(st, &mut scope.uses));
     meta_bodies::check(&view, scope, types)
@@ -260,6 +262,21 @@ pub(super) fn as_fn(def: &Stmt, name: &str, body: Vec<Stmt>) -> Option<Stmt> {
         is_abstract: false,
         access: crate::ast::Accessibility::Public,
     })
+}
+
+/// `stmts` の中で `^` を当てた、`import` した宣言の種別。
+fn note_imported_kinds(stmts: &[Stmt], earlier: &[Stmt], kinds: &mut HashMap<String, MetaKind>) {
+    let mut targets = Vec::new();
+    ordinary::each_meta_target(stmts, &mut |target| {
+        let base = if let Expr::TemplateInstantiate { base, .. } = target { base } else { target };
+        targets.extend(base.dotted_path());
+    });
+    let all: Cow<[Stmt]> = if earlier.is_empty() { stmts.into() } else { earlier.iter().chain(stmts).cloned().collect() };
+    for name in targets {
+        if let Some((_, kind)) = crate::meta_home::imported_decl(&all, &name).and_then(declared_kind) {
+            kinds.insert(name, kind);
+        }
+    }
 }
 
 /// `st` が宣言する名前の、`^名前` の種別。

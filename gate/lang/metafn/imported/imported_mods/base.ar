@@ -1,0 +1,12 @@
+# `shows.ar` が使う名前を持つモジュール（使う側のファイルは一部だけ import する）
+const N = 4
+class Tag:
+    let n: int
+trait Named:
+    let name: str
+    fn hi(self) -> str:
+        return f"{self.name}:{PREFIX}"
+const PREFIX = "p"
+tag Small by is_small
+fn is_small(let n: int) -> bool:
+    return n < 10

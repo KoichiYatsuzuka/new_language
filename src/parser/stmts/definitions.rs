@@ -39,13 +39,8 @@ impl Parser {
                 // bare `except:`
                 (None, None, 0)
             } else {
-                let mut type_name = self.expect_ident()?;
-                // 修飾名（`except m.Err:` / `except a.b.Err:`・タスク 4-3）。照合は `is` と同じ経路。
-                while *self.current() == Token::Dot {
-                    self.advance();
-                    type_name.push('.');
-                    type_name.push_str(&self.expect_ident()?);
-                }
+                // 修飾名（`except m.Err:` / `except a.b.Err:`・タスク 4-3）も。照合は `is` と同じ経路。
+                let type_name = self.parse_dotted_name()?;
                 let mut name_tok = self.pos + 1; // `as` の次のトークン
                 let alias = if *self.current() == Token::As {
                     self.advance();

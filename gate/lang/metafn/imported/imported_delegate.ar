@@ -1,0 +1,28 @@
+# import したクラスのフィールドに `!delegate`: 既定値・条件・型・`gen` は元の宣言のとおり（metafn_env_plan.md D-14・2026-12-29）
+from ....lib.check import check_eq
+from std_lib.class_tools import delegate
+from .imported_mods.parts import Engine, new_key
+import .imported_mods.parts as p
+
+class Car:
+    let name: str
+    !delegate
+    mut engine: Engine
+
+class Boat:
+    !delegate
+    mut engine: p.Engine
+
+mut c = Car("ann", Engine(1, new_key(7)))
+c.rev()
+check_eq(c.engine.rpm, 11, "a default value that reads a constant of the other file")
+mut got = 0
+if p.is_small(5):
+    got = c.to(5)
+check_eq(got, 5, "a method with a condition that calls a function of the other file")
+check_eq([c.opens(new_key(7)), len(c.keys()) == 1], [True, True], "a class this file does not import")
+check_eq([i for i in c.steps(3)], [0, 1, 2], "a generator")
+check_eq(c.level(), p.Level.High, "an enum member as a default value")
+mut b = Boat(Engine(1, new_key(7)))
+b.rev(2)
+check_eq(b.engine.rpm, 3, "a field typed through the module")

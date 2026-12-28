@@ -26,6 +26,9 @@ if (!loadFrontend(extDir, wasm)) {
 }
 P.loadPrelude();
 
+/** この間に作る文書は `folder` にあるファイルとして解析する（相対の import を読ませる）。null は保存していない文書。 */
+let folder = null;
+
 /** メモリ上の文書（保存も実行もしていない文書として解析する）。 */
 class Doc {
     constructor(text) {
@@ -33,9 +36,10 @@ class Doc {
         Doc.count = (Doc.count || 0) + 1;
         this.version = 1;
         this.languageId = 'arrow';
-        const name = `untitled:metafn_env_${Doc.count}.ar`;
+        const file = `metafn_env_${Doc.count}.ar`;
+        const name = folder === null ? `untitled:${file}` : path.join(folder, file);
         this.fileName = name;
-        this.uri = { scheme: 'untitled', fsPath: name, toString: () => name };
+        this.uri = { scheme: folder === null ? 'untitled' : 'file', fsPath: name, toString: () => name };
         this.lineCount = this._lines.length;
     }
     lineAt(l) { return { text: this._lines[l] ?? '', range: null }; }
@@ -177,7 +181,16 @@ const USE_LIB = 'from std_lib.class_tools import delegate\nclass Engine:\n    le
 diagnostics('lib', 'a decorator of `std_lib`', USE_LIB + 'class Car:\n    !delegate\n    let engine: Engine\nlet n: int = Car(Engine(1)).speed()\n', null);
 hover('lib', 'the signature of `delegate`', USE_LIB + 'class Car:\n    !dele@@gate\n    let engine: Engine\n', 'delegate', 'meta_member');
 completion('lib', 'an imported decorator after `!`', USE_LIB + 'class Car:\n    !@@\n    let engine: Engine\n', '+delegate +checked -Engine');
-completion('lib', 'an imported name is not offered after `^`', USE_LIB + 'deco(^@@)\n', '+Engine -delegate');
+completion('lib', 'an imported metafunction is not offered after `^`', USE_LIB + 'deco(^@@)\n', '+Engine -delegate');
+
+// ── import した宣言（D-14）────────────────────────────────────────────────────────────────────
+folder = path.join(__dirname, 'imports');
+const PARTS = 'from .part_mods.parts import Engine\nimport .part_mods.parts as p\n';
+completion('imports', 'an imported class and a module after `^`', PARTS + 'let k = 1\nprint(^@@)\n', '+Engine +p +k -print -let');
+completion('imports', 'the names of a module after `^p.`', PARTS + 'print(^p.@@)\n', '+Engine +Level +Meters');
+diagnostics('imports', '`!delegate` of an imported class', 'from std_lib.class_tools import delegate\n' + PARTS + 'class Car:\n    !delegate\n    mut engine: p.Engine\nmut c = Car(Engine(1, p.Key(1)))\nc.rev()\nlet s: str = c.level()@@\n', "'s'");
+hover('imports', 'an imported class after `^`', PARTS + 'let k = 1\nprint(^Eng@@ine)\n', 'Engine');
+folder = null;
 
 // ── 目標 6: `<! !>` の括弧 ─────────────────────────────────────────────────────────────────
 const conf = JSON.parse(fs.readFileSync(path.join(extDir, 'language-configuration.json'), 'utf8').replace(/^\uFEFF/, ''));

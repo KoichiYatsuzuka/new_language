@@ -97,6 +97,17 @@ fn splice_tokens(v: &Value, span: &Span) -> Result<Vec<Spanned>, String> {
             return Ok(vec![Spanned { token: Token::Str(s.to_string()), span: Span::unknown() }]);
         }
     }
+    // `p.Named`（`import` したテンプレートの `.constraints` など）は、`.` でつないだ名前になる
+    if let Value::Str(s) = v {
+        if s.contains('.') {
+            let mut out = Vec::new();
+            for word in s.split('.') {
+                out.extend((!out.is_empty()).then_some(Token::Dot));
+                out.push(Token::Ident(checked_identifier(word).map_err(|_| not_a_name(s))?));
+            }
+            return Ok(out.into_iter().map(|token| Spanned { token, span: span.clone() }).collect());
+        }
+    }
     let token = match v {
         // ⚠ `str` は**識別子**になる（文字列リテラルではない）。設計書 §1.4 の一段目。
         //   名前を組み立てて差し込むのがスプライスの主用途なので、ここが既定。
@@ -261,11 +272,15 @@ fn checked_identifier(s: &str) -> Result<String, String> {
     if ok {
         return Ok(s.to_string());
     }
-    Err(format!(
+    Err(not_a_name(s))
+}
+
+fn not_a_name(s: &str) -> String {
+    format!(
         "`<! !>` spliced the str {s:?}, which is not a single identifier. \
          A spliced str becomes a name (a variable, function or type name); \
          composite types such as `list[int]` cannot be built from a str"
-    ))
+    )
 }
 
 /// 置いた所で見えている名前のうち、パーサが読み方を決めるのに使うもの。
@@ -276,6 +291,8 @@ pub(super) struct Visible<'a> {
     /// テンプレートの名前と、テンプレートのメソッドの名前（`Box[int]` / `c.conv[int]` を添字でなく具体化と読む）
     pub(super) templates: Vec<String>,
     pub(super) methods: &'a std::collections::HashSet<String>,
+    /// `^p.Engine` の `p` になる、モジュールの名前
+    pub(super) modules: crate::module_names::ModuleNames,
     /// クラスの本体に置くとき、そのクラスの宣言（本体は空）
     pub(super) owner: Option<&'a Stmt>,
 }
@@ -405,6 +422,7 @@ pub(super) fn code_to_stmts(
     if let Some(v) = visible {
         parser.set_known_traits(v.traits.clone(), v.imported.for_placed_code());
         parser.set_known_templates(v.templates, v.methods);
+        parser.set_meta_modules(v.modules);
     }
     let parsed = match ctx {
         Context::TopLevel => parser.parse_program(),

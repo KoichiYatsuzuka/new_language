@@ -1,0 +1,52 @@
+# 中継と写しの相手: 型・既定値・本体・条件が、このファイルと `base.ar` の名前を使う
+from .base import Tag, Named
+from . import base
+const LIMIT = 3
+new_type Meter: float
+fn double(let n: int) -> int:
+    return n * 2
+class Show(Named):
+    let tag: base.Tag
+    let m: Meter
+    fn text(self, let pre: str = f"<{LIMIT}>") -> str:
+        let xs = [double(i) for i in range(LIMIT)]
+        for LIMITS in range(2):
+            pass
+        return f"{pre}{self.name}{xs}{double(LIMIT)}"
+    fn pick[T: Named](self, let t: T) -> str:
+        return t.name
+    fn kind(self, let x: Option[Tag]) -> bool:
+        match x:
+            is Tag:
+                return True
+            case _:
+                return False
+    fn err(self) -> None:
+        raise ValueError("no")
+    fn use(let self, let f: function[Tag]->int, let d: dict[str, list[Tag]]) -> int:
+        try:
+            return f(d["a"][0])
+        except KeyError as e:
+            return LIMIT
+    static fn make(let n: int) -> Tag:
+        return Tag(n)
+    fn row(self, let xs: list[int]<|LIMIT|>) -> int:
+        return len(xs)
+class Vec<|K: int|>:
+    let xs: list[int]<|K|>
+    fn at(self, let i: int) {0 <= i and i < K} -> int:
+        return self.xs[i]
+class Cell[T]:
+    let item: T
+    fn dup(self) -> Self:
+        return self
+    fn both(self, let o: Self) -> tuple[T, T]:
+        return (self.item, o.item)
+class Pt<|K: int|>:
+    let xs: list[int]<|K|>
+    fn dup(self) -> Self:
+        return self
+class One:
+    let n: int
+    fn dup(self) -> Self:
+        return self

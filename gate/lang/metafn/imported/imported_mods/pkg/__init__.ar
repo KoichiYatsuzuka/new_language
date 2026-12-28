@@ -1,0 +1,3 @@
+# パッケージの中の宣言
+class Top:
+    let t: int

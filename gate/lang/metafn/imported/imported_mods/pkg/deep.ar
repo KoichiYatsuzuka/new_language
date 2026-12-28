@@ -1,0 +1,6 @@
+from ..keys import Key
+
+class Deep:
+    let key: Key
+    fn num(self) -> int:
+        return self.key.num

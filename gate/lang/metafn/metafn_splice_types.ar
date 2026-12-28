@@ -1,0 +1,53 @@
+# `^` から読んだ型を差し込む: 関数型（`let` / `mut` の仮引数つき）と `Self`（metafn_env_plan.md 8-3・2026-12-29）
+from ...lib.check import check_eq
+from std_lib.class_tools import delegate
+
+class Tag:
+    let n: int
+
+class A:
+    let z: int
+    fn use(self, let f: function[Tag]->int, let g: function[let int, mut Tag]->int, let h: function[mut Tag]->int) -> int:
+        return f(Tag(1)) + self.z
+
+exprconst !fn put_calls(m: meta_class) -> None:
+    for f in m.methods:
+        if f.name == "use":
+            quote code:
+                fn both(let q: <! f.params[1].type !>, let r: <! f.params[3].type !>) -> int:
+                    mut t = Tag(4)
+                    return q(Tag(3)) * 10 + r(t)
+
+put_calls(^A)
+
+fn number(let x: Tag) -> int:
+    return x.n
+
+check_eq(both(number, number), 34, "function types")
+
+class P:
+    let n: int
+    fn dup(self) -> Self:
+        return P(self.n + 1)
+    fn same(let self: Self, let o: Self) -> bool:
+        return self.n == o.n
+
+class LCell[T]:
+    let item: T
+    fn dup(self) -> Self:
+        return self
+
+class W:
+    !delegate
+    let p: P
+
+class D:
+    !delegate
+    let c: LCell[int]
+
+let w = W(P(1))
+let q: P = w.dup()
+check_eq(q.n, 2, "`Self` is the class of the field")
+check_eq([w.same(P(1)), w.same(q)], [True, False], "`self: Self` is the receiver")
+let l: LCell[int] = D(LCell[int](7)).dup()
+check_eq(l.item, 7, "`Self` of a template instance")

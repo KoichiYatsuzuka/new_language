@@ -93,7 +93,7 @@ class Uses<|M: int|>:
 
 check_eq(Uses<|2|>(V<|2|>([1, 2])).at(1), 2, "the values of the type")
 
-# `^クラス` から読んだフィールドも同じ。前に宣言していないクラス・import したクラスは `None`
+# `^クラス` から読んだフィールドも同じ。前に宣言していないクラスは `None`。import した型は、このファイルの型と同じに読める（D-14）
 class Later:
     let a: Next
     let b: Imported
@@ -103,9 +103,9 @@ class Next:
     let x: int
 
 exprconst !fn of_fields(m: meta_class) -> None:
-    let texts = [described(f) + " in " + f.owner.name for f in m.fields]
+    let texts = [described(f, f.name == "b") + " in " + f.owner.name for f in m.fields]
     quote code:
         let found = <! literal(" / ".join(texts)) !>
 
 of_fields(^Later)
-check_eq(found, "a: Next in Later / b: none in Later / c: Part size->int in Later", "fields of `^`")
+check_eq(found, "a: Next in Later / b: Shade Dark+Light in Later / c: Part size->int in Later", "fields of `^`")

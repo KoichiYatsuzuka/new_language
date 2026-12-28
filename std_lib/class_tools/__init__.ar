@@ -203,11 +203,14 @@ exprconst fn _relay(m: meta_function, field: str, is_gen: bool) -> Code:
 #   （クラスのものが残る）。フィールドが `let` なら、`mut self` のメソッドも中継しない（呼べないため）。
 # - `__str__` / `__eq__` / `__len__` などの特殊メソッドは、`!delegate(special=True)` と書いたときだけ中継する。
 # - 2 つのフィールドに付けてよい。同じ名前を足せばエラーになる（クラスに同じ名前のメソッドを書けば、それが残る）。
-# - ⚠ フィールドの型は、同じファイルで前に宣言したクラス・trait だけ（import したクラスのフィールドには付けられない）。
+# - フィールドの型は、前に宣言したか import したクラス・trait。import したクラスの型・既定値・条件の中の名前は、元のファイルのものを指す
+#   （このファイルが import していなくてよい）。元のクラスの宣言は変わらない。
+# - ⚠ 外部言語のクラス（`import[py]` など）の既定値のある引数は、既定値の式が分からないので、そのメソッドを足すとエラーになる。クラスに同じ
+#   名前のメソッドを書けば、それが残る。
 exprconst !fn delegate(m: meta_member, special: bool = False) -> None:
     let part = m.type.class_info
     if part is None:
-        compile_error("delegate: the type '" + m.type.name + "' of the field '" + m.name + "' is not a class declared before in this file")
+        compile_error("delegate: the type '" + m.type.name + "' of the field '" + m.name + "' is not a class (a class of this file must be declared before it)")
     let owner = m.owner
     let own = [f.name for f in owner.methods] + [f.name for f in owner.gen_methods]
     mut added = code:

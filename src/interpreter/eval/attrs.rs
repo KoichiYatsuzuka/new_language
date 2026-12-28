@@ -269,7 +269,7 @@ impl Interpreter {
             // （`^` の `.type` は型の値を返すので、文字列としては `.name` で取り出す）。
             Value::Type(t) => match attr {
                 // `__name__` / `__qualname__` は Python の名前（`type(3).__name__` は `int`・タスク 2-2）。
-                "name" | "__name__" | "__qualname__" => Ok(Value::str(&*crate::dep_syntax::without_bound(crate::builtin_names::builtin_instance_base(t).unwrap_or(t)))),
+                "name" | "__name__" | "__qualname__" => Ok(Value::str(&*crate::module_path::shown_type(&crate::dep_syntax::without_bound(crate::builtin_names::builtin_instance_base(t).unwrap_or(t))))),
                 // メタ関数の中だけ: 値テンプレートを除いた型（`list[int]<|N|>` なら `list[int]`・metafn_env_plan.md 4-2）
                 "without_values" if self.is_meta_expanding() => Ok(Value::Type(crate::dep_syntax::strip_values(t).into_owned())),
                 "class_info" if self.is_meta_expanding() => value::class_info(self, t),

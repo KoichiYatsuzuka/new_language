@@ -326,6 +326,7 @@ describe[MyInt](MyInt(1))
 ```
 
 - 型パラメータは `[T]`、制約付きは `[T: Trait]`、複数の制約は `[T: A and B]` と書きます。
+  別のモジュールの trait は `[T: m.Trait]` と書けます（`import m`）。
 - **呼ぶときは型引数を明示します**（`identity(42)` は静的なエラー `template 'identity' must be called with explicit type arguments`）。
   値として読むときも同じです（`let f = identity` はエラー、`let f = identity[int]` と書く）。
 - 具体化（`identity[int]`）は**実行の前（展開時）**に、普通の関数として作ります。同じ型引数の具体化は 1 つだけです

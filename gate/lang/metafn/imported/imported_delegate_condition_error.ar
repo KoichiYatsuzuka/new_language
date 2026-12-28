@@ -1,0 +1,10 @@
+# import したクラスの前提条件も、中継したメソッドの呼び出しで照らす（metafn_env_plan.md D-14・2026-12-29）
+from std_lib.class_tools import delegate
+from .imported_mods.parts import Engine
+
+class Car:
+    !delegate
+    mut engine: Engine
+
+fn go(mut c: Car, let n: int) -> int:
+    return c.to(n)  # expect: static ConditionUnproven "is_small"

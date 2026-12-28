@@ -1,0 +1,3 @@
+# template_module_constraint.ar が使う trait
+trait Named:
+    let name: str

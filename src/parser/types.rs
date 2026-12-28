@@ -35,7 +35,7 @@ impl Parser {
     /// テンプレートパラメータ列 `[T1: Trait1 and Trait2, T2: Trait3]` をパースする。
     ///
     /// 現在のトークンが `[` でない場合は空のベクタを返す（テンプレートなし）。
-    /// 各パラメータは `名前: トレイト1 [and トレイト2 ...]` の形式。
+    /// 各パラメータは `名前: トレイト1 [and トレイト2 ...]` の形式（トレイトは `m.Named` とも書ける）。
     ///
     /// # 戻り値
     /// `TemplateParam` のリスト（テンプレートパラメータがない場合は空 Vec）
@@ -55,11 +55,11 @@ impl Parser {
             // `: constraint` は省略可能。省略した場合は制約なし。
             let constraints = if *self.current() == Token::Colon {
                 self.advance(); // consume `:`
-                let mut cs = vec![self.expect_ident()?];
+                let mut cs = vec![self.parse_dotted_name()?];
                 // `and` で複数のトレイト制約を結合: `T: TraitA and TraitB`
                 while *self.current() == Token::And {
                     self.advance();
-                    cs.push(self.expect_ident()?);
+                    cs.push(self.parse_dotted_name()?);
                 }
                 cs
             } else {
@@ -470,8 +470,14 @@ impl Parser {
                 let mut auto_idx = 1usize;
                 while *self.current() != Token::RBracket && *self.current() != Token::Eof {
                     let prefix = self.parse_mut_or_let();
+                    let auto = format!("param{auto_idx}");
+                    // この関数が返した綴り（`^` の `.type` を差し込んだもの）には、自動で付けた名前がある
+                    if matches!(self.current(), Token::Ident(n) if *n == auto) && *self.peek1() == Token::Colon {
+                        self.advance();
+                        self.advance();
+                    }
                     let ty = self.parse_type_expr()?;
-                    params.push(format!("{prefix} param{auto_idx}:{ty}"));
+                    params.push(format!("{prefix} {auto}:{ty}"));
                     auto_idx += 1;
                     self.skip_comma();
                 }

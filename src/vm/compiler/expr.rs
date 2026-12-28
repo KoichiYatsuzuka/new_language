@@ -187,24 +187,13 @@ impl Compiler {
     ///   ツリーウォーク側では MetaError という食い違いになる（`compile_ident` の解放済みの `for` の変数
     ///   と同じ理由）。force_gate も `VmForceError` 0 件を要求している。
     fn emit_meta_info(&mut self, target: &Expr) {
-        let name = match target {
-            Expr::Ident { name, .. } => Some(name.clone()),
-            // `^Box[int]` — 展開時の単相化（タスク 2-8）が置いた宣言 `Box[int]` を引く。
-            Expr::TemplateInstantiate { base, type_args } => match &**base {
-                Expr::Ident { name, .. } => Some(crate::template_subst::instance_name(name, type_args)),
-                _ => None,
-            },
-            _ => None,
-        };
-        match name {
+        match crate::template_subst::meta_target(target) {
             Some(name) => {
                 let n = self.out.add_name(&name);
                 self.out.emit(Op::MetaInfo(n));
             }
             // それ以外の式は対象にできない。
-            None => self
-                .out
-                .emit_fail("MetaError: `^` takes a declared name or a template instantiation (such as `^Point` or `^Box[int]`)"),
+            None => self.out.emit_fail(crate::template_subst::NOT_META_TARGET),
         }
     }
 

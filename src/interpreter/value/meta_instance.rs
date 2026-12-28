@@ -3,6 +3,7 @@
 // `^V<|3|>` は、`^V` の写しで、値テンプレート `N` を読む所（フィールド・仮引数・戻り値の型と、メソッドの条件）を `3` に置き換えたもの。
 // 型変数を置き換えた具体化（`^Box[int]`）と同じ形で読める。
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::core::Value;
@@ -35,11 +36,11 @@ pub(super) fn with_values(m: &MetaValue, values: &[Value]) -> Result<Value, Stri
         }
         given.push((p.name.clone(), value));
     }
-    Ok(given_to(m, decl, given))
+    given_to(m, decl, given)
 }
 
-/// 型 `t` がこのファイルのクラス・trait・enum なら、そのメタ情報（`f.type.class_info`・metafn_env_plan.md D-13）。`V<|3|>` は、値を与えたもの。
-/// ほかの型・まだ宣言していないもの・import したものは `None`。
+/// 型 `t` がクラス・trait・enum なら、そのメタ情報（`f.type.class_info`・metafn_env_plan.md D-13）。`V<|3|>` は、値を与えたもの。
+/// `import` したクラスも同じ（使う側が `import` していなくてもよい・D-14）。ほかの型・まだ宣言していないものは `None`。
 ///
 /// ⚠ `^V<|3|>` と違い、値は書いたままの式で入れる: `class Holder<|N: int|>` の `let v: V<|N|>` なら、`V` の条件の中に `Holder` の `N` が出る。
 pub(crate) fn class_info(interp: &crate::interpreter::Interpreter, t: &str) -> Result<Value, String> {
@@ -68,7 +69,7 @@ pub(crate) fn class_info(interp: &crate::interpreter::Interpreter, t: &str) -> R
     if wanted.len() != values.len() {
         return Err(format!("MetaError: '{}' takes {} value template(s), but its type '{t}' gives {}", m.name, wanted.len(), values.len()));
     }
-    Ok(given_to(&m, decl, wanted.into_iter().map(|p| p.name).zip(values).collect()))
+    given_to(&m, decl, wanted.into_iter().map(|p| p.name).zip(values).collect())
 }
 
 /// 宣言から値テンプレートを取り外す。
@@ -80,10 +81,14 @@ fn take_values(decl: &mut Stmt) -> Vec<crate::ast::ValueParam> {
 }
 
 /// 値テンプレートを取り外した宣言 `decl`（`m` の写し）に、値を入れたメタ情報。
-fn given_to(m: &MetaValue, mut decl: Stmt, values: Vec<(String, Expr)>) -> Value {
-    let mut give = Give { values };
+fn given_to(m: &MetaValue, mut decl: Stmt, values: Vec<(String, Expr)>) -> Result<Value, String> {
+    let home = m.home.as_ref().map(|home| home.with_values(values.iter().map(|(_, e)| e))).transpose()?.map(Rc::new);
+    let mut give = Give { values, class: None };
     let shown = give.values.iter().map(|(_, e)| crate::dep_syntax::text(e)).collect::<Option<Vec<_>>>().unwrap_or_default().join(", ");
     give.in_header(&mut decl);
+    if matches!(decl, Stmt::ClassDef { .. }) {
+        give.class = Some(HashMap::from([("Self".to_string(), format!("{}<|{shown}|>", m.name))]));
+    }
     if let Stmt::ClassDef { body, .. } | Stmt::TraitDef { body, .. } = &mut decl {
         for mut st in body {
             while let Stmt::MetaDecorated { target, .. } = st {
@@ -92,7 +97,7 @@ fn given_to(m: &MetaValue, mut decl: Stmt, values: Vec<(String, Expr)>) -> Value
             give.in_header(st);
         }
     }
-    Value::Meta(super::ShRc::new(MetaValue { name: format!("{}<|{shown}|>", m.name), decl: Rc::new(decl), ..m.clone() }))
+    Ok(Value::Meta(super::ShRc::new(MetaValue { name: format!("{}<|{shown}|>", m.name), decl: Rc::new(decl), home, ..m.clone() })))
 }
 
 /// 値テンプレートと条件を持てる宣言の `dep`。
@@ -124,6 +129,8 @@ fn literal(v: &Value) -> Option<(Expr, &'static str)> {
 /// 値テンプレートの名前（`N` と `self.N`）を、与えた値に置き換える。
 struct Give {
     values: Vec<(String, Expr)>,
+    /// クラスなら、メンバーの型の `Self` を置き換える、値を与えたクラスの型
+    class: Option<HashMap<String, String>>,
 }
 
 impl Give {
@@ -133,6 +140,9 @@ impl Give {
 
     fn in_type(&self, t: &mut String) {
         *t = crate::dep_syntax::map_names(t, &mut |name, _| self.value(name).and_then(crate::dep_syntax::enclosed));
+        if let Some(class) = &self.class {
+            *t = crate::template_subst::subst_type(t, class);
+        }
     }
 
     /// メタ情報が読む部分: 宣言の型と条件。本体の文は射影に出ない。

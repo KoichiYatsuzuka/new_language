@@ -35,11 +35,11 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
         Projection::Name => Ok(Value::str(m.name.as_str())),
         Projection::Kind => Ok(Value::str(m.kind.name())),
 
-        Projection::Params => Ok(list(params_of(m)?.iter().map(|p| param_record(m, p)).collect::<Result<_, _>>()?)),
-        Projection::Args => Ok(tokens_code(m, relayed_args(params_of(m)?, fn_of(m)?.3, false))),
-        Projection::Kwargs => Ok(tokens_code(m, relayed_args(params_of(m)?, fn_of(m)?.3, true))),
+        Projection::Params => Ok(list(params_of(m)?.iter().enumerate().map(|(i, p)| param_record(m, i, p)).collect::<Result<_, _>>()?)),
+        Projection::Args => Ok(tokens_code(m, relayed_args(m, false)?)),
+        Projection::Kwargs => Ok(tokens_code(m, relayed_args(m, true)?)),
         Projection::ReturnType => Ok(match fn_of(m)? {
-            (_, Some(rt), ..) => type_value(m, rt),
+            (_, Some(rt), ..) => type_value(m, rt)?,
             _ => Value::None,
         }),
         Projection::IsStatic => Ok(Value::Bool(fn_of(m)?.2)),
@@ -50,7 +50,7 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
             // `gen` に条件は書けない
             Stmt::GenDef { .. } => Ok(list(Vec::new())),
             Stmt::FnDef { .. } => {
-                let found = interp.meta_scene(m.owner.as_deref(), |scene| checked::conditions(scene, &m.decl));
+                let found = interp.meta_scene(m.owner.as_deref(), m.home.as_deref(), |scene| checked::conditions(scene, &m.decl));
                 let records = found.map_err(|why| format!("MetaError: {why}"))?.into_iter().map(|c| condition_record(m, c));
                 Ok(list(records.collect::<Result<_, _>>()?))
             }
@@ -60,9 +60,9 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
             // `gen` に条件は書けない
             Stmt::GenDef { .. } => Ok(list(Vec::new())),
             Stmt::FnDef { .. } => {
-                let found = interp.meta_scene(m.owner.as_deref(), |scene| checked::preconditions(scene, &m.decl));
+                let found = interp.meta_scene(m.owner.as_deref(), m.home.as_deref(), |scene| checked::preconditions(scene, &m.decl));
                 let codes = found.map_err(|why| format!("MetaError: {why}"))?.into_iter().map(|e| {
-                    expr_code(m, &e).ok_or_else(|| format!("MetaError: the condition `{}` of '{}' cannot be written as code", crate::dep_syntax::shown(&e), m.name))
+                    expr_code(m, &e)?.ok_or_else(|| format!("MetaError: the condition `{}` of '{}' cannot be written as code", crate::dep_syntax::shown(&e), m.name))
                 });
                 Ok(list(codes.collect::<Result<_, _>>()?))
             }
@@ -77,7 +77,7 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
         Projection::GenMethods => Ok(list(members_of(m, MemberKind::GenMethod)?)),
         Projection::StaticFields => Ok(list(members_of(m, MemberKind::StaticField)?)),
         Projection::TemplateParams => {
-            Ok(list(template_params_of(m)?.iter().map(template_param_record).collect()))
+            Ok(list(template_params_of(m)?.iter().map(|tp| template_param_record(m, tp)).collect()))
         }
         Projection::ValueParams => {
             let dep = match &*m.decl {
@@ -86,8 +86,8 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
                 Stmt::GenDef { .. } | Stmt::EnumDef { .. } => None,
                 _ => return Err(wrong_kind(m, "a class, trait, enum, function or generator")),
             };
-            let one = |p: &crate::ast::ValueParam| record(MetaKind::ValueParam, vec![("name", Value::str(p.name.as_str())), ("type", type_value(m, &p.ty))]);
-            Ok(list(dep.iter().flat_map(|d| &d.values).map(one).collect()))
+            let one = |p: &crate::ast::ValueParam| Ok(record(MetaKind::ValueParam, vec![("name", Value::str(p.name.as_str())), ("type", type_value(m, &p.ty)?)]));
+            Ok(list(dep.iter().flat_map(|d| &d.values).map(one).collect::<Result<_, String>>()?))
         }
         Projection::Bases => Ok(list(
             bases_of(m)?.iter().map(|b| Value::str(&*crate::module_path::shown_type(b))).collect(),
@@ -98,7 +98,7 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
         Projection::VariantValues => Ok(list(interp.enum_values(variants_of(m)?)?.into_iter().map(|(_, v)| Value::Int(v)).collect())),
 
         Projection::BaseType => match &*m.decl {
-            Stmt::NewTypeDef { original, .. } => Ok(type_value(m, original)),
+            Stmt::NewTypeDef { original, .. } => type_value(m, original),
             _ => Err(wrong_kind(m, "a new_type")),
         },
         Projection::Type => binding_or_field_type(m),
@@ -107,7 +107,7 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
 
         Projection::Owner => {
             field_of(m)?;
-            let owner = m.owner.as_ref().and_then(|decl| interp.make_meta_value(&MetaValue::name_of(decl)?, Rc::clone(decl), false, None));
+            let owner = m.owner.as_ref().and_then(|decl| interp.make_meta_value(&MetaValue::name_of(decl)?, Rc::clone(decl), false, None, m.home.clone()));
             owner.ok_or_else(|| format!("MetaError: the class that declares '{}' is not known here", m.name))
         }
 
@@ -216,13 +216,13 @@ fn field_of(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaV
 /// スプライスされたときに壊れた型注釈が黙って通る。
 fn binding_or_field_type(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>) -> Result<Value, String> {
     match &*m.decl {
-        Stmt::Field { type_ann, .. } => Ok(type_value(m, type_ann)),
+        Stmt::Field { type_ann, .. } => type_value(m, type_ann),
         Stmt::Let(_, Some(t), ..) | Stmt::Mut(_, Some(t), ..) | Stmt::Const(_, Some(t), ..) | Stmt::Static(_, Some(t), ..) => {
-            Ok(type_value(m, t))
+            type_value(m, t)
         }
         Stmt::Let(..) | Stmt::Mut(..) | Stmt::Const(..) | Stmt::Static(..) => {
             match &m.binding_type {
-                Some(t) => Ok(type_value(m, t)),
+                Some(t) => type_value(m, t),
                 None => Err(format!(
                     "the type of '{}' could not be inferred at expansion time \
                      (annotate it, e.g. `let {}: int = ...`)",
@@ -315,6 +315,7 @@ fn members_of(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Met
             //   推論は要らない。
             binding_type: None,
             owner: Some(Rc::clone(&m.decl)),
+            home: m.home.clone(),
         })));
     }
     Ok(out)
@@ -356,13 +357,13 @@ fn src_of(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaVal
 /// ⚠ 行の段数は**宣言の先頭からの相対**にする（§1.2 の B-1）。`quote` で置き直したとき、
 /// 置き先の段数に揃えられるように。
 /// ⚠ `Newline` / `Indent` / `Dedent` は行と段数に写して捨てる（`code:` の行と同じ形）。
-fn code_lines_of(r: &crate::ast::SrcRange) -> Vec<CodeLine> {
+fn code_lines_of(tokens: &[crate::token::Spanned]) -> Vec<CodeLine> {
     use crate::token::Token;
     let mut lines: Vec<CodeLine> = Vec::new();
     let mut depth: i32 = 0;
     let mut pieces: Vec<CodePiece> = Vec::new();
     let mut span: Option<crate::token::Span> = None;
-    for t in &r.tokens[r.start..r.end] {
+    for t in tokens {
         match &t.token {
             Token::Indent => depth += 1,
             Token::Dedent => depth -= 1,
@@ -409,7 +410,14 @@ pub fn meta_method(
         if !args.is_empty() {
             return Some(Err("TypeError: code() takes no arguments".to_string()));
         }
-        return Some(src_of(m).map(|r| Value::Code(crate::interpreter::value::ShRc::new(code_lines_of(r)))));
+        return Some(src_of(m).and_then(|r| {
+            let written = &r.tokens[r.start..r.end];
+            let Some(home) = &m.home else { return Ok(code_value(code_lines_of(written))) };
+            // 宣言の中の自分の名前は、置いた写しを指す
+            let mut own = own_names(m);
+            own.insert(m.name.split(['[', '<']).next().unwrap_or_default());
+            Ok(code_value(code_lines_of(&home.tokens_here(&m.decl, written, &own)?)))
+        }));
     }
     // `^V<|3|>`
     if method == crate::dep_syntax::GIVEN_VALUES {
@@ -466,14 +474,45 @@ fn list(items: Vec<Value>) -> Value {
 ///
 /// ⚠ 値テンプレート（`list[int]<|N|>`）も残す（metafn_env_plan.md 4-2）。中の名前のうち、`m` とそのクラスの値テンプレート・仮引数を指すものには
 ///   印を付け、置いた先でその名前が見えるかを `Code` を文に戻すとき（`meta_expand/code.rs`）に確かめる。
-fn type_value(m: &MetaValue, t: &str) -> Value {
+/// ⚠ `import` した宣言の型は、使う側から同じ型を指す綴りにする（metafn_env_plan.md D-14）。
+fn type_value(m: &MetaValue, t: &str) -> Result<Value, String> {
+    let names = own_names(m);
+    let t = without_self(m, t);
+    let t = match &m.home {
+        Some(home) => home.type_here(&t, &names)?,
+        None => t,
+    };
     // ⚠ 綴りを揃える（`canonical_type`）。展開時型推論の結果（型検査の表示）は `dict[str, int]` の
     //   ように型注釈と綴りが違うことがある。読めない綴りはそのまま（差し込むときに弾かれる）。
-    let t = crate::meta_expand::canonical_type(t).unwrap_or_else(|_| t.to_string());
+    let t = crate::meta_expand::canonical_type(&t).unwrap_or(t);
     if !t.contains("<|") {
-        return Value::Type(t);
+        return Ok(Value::Type(t));
     }
-    let mut names = Vec::new();
+    let names: Vec<&str> = names.into_iter().collect();
+    Ok(Value::Type(crate::dep_syntax::mark_bound(&t, &names)))
+}
+
+/// クラスのメンバー `m` の型 `t` の中の `Self` を、そのクラスの名前にする（`Self` のまま別のクラスに置くと、そちらのクラスを指す）。
+/// ⚠ trait の `Self` は継ぐクラスのことで、書ける名前が無いので、そのまま（差し込むときのエラーになる）。
+fn without_self(m: &MetaValue, t: &str) -> String {
+    let Some(Stmt::ClassDef { name, template_params, dep, .. }) = m.owner.as_deref() else { return t.to_string() };
+    if !crate::self_reads::names_self(t) || m.home.as_ref().is_some_and(|h| h.gives_self()) {
+        return t.to_string();
+    }
+    let mut class = name.clone();
+    if !template_params.is_empty() {
+        class = crate::template_subst::instance_name(&class, &template_params.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
+    }
+    let values: Vec<&str> = dep.iter().flat_map(|d| &d.values).map(|v| v.name.as_str()).collect();
+    if !values.is_empty() {
+        class = format!("{class}<|{}|>", values.join(", "));
+    }
+    crate::template_subst::subst_type(t, &HashMap::from([("Self".to_string(), class)]))
+}
+
+/// `m` とそのクラスが、型の綴りと条件の中で宣言している名前（型パラメータ・値テンプレート・仮引数）。
+fn own_names(m: &MetaValue) -> std::collections::HashSet<&str> {
+    let mut names = std::collections::HashSet::new();
     for decl in [Some(&m.decl), m.owner.as_ref()].into_iter().flatten() {
         if let Stmt::ClassDef { dep, .. } | Stmt::TraitDef { dep, .. } | Stmt::FnDef { dep, .. } = &**decl {
             names.extend(dep.iter().flat_map(|d| &d.values).map(|v| v.name.as_str()));
@@ -481,8 +520,15 @@ fn type_value(m: &MetaValue, t: &str) -> Value {
         if let Stmt::FnDef { params, .. } | Stmt::GenDef { params, .. } = &**decl {
             names.extend(params.iter().map(|p| p.name.as_str()));
         }
+        if let Stmt::ClassDef { template_params, .. } | Stmt::TraitDef { template_params, .. } | Stmt::FnDef { template_params, .. } | Stmt::GenDef { template_params, .. } = &**decl {
+            names.extend(template_params.iter().map(|p| p.name.as_str()));
+        }
     }
-    Value::Type(crate::dep_syntax::mark_bound(&t, &names))
+    names
+}
+
+fn code_value(lines: Vec<CodeLine>) -> Value {
+    Value::Code(crate::interpreter::value::ShRc::new(lines))
 }
 
 /// 射影の値としてだけ現れるメタ情報（種別 `kind`）を、名前つきの値の組で作る。
@@ -506,8 +552,16 @@ impl NamespaceData {
 /// 仮引数 1 つの記録（参考B #1）。
 ///
 /// 既定値は、書いたままの式の `Code`（metafn_env_plan.md 6-3）。中の名前は、置いた先で読む（`.code()` と同じ）。
-fn param_record(m: &crate::interpreter::value::ShRc<MetaValue>, p: &Param) -> Result<Value, String> {
+fn param_record(m: &crate::interpreter::value::ShRc<MetaValue>, at: usize, p: &Param) -> Result<Value, String> {
     let default = match p.default {
+        // 外部言語のスタブは、既定値があることだけを持つ。読むだけなら通し、置いたら構文のエラーにする
+        Some(_) if m.home.as_ref().is_some_and(|h| h.is_foreign()) => tokens_code(
+            m,
+            vec![crate::token::Token::InvalidStr(format!(
+                "the default value of '{}' of '{}' is not known here, because it is written in another language",
+                p.name, m.name
+            ))],
+        ),
         Some(_) => default_code(src_of(m)?, m, p)?,
         None => Value::None,
     };
@@ -518,11 +572,11 @@ fn param_record(m: &crate::interpreter::value::ShRc<MetaValue>, p: &Param) -> Re
             (
                 "type",
                 match &p.type_ann {
-                    Some(t) => type_value(m, t),
-                    None => Value::None,
+                    Some(t) if p.name != "self" || !is_receiver(m, at, p) => type_value(m, t)?,
+                    _ => Value::None,
                 },
             ),
-            ("mutable", Value::Bool(p.mutable)),
+            ("mutable", Value::Bool(p.mutable || p.type_ann.as_ref().is_some_and(|t| m.home.as_ref().is_some_and(|h| h.needs_mut(t))))),
             ("has_default", Value::Bool(p.default.is_some())),
             ("default", default),
             ("variadic", Value::Bool(p.variadic)),
@@ -542,7 +596,7 @@ fn default_code(r: &crate::ast::SrcRange, m: &MetaValue, p: &Param) -> Result<Va
     let head = all.windows(2).position(|w| matches!(w[0].token, Token::Fn | Token::Gen) && named(&w[1].token, written));
     let mut depth = 0usize;
     let mut in_params = false;
-    let mut found: Option<Vec<CodePiece>> = None;
+    let mut found: Option<Vec<crate::token::Spanned>> = None;
     // いま読んでいる仮引数の名前（`let` / `mut` の後の最初の字句）が `p` か
     let (mut at_name, mut ours) = (false, false);
     for t in all.iter().skip(head.map_or(all.len(), |i| i + 2)) {
@@ -556,7 +610,7 @@ fn default_code(r: &crate::ast::SrcRange, m: &MetaValue, p: &Param) -> Result<Va
         }
         if let Some(pieces) = &mut found {
             if t.token != Token::Newline {
-                pieces.push(CodePiece::Token(t.clone()));
+                pieces.push(t.clone());
             }
         } else if in_params && depth == 1 {
             if ours && t.token == Token::Eq {
@@ -576,22 +630,30 @@ fn default_code(r: &crate::ast::SrcRange, m: &MetaValue, p: &Param) -> Result<Va
     }
     match found {
         Some(pieces) if !pieces.is_empty() => {
-            let span = all[0].span.clone();
-            Ok(Value::Code(crate::interpreter::value::ShRc::new(vec![CodeLine { pieces, indent: 0, span }])))
+            let pieces = match &m.home {
+                Some(home) => home.tokens_here(&m.decl, &pieces, &own_names(m))?,
+                None => pieces,
+            };
+            let pieces = pieces.into_iter().map(CodePiece::Token).collect();
+            Ok(code_value(vec![CodeLine { pieces, indent: 0, span: all[0].span.clone() }]))
         }
         _ => Err(format!("MetaError: the source of the default value of '{}' of '{}' is not recorded", p.name, m.name)),
     }
 }
 
-/// 仮引数 `params` で受けたものを、そのまま同じ仮引数の関数へ渡す引数の並び（metafn_env_plan.md D-12）。`named`: `名前 = 名前` の形で渡す。
+/// `m` の `i` 番目の仮引数 `p` が、呼び出しの受け手（`self`・`class_method fn` の `cls`）か。`self: Self` と書いたものも含む。
+fn is_receiver(m: &MetaValue, i: usize, p: &Param) -> bool {
+    let class_method = matches!(&*m.decl, Stmt::FnDef { is_class_method: true, .. });
+    i == 0 && if class_method { p.name == "cls" } else { p.name == "self" && (p.type_ann.is_none() || m.owner.is_some()) }
+}
+
+/// 関数 `m` の仮引数で受けたものを、そのまま同じ仮引数の関数へ渡す引数の並び（metafn_env_plan.md D-12）。`named`: `名前 = 名前` の形で渡す。
 ///
 /// 例: `fn f(self, let a: int, let ...: int)` → `a, ... = *local::args`（`named` なら `a = a, ... = *local::args`）
-fn relayed_args(params: &[Param], class_method: bool, named: bool) -> Vec<crate::token::Token> {
+fn relayed_args(m: &crate::interpreter::value::ShRc<MetaValue>, named: bool) -> Result<Vec<crate::token::Token>, String> {
     use crate::token::Token;
     let mut out = Vec::new();
-    // 呼び出しの受け手（型の注釈の無い `self`・`class_method fn` の `cls`）は、引数ではない
-    let receiver = params.first().is_some_and(|p| if class_method { p.name == "cls" } else { p.name == "self" && p.type_ann.is_none() });
-    for p in &params[usize::from(receiver)..] {
+    for (_, p) in params_of(m)?.iter().enumerate().filter(|(i, p)| !is_receiver(m, *i, p)) {
         if !out.is_empty() {
             out.push(Token::Comma);
         }
@@ -602,7 +664,7 @@ fn relayed_args(params: &[Param], class_method: bool, named: bool) -> Vec<crate:
             (false, false) => out.push(name),
         }
     }
-    out
+    Ok(out)
 }
 
 /// 宣言 `m` の位置に置いた、字句 1 行の `Code`。
@@ -613,14 +675,19 @@ fn tokens_code(m: &MetaValue, tokens: Vec<crate::token::Token>) -> Value {
         _ => Span::unknown(),
     };
     let pieces = tokens.into_iter().map(|token| CodePiece::Token(Spanned { token, span: span.clone() })).collect();
-    Value::Code(crate::interpreter::value::ShRc::new(vec![CodeLine { pieces, indent: 0, span }]))
+    code_value(vec![CodeLine { pieces, indent: 0, span }])
 }
 
 /// 式 `e` を書いた 1 行の `Code`（要るときは括弧で包む）。書けない形は `None`。
-fn expr_code(m: &MetaValue, e: &Expr) -> Option<Value> {
+fn expr_code(m: &MetaValue, e: &Expr) -> Result<Option<Value>, String> {
     use crate::token::Token;
-    let tokens = crate::lexer::Lexer::new(&crate::dep_syntax::enclosed(e)?, "<condition>").tokenize().into_iter().map(|t| t.token);
-    Some(tokens_code(m, tokens.filter(|t| !matches!(t, Token::Newline | Token::Eof)).collect()))
+    let e = match &m.home {
+        Some(home) => std::borrow::Cow::Owned(home.expr_here(e, &own_names(m))?),
+        None => std::borrow::Cow::Borrowed(e),
+    };
+    let Some(text) = crate::dep_syntax::enclosed(&e) else { return Ok(None) };
+    let tokens = crate::lexer::Lexer::new(&text, "<condition>").tokenize().into_iter().map(|t| t.token);
+    Ok(Some(tokens_code(m, tokens.filter(|t| !matches!(t, Token::Newline | Token::Eof)).collect())))
 }
 
 /// 呼ぶ側が示す条件 1 つの記録。
@@ -628,7 +695,7 @@ fn expr_code(m: &MetaValue, e: &Expr) -> Option<Value> {
 /// `code` は確かめる式（`if not <! c.code !>:` と差し込む）、`text` は書いたままの形、`message` は文面の文字列リテラル
 /// （`raise ValueError(<! c.message !>)`）。
 fn condition_record(m: &MetaValue, c: checked::Condition) -> Result<Value, String> {
-    let Some(code) = expr_code(m, &c.code) else {
+    let Some(code) = expr_code(m, &c.code)? else {
         return Err(format!("MetaError: the condition `{}` of '{}' is not one that can be checked", c.text, m.name));
     };
     Ok(record(
@@ -642,14 +709,15 @@ fn condition_record(m: &MetaValue, c: checked::Condition) -> Result<Value, Strin
 }
 
 /// テンプレート型パラメータ 1 つの記録（参考B #3）。
-fn template_param_record(tp: &TemplateParam) -> Value {
+fn template_param_record(m: &MetaValue, tp: &TemplateParam) -> Value {
+    let constraint = |c: &String| Value::str(&*m.home.as_ref().map_or_else(|| c.clone(), |home| home.spelled(c)));
     record(
         MetaKind::TemplateParam,
         vec![
             ("name", Value::str(tp.name.as_str())),
             (
                 "constraints",
-                list(tp.constraints.iter().map(|c| Value::str(c.as_str())).collect()),
+                list(tp.constraints.iter().map(constraint).collect()),
             ),
         ],
     )

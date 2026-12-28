@@ -1,0 +1,10 @@
+# template_module_constraint.ar — テンプレートの制約に、別のモジュールの trait を書く（`[T: m.Trait]`）
+import .template_modules.named as n
+
+class User(n.Named):
+    let age: int
+
+fn greet[T: n.Named](let who: T) -> str:
+    return "hello, " + who.name
+
+print(greet[User](User("ann", 30)))    # hello, ann

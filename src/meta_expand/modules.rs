@@ -49,7 +49,7 @@ struct FrameState {
     decls: HashMap<String, crate::interpreter::value::MetaDecl>,
     prefix: Vec<Stmt>,
     templates: super::monomorph::Templates,
-    tags: std::collections::HashSet<String>,
+    file: Rc<crate::meta_home::MetaFile>,
     own_checked: bool,
     owner: Option<Rc<Stmt>>,
     known_traits: HashMap<String, crate::parser::TraitInfo>,
@@ -80,14 +80,14 @@ pub(super) fn expand_module(
         decls: ex.interp.meta_swap_decls(HashMap::new()),
         prefix: std::mem::take(&mut *prefix_handle.borrow_mut()),
         templates: std::mem::take(&mut ex.mono.templates),
-        tags: ex.interp.meta_swap_tags(Default::default()),
+        file: ex.interp.meta_swap_file(Default::default()),
         own_checked: ex.own_checked,
         owner: ex.owner.take(),
         known_traits: std::mem::take(&mut ex.known_traits),
     };
     // モジュールから見える trait は、組み込みの `Error` と、モジュールが宣言・`import` するものだけ
     ex.known_traits.extend(saved.known_traits.get_key_value("Error").map(|(n, t)| (n.clone(), t.clone())));
-    super::prescan_runtime_names(ex, &body);
+    super::prescan_runtime_names(ex, &shown, &body);
     ex.mono.templates = super::monomorph::Templates::of_module(&shown);
     ex.mono.templates.traits = saved.templates.traits.other_frame(&shown);
     // ⚠ 単相化は有効になっている（メタ関数を持つモジュールだけがここへ来て、そのプログラムは `expand_with` が最初から
@@ -112,7 +112,7 @@ pub(super) fn expand_module(
     ex.runtime_names = saved.runtime_names;
     ex.known_traits = saved.known_traits;
     ex.mono.templates = saved.templates;
-    ex.interp.meta_swap_tags(saved.tags);
+    ex.interp.meta_swap_file(saved.file);
     (ex.own_checked, ex.owner) = (saved.own_checked, saved.owner);
     ex.interp.meta_swap_decls(saved.decls);
     *prefix_handle.borrow_mut() = saved.prefix;

@@ -1,0 +1,14 @@
+# 制約の `h.Named` は、モジュールの trait。同じ名前の、このファイルの trait を継いだクラスは満たさない（metafn_env_plan.md 8-3・2026-12-29）
+# expect-file: expand TemplateError "does not satisfy trait `imported_mods.heir.Named`"
+import .imported_mods.heir as h
+
+trait Named:
+    let name: str
+
+class A(Named):
+    let z: int
+
+fn twice[T: h.Named](let t: T) -> str:
+    return t.name + t.name
+
+print(twice[A](A("a", 1)))

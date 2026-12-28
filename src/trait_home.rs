@@ -33,12 +33,12 @@ pub(crate) fn member_key(trait_name: &str, member: &str) -> String {
 
 /// モジュールが宣言した trait 1 つと、そのモジュール。
 pub(crate) struct TraitHome {
-    lang: String,
-    module: Vec<String>,
+    pub(crate) lang: String,
+    pub(crate) module: Vec<String>,
     /// 宣言の名前
     pub(crate) name: String,
     /// モジュールの本体（同じモジュールの trait で共有する）
-    body: Rc<Vec<Stmt>>,
+    pub(crate) body: Rc<Vec<Stmt>>,
 }
 
 /// 書き直した trait の宣言。
@@ -66,7 +66,7 @@ impl TraitHome {
     }
 
     /// モジュール `from` に置く、隠れた別名でモジュールを取り込む文。モジュールは trait を取り込んだときに読み込んであるので、本体は走り直さない。
-    fn import_stmt(&self, from: &str) -> Stmt {
+    pub(crate) fn import_stmt(&self, from: &str) -> Stmt {
         let name = self.alias(from);
         Stmt::Import {
             lang: self.lang.clone(),
@@ -114,8 +114,8 @@ impl TraitHome {
     }
 }
 
-/// trait のモジュールの最上位の名前と、書き直した綴り。
-struct HomeNames {
+/// trait（か、メタ情報を読む宣言・`meta_home.rs`）のモジュールの最上位の名前と、書き直した綴り。
+pub(crate) struct HomeNames {
     alias: String,
     module: String,
     /// 型の綴りに書ける名前（クラス・trait・`import` した名前など）→ 別名を通した綴り
@@ -125,8 +125,18 @@ struct HomeNames {
     traits: HashSet<String>,
 }
 
+/// 宣言の中の名前の読み方（[`HomeNames::marks`]）。
+pub(crate) struct Marks {
+    /// 式の中の名前の位置（行・桁）→ モジュールの名前か（偽なら、局所の変数・型パラメータ・組み込み）
+    pub(crate) read: HashMap<(usize, usize), bool>,
+    /// 宣言のどこかで束縛する名前
+    pub(crate) bound: HashSet<String>,
+    /// 組み込みとして使う名前
+    pub(crate) outer: HashSet<String>,
+}
+
 impl HomeNames {
-    fn of(alias: String, module: &str, body: &[Stmt]) -> Self {
+    pub(crate) fn of(alias: String, module: &str, body: &[Stmt]) -> Self {
         let mut types = HashMap::new();
         let mut values = HashSet::new();
         let mut traits = HashSet::new();
@@ -164,8 +174,21 @@ impl HomeNames {
         Self { alias, module: module.to_string(), types, values, traits }
     }
 
-    fn has(&self, name: &str) -> bool {
+    pub(crate) fn has(&self, name: &str) -> bool {
         self.types.contains_key(name) || self.values.contains(name)
+    }
+
+    /// モジュールの名前 `name` の、別名を通した綴り。
+    pub(crate) fn through(&self, name: &str) -> Option<String> {
+        self.types.get(name).cloned().or_else(|| self.values.contains(name).then(|| format!("{}.{name}", self.alias)))
+    }
+
+    pub(crate) fn is_type(&self, name: &str) -> bool {
+        self.types.contains_key(name)
+    }
+
+    pub(crate) fn is_trait(&self, name: &str) -> bool {
+        self.traits.contains(name)
     }
 
     /// 型の綴りの置き換えの表。`own` は型パラメータ（型の名前を隠す）、`bound` はメソッドが束縛する名前（値の名前を隠す）。
@@ -183,7 +206,7 @@ impl HomeNames {
         if let Stmt::FnDef { template_params, .. } | Stmt::GenDef { template_params, .. } = m {
             own.extend(template_params.iter().map(|p| p.name.as_str()));
         }
-        let mut walk = Walk { names: self, own: &own, scopes: Vec::new(), bound: HashSet::new(), used: false, outer, error: None };
+        let mut walk = Walk::new(self, &own, outer);
         crate::ast_rewrite::in_stmt(&mut walk, &mut copy);
         let Walk { bound, used, error, .. } = walk;
         if let Some(e) = error {
@@ -192,6 +215,35 @@ impl HomeNames {
         let copy = crate::template_subst::subst_stmt(&copy, &self.type_map(&own, &bound));
         let used = used || crate::template_subst::annotations_of(&copy).iter().any(|a| a.contains(self.alias.as_str()));
         Ok((copy, used))
+    }
+
+    /// 式 `e` を書き直す。`own`: 局所の名前（型パラメータ・値テンプレート・仮引数）。戻り値の 2 つ目は、組み込みとして使う名前。
+    pub(crate) fn rewrite_expr(&self, e: &Expr, own: &HashSet<&str>) -> Result<(Expr, HashSet<String>), String> {
+        let mut outer = HashSet::new();
+        let mut copy = e.clone();
+        let mut walk = Walk::new(self, own, &mut outer);
+        crate::ast_rewrite::in_expr(&mut walk, &mut copy);
+        let bound = walk.bound;
+        if let Some(e) = walk.error {
+            return Err(e);
+        }
+        Ok((crate::template_subst::subst_expr(&copy, &self.type_map(own, &bound)), outer))
+    }
+
+    /// ソースのファイル `file` に書いた宣言 `decl` の中の名前が、それぞれ何を指すか（ソースの字句のまま書き直すとき・`meta_home.rs`）。
+    pub(crate) fn marks(&self, decl: &Stmt, own: &HashSet<&str>, file: &str) -> Result<Marks, String> {
+        let mut outer = HashSet::new();
+        let mut walk = Walk::new(self, own, &mut outer);
+        let mut copy = decl.clone();
+        match &mut copy {
+            // メンバーは、互いの本体から素の名前では見えない
+            Stmt::ClassDef { body, .. } | Stmt::TraitDef { body, .. } => body.iter_mut().for_each(|m| crate::ast_rewrite::in_stmt(&mut walk, m)),
+            _ => crate::ast_rewrite::in_stmt(&mut walk, &mut copy),
+        }
+        let Walk { read, bound, error, .. } = walk;
+        // クラスの本体には、別のファイルの trait から写したメソッドもある
+        let read = read.into_iter().filter(|((at, ..), _)| **at == *file).map(|((_, line, col), through)| ((line, col), through)).collect();
+        error.map_or(Ok(Marks { read, bound, outer }), Err)
     }
 }
 
@@ -205,11 +257,17 @@ struct Walk<'a> {
     /// メソッドのどこかで束縛する名前
     bound: HashSet<String>,
     used: bool,
+    /// 読んだ名前の位置（[`Marks::read`]）
+    read: HashMap<(std::sync::Arc<str>, usize, usize), bool>,
     outer: &'a mut HashSet<String>,
     error: Option<String>,
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
+    fn new(names: &'a HomeNames, own: &'a HashSet<&'a str>, outer: &'a mut HashSet<String>) -> Self {
+        Walk { names, own, scopes: Vec::new(), bound: HashSet::new(), used: false, read: HashMap::new(), outer, error: None }
+    }
+
     fn declare(&mut self, name: &str) {
         self.bound.insert(name.to_string());
         if let Some(s) = self.scopes.last_mut() {
@@ -219,6 +277,7 @@ impl Walk<'_> {
 
     /// `name` がモジュールの名前なら、別名を通して読む式。
     fn through_home(&mut self, name: &str, span: &crate::token::Span, node_id: u32) -> Option<Expr> {
+        self.read.insert((std::sync::Arc::clone(&span.file), span.line, span.col), false);
         if self.own.contains(name) || self.scopes.iter().any(|s| s.contains(name)) {
             return None;
         }
@@ -227,6 +286,7 @@ impl Walk<'_> {
             return None;
         }
         self.used = true;
+        self.read.insert((std::sync::Arc::clone(&span.file), span.line, span.col), true);
         let alias = Expr::Ident {
             name: self.names.alias.clone(),
             node_id: 0,
@@ -293,6 +353,15 @@ impl crate::ast_rewrite::Rewriter for Walk<'_> {
                 dep.values.iter().for_each(|v| self.declare(&v.name));
                 crate::ast_rewrite::in_expr(self, cond);
                 self.block_out();
+            }
+        }
+        if let Stmt::FnDef { template_params, .. } | Stmt::GenDef { template_params, .. } = s {
+            for c in template_params.iter_mut().flat_map(|p| &mut p.constraints) {
+                let first = c.split('.').next().unwrap_or(c);
+                if let Some(home) = self.names.types.get(first) {
+                    *c = format!("{home}{}", &c[first.len()..]);
+                    self.used = true;
+                }
             }
         }
         let new = match s {

@@ -78,7 +78,7 @@ fn the_table_agrees_with_the_values() {
     let mut found = Vec::new();
     for st in &stmts {
         let name = crate::interpreter::value::MetaValue::name_of(st).expect("a name");
-        let value = ex.interp.make_meta_value(&name, std::rc::Rc::new(st.clone()), true, None).expect("meta information");
+        let value = ex.interp.make_meta_value(&name, std::rc::Rc::new(st.clone()), true, None, None).expect("meta information");
         collect(&mut ex, value, &mut found);
     }
     for kind in MetaKind::ALL {

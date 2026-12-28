@@ -1,0 +1,22 @@
+# クラスのほかの宣言: enum・`new_type`・trait・関数・変数
+from ....gate.lib.check import check_eq
+from .part_mods.parts import Level, Meters, Named, boost, started, Engine, LIMIT
+import .part_mods.parts as p
+
+exprconst !fn names_of(m: meta_class) -> None:
+    quote code:
+        const LEVELS = <! literal(",".join(m.variants)) !>
+
+exprconst !fn wrap(m: meta_new_type, t: meta_class, f: meta_function, v: meta_instance, c: meta_instance) -> None:
+    quote code:
+        const SHOWN = <! literal(m.base_type.name + " " + t.methods[0].name + " " + ",".join([p.name for p in f.params]) + " " + c.type.name) !>
+        fn boosted(let e: <! f.params[0].type !>, let by: int = <! f.params[1].default !>) -> <! f.return_type !>:
+            return boost(e, by)
+        fn first() -> <! v.type !>:
+            return started
+
+names_of(^Level)
+wrap(^Meters, ^Named, ^boost, ^started, ^p.LIMIT)
+check_eq(LEVELS, "Low,High", "an enum")
+check_eq(SHOWN, "float shout e,by int", "a new_type, a trait, a function and a constant")
+check_eq(boosted(first()), 10, "a function and a variable")

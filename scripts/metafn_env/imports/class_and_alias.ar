@@ -1,0 +1,17 @@
+# `from .. import` したクラスに `^`（別名・再エクスポート・同じファイルのクラスと同じ射影）
+from ....gate.lib.check import check_eq
+from .part_mods.parts import Engine, Engine as Power
+from .part_mods.again import Motor
+
+exprconst !fn describe(m: meta_class, label: str) -> None:
+    let fields = ",".join([f.name for f in m.fields])
+    let methods = ",".join([f.name for f in m.methods if f.access == "public" and f.name != "__init__"])
+    quote code:
+        const <! label !> = <! literal(m.kind + " " + fields + " " + methods) !>
+
+describe(^Engine, "A")
+describe(^Power, "B")
+describe(^Motor, "C")
+check_eq(A, "meta_class rpm,key rev,to,opens,keys,level", "a class bound by `from .. import`")
+check_eq(B, A, "a renamed import")
+check_eq(C, A, "a re-exported name")

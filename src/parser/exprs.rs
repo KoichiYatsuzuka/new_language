@@ -483,20 +483,7 @@ impl Parser {
                         node_id: self.next_node_id(),
                     };
                 }
-                Token::Dot => {
-                    let dot_span = self.current_span();
-                    self.advance(); // `.` を消費
-                    let attr_span = self.current_span();
-                    let attr = self.expect_attr_name()?;
-                    expr = Expr::Attr {
-                        object: Box::new(expr),
-                        attr,
-                        span: dot_span,
-                        attr_span,
-                        cache: Default::default(),
-                        node_id: self.next_node_id(),
-                    };
-                }
+                Token::Dot => expr = self.parse_attr_suffix(expr)?,
                 // `obj::TraitName.attr` 形式のトレイトアクセス。⚠ 名前と `.` が続くときだけ（`xs[1::2]` / `xs[i::2]` の
                 //   `::` はスライスの区切り・pandas_import_plan.md 2-3 で見つけた。以前は `expected identifier` だった）
                 Token::ColonColon
@@ -574,6 +561,10 @@ impl Parser {
             );
         }
         let mut target = self.parse_primary()?;
+        // `^p.Engine.fields` — `p` が `import` したモジュールなら、`p.Engine` のメタ情報の `fields`（metafn_env_plan.md D-14）
+        while *self.current() == Token::Dot && target.dotted_path().is_some_and(|p| self.meta_modules.is_module(&p)) {
+            target = self.parse_attr_suffix(target)?;
+        }
         // `^Box[int]` — テンプレート実体化は**対象側**に含める。
         // ⚠⚠ `^` の対象は**宣言**なので、`[...]` は常に**型引数**として読む（タスク 2-8）。
         //   `parse_bracket_suffix` は「`]` の直後に `(` があるか」で型引数と添字を振り分けるので、
@@ -588,6 +579,15 @@ impl Parser {
         let span = self.current_span();
         let values = self.parse_value_args()?;
         Ok(super::dependent::given_values(info, values, span, || self.next_node_id()))
+    }
+
+    /// `expr.名前`。`.` の位置で呼ぶ。
+    fn parse_attr_suffix(&mut self, object: Expr) -> Result<Expr, String> {
+        let span = self.current_span();
+        self.advance();
+        let attr_span = self.current_span();
+        let attr = self.expect_attr_name()?;
+        Ok(Expr::Attr { object: Box::new(object), attr, span, attr_span, cache: Default::default(), node_id: self.next_node_id() })
     }
 
     /// `expr[型, ...]` を**必ず** `Expr::TemplateInstantiate` として読む（`^Box[int]` 用・タスク 2-8）。

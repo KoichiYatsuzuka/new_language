@@ -1,0 +1,22 @@
+# import したテンプレートの具体化と、値テンプレートを持つクラスのフィールドに `!delegate`
+from ....gate.lib.check import check_eq
+from std_lib.class_tools import delegate
+from .part_mods.parts import Box, Vec
+import .part_mods.parts as p
+
+class Tag:
+    let n: int
+
+class Case:
+    !delegate
+    mut box: Box[Tag]
+
+class Sums:
+    !delegate
+    let v: p.Vec<|2|>
+
+mut c = Case(Box[Tag](Tag(1)))
+c.put(Tag(2))
+check_eq(c.get().n, 2, "a template instance of another file with a class of this file")
+let s = Sums(Vec<|2|>([1.0, 2.0]))
+check_eq(s.dot([3.0, 4.0]), 11.0, "a class with value templates")

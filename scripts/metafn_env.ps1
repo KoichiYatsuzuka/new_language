@@ -38,7 +38,8 @@ $Root = (Resolve-Path -LiteralPath $Root).Path
 # 群 → 目標（計画書の 1 節の番号）。まとめはこの順に出す
 $goals = [ordered]@{ 'g1' = '1 analysis while typing'; types = '2 types'; values = '3 value templates'
     apply = '4 parallel / sequential'; 'g5' = '5 completion / hover'; 'g6' = '6 <! !> brackets'; delegate = 'delegate'
-    base = 'open bugs (#3 #4 #5)'; splice = 'splice / enum / new_type (D-8)'; stdlib = 'std_lib (D-10)'; 'glib' = 'std_lib in the editor (D-11)' }
+    base = 'open bugs (#3 #4 #5)'; splice = 'splice / enum / new_type (D-8)'; imports = 'imported declarations (D-14)'; stdlib = 'std_lib (D-10)'; 'glib' = 'std_lib in the editor (D-11)'
+    'gimports' = 'imported declarations in the editor (D-14)' }
 $score = [ordered]@{}
 function Add-Score([string]$Group, [int]$Good, [int]$All, [string]$Name, $Why) {
     if (-not $score.Contains($Group)) { $score[$Group] = @(0, 0) }

@@ -1,0 +1,67 @@
+# 使う側が import する宣言。型・既定値・条件に、このファイルの名前を使う
+from .keys import Key
+
+const LIMIT = 10
+
+fn clamp(let n: int) -> int:
+    if n > LIMIT:
+        return LIMIT
+    return n
+
+fn is_small(let n: int) -> bool:
+    return n < 100
+
+enum Level:
+    Low = 1
+    High = 5
+
+new_type Meters: float
+
+trait Named:
+    let name: str
+    fn shout(self) -> str:
+        return self.name + "!"
+
+class Engine:
+    mut rpm: int
+    let key: Key
+    fn rev(mut self, let by: int = LIMIT) -> None:
+        self.rpm += by
+    fn to(mut self, let n: int = clamp(50)) {is_small(n)} -> int:
+        self.rpm = n
+        return self.rpm
+    fn opens(self, let key: Key) -> bool:
+        return self.key.same(key)
+    fn keys(self) -> list[Key]:
+        return [self.key]
+    gen steps(let self, let upto: int = LIMIT) -> int:
+        for i in range(upto):
+            yield i
+    fn level(self, let l: Level = Level.High) -> Level:
+        return l
+    private:
+    fn _secret(self) -> int:
+        return 1
+
+class Box[T]:
+    mut item: T
+    fn get(self) -> T:
+        return self.item
+    fn put(mut self, let item: T) -> None:
+        self.item = item
+
+class Vec<|N: int|>:
+    let xs: list[float]<|N|>
+    fn dot(self, let ys: list[float]<|N|>) -> float:
+        mut out = 0.0
+        for i in range(len(ys)):
+            out += self.xs[i] * ys[i]
+        return out
+
+let started = Engine(1, Key(7))
+
+fn boost(let e: Engine, let by: int = LIMIT) -> int:
+    return clamp(e.rpm + by)
+
+fn new_key(let num: int) -> Key:
+    return Key(num)

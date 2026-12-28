@@ -1,0 +1,16 @@
+# template_module_constraint_error.ar — 同じ名前の、別の trait を継いだクラスは制約を満たさない
+#
+# 期待されるエラー（展開時）:
+#   TemplateError: type `User` does not satisfy trait `template_modules.named.Named` ..
+import .template_modules.named as n
+
+trait Named:
+    let name: str
+
+class User(Named):
+    let age: int
+
+fn greet[T: n.Named](let who: T) -> str:
+    return "hello, " + who.name
+
+print(greet[User](User("ann", 30)))

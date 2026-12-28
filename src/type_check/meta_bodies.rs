@@ -20,7 +20,7 @@ use crate::token::{Span, Spanned, Token};
 pub struct MetaScope {
     /// 実行時の宣言の名前（最上位の `let` / `fn` / `class` など）。
     pub runtime_names: HashSet<String>,
-    /// 最上位の宣言の、`^名前` の種別。
+    /// 最上位の宣言と、メタ関数が `^` を当てた `import` した宣言（`p.Engine`）の、`^名前` の種別。
     pub kinds: HashMap<String, MetaKind>,
     /// 型は分からないが見える名前: 型の構築子と、メタ関数を持つモジュールから来たもの（モジュールそのものと、その `const`）。
     pub untyped: Vec<String>,
@@ -157,13 +157,11 @@ pub(super) fn kind_test(cond: &Expr) -> Option<(String, String, bool, Span)> {
 
 /// `^target` の型。宣言が見つからない・メタ情報を持たない対象は、展開のときに止まるので、ここでは分からないとする。
 pub(super) fn info_type(tc: &TypeChecker, target: &Expr) -> InferredType {
-    let kinds = tc.meta.as_ref().map(|m| &m.kinds);
-    let name = match target {
-        Expr::Ident { name, .. } => name,
-        Expr::TemplateInstantiate { .. } => return InferredType::Meta(MetaKind::Class),
-        _ => return InferredType::Unresolved,
-    };
-    kinds.and_then(|k| k.get(name)).map_or(InferredType::Unresolved, |k| InferredType::Meta(*k))
+    let kind = |name: String| tc.meta.as_ref().and_then(|m| m.kinds.get(&name)).map(|k| InferredType::Meta(*k));
+    match target {
+        Expr::TemplateInstantiate { base, .. } => base.dotted_path().and_then(kind).unwrap_or(InferredType::Meta(MetaKind::Class)),
+        _ => target.dotted_path().and_then(kind).unwrap_or(InferredType::Unresolved),
+    }
 }
 
 /// `code:` の中の差し込みの式と、行の構文を検査する。

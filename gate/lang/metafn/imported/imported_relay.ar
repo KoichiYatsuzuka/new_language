@@ -1,0 +1,69 @@
+# `!delegate` の相手が import したクラス: 引数・結果の型、既定値、テンプレートのメソッド、関数型、`static fn`、値テンプレート（metafn_env_plan.md D-14・2026-12-29）
+# 使う側に同じ名前の別の宣言（`Tag`・`LIMIT`・`double`）があっても、元の宣言のものを指す。
+from ....lib.check import check_eq
+from std_lib.class_tools import delegate
+from .imported_mods.shows import Show, Vec, Cell
+import .imported_mods.shows as p
+import .imported_mods.base as b
+
+const SIZE = 2
+const LIMIT = 100
+fn double(let n: int) -> int:
+    return -n
+
+class Tag:
+    let s: str
+
+class Mine(p.Named):
+    let q: int
+
+exprconst !fn copy_class(m: meta_class) -> None:
+    let name = code:
+        Copy
+    quote m.code().replace_name(m.name, name)
+
+copy_class(^p.Show)
+
+class W:
+    !delegate
+    let s: Show
+
+class H<|M: int|>:
+    !delegate
+    let v: p.Vec<|M|>
+
+class S:
+    !delegate
+    let v: Vec<|SIZE|>
+
+fn number(let t: b.Tag) -> int:
+    return t.n
+
+let w = W(Show("ann", b.Tag(1), p.Meter(2.0)))
+check_eq(w.text(), "<3>ann[0, 2, 4]6", "a default value and a body read their own file")
+check_eq(w.pick[Mine](Mine("z", 1)), "z", "a template method with a constraint")
+check_eq([w.kind(b.Tag(1)), w.kind(None)], [True, False], "a type of a third file")
+check_eq(w.row([1, 2, 3]), 3, "a length named in the other file")
+check_eq([w.use(number, {"a": [b.Tag(8)]}), w.use(number, {})], [8, 3], "a function type and a nested container")
+
+let c = Copy("bob", b.Tag(1), p.Meter(2.0))
+check_eq([c.text(), c.hi()], ["<3>bob[0, 2, 4]6", "bob:p"], "a copied class with a trait of a third file")
+check_eq([Copy.make(4).n, c.use(number, {})], [4, 3], "a copied `static fn` and a copied handler")
+
+let h = H<|3|>(Vec<|3|>([1, 2, 3]))
+check_eq([h.at(2), S(Vec<|2|>([5, 6])).at(1)], [3, 6], "conditions of a class with value templates")
+
+# `Self` は、中継の相手のクラスを指す
+class A:
+    !delegate
+    let c: p.Cell[int]
+
+class B:
+    !delegate
+    let c: p.One
+
+let a = A(Cell[int](1))
+let x: p.Cell[int] = a.dup()
+check_eq([x.item, a.both(Cell[int](3))[1]], [1, 3], "`Self` of a template instance")
+let y: p.One = B(p.One(5)).dup()
+check_eq(y.n, 5, "`Self` of a class")

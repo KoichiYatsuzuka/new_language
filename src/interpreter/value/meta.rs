@@ -53,6 +53,12 @@ pub struct MetaValue {
     ///
     /// ⚠ クラスの本体を展開している途中のものは、本体が空。
     pub owner: Option<Rc<Stmt>>,
+    /// `import` した宣言なら、それを書いたファイル。射影が返す型と `Code` の中の名前を、使う側から同じものを指す綴りにする
+    /// （metafn_env_plan.md D-14）。
+    ///
+    /// ⚠ タスクへ渡すときの写し（`Value::deep_clone` など）でも共有したまま: メタ情報は展開のときにしか無く、展開の中でタスクは使えない
+    /// （`meta_forbidden_receiver`）。
+    pub home: Option<Rc<crate::meta_home::DeclHome>>,
 }
 
 impl MetaValue {

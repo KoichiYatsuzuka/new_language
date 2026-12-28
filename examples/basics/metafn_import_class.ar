@@ -1,0 +1,26 @@
+# metafn_import_class.ar — import したクラスに `^` と `!delegate` を使う（docs/grammar/14_metafunctions.md 5.5）
+#
+# 同じファイルに書いたクラスと同じに使える。読むだけで、import 元のクラスは変わらない。
+import .metafn_modules.parts as p
+from .metafn_modules.parts import Engine
+from std_lib.class_tools import delegate
+
+exprconst !fn describe(m: meta_class) -> None:
+    let text = m.name + ": " + ", ".join([f.name + " " + f.type.name for f in m.fields])
+    quote code:
+        print(<! literal(text) !>)
+
+describe(^Engine)          # Engine: rpm int, key p.Key
+describe(^p.Key)           # Key: num int
+
+# `rev` の既定値 `STEP` と `opens` の型 `Key` は、parts.ar の名前のまま読む（ここで import しなくてよい）
+class Car:
+    let name: str
+    !delegate
+    mut engine: Engine
+
+mut c = Car("ann", Engine(0, p.Key(7)))
+c.rev()
+c.rev(5)
+print(c.speed())                               # 15
+print(c.opens(p.Key(7)), c.opens(p.Key(8)))    # True False

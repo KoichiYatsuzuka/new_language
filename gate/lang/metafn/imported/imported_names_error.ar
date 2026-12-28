@@ -1,0 +1,17 @@
+# 引き直した型は、元の宣言の型と同じ型として照らす: 同じ名前の別のクラスは渡せない（metafn_env_plan.md D-14・2026-12-29）
+from .imported_mods.parts import Engine
+
+class Key:
+    let num: int
+
+exprconst !fn mirror(m: meta_class) -> None:
+    for f in m.methods:
+        if f.name == "opens":
+            quote code:
+                fn opens(let e: Engine, let key: <! f.params[1].type !>) -> bool:
+                    return e.opens(key)
+
+mirror(^Engine)
+
+fn use(let e: Engine) -> bool:
+    return opens(e, Key(1))  # expect: static CallArgTypeMismatch "Key"
