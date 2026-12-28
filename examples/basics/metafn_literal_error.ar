@@ -1,0 +1,12 @@
+# metafn_literal_error.ar — `literal` に渡せるのは `str` だけ。
+#
+# 期待されるエラー:
+#   argument 0 of 'literal' expects 'str' but got 'int'
+#
+# ⚠ 数はそのまま差し込めば数のリテラルになる（`<! value !>`）。
+
+exprconst !fn bind(name: str, value: int) -> None:
+    quote code:
+        let <! name !> = <! literal(value) !>     # ⚠ `str(value)` か `<! value !>` と書く
+
+bind("answer", 42)

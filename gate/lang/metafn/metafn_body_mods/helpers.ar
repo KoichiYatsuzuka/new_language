@@ -13,3 +13,7 @@ exprconst !fn place_flag(name: str) -> None:
 exprconst !fn mark_as(m: meta_function, suffix: str = "_marked") -> None:
     quote m.code() + code:
         let <! m.name + suffix !> = True
+
+exprconst !fn text_of(name: str, text: str) -> None:
+    quote code:
+        let <! name !> = <! literal("[" + text + "]") !>

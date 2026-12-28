@@ -3,7 +3,7 @@
 // メタ関数は、展開用インタプリタで「普通の関数」として走る（`Expander::define_metafn`）。型検査も同じ見方をする: メタ関数を `Stmt::FnDef` に
 // 写し、展開のときに見えるものだけを並べたプログラムを作って、普通の関数と同じ検査にかける。規則を 2 本持たない。
 //
-// 展開のときに見えるもの: 前口上（`compile_error` / `gensym`）・組み込みの名前・ほかのメタ関数・最上位の `const`・メタ関数を持つモジュールの
+// 展開のときに見えるもの: 前口上（`compile_error` / `gensym` / `literal`）・組み込みの名前・ほかのメタ関数・最上位の `const`・メタ関数を持つモジュールの
 // 名前。ほかの最上位の名前は実行時の宣言で、読めば `RuntimeNameInMetafunction` になる。
 //
 // 使う側（最上位とクラス・trait の本体の、配置メタ関数の呼び出しと `!装飾子`）の実引数と対象の種別も、同じシグネチャと照らす（2-4）。
@@ -25,6 +25,9 @@ fn compile_error(message: str) -> None:
 
 fn gensym(prefix: str) -> str:
     return prefix
+
+fn literal(text: str) -> Code:
+    pass
 ";
 
 /// プログラム `stmts` と、import 先のモジュールのメタ関数の本体を検査する。

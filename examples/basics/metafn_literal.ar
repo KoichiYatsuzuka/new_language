@@ -1,0 +1,36 @@
+# metafn_literal.ar — 文字列リテラルを差し込む `<! literal(s) !>`。
+#
+#   - `<! s !>`          … `str` は**名前**（変数名・関数名・型名）になる。
+#   - `<! literal(s) !>` … `str` は**文字列リテラル**になる。引用符や改行を含んでいても、同じ文字列になる。
+
+# フィールドの名前つきで表示する `__repr__` を足す
+exprconst !fn auto_repr(m: meta_class) -> None:
+    mut body = code:
+        mut out = <! literal(m.name + "(") !>
+    mut sep = ""
+    for f in m.fields:
+        body = body + code:
+            out = out + <! literal(sep + f.name + "=") !> + repr(self.<! f.name !>)
+        sep = ", "
+    let head = code:
+        fn __repr__(self) -> str:
+    let last = code:
+        return out + ")"
+    quote m.code() + (head + (body + last).indent()).indent()
+
+!auto_repr
+class Point:
+    let x: int
+    let y: int
+    let label: str
+
+print(repr(Point(1, 2, "origin")))      # Point(x=1, y=2, label='origin')
+
+# 渡した文面を持つ関数を作る
+exprconst !fn message(name: str, text: str) -> None:
+    quote code:
+        fn <! name !>() -> str:
+            return <! literal(text) !>
+
+message("farewell", "it's over,\nsee \"you\"")
+print(farewell())

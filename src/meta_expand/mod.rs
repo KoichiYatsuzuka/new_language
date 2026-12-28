@@ -97,6 +97,14 @@ fn gensym(prefix: str) -> str:
     gensym_counter = gensym_counter + 1
     return prefix + \"__\" + str(gensym_counter)
 
+class MetaLiteral:
+    let text: str
+
+exprconst fn literal(text: str) -> Code:
+    let one = code:
+        <! MetaLiteral(text) !>
+    return one
+
 fn __enter_placing(name: str) -> None:
     if not __placing_armed:
         compile_error(\"placing metafunction '\" + name + \"' can only run as a statement of the program \
@@ -105,6 +113,10 @@ where there is nowhere to place its code (to reuse its code, make it a pure meta
 returns `Code`)\")
     __placing_armed = False
 ";
+
+/// 前口上の `literal` が、文字列リテラルとして差し込む文字列に付ける印のクラス（metafn_env_plan.md 3-1）。`str` のままでは識別子になる
+/// （`code::splice_tokens`）。利用者には見えない。
+const LITERAL_CLASS: &str = "MetaLiteral";
 
 /// `compile_error` が投げる例外の名前（タスク 3-2）。
 ///
@@ -381,8 +393,13 @@ impl Expander {
         let stmts = parse_internal(PRELUDE, "<meta-prelude>", None)
             .map_err(|e| format!("MetaError: internal — the expander prelude does not parse: {e}"))?;
         for st in &stmts {
+            // `code:` は `exprconst fn` の中にだけ書けるので、`literal` はその形で書いてある
+            let as_fn = match st {
+                Stmt::MetaFnDef { name, body, .. } => body_check::as_fn(st, name, body.clone()),
+                _ => None,
+            };
             self.interp
-                .exec(st)
+                .exec(as_fn.as_ref().unwrap_or(st))
                 .map_err(|e| format!("MetaError: internal — the expander prelude failed: {e}"))?;
         }
         // ⚠⚠ **型の構築子を型の値として束縛する**（D23・タスク 4-2）。`list[t]` / `Option[t]` /
@@ -397,7 +414,7 @@ impl Expander {
         }
         // ⚠ モジュールの展開の枠にも前口上を置く（枠ごとに大域が分かれている・名前空間の分離）。
         //   フラグ（[`PLACING_ARMED`]）は置かない —— フラグは 1 つでなければならない。
-        let mut prelude: Vec<&str> = vec![ABORT_CLASS, "compile_error", "gensym", "__enter_placing"];
+        let mut prelude: Vec<&str> = vec![ABORT_CLASS, LITERAL_CLASS, "compile_error", "gensym", "literal", "__enter_placing"];
         prelude.extend(TYPE_CONSTRUCTORS);
         self.interp.meta_set_prelude(&prelude);
         Ok(())

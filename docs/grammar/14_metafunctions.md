@@ -220,6 +220,7 @@ guarded(True)                      # inside
 | `str` | **識別子 1 つ**（変数名・関数名・型名）。⚠ 文字列リテラルではない |
 | `int` / `float` / `bool` | そのリテラル |
 | 型の値（`int` / `m.type` / `list[t]`） | その型（[6](#6-型の値)） |
+| `literal(s)`（`s` は `str`） | **文字列リテラル**。引用符・改行・`\` を含んでいても、同じ文字列になる |
 | 1 行までの `Code` | その行の字句（空の `Code` なら何も差し込まない）。式の一部や、引数の並びを組み立てるときに使う |
 
 ```ar
@@ -236,7 +237,17 @@ print(answer)     # 42
 - 差し込みは**字句の単位**です。`<! x !>_kind` は連結されず 2 つの字句になります。名前はメタ関数の中で
   組み立ててから差し込みます（`let n = m.name + "_kind"` → `<! n !>`）。
 - 上の表にない値（`list` など）は差し込めません（静的なエラー）。2 行以上の `Code` は `MetaError`。複数行の合成は `+` と `.indent()` で行います。
-- ⚠ `str` の値を文字列リテラルとして置く手段はまだありません（`str` は識別子になる）。
+- `literal(s)` の値は 1 行の `Code` なので、変数に置いたり、ほかの `Code` と組み合わせたりできます。
+
+```ar
+exprconst !fn message(name: str, text: str) -> None:
+    quote code:
+        fn <! name !>() -> str:
+            return <! literal(text) !>
+
+message("farewell", "it's over")
+print(farewell())     # it's over
+```
 
 `Code` を差し込むと、数の決まらない並びを組み立てられます。
 
@@ -608,7 +619,7 @@ cheer()      # hooray / hooray
 |---|---|
 | 使える | `len` `range` `enumerate` `zip` `str` `int` `float` `bool` `uint` `complex` `list` `set` `repr` と、list / dict / set の純粋なメソッド、str のメソッド |
 | 出力先が変わる | `print` — 展開中は **stderr** へ出す（実行時の stdout を汚さない） |
-| 展開時だけの道具 | `gensym` / `compile_error`（[8.4](#84-gensym-と-compile_error)） |
+| 展開時だけの道具 | `literal`（[4](#4-スプライス--)）・`gensym` / `compile_error`（[8.4](#84-gensym-と-compile_error)） |
 | 使えない（`MetaError`） | `open` `close`（I/O）・`id`（アドレス）・`getenv`（環境依存）・`parse_ar`・ファイル・非同期・イベントループ・`Signal` の操作 |
 
 ```ar
@@ -755,6 +766,7 @@ default_of(^Pair[str, int])
 | クラス本体に置けないもの（`pass` など） | expand | `metafn_class_member_error.ar` |
 | `code:` の外の `<!` | parse | `metafn_splice_error.ar` |
 | 識別子でない `str` のスプライス | expand | `metafn_splice_name_error.ar` |
+| `str` でない値の `literal` | static | `metafn_literal_error.ar` |
 | 型の構築子に型でない引数 | expand | `metafn_type_values_error.ar` |
 | テンプレート型パラメータを持つメタ関数 | parse | `metafn_template_error.ar` |
 | 関数の中のメタ関数の定義 | expand | `metafn_nested_def_error.ar` |

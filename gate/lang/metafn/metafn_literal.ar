@@ -1,0 +1,73 @@
+# 文字列リテラルの差し込み `<! literal(s) !>`（metafn_env_plan.md 3-1・D-8）。`<! s !>` は識別子のまま
+from ...lib.check import check_eq
+from .metafn_body_mods.helpers import text_of
+
+exprconst !fn bind(name: str, value: str) -> None:
+    quote code:
+        let <! name !> = <! literal(value) !>
+
+bind("plain", "abc")
+bind("words", "use g instead")
+bind("quotes", "a'b\"c")
+bind("lines", "a\nb\tc\r")
+bind("slash", "a\\n")
+bind("braces", "{x} <! y !>")
+bind("keyword", "if")
+bind("empty", "")
+bind("japanese", "日本語")
+
+check_eq(plain, "abc", "plain")
+check_eq(words, "use g instead", "spaces")
+check_eq(quotes, "a'b\"c", "quotes")
+check_eq(lines, "a\nb\tc\r", "newline, tab and carriage return")
+check_eq(slash, "a\\n", "backslash")
+check_eq(braces, "{x} <! y !>", "braces and a splice")
+check_eq(keyword, "if", "a keyword")
+check_eq(empty, "", "empty")
+check_eq(japanese, "日本語", "non-ASCII")
+
+# `literal` の値は 1 行の `Code`。変数に置く・組み合わせる・`const` を渡す
+const PREFIX = "log: "
+
+exprconst fn joined(parts: list[str]) -> Code:
+    mut out = literal(PREFIX)
+    for p in parts:
+        out = code:
+            <! out !> + <! literal(p) !>
+    return out
+
+exprconst !fn message(name: str, parts: list[str]) -> None:
+    let text: Code = joined(parts)
+    quote code:
+        fn <! name !>(let tail: str = <! literal("!") !>) -> str:
+            return <! text !> + tail
+
+message("greeting", ["a b", "'c'"])
+check_eq(greeting(), "log: a b'c'!", "composed")
+check_eq(greeting("?"), "log: a b'c'?", "a default argument")
+
+# import したモジュールのメタ関数の中でも使える
+text_of("from_module", "x y")
+check_eq(from_module, "[x y]", "a metafunction of a module")
+
+# フィールド名つきの表示
+exprconst !fn auto_repr(m: meta_class) -> None:
+    mut body = code:
+        mut out = <! literal(m.name + "(") !>
+    mut sep = ""
+    for f in m.fields:
+        body = body + code:
+            out = out + <! literal(sep + f.name + "=") !> + repr(self.<! f.name !>)
+        sep = ", "
+    let head = code:
+        fn __repr__(self) -> str:
+    let last = code:
+        return out + ")"
+    quote m.code() + (head + (body + last).indent()).indent()
+
+!auto_repr
+class P:
+    let x: int
+    let y: str
+
+check_eq(repr(P(1, "a")), "P(x=1, y='a')", "repr with field names")

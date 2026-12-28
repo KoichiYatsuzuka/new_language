@@ -23,7 +23,7 @@ pub fn splice_count(lines: &[CodeLine]) -> usize {
 /// | `str` | 識別子 1 つ（変数名・関数名・型名） |
 /// | `int` / `float` / `bool` | そのリテラル |
 /// | 型の値（`int` / `m.type` / `list[t]`） | その型（字句の並び・型として読めることを確かめる） |
-/// | 1 行までの `Code`（`c.code`） | その字句（空なら何も差し込まない） |
+/// | 1 行までの `Code`（`c.code`・`literal(s)`） | その字句（空なら何も差し込まない） |
 ///
 /// ⚠ **列はまだ扱えない**（設計書 §1.4 の「列」・引数シグネチャの列は 4-1）。⇒ 明示エラーにして、
 /// 「黙って変なトークンが埋まる」ことを避ける。
@@ -82,10 +82,20 @@ fn splice_tokens(v: &Value, span: &Span) -> Result<Vec<Spanned>, String> {
         let pieces = lines.iter().flat_map(|l| &l.pieces);
         return pieces
             .map(|p| match p {
+                // 前口上の `literal` が作った字句には書いた位置が無い
+                CodePiece::Token(t) if t.span.line == 0 => Ok(Spanned { token: t.token.clone(), span: span.clone() }),
                 CodePiece::Token(t) => Ok(t.clone()),
                 CodePiece::Splice(_) => Err("internal — a `Code` value still has an unevaluated splice".to_string()),
             })
             .collect();
+    }
+    // `literal(s)`: 前口上が印を付けた文字列は、文字列リテラルの字句になる（metafn_env_plan.md 3-1）。値をそのまま字句にするので、引用符や
+    // 改行を含んでいても同じ文字列になる。
+    if let Value::Instance(i) = v {
+        let i = i.borrow();
+        if let (super::LITERAL_CLASS, Some(Value::Str(s))) = (i.class().name.as_str(), i.field_value(0)) {
+            return Ok(vec![Spanned { token: Token::Str(s.to_string()), span: Span::unknown() }]);
+        }
     }
     let token = match v {
         // ⚠ `str` は**識別子**になる（文字列リテラルではない）。設計書 §1.4 の一段目。
