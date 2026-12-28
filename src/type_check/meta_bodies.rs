@@ -12,7 +12,8 @@ use super::meta_members::{MetaAccess, META_MEMBERS};
 use super::types::{FnTypeParam, InferredType, MetaKind};
 use super::TypeChecker;
 use crate::ast::{BinOp, CodeLine, CodePiece, Expr, Stmt};
-use crate::token::Span;
+use crate::parser::fragment::FragmentLine;
+use crate::token::{Span, Spanned, Token};
 
 /// 展開のときの見え方。
 #[derive(Default)]
@@ -27,6 +28,8 @@ pub struct MetaScope {
     pub unchecked: usize,
     /// メタ関数を使う所。
     pub uses: Vec<MetaUse>,
+    /// 検査中の `quote` に直接渡した `code:`（行の列の場所）。行のまま置かれるので、行の終わりまで見る。
+    pub placed: Vec<*const CodeLine>,
 }
 
 /// 普通のコードがメタ関数を使う所。
@@ -117,25 +120,71 @@ pub(super) fn info_type(tc: &TypeChecker, target: &Expr) -> InferredType {
     kinds.and_then(|k| k.get(name)).map_or(InferredType::Unresolved, |k| InferredType::Meta(*k))
 }
 
-/// `code:` の中の差し込みの式を検査する。
-pub(super) fn check_splices(tc: &mut TypeChecker, lines: &[CodeLine]) {
+/// `code:` の中の差し込みの式と、行の構文を検査する。
+pub(super) fn check_code_block(tc: &mut TypeChecker, lines: &[CodeLine]) {
     // メタ関数の外の `code:` は構文のエラー。型検査がここへ来るのは、本体を検査するときと、展開できなかったプログラムの型を拡張が読むとき
     if tc.meta.is_none() {
         return;
     }
+    let whole = tc.meta.as_ref().is_some_and(|m| m.placed.contains(&lines.as_ptr()));
     let outer = tc.stmt_pos.clone();
     for line in lines {
+        let mut read = FragmentLine { tokens: Vec::new(), cut: false, whole };
         // リテラルなど、位置を持たない式の誤りは、`code:` の中の行を指す
         tc.stmt_pos = Some(line.span.clone());
         for piece in &line.pieces {
-            let CodePiece::Splice(e) = piece else { continue };
+            let e = match piece {
+                CodePiece::Token(t) => {
+                    if !read.cut {
+                        read.tokens.push(t.clone());
+                    }
+                    continue;
+                }
+                CodePiece::Splice(e) => e,
+            };
             let got = tc.infer(e);
+            match stand_in(&got) {
+                Some(token) if !read.cut => read.tokens.push(Spanned { token, span: line.span.clone() }),
+                _ => read.cut = true,
+            }
             if !spliceable(&got) {
                 tc.report_error_at(e, StaticTypeError { kind: TypeErrorKind::NotSpliceable { got }, span: None });
             }
         }
+        if let Some((span, message)) = read.error() {
+            tc.report_error(StaticTypeError { kind: TypeErrorKind::InvalidCodeLine { message }, span: Some(span) });
+        }
     }
     tc.stmt_pos = outer;
+}
+
+/// 行の構文を見るときに、型 `ty` の値の差し込みの代わりに置く字句。1 行の `Code` のように、何が入るか分からなければ `None`。
+fn stand_in(ty: &InferredType) -> Option<Token> {
+    Some(match ty {
+        InferredType::Str => Token::Ident("spliced_name".to_string()),
+        InferredType::Int => Token::Int(1),
+        InferredType::Float => Token::Float(1.0),
+        InferredType::Bool => Token::True,
+        InferredType::TypeVal | InferredType::TypeValOf(_) => Token::Ident("int".to_string()),
+        _ => return None,
+    })
+}
+
+/// `quote` した式のうち、行のまま置かれる `code:`（`+` でつないだものと `.indent()` / `.dedent()` でずらしたものを含む）。
+fn placed_blocks(value: &Expr, out: &mut Vec<*const CodeLine>) {
+    match value {
+        Expr::CodeBlock(lines) => out.push(lines.as_ptr()),
+        Expr::BinOp { op: BinOp::Add, left, right, .. } => {
+            placed_blocks(left, out);
+            placed_blocks(right, out);
+        }
+        Expr::Call { func, .. } => {
+            if let Expr::Attr { object, .. } = func.as_ref() {
+                placed_blocks(object, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// `<! !>` が字句に変えられる値の型か（値の側の規則は `meta_expand::code` の `splice_tokens`）。
@@ -154,8 +203,12 @@ fn spliceable(ty: &InferredType) -> bool {
 
 /// `quote` の値と、書いてある関数の戻り値の型を検査する。
 pub(super) fn check_quote(tc: &mut TypeChecker, value: &Expr) {
+    if let Some(scope) = &mut tc.meta {
+        scope.placed.clear();
+        placed_blocks(value, &mut scope.placed);
+    }
     let got = tc.infer(value);
-    // メタ関数の外では構文のエラー（`check_splices` と同じ理由）
+    // メタ関数の外では構文のエラー（`check_code_block` と同じ理由）
     if tc.meta.is_none() {
         return;
     }

@@ -498,7 +498,7 @@ impl TypeChecker {
             // `code:` が作るのは `Code`（設計書 §1.2）。
             // ⚠ メタ関数の外へは持ち出せない。束縛点で弾く（`check_var_decl`）。
             Expr::CodeBlock(lines) => {
-                super::meta_bodies::check_splices(self, lines);
+                super::meta_bodies::check_code_block(self, lines);
                 InferredType::Code
             }
             // 依存型の式は型検査の前に消えている（`refine::lower`）

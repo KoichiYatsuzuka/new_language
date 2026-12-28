@@ -41,7 +41,7 @@ impl TypeChecker {
         use InferredType as T;
         match ty {
             T::Int | T::UInt | T::Float | T::Complex | T::Bool | T::None | T::Undefined => true,
-            T::Function { .. } | T::IteratorOf(_) => true,
+            T::Function { .. } | T::IteratorOf(_) | T::Code | T::Meta(_) => true,
             T::NamedInstance(_) | T::GenericInstance { .. } | T::Protocol(..) if !self.is_python_value(ty) => {
                 self.class_and_subst(ty).is_some_and(|(class, _)| !self.member_exists(&class, "__len__"))
             }

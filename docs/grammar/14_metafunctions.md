@@ -120,7 +120,19 @@ let body = code:
 ```
 
 - 中身は**その場ではパースしません**（行ごとに字句だけを持つ）。⇒ `if cond:` のような**本体の無い断片**も
-  作れます。パースは `quote` で置くときの 1 回だけです。
+  作れます。1 つのコードとしてパースするのは、`quote` で置くときの 1 回だけです。
+- どう続けても正しくならない行は、メタ関数を呼ばなくても静的なエラー（`StaticTypeError`）です。
+
+  ```ar
+  exprconst !fn broken(m: meta_class) -> None:
+      quote code:
+          let = 3                    # StaticTypeError: this line of `code:` cannot become valid code: ..
+          let <! m.name !> = = 3     # 差し込みの後ろも見る
+  ```
+
+  途中までの行（`if x:`・仮引数の並び `let a: int, let b: int`・`+ 1`）は誤りにしません。`quote` に直接渡した `code:` の行だけは
+  そのまま 1 行になるので、行の終わりまで見ます（`let x =` は誤り）。1 行の `Code` のように何が入るか分からない差し込みの後ろ、
+  `import` / `alias` の行、クラスの基底、行と行の並び（本体の無い `if` など）は、置くときに確かめます。
 - **括弧の対応だけはその場で確かめます**（メタ関数を呼ばなくても `ParseError`）。`( )` / `[ ]` / `{ }` は、開いた `code:` の
   中で閉じます。括弧の中では改行が行の終わりにならないので、続きを別の断片に書いてつなぐことはできません。
 - **空の `Code`** は、`code:` の次の行をインデントせずに書いて作ります。
@@ -737,6 +749,7 @@ default_of(^Pair[str, int])
 | メタ関数の外の `quote` | parse | `metafn_quote_outside_error.ar` |
 | 同じブロックの `quote` の後の文 | parse | `metafn_after_quote_error.ar` |
 | `quote` に到達しない配置メタ関数 | expand | `metafn_no_quote_error.ar` |
+| どう続けても正しくならない `code:` の行 | static | `metafn_code_line_error.ar` |
 | 置いたコードの構文のエラー | expand | `metafn_placed_parse_error.ar` |
 | クラス本体に置けないもの（`pass` など） | expand | `metafn_class_member_error.ar` |
 | `code:` の外の `<!` | parse | `metafn_splice_error.ar` |

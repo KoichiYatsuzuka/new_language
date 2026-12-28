@@ -1,0 +1,68 @@
+# 途中までの `code:` の断片は誤りにせず、つないで置ける（metafn_env_plan.md 2-6）
+from ...lib.check import check_eq
+
+exprconst fn joined(names: list[str]) -> Code:
+    mut out = code:
+    mut first = True
+    for n in names:
+        if first:
+            first = False
+            out = code:
+                let <! n !>: int
+        else:
+            out = code:
+                <! out !>, let <! n !>: int
+    return out
+
+# 仮引数の並び・式の続き・型の後ろの並びを、行の途中に差し込む
+exprconst !fn adder(name: str, a: str, b: str) -> None:
+    let head = code:
+        fn <! name !>(<! joined([a, b]) !>) -> int:
+    let plus = code:
+        + <! b !>
+    let body = code:
+        return <! a !> <! plus !>
+    quote head + body.indent()
+
+adder("add", "p", "q")
+check_eq(str(add(2, 3)), "5", "add")
+
+# 本体・`else` の節・`except` の節を別の断片に書く
+exprconst !fn guarded(name: str, limit: int) -> None:
+    let head = code:
+        fn <! name !>(let v: int) -> str:
+    let test = code:
+        if v > <! limit !>:
+    let big = code:
+        return "big"
+    let other = code:
+        else:
+            return "small"
+    quote head + (test + big.indent() + other).indent()
+
+guarded("size_name", 10)
+check_eq(size_name(11) + " " + size_name(1), "big small", "size_name")
+
+# クラスのメンバー（初期値の無いフィールド・区切りの行）と、宣言の見えない trait を継ぐクラス
+exprconst !fn with_members(m: meta_class) -> None:
+    let base = m.name
+    let extra = code:
+        class Wrapped(Named):
+            private:
+            mut hits: int
+            public:
+            fn __init__(mut self) -> None:
+                self.hits = 0
+            fn label(self) -> str:
+                return "wrapped"
+    quote m.code() + extra
+
+trait Named:
+    fn label(self) -> str:
+        ...
+
+!with_members
+class Plain:
+    let x: int
+
+check_eq(Wrapped().label(), "wrapped", "wrapped")

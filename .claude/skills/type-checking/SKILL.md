@@ -431,6 +431,11 @@ wasm frontend and the REPL session), called or not, imported modules included. `
   with real values.
 - `quote` takes `Code` (`QuoteNotCode`) and counts as returning it; `<! !>` takes what `meta_expand::code::splice_tokens` can turn into
   tokens (`NotSpliceable`). A `Union` with one such member passes (`.type` is `Option[type]`); `None` then stops the expansion.
+- Each line of a `code:` block is read by the real parser (`parser/fragment.rs`, called from `meta_bodies::check_code_block`): it is put
+  after every opening where a line (`LINES`) or a part of a line (`PARTS`) can stand, and is `InvalidCodeLine` only when parsing stops
+  inside it after all of them. Splices are replaced by a token of their type (`stand_in`); after one of unknown content the line is cut.
+  Blocks given directly to `quote` (`MetaScope::placed`) are whole lines. `parser/fragment/tests.rs` feeds it every line of `gate/`:
+  when syntax for a new place is added (a new kind of block, a new clause), add its opening to `LINES`.
 - Uses in ordinary code (placing calls and `!decorators`, `MetaUse`) are checked against the same signatures: a call as an ordinary call,
   a decorator by `check_decorator` (`MetaDecoratorTarget` / `MetaDecoratorArity`). Modules that have metafunctions are imported into
   the program with only their metafunctions and `const`s typed (`module_view`). Uses placed by `quote` are checked while expanding, by the

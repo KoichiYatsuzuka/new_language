@@ -71,6 +71,11 @@ exprconst !fn either(m: Union[meta_class, meta_function]) -> None:
         print(m.fields)                   # expect: static NoSuchMember
     quote m.code()
 
+exprconst !fn sized(m: meta_class) -> None:
+    print(len(m))                         # expect: static NotSized
+    print(len(m.code()))                  # expect: static NotSized
+    quote m.code()
+
 exprconst !fn fine(m: meta_class) -> None:
     let n: int = len(m.fields)
     let first: str = m.fields[0].name

@@ -1,0 +1,20 @@
+# metafn_code_line_error.ar — `code:` の行のうち、どう続けても正しいコードにならないもの。メタ関数を呼ばなくても見つかる。
+#
+# 期待されるエラー:
+#   this line of `code:` cannot become valid code: expected identifier, got `=`
+#   this line of `code:` cannot become valid code: unexpected token: `=`
+
+exprconst !fn broken(m: meta_member) -> None:
+    quote m.code() + code:
+        let = 3                        # ⚠ 名前が無い
+        mut <! m.name !> = = 3         # ⚠ 差し込みの後ろの誤りも見つかる
+
+# 途中までの行は誤りではない。続きをつないで置く
+exprconst !fn fine(m: meta_function) -> None:
+    let head = code:
+        fn <! m.name + "_twice" !>(let n: int) -> int:
+    let body = code:
+        return n * 2
+    quote head + body.indent()
+
+print("unreachable")

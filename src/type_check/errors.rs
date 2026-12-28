@@ -192,6 +192,8 @@ pub enum TypeErrorKind {
     QuoteNotCode { got: InferredType },
     /// `<! !>` に、字句に変えられない値を渡している。
     NotSpliceable { got: InferredType },
+    /// `code:` の行が、どう続けても正しいコードにならない（metafn_env_plan.md 2-6）。
+    InvalidCodeLine { message: String },
     /// 複数の種別のどれかであるメタ情報から、持たない種別もある名前を読んだ（metafn_env_plan.md 2-5）。
     MetaMemberNotInAll { union: InferredType, member: String, missing: InferredType },
     /// `!装飾子` の 1 つ目の仮引数が、付けた宣言の種別を受け取らない（metafn_env_plan.md 2-4）。
@@ -267,6 +269,7 @@ impl TypeErrorKind {
             Self::RuntimeNameInMetafunction { .. } => "RuntimeNameInMetafunction",
             Self::QuoteNotCode { .. } => "QuoteNotCode",
             Self::NotSpliceable { .. } => "NotSpliceable",
+            Self::InvalidCodeLine { .. } => "InvalidCodeLine",
             Self::MetaMemberNotInAll { .. } => "MetaMemberNotInAll",
             Self::MetaDecoratorTarget { .. } => "MetaDecoratorTarget",
             Self::MetaDecoratorArity { .. } => "MetaDecoratorArity",
@@ -414,6 +417,7 @@ impl TypeErrorKind {
                 hl_q(name)
             ),
             Self::QuoteNotCode { got } => format!("`quote` places a `Code`, but this is {}", hl_q(got)),
+            Self::InvalidCodeLine { message } => format!("this line of `code:` cannot become valid code: {message}"),
             Self::MetaMemberNotInAll { union, member, missing } => format!(
                 "{} has no member {}: {missing} does not have it (test the kind first, as in `if m.kind == \"meta_class\":`)",
                 hl_q(union),
