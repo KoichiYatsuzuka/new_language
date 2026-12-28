@@ -175,6 +175,9 @@ def push(name, m, only):
             link = os.path.join(WORK, "link", m.img)
             for f in sorted(os.listdir(link)) if os.path.isdir(link) else []:
                 add(os.path.join(link, f), f"arrow/bin/lib/{f}")
+            # 標準ライブラリは arrow の隣から読む（metafn_env_plan.md D-10）
+            for f in subprocess.run(["git", "ls-files", "std_lib"], cwd=REPO, capture_output=True, check=True).stdout.decode("utf-8").split():
+                add(os.path.join(REPO, f), "arrow/bin/" + f)
         if only in ("all", "gate"):
             tracked = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "gate", "bridge"], cwd=REPO,
                                      capture_output=True, check=True).stdout.decode("utf-8").split("\0")

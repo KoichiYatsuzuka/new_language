@@ -258,6 +258,13 @@ foreach ($f in $libFiles) {
         Write-Host "  moved $f"
     }
 }
+# std_lib/ (the standard library) belongs to the exe next to it, so it moves and is replaced as a whole.
+if (Test-Path (Join-Path $DeployDir 'std_lib')) {
+    Move-Item (Join-Path $DeployDir 'std_lib') (Join-Path $backup 'std_lib')
+    Write-Host '  moved std_lib'
+} else {
+    Write-Host '  std_lib was not deployed yet (nothing to move)'
+}
 
 Step "deploy $Version -> $DeployDir"
 Copy-Item $exe  (Join-Path $DeployDir 'arrow.exe')
@@ -280,6 +287,8 @@ foreach ($f in $libFiles) {
     if (-not (Test-Path (Join-Path $DeployDir $f))) { throw "$f was not made in $DeployDir" }
     Write-Host "  made $f"
 }
+
+Invoke-Limited 'python' ('-X utf8 "{0}" std_lib "{1}" "{2}"' -f $helper, $repo, $DeployDir)
 
 $bridgeSrc = Join-Path $repo 'bridge\js_bridge.cjs'
 $bridgeDst = Join-Path $DeployDir 'bridge\js_bridge.cjs'

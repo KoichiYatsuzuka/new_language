@@ -36,6 +36,9 @@ import windows_parts
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORK = os.path.join(REPO, "target", "platforms")
+sys.path.insert(0, os.path.join(REPO, "scripts"))
+import release_files  # noqa: E402  （配るときのファイルの決まりは release.ps1 と同じ）
+
 SUITE = "noble"  # Ubuntu 24.04（glibc 2.39・Python 3.12）。仮想マシンのイメージと同じ
 PACKAGES = ["libc6", "libc6-dev", "linux-libc-dev", "libgcc-s1", "libgcc-13-dev", "libpython3.12t64", "libpython3.12-dev"]
 PACKAGE_NAMES = ["arrow", "arrow-runtime", "arrow-launcher", "arrow-standalone"]
@@ -337,14 +340,14 @@ def archive(path, files):
             info = tar.gettarinfo(src, arc)
             info.uid = info.gid = 0
             info.uname = info.gname = ""
-            info.mode = 0o644 if arc.endswith((".a", ".lib", ".o", ".tbd", ".cjs", ".txt", ".html", ".json", ".md", ".vsix")) else 0o755
+            info.mode = 0o644 if arc.endswith((".a", ".lib", ".o", ".tbd", ".cjs", ".txt", ".html", ".json", ".md", ".vsix", ".ar")) else 0o755
             with open(src, "rb") as f:
                 tar.addfile(info, f)
     print(f"{path} ({os.path.getsize(path) / 1e6:.0f} MB)")
 
 
 def package(name, t, out):
-    """配るもの 1 組（arrow と、--standalone・--standalone-exe・--bundle が使うもの・リンクに使う lib/・JS の中継・設定のひな形・VS Code の
+    """配るもの 1 組（arrow と、--standalone・--standalone-exe・--bundle が使うもの・リンクに使う lib/・標準ライブラリ・JS の中継・設定のひな形・VS Code の
     拡張・入れ方・ライセンス）。展開して PATH に足し、拡張を入れるだけで使える"""
     root = f"arrow-{version()}-{name}"
     files = {f"{root}/{f}": os.path.join(REPO, "target", t.triple, "release", f) for f in [t.arrow, *t.built]}
@@ -354,6 +357,8 @@ def package(name, t, out):
         t.make_lib(t.link_libs)
         files.update({f"{root}/lib/{f}": os.path.join(t.link_libs, f) for f in sorted(os.listdir(t.link_libs))})
     files[f"{root}/bridge/js_bridge.cjs"] = os.path.join(REPO, "bridge", "js_bridge.cjs")
+    # 標準ライブラリは arrow の隣から読む（metafn_env_plan.md D-10）
+    files.update({f"{root}/{f}": os.path.join(REPO, f) for f in release_files.std_lib_files(REPO)})
     files[f"{root}/ar_config.json"] = os.path.join(REPO, "packaging", "ar_config.json")
     vsix = f"arrow-{version()}.vsix"
     files[f"{root}/{vsix}"] = os.path.join(REPO, "vscode-extension", vsix)

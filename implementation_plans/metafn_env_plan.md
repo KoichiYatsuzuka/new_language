@@ -103,7 +103,7 @@
 | # | 内容 |
 |---|---|
 | 6-1 | **済み（2026-12-29）** `import std_lib…` を探す（10_imports.md）。入口に自分の `std_lib` があればそれだけを見る。Cargo が作った exe はリポジトリの `std_lib` を読む。拡張のホストは環境変数 `AR_STD_LIB` で答える |
-| 6-2 | `release.ps1`: `std_lib` を写す・前の版を `old/v<版>/` へ移す・`release_smoke.ps1` で import を確かめる |
+| 6-2 | **済み（2026-12-29）** `release.ps1` と `cross_build.py --package` が `std_lib` を入れ、`release_smoke.ps1` が別のフォルダからの import を確かめる |
 | 6-3 | `... = *xs` と `.args` / `.kwargs`（D-12）、仮引数の既定値を読む射影（今は `.has_default` だけなので、中継すると省略できなくなる） |
 | 6-4 | `std_lib/class_tools` に `!delegate("engine", ^Engine)` を入れる。扱う形は下の表 |
 | 6-5 | `gate/` のテスト・`examples/` の見本・文書 |

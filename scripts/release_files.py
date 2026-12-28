@@ -5,10 +5,13 @@
 #
 #   python -X utf8 scripts/release_files.py bump    <repo> <old> <new>
 #   python -X utf8 scripts/release_files.py config  <template> <deployed_config|-> <out>
+#   python -X utf8 scripts/release_files.py std_lib <repo> <deploy_dir>
 #   python -X utf8 scripts/release_files.py message <out> <prev> <new> <deploy_dir> [<trailer>]
 
 import json
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -64,6 +67,27 @@ def config(template: str, deployed: str, out: str):
     write_text(Path(out), json.dumps(kept, indent=2, ensure_ascii=False) + "\n", False)
 
 
+def std_lib_files(repo: str):
+    """標準ライブラリの、git で追跡しているファイル（リポジトリからの相対・`/` 区切り）。手元で作った `.arc` / `.ars` は配らない。"""
+    out = subprocess.run(["git", "-C", repo, "ls-files", "-z", "std_lib"], capture_output=True, check=True).stdout
+    files = [f for f in out.decode("utf-8").split("\0") if f]
+    if not files:
+        sys.exit("std_lib: no tracked file (arrow.exe reads the standard library from next to itself)")
+    return files
+
+
+def std_lib(repo: str, deploy_dir: str):
+    target = Path(deploy_dir) / "std_lib"
+    if target.exists():
+        sys.exit(f"std_lib: {target} already exists (the previous one must be moved away first)")
+    files = std_lib_files(repo)
+    for rel in files:
+        to = Path(deploy_dir) / rel
+        to.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path(repo) / rel, to)
+    print(f"  std_lib: {len(files)} file(s)")
+
+
 def message(out: str, prev: str, new: str, deploy_dir: str, trailer: str = ""):
     text = (
         f"バージョンを {new} にする（arrow・arrow-frontend・VS Code 拡張）\n"
@@ -78,4 +102,4 @@ def message(out: str, prev: str, new: str, deploy_dir: str, trailer: str = ""):
 
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
-    {"bump": bump, "config": config, "message": message}[cmd](*args)
+    {"bump": bump, "config": config, "std_lib": std_lib, "message": message}[cmd](*args)

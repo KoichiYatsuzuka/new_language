@@ -12,6 +12,8 @@
 #    or stale arrow_standalone_rt.lib.
 # 4. arrow.exe --bundle packs the folder of step 2 into one exe (arrow_standalone.exe + the modules, full_compile_plan.md
 #    4-1), which prints 3 too. This catches a missing or stale arrow_standalone.exe.
+# 5. arrow.exe runs a script in the temporary folder that imports std_lib (the standard library next to arrow.exe,
+#    metafn_env_plan.md 6-2), which prints 3. This catches a deploy folder without std_lib/.
 # The script and the temporary folder are removed afterwards. Last line: RELEASE-SMOKE: ok; exit 1 on a failure.
 #
 # ASCII-only on purpose (see release.ps1).
@@ -86,6 +88,12 @@ try {
     $b = Invoke-Smoke $exe ('--bundle "{0}" -o "{1}"' -f $out, $bundled) $ArrowDir $null
     if ($b.Code -ne 0) { Write-Host $b.Out; Write-Host $b.Err -ForegroundColor Red; throw "arrow.exe --bundle failed (exit $($b.Code))" }
     Assert-Three (Invoke-Smoke $bundled '' (Split-Path -Parent $bundled) $narrow) 'the one exe packed by --bundle (program.exe)'
+
+    $far = Join-Path $out 'std\uses_std_lib.ar'
+    New-Item -ItemType Directory -Force (Split-Path -Parent $far) | Out-Null
+    $code = "from std_lib.class_tools import default_constructor`n!default_constructor`nclass P:`n    let x: int`nprint(P(3).x)`n"
+    [System.IO.File]::WriteAllText($far, $code, (New-Object System.Text.UTF8Encoding($false)))
+    Assert-Three (Invoke-Smoke $exe ('"{0}"' -f $far) (Split-Path -Parent $far) $null) 'a script in another folder that imports std_lib'
 } catch {
     Write-Host "RELEASE-SMOKE: FAILED ($($_.Exception.Message))" -ForegroundColor Red
     exit 1
