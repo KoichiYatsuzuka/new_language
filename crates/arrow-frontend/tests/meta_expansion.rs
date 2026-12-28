@@ -89,3 +89,47 @@ fn an_endless_metafunction_does_not_hang_the_editor() {
         "{d:?}"
     );
 }
+
+/// 解析の結果のうち、変数の型（宣言表の `inferred`）と、位置ごとの式の型。
+fn types(source: &str) -> (Vec<(String, String)>, Value) {
+    let v: Value = serde_json::from_str(&analyze_json(source, "test.ar")).expect("valid JSON");
+    let of = |s: &Value| Some((s["name"].as_str()?.to_string(), s["inferred"].as_str()?.to_string()));
+    (v["symbols"].as_array().unwrap().iter().filter_map(of).collect(), v)
+}
+
+const BODY: &str = concat!(
+    "const LIMIT = 3\n",
+    "exprconst !fn deco(m: meta_class) -> None:\n",
+    "    let count = len(m.fields)\n",
+    "    for f in m.fields:\n",
+    "        let name = f.name\n",
+    "    let more = LIMIT\n",
+);
+const CLASS: &str = "class Pt:\n    let x: int\n";
+
+/// メタ関数は展開すると消えるので、本体の型は展開の前の検査から取る（metafn_env_plan.md 7-1）。
+#[test]
+fn the_types_in_a_metafunction_body_are_reported() {
+    let want = [("LIMIT", "int"), ("count", "int"), ("f", "meta_member"), ("name", "str"), ("more", "int")];
+    let want: Vec<_> = want.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
+    for (what, tail) in [
+        ("not used", format!("    quote m.code()\n{CLASS}")),
+        ("used", format!("    quote m.code()\n!deco\n{CLASS}")),
+        ("the expansion fails", format!("    compile_error(\"stop\")\n    quote m.code()\n!deco\n{CLASS}")),
+        ("a line is being typed", format!("    let y = \n    quote m.code()\n!deco\n{CLASS}")),
+    ] {
+        let (got, v) = types(&format!("{BODY}{tail}"));
+        assert_eq!(got, want, "{what}: {v}");
+        // `m.fields` の `fields`（3 行目・0 始まりで 2）の型
+        let fields = serde_json::json!({ "at": { "line": 2, "col": 22 }, "type": "list[meta_member]" });
+        assert!(v["exprTypes"].as_array().unwrap().contains(&fields), "{what}: {}", v["exprTypes"]);
+    }
+}
+
+/// 本体の変数の使っている位置は、その宣言に結び付く。
+#[test]
+fn a_use_in_a_metafunction_body_points_at_its_declaration() {
+    let v = types("let n = 1\nexprconst !fn f() -> None:\n    let n = \"a\"\n    print(n)\n").1;
+    let used = serde_json::json!({ "at": { "line": 3, "col": 10 }, "decl": { "line": 2, "col": 8 } });
+    assert!(v["uses"].as_array().unwrap().contains(&used), "{}", v["uses"]);
+}

@@ -40,10 +40,18 @@ pub enum MetaUse {
     Decorator { deco: Expr, label: String, span: Span, kind: MetaKind, target: String },
 }
 
-/// メタ関数を普通の関数に写した `view` を検査し、関数の本体のエラーを返す。
+/// メタ関数の本体の式と変数の型（[`check`] が控える・VS Code 拡張のホバーなど・metafn_env_plan.md 7-1）。
+#[derive(Default)]
+#[cfg_attr(not(feature = "editor"), allow(dead_code))]
+pub struct BodyTypes {
+    pub annotations: super::annotations::AstAnnotations,
+    pub records: super::EditorRecords,
+}
+
+/// メタ関数を普通の関数に写した `view` を検査し、関数の本体のエラーを返す。`types` があれば、本体の型をそこに控える。
 ///
 /// ⚠ `const` の初期化子のエラーは返さない（展開した後の型検査が同じ文を検査する）。警告も返さない（どれも実行の形についてのもの）。
-pub(crate) fn check(view: &[Stmt], mut scope: MetaScope) -> Vec<StaticTypeError> {
+pub(crate) fn check(view: &[Stmt], mut scope: MetaScope, types: Option<&mut BodyTypes>) -> Vec<StaticTypeError> {
     let lowered = super::refine::lower::lowered(view);
     let view = lowered.as_ref().map_or(view, |l| &l.core);
     let mut tc = TypeChecker::new(view);
@@ -52,10 +60,18 @@ pub(crate) fn check(view: &[Stmt], mut scope: MetaScope) -> Vec<StaticTypeError>
     }
     let (unchecked, uses) = (scope.unchecked, std::mem::take(&mut scope.uses));
     tc.meta = Some(Box::new(scope));
+    // 変数の記録は本体のものだけを取る。ほかの文（`const`・使う側）は、展開した後の型検査が記録する
+    let mut kept = types.is_some().then(|| (Vec::new(), Vec::new()));
     for (i, st) in view.iter().enumerate() {
         let mark = tc.diags.mark();
+        let body = i >= unchecked && matches!(st, Stmt::FnDef { .. });
+        if body {
+            (tc.bindings, tc.uses) = kept.take().unzip();
+        }
         tc.check_stmts(std::slice::from_ref(st));
-        if i < unchecked || !matches!(st, Stmt::FnDef { .. }) {
+        if body {
+            kept = tc.bindings.take().zip(tc.uses.take());
+        } else {
             tc.diags.rollback(mark);
         }
     }
@@ -67,6 +83,9 @@ pub(crate) fn check(view: &[Stmt], mut scope: MetaScope) -> Vec<StaticTypeError>
                 check_decorator(&mut tc, &deco, label, kind, target);
             }
         }
+    }
+    if let (Some(types), Some((bindings, uses))) = (types, kept) {
+        *types = BodyTypes { annotations: std::mem::take(&mut tc.annotations), records: super::EditorRecords { bindings, uses } };
     }
     tc.diags.into_parts().0
 }

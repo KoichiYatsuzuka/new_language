@@ -87,11 +87,13 @@ pub(super) fn scopes_json(index: &EditorIndex) -> Vec<Value> {
 /// 式の位置は末尾のトークンなので、`a == b` と `b` は同じ位置になる。1 つの位置には**いちばん内側の式**の型だけを出す（open_bugs.md の #30・
 /// 2026-12-23）: 採番は式を読み終えた順なので、同じ位置では番号の小さい方が内側。⚠ 以前は全部をハッシュの順で出していて、拡張が `b` の型として
 /// `a == b` の `bool` を見せることがあった。
-pub(super) fn expr_types_json(cols: &Utf16Cols, index: &EditorIndex, annotations: &AstAnnotations) -> Vec<Value> {
+///
+/// `bodies` はメタ関数の本体の型（展開すると消えるので、`annotations` には無い・metafn_env_plan.md 7-1）。
+pub(super) fn expr_types_json(cols: &Utf16Cols, index: &EditorIndex, annotations: &AstAnnotations, bodies: &AstAnnotations) -> Vec<Value> {
     let mut typed: Vec<_> = index
         .node_spans
         .iter()
-        .filter_map(|(node_id, pos)| annotations.resolved_type(*node_id).map(|ty| (*pos, *node_id, ty)))
+        .filter_map(|(node_id, pos)| annotations.resolved_type(*node_id).or_else(|| bodies.resolved_type(*node_id)).map(|ty| (*pos, *node_id, ty)))
         .collect();
     typed.sort_unstable_by_key(|(pos, node_id, _)| (*pos, *node_id));
     typed.dedup_by_key(|(pos, _, _)| *pos); // 残るのは最初の 1 つ（いちばん内側）

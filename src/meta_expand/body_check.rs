@@ -19,12 +19,14 @@ use crate::type_check::meta_bodies::{self, MetaScope, MetaUse};
 use crate::type_check::{MetaKind, StaticTypeError};
 
 /// 前口上（`super::PRELUDE`）の、利用者が呼べる関数のシグネチャ。本体は見ない。
+///
+/// ⚠ 本体に式を書かない。ここは別に構文解析するので、式の番号がプログラムのものと重なる（`BodyTypes` の型が別の式に付く）。
 const PRELUDE_SIGNATURES: &str = "\
 fn compile_error(message: str) -> None:
     pass
 
 fn gensym(prefix: str) -> str:
-    return prefix
+    pass
 
 fn literal(text: str) -> Code:
     pass
@@ -33,7 +35,14 @@ fn literal(text: str) -> Code:
 /// プログラム `stmts` と、import 先のモジュールのメタ関数の本体を検査する。
 #[allow(dead_code)] // CLI と拡張の解析器が使う（ほかのクレートは、検査し終えたプログラムを読む）
 pub fn check_bodies(stmts: &[Stmt]) -> Vec<StaticTypeError> {
-    check_after(stmts, &[])
+    check_after(stmts, &[], None)
+}
+
+/// [`check_bodies`] と同じ検査をして、入口のファイルのメタ関数の本体の型も返す（VS Code 拡張・metafn_env_plan.md 7-1）。
+#[cfg_attr(not(feature = "editor"), allow(dead_code))]
+pub fn check_bodies_for_editor(stmts: &[Stmt]) -> (Vec<StaticTypeError>, meta_bodies::BodyTypes) {
+    let mut types = meta_bodies::BodyTypes::default();
+    (check_after(stmts, &[], Some(&mut types)), types)
 }
 
 /// REPL の 1 ブロックを検査する。`previous` は前のブロックで実行した文、`metafns` は前のブロックのメタ関数。
@@ -49,16 +58,16 @@ pub(super) fn check_block(stmts: &[Stmt], previous: &[Stmt], metafns: &[Stmt]) -
     };
     let again: HashSet<String> = stmts.iter().flat_map(names).collect();
     let earlier: Vec<Stmt> = previous.iter().chain(metafns).filter(|st| !names(st).iter().any(|n| again.contains(n))).cloned().collect();
-    check_after(stmts, &earlier)
+    check_after(stmts, &earlier, None)
 }
 
-fn check_after(stmts: &[Stmt], earlier: &[Stmt]) -> Vec<StaticTypeError> {
+fn check_after(stmts: &[Stmt], earlier: &[Stmt], types: Option<&mut meta_bodies::BodyTypes>) -> Vec<StaticTypeError> {
     if !ordinary::mentions_meta(stmts) {
         return Vec::new();
     }
     let mut errors = Vec::new();
     check_modules(stmts, &mut HashSet::new(), &mut errors);
-    errors.extend(check_file(stmts, earlier));
+    errors.extend(check_file(stmts, earlier, types));
     errors
 }
 
@@ -68,14 +77,14 @@ fn check_modules(stmts: &[Stmt], seen: &mut HashSet<Vec<String>>, errors: &mut V
         if let Stmt::Import { module, body, .. } | Stmt::FromImport { module, body, .. } = st {
             if ordinary::mentions_meta(body) && seen.insert(module.clone()) {
                 check_modules(body, seen, errors);
-                errors.extend(check_file(body, &[]));
+                errors.extend(check_file(body, &[], None));
             }
         }
     }
 }
 
 /// 1 つのファイルのメタ関数を検査する。
-fn check_file(stmts: &[Stmt], earlier: &[Stmt]) -> Vec<StaticTypeError> {
+fn check_file(stmts: &[Stmt], earlier: &[Stmt], types: Option<&mut meta_bodies::BodyTypes>) -> Vec<StaticTypeError> {
     // 展開のときだけ値として見える型の構築子（`Option[t]`）。`list` などは組み込みの名前として見える
     let mut scope = MetaScope { untyped: super::TYPE_CONSTRUCTORS.iter().map(|t| t.to_string()).collect(), ..Default::default() };
     let mut view = super::parse_internal(PRELUDE_SIGNATURES, "<meta-prelude>", None).expect("the signatures of the prelude parse");
@@ -88,7 +97,7 @@ fn check_file(stmts: &[Stmt], earlier: &[Stmt]) -> Vec<StaticTypeError> {
     }
     let known = Known::of(&view, earlier.iter().chain(stmts));
     stmts.iter().for_each(|st| known.uses(st, &mut scope.uses));
-    meta_bodies::check(&view, scope)
+    meta_bodies::check(&view, scope, types)
 }
 
 /// 最上位の文 `st` を、展開のときの見え方で `view` に足す。`checked`: 本体を検査するか（しないなら、シグネチャだけを足す）。

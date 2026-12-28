@@ -414,7 +414,11 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<PathBuf>) -> St
     let unloaded_import = has_unloaded_import(&stmts);
     // メタ関数の本体は、CLI と同じく展開の前に検査する。エラーがあれば CLI はそこで止まるので、展開の失敗も型のエラーも出さない
     // （metafn_env_plan.md 2-2）。
-    let body_errors = if unloaded_import { Vec::new() } else { crate::meta_expand::check_bodies(&stmts) };
+    // 本体の型は、ここで控えたものを使う（展開するとメタ関数は消える）。展開に失敗しても、構文のエラーから立ち直った解析でも出る（7-1）。
+    let (mut body_errors, bodies) = crate::meta_expand::check_bodies_for_editor(&stmts);
+    if unloaded_import {
+        body_errors.clear();
+    }
     let (stmts, meta_error) = if crate::meta_expand::mentions_meta(&stmts) {
         match crate::meta_expand::expand_program(
             stmts.clone(),
@@ -428,7 +432,13 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<PathBuf>) -> St
         // ⚠ 単相化の失敗（具体化が終わらない・2-9）も CLI と同じく `MetaError`（3-3）。
         crate::meta_expand::monomorphize(stmts, counter)
     };
-    let (errors, warnings, annotations, records) = TypeChecker::check_program_for_editor(&stmts);
+    let (errors, warnings, annotations, mut records) = TypeChecker::check_program_for_editor(&stmts);
+    let first = records.bindings.len();
+    records.bindings.extend(bodies.records.bindings);
+    records.uses.extend(bodies.records.uses.into_iter().map(|mut u| {
+        u.binding = u.binding.map(|b| b + first);
+        u
+    }));
 
     // 立ち直った解析（`parse_failure`）では型のエラーを出さない。CLI は構文のエラーで止まり型検査まで進まないので、出すと
     // CLI に無いエラーになる。差し替えた文が束縛した名前も無い（「定義されていない」が的外れに出る）。構文のエラーは
@@ -468,7 +478,7 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<PathBuf>) -> St
         "diagnostics": diagnostics,
         "symbols": tables::symbols_json(&cols, index, &bound),
         "scopes": tables::scopes_json(index),
-        "exprTypes": tables::expr_types_json(&cols, index, &annotations),
+        "exprTypes": tables::expr_types_json(&cols, index, &annotations, &bodies.annotations),
         "uses": tables::uses_json(&cols, index, &records.uses, &record_decls),
         "typeRefs": tables::type_refs_json(&cols, index),
         "tokens": tokens_json,

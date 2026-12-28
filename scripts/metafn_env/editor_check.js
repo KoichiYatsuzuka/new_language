@@ -135,7 +135,7 @@ diagnostics(1, 'wrong target of a decorator', FUNC + '    quote m.code()\n!fdeco
 diagnostics(1, 'a correct metafunction has no diagnostics', DECO + '    let n: int = len(m.fields)\n    quote m.code()\n!deco\n' + CLASS, null);
 hover(1, 'inferred type of a local (`str`)', DECO + '    let na@@me2 = m.name\n    quote m.code()\n', 'str');
 hover(1, 'inferred type of a local (`int`)', DECO + '    let co@@unt = len(m.fields)\n    quote m.code()\n', 'int');
-hover(1, 'type of a loop variable', DECO + '    for f@@ in m.fields:\n        print(f.name)\n    quote m.code()\n', 'meta_member');
+hover(1, 'type of a loop variable', DECO + '    for @@f in m.fields:\n        print(f.name)\n    quote m.code()\n', 'meta_member');
 hover(1, 'types stay when the expansion fails',
     DECO + '    let co@@unt = len(m.fields)\n    compile_error("stop")\n    quote m.code()\n!deco\n' + CLASS, 'int');
 hover(1, 'types stay while another line is being typed', DECO + '    let co@@unt = len(m.fields)\n    let y = \n    quote m.code()\n', 'int');
