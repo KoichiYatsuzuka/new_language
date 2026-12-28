@@ -1826,3 +1826,41 @@ CI（`made_programs.yml`・`made-2` のタグ）。Windows x86-64 で作り、�
 - `cargo test`: 1,837 件が通り、`test_real_dxlib_header_structs` だけが落ちる（DxLib のヘッダがこの PC に無い）。`arrow-runtime`・`arrow-launcher`・`arrow-standalone` は 14 / 14。
   `structure_check`・`stale_doc_refs`: OK。lexer・parser・型検査・import は触っていない。
 - 7 つの相手の部品を作り直し、小さいプログラムをどの相手向けにも作れることを見た（Linux の 3 つでは走らせていない。リンクの指定は前と同じ）。
+
+## 8-8 作る側を増やせることの確かめ（2026-12-28）
+
+- Linux x86-64 の仮想マシン（Ubuntu 24.04・clang 18.1・lld 18.1）で、Linux AArch64 向けに目標 1・2 のプログラムを全部作り、AArch64 の仮想マシンで走らせた。
+  `src/` もスクリプトも変えていない。
+- 使ったのは配る形のファイルだけ: `arrow-0.14.3-linux-x86_64.tar.gz` と `arrow-0.14.3-target-linux-aarch64.tar.gz` を 1 つのフォルダに展開した。部品は、Windows で作るときに
+  使うものとハッシュが同じ（D-28 の「どの機械で作るときも同じもの」）。
+- 作る間は、clang と lld のほかの開発道具を隠した（`unshare -m` の中で、gcc・GNU ld・as・`/usr/include`・glibc の `crt*.o` と開発用のファイルを空にし、`PATH` には clang・
+  `ld.lld`・Python だけを置いた）。Python は、`import[py]` を使うテストの 143 件に要る（作るときに Python のモジュールの import をたどるため。Windows でも同じ）。
+
+### 件数
+| 作った機械 → 走らせた機械 | | 作れた数 | 動いた数 | その機械で作ったとき |
+|---|---|---|---|---|
+| Linux x86-64 → Linux AArch64 | 目標 1 | 843 / 844 | 842 / 844 | 842 / 844 |
+| 同上 | 目標 2 | 844 / 844 | 843 / 844 | 843 / 844 |
+
+- 作れない 1 件は `modules.ar`、動かない 1 件は `recursion_limit`。どちらも前からのもので、Windows で作ったとき（8-4・8-5）とも同じ。
+- 比べる相手は、AArch64 の仮想マシンの `arrow <テスト>.ar`。先に `.arc` を 252 / 252 作った。
+- 生成 IR（Linux AArch64 向け）は、Windows で作ったものと 1,196 / 1,197 が同じ。違う 1 件は `py_numpy_types.ar` で、numpy の版の違い（8-2 と同じ）。作ったファイルは
+  バイト単位では比べていない（clang の版が違う: Windows は 22.1、仮想マシンは 18.1）。
+
+### ほかの相手
+- 同じ仮想マシンで、小さいプログラムを `--standalone` と `--standalone-exe` で、Linux RISC-V 64・Windows の 2 つの CPU・macOS の 2 つの CPU 向けにも作れた（走らせていない）。
+- 知らない相手（`linux-mips`）と部品が無い相手は、相手の一覧・直し方を示して exit 1。
+
+### 分かったこと（直していない）
+- 作る機械そのものに向けて作るとき（`--target` なし、または自分と同じ相手）は、clang の既定のリンカーを使う（8-5）。そのため Linux では GNU ld（binutils）が要り、clang と lld だけだと
+  `Executable "ld" doesn't exist!` で落ちる。別の相手に向けて作るときは要らない。
+- `--standalone` の起動用のプログラムは、部品から許可ごと写す。部品を Linux で展開すれば実行できるが、Windows で展開してから Linux へ写した部品には実行の許可が無く、できたプログラムにも
+  付かない（`chmod +x` の注意も出ない）。`--standalone-exe` は書くときに付けるので、この問題は無い。
+
+### 試験の進め方で踏んだ誤り
+- ⚠ 仮想マシンの中の処理の終わりを、`ssh .. "until ! pgrep -f 'platform_gate.py --bin' ..."` で待ってはいけない。`pgrep -f` が、その文字列を引数に持つ自分のシェルを見つけるので終わらない（4 時間
+  止まった）。終わったら決まった行をログに書かせ、その行と時間の上限で待つ。
+- `.arc` を作っている間に AArch64 の仮想マシンへ `vm.py put` で写すと、3 分で 165 MB しか進まなかった（何もしていないときは 3.5 GB が 8〜12 分）。どちらかが終わってから次を始める。
+
+### ゲート
+- `gates_every_time`: 1,347 / 1,347。ソースもスクリプトも変えていないので、`standalone_gate`・`compare_native_ir`・`cargo test` は走らせていない（8-7 の結果のまま）。
