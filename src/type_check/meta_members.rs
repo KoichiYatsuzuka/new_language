@@ -90,8 +90,8 @@ pub enum MetaAccess {
     Projection(Projection),
     /// 列の要素が持つ値（`p.name`）。値を作る側（`param_record` など）が全部の名前を入れる。
     Element,
-    /// 呼ぶ形（`m.has_field("x")`）。中身は仮引数の型。
-    Method(&'static [MetaType]),
+    /// 呼ぶ形（`m.has_field("x")`）。中身は仮引数の名前（表示に使う。名前つきでは渡せない）と型。
+    Method(&'static [(&'static str, MetaType)]),
 }
 
 /// 表の 1 行。
@@ -118,7 +118,7 @@ const fn element(name: &'static str, of: &'static [MetaKind], ty: MetaType, doc:
     MetaMember { name, of, access: MetaAccess::Element, ty, doc }
 }
 
-const fn method(name: &'static str, of: &'static [MetaKind], params: &'static [MetaType], ty: MetaType, doc: &'static str) -> MetaMember {
+const fn method(name: &'static str, of: &'static [MetaKind], params: &'static [(&'static str, MetaType)], ty: MetaType, doc: &'static str) -> MetaMember {
     MetaMember { name, of, access: MetaAccess::Method(params), ty, doc }
 }
 
@@ -150,9 +150,9 @@ pub const META_MEMBERS: &[MetaMember] = &[
     projection("has_default", &[Member], P::HasDefault, MetaType::Bool, "既定値を持つか"),
     projection("declared_at", &[Function, Class, Member, NewType], P::DeclaredAt, MetaType::Meta(Location), "宣言の位置"),
     method("code", &[Function, Class, Member, NewType], &[], MetaType::Code, "宣言の元のコード（本体ごと）"),
-    method("has_field", &[Class], &[MetaType::Str], MetaType::Bool, "その名前のフィールドを持つか"),
-    method("has_method", &[Class], &[MetaType::Str], MetaType::Bool, "その名前のメソッドを持つか"),
-    method("implements", &[Class], &[MetaType::Str], MetaType::Bool, "その名前の trait を継ぐか"),
+    method("has_field", &[Class], &[("name", MetaType::Str)], MetaType::Bool, "その名前のフィールドを持つか"),
+    method("has_method", &[Class], &[("name", MetaType::Str)], MetaType::Bool, "その名前のメソッドを持つか"),
+    method("implements", &[Class], &[("name", MetaType::Str)], MetaType::Bool, "その名前の trait を継ぐか"),
     element("name", &[Param], MetaType::Str, "仮引数の名前"),
     element("type", &[Param], MetaType::OptionType, "仮引数の型（`self` は `None`）"),
     element("mutable", &[Param], MetaType::Bool, "`mut` か"),
@@ -169,6 +169,13 @@ pub const META_MEMBERS: &[MetaMember] = &[
     element("file", &[Location], MetaType::Str, "ファイル"),
     element("line", &[Location], MetaType::Int, "行（1 から）"),
     element("col", &[Location], MetaType::Int, "桁（1 から）"),
+];
+
+/// `Code` のメソッド。値を作るのは `meta_expand::code` の `code_method`。
+pub const CODE_MEMBERS: &[MetaMember] = &[
+    method("indent", &[], &[], MetaType::Code, "全部の行を 1 段深くする"),
+    method("dedent", &[], &[], MetaType::Code, "全部の行を 1 段浅くする"),
+    method("replace_name", &[], &[("name", MetaType::Str), ("by", MetaType::Code)], MetaType::Code, "名前を 1 行の `Code` に置き換える"),
 ];
 
 impl Projection {

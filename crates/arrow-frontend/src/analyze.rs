@@ -45,7 +45,7 @@ use crate::token::{Span, Spanned};
 use crate::type_check::TypeChecker;
 
 use diagnostics::has_unloaded_import;
-use members::{collect_members, collect_module_members};
+use members::{add_meta_members, collect_members, collect_module_members};
 use recover::recover_parse;
 
 /// import 先のモジュール（パースした AST）。鍵は `Parser` のキャッシュと同じ `(言語, 絶対パス)`。
@@ -419,7 +419,8 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<PathBuf>) -> St
     if unloaded_import {
         body_errors.clear();
     }
-    let (stmts, meta_error) = if crate::meta_expand::mentions_meta(&stmts) {
+    let has_meta = crate::meta_expand::mentions_meta(&stmts);
+    let (stmts, meta_error) = if has_meta {
         match crate::meta_expand::expand_program(
             stmts.clone(),
             std::rc::Rc::clone(&counter),
@@ -464,6 +465,9 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<PathBuf>) -> St
     // ⚠ **順番が効く**。名前空間は「空いている鍵」にだけ入るので、型名を先に確定させる
     //   （`collect_module_members` の doc）。
     collect_module_members(&stmts, &mut members);
+    if has_meta {
+        add_meta_members(&mut members);
+    }
 
     let (parse_error, parse_error_at) = match parse_failure {
         Some((message, at)) => (Value::String(message), at),

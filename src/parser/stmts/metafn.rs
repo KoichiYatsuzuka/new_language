@@ -72,7 +72,15 @@ impl Parser {
             None
         };
         self.note_type_ann(decl_h, return_type.as_deref());
-        self.note_signature(decl_h, &name);
+        #[cfg(feature = "editor")]
+        {
+            let keyword = if is_placing { "exprconst !fn" } else { "exprconst fn" };
+            let rendered = crate::parser::editor_hooks::render_fn_signature(keyword, &name, &params, None, return_type.as_deref());
+            self.note_signature(decl_h, &rendered);
+            // 仮引数の名前（引数の表示が、今の引数を強調するのに使う）
+            let names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+            self.note_bases(decl_h, &names);
+        }
 
         self.eat(&Token::Colon)?;
         // ⚠ 本体の中では `^`（メタ情報演算子）を書ける（設計書 §1.5）。

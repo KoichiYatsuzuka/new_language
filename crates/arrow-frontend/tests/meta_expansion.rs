@@ -133,3 +133,35 @@ fn a_use_in_a_metafunction_body_points_at_its_declaration() {
     let used = serde_json::json!({ "at": { "line": 3, "col": 10 }, "decl": { "line": 2, "col": 8 } });
     assert!(v["uses"].as_array().unwrap().contains(&used), "{}", v["uses"]);
 }
+
+/// 補完とホバーが読む、メタ情報と `Code` のメンバ表（7-2）。メタ関数の無いプログラムには出さない。
+#[test]
+fn the_members_of_meta_information_are_listed() {
+    let v = types("exprconst !fn deco(m: meta_class) -> None:\n    let a = m.\n    quote m.code()\n").1;
+    let member = |ty: &str, name: &str| {
+        let of = v["members"][ty]["members"].as_array().unwrap_or_else(|| panic!("no members of {ty}"));
+        of.iter().find(|m| m["name"] == name).unwrap_or_else(|| panic!("{ty}.{name}")).clone()
+    };
+    let fields = member("meta_class", "fields");
+    assert_eq!((&fields["kind"], &fields["type"]), (&"field".into(), &"list[meta_member]".into()));
+    assert!(fields["doc"].as_str().is_some_and(|d| !d.is_empty()) && fields["params"].is_null(), "{fields}");
+    assert_eq!(member("meta_class", "has_field")["params"][0]["label"], "name: str");
+    assert_eq!(member("meta_param", "default")["type"], "Option[Code]");
+    assert_eq!(member("Code", "replace_name")["params"][1]["label"], "by: Code");
+
+    let plain = types("let x = 1\n").1;
+    assert_eq!(plain["members"], serde_json::json!({}));
+    // 利用者の `Code` が勝つ
+    let own = types(&format!("class Code:\n    let mine: int\n{BODY}    quote m.code()\n")).1;
+    assert_eq!(own["members"]["Code"]["members"][0]["name"], "mine", "{}", own["members"]["Code"]);
+}
+
+/// 宣言のホバーと引数の表示に出すシグネチャ（7-3）。
+#[test]
+fn a_metafunction_shows_its_signature() {
+    let v = types("exprconst !fn make(name: str, n: int) -> None:\n    quote code:\n        pass\nexprconst fn frag() -> Code:\n    return code:\n        pass\n").1;
+    let of = |name: &str| v["symbols"].as_array().unwrap().iter().find(|s| s["name"] == name).unwrap().clone();
+    assert_eq!(of("make")["signature"], "exprconst !fn make(let name: str, let n: int) -> None");
+    assert_eq!(of("make")["bases"], serde_json::json!(["name", "n"]));
+    assert_eq!(of("frag")["signature"], "exprconst fn frag() -> Code");
+}

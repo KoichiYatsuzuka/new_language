@@ -54,6 +54,35 @@ fn with_values(mut members: Value, dep: Option<&crate::ast::DepSig>) -> Value {
     members
 }
 
+/// メタ情報（`meta_class` など）と `Code` のメンバ表。型検査が読む表（`type_check::meta_members`）をそのまま写す（metafn_env_plan.md 7-2）。
+/// 利用者が同じ名前の型を宣言していれば、そちらを残す。
+pub(super) fn add_meta_members(out: &mut Map<String, Value>) {
+    use crate::type_check::meta_members::{MetaAccess, MetaMember, CODE_MEMBERS, META_MEMBERS};
+    use crate::type_check::MetaKind;
+    let item = |m: &MetaMember| {
+        let ty = m.ty.to_inferred().to_string();
+        let mut v = json!({ "name": m.name, "kind": "field", "type": ty, "access": "public", "doc": m.doc });
+        if let MetaAccess::Method(params) = m.access {
+            v["kind"] = json!("method");
+            v["params"] = params
+                .iter()
+                .map(|(name, ty)| {
+                    let ty = ty.to_inferred().to_string();
+                    json!({ "name": name, "label": format!("{name}: {ty}"), "type": ty, "optional": false, "variadic": false })
+                })
+                .collect();
+        }
+        v
+    };
+    let mut add = |name: &str, members: Vec<Value>| {
+        out.entry(name).or_insert_with(|| json!({ "bases": [], "members": members }));
+    };
+    for kind in MetaKind::ALL {
+        add(kind.name(), META_MEMBERS.iter().filter(|m| m.of.contains(kind)).map(item).collect());
+    }
+    add("Code", CODE_MEMBERS.iter().map(item).collect());
+}
+
 /// クラス・トレイト・プロトコル・列挙のメンバ表を AST から集める（`.` 補完用）。
 ///
 /// 型検査器の registry ではなく AST から取るのは、registry が `pub` 面を持たないため。

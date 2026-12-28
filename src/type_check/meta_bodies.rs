@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::errors::{StaticTypeError, TypeErrorKind};
-use super::meta_members::{MetaAccess, META_MEMBERS};
+use super::meta_members::{MetaAccess, MetaMember, CODE_MEMBERS, META_MEMBERS};
 use super::types::{FnTypeParam, InferredType, MetaKind};
 use super::TypeChecker;
 use crate::ast::{BinOp, CodeLine, CodePiece, Expr, Stmt};
@@ -242,18 +242,16 @@ pub(super) fn check_quote(tc: &mut TypeChecker, value: &Expr) {
 
 /// メタ情報・`Code`・型の値の属性 `attr` の型。ほかの型の値なら `None`。無い名前は報告して、分からない型を返す。
 pub(super) fn attr_type(tc: &mut TypeChecker, ty: &InferredType, attr: &str, is_callee: bool, span: &Span) -> Option<InferredType> {
-    let method = |params: Vec<InferredType>, ret: InferredType| InferredType::Function {
-        params: Some(params.into_iter().map(|ty| FnTypeParam { name: String::new(), mutable: false, ty, has_default: false }).collect()),
-        return_type: Box::new(ret),
-        mutates_immutable: None,
+    let type_of = |m: &MetaMember| match m.access {
+        MetaAccess::Projection(_) | MetaAccess::Element => Some(m.ty.to_inferred()),
+        // 呼ぶ形だけ（値として読むと、展開のときに `AttributeError`）
+        MetaAccess::Method(params) => is_callee.then(|| InferredType::Function {
+            params: Some(params.iter().map(|(_, ty)| FnTypeParam { name: String::new(), mutable: false, ty: ty.to_inferred(), has_default: false }).collect()),
+            return_type: Box::new(m.ty.to_inferred()),
+            mutates_immutable: None,
+        }),
     };
-    let of_kind = |kind: MetaKind| {
-        META_MEMBERS.iter().find(|m| m.name == attr && m.of.contains(&kind)).and_then(|m| match m.access {
-            MetaAccess::Projection(_) | MetaAccess::Element => Some(m.ty.to_inferred()),
-            // 呼ぶ形だけ（値として読むと、展開のときに `AttributeError`）
-            MetaAccess::Method(params) => is_callee.then(|| method(params.iter().map(|p| p.to_inferred()).collect(), m.ty.to_inferred())),
-        })
-    };
+    let of_kind = |kind: MetaKind| META_MEMBERS.iter().find(|m| m.name == attr && m.of.contains(&kind)).and_then(type_of);
     let found = match ty {
         // `^V<|3|>`: 値の数と型は展開のときに見る（宣言は展開で決まる）
         InferredType::Meta(_) if attr == crate::dep_syntax::GIVEN_VALUES => {
@@ -274,11 +272,7 @@ pub(super) fn attr_type(tc: &mut TypeChecker, ty: &InferredType, attr: &str, is_
             types.dedup();
             Some(if types.len() == 1 { types.remove(0) } else { InferredType::Union(types) })
         }
-        InferredType::Code => match attr {
-            "indent" | "dedent" if is_callee => Some(method(Vec::new(), InferredType::Code)),
-            "replace_name" if is_callee => Some(method(vec![InferredType::Str, InferredType::Code], InferredType::Code)),
-            _ => None,
-        },
+        InferredType::Code => CODE_MEMBERS.iter().find(|m| m.name == attr).and_then(type_of),
         InferredType::TypeVal if tc.meta.is_some() && attr == "name" => Some(InferredType::Str),
         InferredType::TypeVal if tc.meta.is_some() && attr == "without_values" => Some(InferredType::TypeVal),
         _ => return None,
