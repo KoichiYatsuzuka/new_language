@@ -108,6 +108,20 @@ export function setHostArrowDir(dir: string | null): void {
     arrowDir = dir;
 }
 
+/** 付属の標準ライブラリ `std_lib/` のあるディレクトリ（ホストの形）。null なら無い。 */
+let stdLibHome: string | null = null;
+
+/**
+ * 付属の標準ライブラリの場所を決める（`frontend.ts` の `loadFrontend`）。
+ *
+ * CLI は `arrow.exe` の隣を見る。拡張には exe の場所が無いので、wasm は環境変数 `AR_STD_LIB` として尋ねる
+ * （`src/import_fs.rs`・metafn_env_plan.md D-11）。本当の環境変数があれば、そちらを使う。
+ * ⚠ wasm は最初の答えを使い続けるので、解析より前に呼ぶこと。
+ */
+export function setStdLibHome(dir: string | null): void {
+    stdLibHome = dir;
+}
+
 /** Python の標準ライブラリと site-packages の場所（1 度だけ調べる）。 */
 let pythonDirs: string[] | null = null;
 
@@ -233,7 +247,8 @@ export function hostImports(memory: () => HostMemory): Record<string, (...args: 
          * 値が無ければ負。
          */
         host_env_path(ptr: number, len: number, list: number): number {
-            const value = process.env[str(ptr, len)];
+            const name = str(ptr, len);
+            const value = process.env[name] ?? (name === 'AR_STD_LIB' ? stdLibHome ?? undefined : undefined);
             if (value === undefined) return NOT_FOUND;
             const items = list ? value.split(path.delimiter) : [value];
             return putText(items.map(toWasmPath).join('\n'));

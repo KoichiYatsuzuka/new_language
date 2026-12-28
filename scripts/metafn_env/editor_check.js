@@ -153,6 +153,13 @@ completion(5, 'statement start outside a metafunction', 'let x = 1\n@@\n', '+exp
 completion(5, 'expression outside a metafunction', 'let x = 1\nlet y = @@\n', '+x -code -gensym');
 completion(5, 'decorators after `!`', MAKE + DECO + '    quote m.code()\n' + CLASS + '!@@\nclass Q:\n    let y: int\n', '+deco +checked -Pt -let');
 completion(5, 'declarations after `^`', MAKE + DECO + '    quote m.code()\n' + CLASS + 'deco(^@@)\n', '+Pt -make -let');
+completion(5, 'members of a type value', DECO + '    let t = m.fields[0].type\n    let n = t.@@\n    quote m.code()\n', '+name +without_values +class_info -fields');
+completion(5, 'members of a type value (through a projection)', DECO + '    for f in m.fields:\n        print(f.type.@@)\n    quote m.code()\n', '+name +class_info');
+completion(5, 'members of a type value outside a metafunction', 'let t = int\nlet n = t.@@\n', '-class_info -without_values');
+completion(5, 'decorators inside `![ ]`', MAKE + DECO + '    quote m.code()\n' + CLASS + '![make("a", 1), @@]\nclass Q:\n    let y: int\n', '+deco +checked -Pt -let');
+completion(5, 'an operand after a binary `^`', 'let x = 1\nlet y = x ^ @@\n', '+x +int');
+completion(5, 'a line after the metafunction', DECO + '    quote m.code()\n\n@@\nlet x = 1\n', '+exprconst +let -quote -gensym');
+completion(5, 'a new line inside the metafunction', DECO + '    let a = 1\n    @@\nlet x = 1\n', '+quote +gensym +a');
 hover(5, 'keyword `quote`', DECO + '    quo@@te m.code()\n', 'quote', 'Code');
 hover(5, 'keyword `code`', DECO + '    quote co@@de:\n        pass\n', 'code', 'Code');
 hover(5, 'keyword `exprconst`', 'expr@@const !fn deco(m: meta_class) -> None:\n    quote m.code()\n', 'exprconst');
@@ -164,6 +171,13 @@ hover(5, 'a decorator at its use', DECO + '    quote m.code()\n!de@@co\n' + CLAS
 signature(5, 'call of a metafunction', MAKE + 'make("a", @@)\n', 'name: str', 'n: int');
 signature(5, '`gensym(`', DECO + '    let n = gensym(@@)\n    quote m.code()\n', 'gensym', 'str');
 signature(5, '`m.has_field(`', DECO + '    let n = m.has_field(@@)\n    quote m.code()\n', 'has_field', 'str');
+
+// ── `std_lib`（D-11）: 拡張が、付属の標準ライブラリを読む ──────────────────────────────────────
+const USE_LIB = 'from std_lib.class_tools import delegate\nclass Engine:\n    let rpm: int\n    fn speed(self) -> int:\n        return self.rpm\n';
+diagnostics('lib', 'a decorator of `std_lib`', USE_LIB + 'class Car:\n    !delegate\n    let engine: Engine\nlet n: int = Car(Engine(1)).speed()\n', null);
+hover('lib', 'the signature of `delegate`', USE_LIB + 'class Car:\n    !dele@@gate\n    let engine: Engine\n', 'delegate', 'meta_member');
+completion('lib', 'an imported decorator after `!`', USE_LIB + 'class Car:\n    !@@\n    let engine: Engine\n', '+delegate +checked -Engine');
+completion('lib', 'an imported name is not offered after `^`', USE_LIB + 'deco(^@@)\n', '+Engine -delegate');
 
 // ── 目標 6: `<! !>` の括弧 ─────────────────────────────────────────────────────────────────
 const conf = JSON.parse(fs.readFileSync(path.join(extDir, 'language-configuration.json'), 'utf8').replace(/^\uFEFF/, ''));

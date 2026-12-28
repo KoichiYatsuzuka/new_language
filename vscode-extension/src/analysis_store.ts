@@ -6,7 +6,7 @@
 
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { analyze, builtinMethods, builtinTypes, builtinsSource, keywords, type AnalysisResult, type BuiltinMethodTable, type BuiltinType, type Keyword } from './frontend';
+import { analyze, builtinMethods, builtinTypes, builtinsSource, keywords, metaBuiltins, type AnalysisResult, type BuiltinMethodTable, type BuiltinType, type Keyword } from './frontend';
 import { setHostCwd } from './wasm_host';
 
 // ===== 解析結果の型（frontend が返す JSON の形） =====
@@ -39,6 +39,8 @@ export interface Symbol {
     def?: DefLoc | null;
     /** import で束縛した名前（`at` は import 文）。`def` が無くても `at` へは飛ばない。 */
     imported?: boolean;
+    /** メタ関数（`!` の後に書ける・`^` は付けられない）。 */
+    metafn?: boolean;
 }
 
 interface Scope { parent: number; startLine: number; endLine: number }
@@ -48,6 +50,8 @@ interface ExprType { at: Pos; type: string }
  * `decl` は宣言の名前の位置。`null` は「ここから見えない名前」（型検査のエラー）で、hover も定義へ移動も出さない。
  */
 interface NameUse { at: Pos; decl: Pos | null }
+/** メタ関数の定義 1 つの範囲（`start` は `exprconst` の位置・`endLine` は次の文の手前の行で、ファイルの終わりまでなら -1）。 */
+interface MetaFn { start: Pos; endLine: number }
 /**
  * 型注釈位置に現れた型名 1 件（`let x: int` の `int`）。
  *
@@ -102,6 +106,8 @@ export interface Analysis extends AnalysisResult {
     uses?: NameUse[];
     typeRefs: TypeRef[];
     tokens: Token[];
+    /** `tokens` と同じく、構文エラー中でも今のテキストのもの。旧い wasm は出さない。 */
+    metaFns?: MetaFn[];
     /**
      * 構文エラーで**パーサが止まった位置**。`ok` が true のときは null。
      *
@@ -212,6 +218,10 @@ let builtinMethodTables: Record<string, BuiltinMethodTable> = {};
  *   予約語は提供元が空を返したときに文書の中に同じ単語があった場合だけ出ていた。
  */
 export let preludeKeywords: Keyword[] = [];
+/** メタ関数の中だけで見える組み込みの関数（`gensym` / `compile_error` / `literal`）。wasm から受け取る（metafn_env_plan.md 7-2）。 */
+export let metaPrelude: Symbol[] = [];
+/** `!` の後に書ける組み込みの装飾子（`checked`）。 */
+export let builtinDecorators: { name: string; doc: string }[] = [];
 
 /** 拡張の activate から 1 度だけ呼ぶ。失敗しても致命的ではない（組み込みが出ないだけ）。 */
 export function loadPrelude(): boolean {
@@ -219,6 +229,12 @@ export function loadPrelude(): boolean {
         // 型名と予約語は組み込みの宣言が読めなくても出す（wasm の表から直接受け取る）。
         preludeTypes = builtinTypes();
         preludeKeywords = keywords();
+        const meta = metaBuiltins();
+        if (meta) {
+            builtinDecorators = meta.decorators;
+            const declared = analyze(meta.source) as Analysis | null;
+            metaPrelude = (declared?.symbols ?? []).filter(s => s.scope === 0);
+        }
         const source = builtinsSource();
         if (source === null) return false;
         const result = analyze(source) as Analysis | null;
@@ -291,7 +307,7 @@ export function getAnalysis(document: vscode.TextDocument): Analysis | null {
         // 構文エラー。宣言・スコープ・型は `lastGood`（**古いテキスト**）で埋めるしかないが、
         // `tokens` だけは今のテキストのものが来ている（`Lexer::tokenize()` は失敗しない）。
         // 差し替えないと、打っている最中ずっと**別の場所**に色が付く。
-        const view = lastGood ? { ...lastGood, tokens: result.tokens ?? [], stale: true } : null;
+        const view = lastGood ? { ...lastGood, tokens: result.tokens ?? [], metaFns: result.metaFns ?? [], stale: true } : null;
         cache.set(key, { fresh: null, lastGood, view, version: document.version });
         return view;
     }
@@ -347,12 +363,21 @@ function scopeChainAt(analysis: Analysis, line: number): number[] {
 }
 
 /**
+ * 位置がメタ関数の定義の中か。
+ *
+ * 範囲の後ろの空行は、`exprconst` より右にカーソルがあるときだけ中とみなす（字下げして続きを書いている）。`character` を省けば行だけを見る。
+ */
+export function inMetaFn(analysis: Analysis, line: number, character = Number.MAX_SAFE_INTEGER): boolean {
+    return (analysis.metaFns ?? []).some(m => line >= m.start.line && (m.endLine < 0 || line <= m.endLine) && character > m.start.col);
+}
+
+/**
  * `line` の位置から見える宣言を返す（内側のスコープが外側を隠す）。
  *
  * これがスコープ無視の名前列挙（旧実装はファイル内の全シンボルを 128 件返していた）を
  * 直している中核。可視性の判断はパーサが作ったスコープ木がそのまま根拠になる。
  */
-export function visibleSymbols(analysis: Analysis, line: number): Symbol[] {
+export function visibleSymbols(analysis: Analysis, line: number, character?: number): Symbol[] {
     const chain = scopeChainAt(analysis, line);
     const seen = new Set<string>();
     const out: Symbol[] = [];
@@ -365,7 +390,7 @@ export function visibleSymbols(analysis: Analysis, line: number): Symbol[] {
         }
     }
     // 組み込みは最も外側。ユーザーが同名を宣言していればそちらが勝つ。
-    for (const s of prelude) {
+    for (const s of inMetaFn(analysis, line, character) ? [...metaPrelude, ...prelude] : prelude) {
         if (seen.has(s.name)) continue;
         seen.add(s.name);
         out.push(s);

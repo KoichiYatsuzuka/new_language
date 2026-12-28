@@ -144,6 +144,18 @@ pub extern "C" fn ar_keywords() -> usize {
     })
 }
 
+/// メタ関数の中だけで使える関数と組み込みの装飾子（JSON・`analyze::meta_builtins_json`）を結果バッファに置く（metafn_env_plan.md 7-2）。
+/// 戻り値はバイト長（[`ar_builtins`] と同じ読み方）。
+#[no_mangle]
+pub extern "C" fn ar_meta_builtins() -> usize {
+    let json = crate::analyze::meta_builtins_json();
+    RESULT.with(|r| {
+        let mut r = r.borrow_mut();
+        *r = json.into_bytes();
+        r.len()
+    })
+}
+
 /// 組み込みの値のメソッドの表（JSON）を結果バッファに置く（`.` の補完・ホバー・open_bugs.md #66）。戻り値はバイト長
 /// （[`ar_builtins`] と同じ読み方）。型検査器が戻り値の型に使う表（`type_check::builtin_method_sigs`）と同じ。
 #[no_mangle]

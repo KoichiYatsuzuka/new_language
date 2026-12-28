@@ -11,7 +11,7 @@
  * 実行時には要らない。
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.builtinMethods = exports.keywords = exports.builtinTypes = exports.builtinsSource = exports.invalidateModules = exports.analyze = exports.frontendLoadError = exports.isFrontendReady = exports.loadFrontend = void 0;
+exports.builtinMethods = exports.metaBuiltins = exports.keywords = exports.builtinTypes = exports.builtinsSource = exports.invalidateModules = exports.analyze = exports.frontendLoadError = exports.isFrontendReady = exports.loadFrontend = void 0;
 const fs = require("fs");
 const path = require("path");
 const wasm_host_1 = require("./wasm_host");
@@ -23,17 +23,20 @@ let loadError = null;
  * `WebAssembly.instantiate` ではなく同期版の `Module` + `Instance` を使う。
  * 425 KB のコンパイルは実測 1〜2 ms で、activate を非同期にする価値が無いため。
  *
- * wasm には import 先を読むためのホスト関数（`wasm_host.ts`）を渡す。
+ * wasm には import 先を読むためのホスト関数（`wasm_host.ts`）を渡す。付属の標準ライブラリ `std_lib/` は、拡張の中（VSIX に同じ版が
+ * 入っている）か、開発中はリポジトリのものを読む（metafn_env_plan.md D-11）。
  *
  * @param extensionPath 拡張のルートディレクトリ（`context.extensionPath`）
  * @param wasmPath 読む wasm を直接指定する（`compare_wasm_frontend.ps1` が使う）。省略時は探す
  * @returns 読み込みに成功したか
  */
 function loadFrontend(extensionPath, wasmPath) {
+    var _a;
     if (exports_)
         return true;
     if (loadError)
         return false;
+    (0, wasm_host_1.setStdLibHome)((_a = [extensionPath, path.join(extensionPath, '..')].find(d => fs.existsSync(path.join(d, 'std_lib')))) !== null && _a !== void 0 ? _a : null);
     const candidates = wasmPath ? [wasmPath] : [
         // 配布形態: VSIX に同梱されたもの。
         path.join(extensionPath, 'out', 'arrow_frontend.wasm'),
@@ -180,6 +183,21 @@ function keywords() {
     }
 }
 exports.keywords = keywords;
+/** メタ関数の中だけの組み込み。wasm が使えない・古い wasm なら null。 */
+function metaBuiltins() {
+    const ex = exports_;
+    if (!ex || !ex.ar_meta_builtins)
+        return null;
+    try {
+        const len = ex.ar_meta_builtins();
+        const out = new Uint8Array(ex.memory.buffer, ex.ar_result_ptr(), len);
+        return JSON.parse(new TextDecoder().decode(out));
+    }
+    catch {
+        return null;
+    }
+}
+exports.metaBuiltins = metaBuiltins;
 /**
  * 組み込みの値（`str` / `list[T]` / `dict[K, V]` / `Result[T, E]` …）のメソッドの表。型検査器が戻り値の型を
  * 引く表（`src/type_check/builtin_method_sigs.rs`）を wasm から受け取る（open_bugs.md #66）。

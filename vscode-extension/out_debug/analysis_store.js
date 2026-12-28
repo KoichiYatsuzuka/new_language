@@ -5,7 +5,7 @@
  * 言語機能（`wasm_providers.ts`）はここから解析結果を引く。言語仕様の判断は持たない（wasm の答えを引くだけ）。
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.membersOf = exports.knownType = exports.lookup = exports.declarationAt = exports.isKeywordArgLabel = exports.wordAt = exports.tokenRange = exports.tokenIndexBefore = exports.tokenAt = exports.tokenIndexAt = exports.visibleSymbols = exports.freshParseFailed = exports.clearAnalysisCache = exports.forgetDocument = exports.getAnalysis = exports.analyzeDocument = exports.loadPrelude = exports.preludeKeywords = exports.preludeTypes = exports.prelude = exports.cache = exports.useIndexOf = exports.typeRefsOf = void 0;
+exports.membersOf = exports.knownType = exports.lookup = exports.declarationAt = exports.isKeywordArgLabel = exports.wordAt = exports.tokenRange = exports.tokenIndexBefore = exports.tokenAt = exports.tokenIndexAt = exports.visibleSymbols = exports.inMetaFn = exports.freshParseFailed = exports.clearAnalysisCache = exports.forgetDocument = exports.getAnalysis = exports.analyzeDocument = exports.loadPrelude = exports.builtinDecorators = exports.metaPrelude = exports.preludeKeywords = exports.preludeTypes = exports.prelude = exports.cache = exports.useIndexOf = exports.typeRefsOf = void 0;
 const path = require("path");
 const vscode = require("vscode");
 const frontend_1 = require("./frontend");
@@ -80,12 +80,23 @@ let builtinMethodTables = {};
  *   予約語は提供元が空を返したときに文書の中に同じ単語があった場合だけ出ていた。
  */
 exports.preludeKeywords = [];
+/** メタ関数の中だけで見える組み込みの関数（`gensym` / `compile_error` / `literal`）。wasm から受け取る（metafn_env_plan.md 7-2）。 */
+exports.metaPrelude = [];
+/** `!` の後に書ける組み込みの装飾子（`checked`）。 */
+exports.builtinDecorators = [];
 /** 拡張の activate から 1 度だけ呼ぶ。失敗しても致命的ではない（組み込みが出ないだけ）。 */
 function loadPrelude() {
+    var _a;
     try {
         // 型名と予約語は組み込みの宣言が読めなくても出す（wasm の表から直接受け取る）。
         exports.preludeTypes = (0, frontend_1.builtinTypes)();
         exports.preludeKeywords = (0, frontend_1.keywords)();
+        const meta = (0, frontend_1.metaBuiltins)();
+        if (meta) {
+            exports.builtinDecorators = meta.decorators;
+            const declared = (0, frontend_1.analyze)(meta.source);
+            exports.metaPrelude = ((_a = declared === null || declared === void 0 ? void 0 : declared.symbols) !== null && _a !== void 0 ? _a : []).filter(s => s.scope === 0);
+        }
         const source = (0, frontend_1.builtinsSource)();
         if (source === null)
             return false;
@@ -136,7 +147,7 @@ exports.analyzeDocument = analyzeDocument;
  * という、直そうとしている問題より悪い状態になる。
  */
 function getAnalysis(document) {
-    var _a, _b;
+    var _a, _b, _c;
     const key = document.uri.toString();
     const entry = exports.cache.get(key);
     if (entry && entry.version === document.version) {
@@ -162,7 +173,7 @@ function getAnalysis(document) {
         // 構文エラー。宣言・スコープ・型は `lastGood`（**古いテキスト**）で埋めるしかないが、
         // `tokens` だけは今のテキストのものが来ている（`Lexer::tokenize()` は失敗しない）。
         // 差し替えないと、打っている最中ずっと**別の場所**に色が付く。
-        const view = lastGood ? { ...lastGood, tokens: (_b = result.tokens) !== null && _b !== void 0 ? _b : [], stale: true } : null;
+        const view = lastGood ? { ...lastGood, tokens: (_b = result.tokens) !== null && _b !== void 0 ? _b : [], metaFns: (_c = result.metaFns) !== null && _c !== void 0 ? _c : [], stale: true } : null;
         exports.cache.set(key, { fresh: null, lastGood, view, version: document.version });
         return view;
     }
@@ -218,12 +229,22 @@ function scopeChainAt(analysis, line) {
     return chain;
 }
 /**
+ * 位置がメタ関数の定義の中か。
+ *
+ * 範囲の後ろの空行は、`exprconst` より右にカーソルがあるときだけ中とみなす（字下げして続きを書いている）。`character` を省けば行だけを見る。
+ */
+function inMetaFn(analysis, line, character = Number.MAX_SAFE_INTEGER) {
+    var _a;
+    return ((_a = analysis.metaFns) !== null && _a !== void 0 ? _a : []).some(m => line >= m.start.line && (m.endLine < 0 || line <= m.endLine) && character > m.start.col);
+}
+exports.inMetaFn = inMetaFn;
+/**
  * `line` の位置から見える宣言を返す（内側のスコープが外側を隠す）。
  *
  * これがスコープ無視の名前列挙（旧実装はファイル内の全シンボルを 128 件返していた）を
  * 直している中核。可視性の判断はパーサが作ったスコープ木がそのまま根拠になる。
  */
-function visibleSymbols(analysis, line) {
+function visibleSymbols(analysis, line, character) {
     const chain = scopeChainAt(analysis, line);
     const seen = new Set();
     const out = [];
@@ -238,7 +259,7 @@ function visibleSymbols(analysis, line) {
         }
     }
     // 組み込みは最も外側。ユーザーが同名を宣言していればそちらが勝つ。
-    for (const s of exports.prelude) {
+    for (const s of inMetaFn(analysis, line, character) ? [...exports.metaPrelude, ...exports.prelude] : exports.prelude) {
         if (seen.has(s.name))
             continue;
         seen.add(s.name);

@@ -45,7 +45,7 @@ Rust frontend and expose it through the analysis JSON.
 | `extension.ts` | Entry point (`activate`): loads the wasm frontend + the built-in prelude (from the wasm), registers the seven providers and the Send-to-REPL command, schedules debounced diagnostics |
 | `arrow_program.ts` | Finds the user's `arrow` (setting `arrow.executablePath`, else PATH): the REPL runs it (`cargo run -- --repl` only for files inside the Arrow repository), and its folder's `ar_config.json` is the last one import resolution reads (`setHostArrowDir`) |
 | `frontend.ts` | Loads `arrow_frontend.wasm` and exposes `analyze(source, fsPath?) → JSON` and `invalidateModules()`. Owns the raw C ABI (`ar_alloc` / `ar_analyze_at` / `ar_result_ptr` / …) |
-| `wasm_host.ts` | The host functions the wasm imports (`arrow_host`: stat / read / read_dir / realpath / env_path / cwd / python_lib_dirs / path / take) and the path-form conversion. No `vscode` dependency — `crates/arrow-frontend/dump_diags.js` (the `compare_wasm_frontend` gate) drives the wasm through it too |
+| `wasm_host.ts` | The host functions the wasm imports (`arrow_host`: stat / read / read_dir / realpath / env_path / cwd / python_lib_dirs / path / take) and the path-form conversion. `setStdLibHome` answers `AR_STD_LIB` with the folder that holds the bundled `std_lib/` (the VSIX, or the repository in development). No `vscode` dependency — `crates/arrow-frontend/dump_diags.js` (the `compare_wasm_frontend` gate) drives the wasm through it too |
 | `wasm_providers.ts` | All seven providers, built on the analysis JSON: hover, inlay hints, semantic tokens, completion, signature help, go-to-definition, document symbols, diagnostics |
 | `analysis_store.ts` | The JSON types, the per-document analysis cache (`getAnalysis`), the built-in prelude (`loadPrelude`, text from `builtinsSource()`), the scope walk (`visibleSymbols` / `lookup`), token lookup, and the member tables per type (`membersOf`) |
 | `receiver_types.ts` | The type of the expression before a `.` (`receiverTypeAt`), narrowed types at a use (`narrowedTypeAt`) |
@@ -170,6 +170,14 @@ renders as `let`, a writable one as `mut`, and `mut self` keeps its `mut`. This 
   `stmt` (no token before the cursor on this logical line) or `expr`. A token that *starts* at the cursor does not
   contain it (`let x: |# note` still completes); a comment or an unterminated string that *ends* at it does
   (`insideCommentOrString`). Checked by `completion_check.js` (below).
+  ⚠ **Metafunctions** (metafn_env_plan.md 7-2 / 7-3). `keywords_json` also marks `meta` (`code` / `quote`: offered only inside a
+  metafunction) and gives a `doc` (shown on hover). `metaFns` in the analysis JSON holds the line range of every metafunction; it is
+  read from the tokens, so it exists while the file has a syntax error (`inMetaFn`). `ar_meta_builtins` hands over the declarations of
+  `gensym` / `compile_error` / `literal` (`body_check::PRELUDE_SIGNATURES`) and the built-in decorators (`!checked`) →
+  `metaPrelude` / `builtinDecorators`. The members of meta information and `Code` are in `members` (from `meta_members.rs`), those of
+  a type value under the key `<type>`, used only inside a metafunction. `completionContext` has two more kinds: `decorator`
+  (after `!` at the start of a statement, or inside `![a, `) and `meta_info` (after a prefix `^`).
+  Checked by `./scripts/metafn_env.ps1` (`scripts/metafn_env/editor_check.js`).
   ⚠ **Methods of built-in values** (`s.` / `xs.` / `d.` / `r.is_OK` …) come from the type checker's signature table
   `src/type_check/builtin_method_sigs.rs` (the same rows give the checker its return types; open_bugs.md #66):
   `ar_builtin_methods` → `frontend.ts` `builtinMethods()` → `builtinMethodTables`. `builtinValueMembers(typeName)`
@@ -229,6 +237,8 @@ pwsh ./make-vsix.ps1   # or: powershell -File make-vsix.ps1
 4. Copies `package.json`, `language-configuration.json`, `out/*.js`, `out/arrow_frontend.wasm`,
    `syntaxes/*.json` and `icons/*.svg` into a staging folder (the built-in declarations are inside
    the wasm).
+   It also copies `std_lib/**/*.ar` to `extension/std_lib` (the bundled standard library, metafn_env_plan.md D-11); the extension
+   reads `from std_lib…` from there.
 5. Zips it into `arrow-<version>.vsix` at the `vscode-extension/` root.
 
 If you add a new runtime asset, add a `Copy-Item` line **and** a `<Default Extension=…>` entry in

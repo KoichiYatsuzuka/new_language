@@ -12,7 +12,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { hostImports, toWasmPath } from './wasm_host';
+import { hostImports, setStdLibHome, toWasmPath } from './wasm_host';
 
 // `WebAssembly` の型は `lib: ["ES2020"]` には含まれず、`"DOM"` を足すと Node に
 // 存在しないブラウザ API まで型が通ってしまう。実際に使う 3 つだけをここで宣言する。
@@ -40,6 +40,8 @@ interface FrontendExports {
     ar_builtin_methods?(): number;
     /** 古い wasm には無い（`keywords` が空を返す） */
     ar_keywords?(): number;
+    /** 古い wasm には無い（`metaBuiltins` が null を返す） */
+    ar_meta_builtins?(): number;
 }
 
 /** 診断 1 件。`at` は 0 始まりの行・列で、位置不明のときは null。 */
@@ -69,7 +71,8 @@ let loadError: string | null = null;
  * `WebAssembly.instantiate` ではなく同期版の `Module` + `Instance` を使う。
  * 425 KB のコンパイルは実測 1〜2 ms で、activate を非同期にする価値が無いため。
  *
- * wasm には import 先を読むためのホスト関数（`wasm_host.ts`）を渡す。
+ * wasm には import 先を読むためのホスト関数（`wasm_host.ts`）を渡す。付属の標準ライブラリ `std_lib/` は、拡張の中（VSIX に同じ版が
+ * 入っている）か、開発中はリポジトリのものを読む（metafn_env_plan.md D-11）。
  *
  * @param extensionPath 拡張のルートディレクトリ（`context.extensionPath`）
  * @param wasmPath 読む wasm を直接指定する（`compare_wasm_frontend.ps1` が使う）。省略時は探す
@@ -78,6 +81,7 @@ let loadError: string | null = null;
 export function loadFrontend(extensionPath: string, wasmPath?: string): boolean {
     if (exports_) return true;
     if (loadError) return false;
+    setStdLibHome([extensionPath, path.join(extensionPath, '..')].find(d => fs.existsSync(path.join(d, 'std_lib'))) ?? null);
     const candidates = wasmPath ? [wasmPath] : [
         // 配布形態: VSIX に同梱されたもの。
         path.join(extensionPath, 'out', 'arrow_frontend.wasm'),
@@ -216,6 +220,10 @@ export interface Keyword {
     stmt: boolean;
     /** 文の途中（式の中・仮引数・`for` の対象・`from m import`）に来る（`True` / `and` / `mut` …） */
     expr: boolean;
+    /** メタ関数の中だけで使う（`code` / `quote`）。古い wasm には無い */
+    meta?: boolean;
+    /** 説明（ホバーに出す）。無い語は null */
+    doc?: string | null;
 }
 
 /**
@@ -232,6 +240,27 @@ export function keywords(): Keyword[] {
         return JSON.parse(new TextDecoder().decode(out)) as Keyword[];
     } catch {
         return [];
+    }
+}
+
+/** メタ関数の中だけの組み込み（`crates/arrow-frontend/src/analyze.rs` の `meta_builtins_json`・metafn_env_plan.md 7-2）。 */
+export interface MetaBuiltins {
+    /** `gensym` / `compile_error` / `literal` の宣言（組み込み関数の本文と同じように解析する） */
+    source: string;
+    /** `!` の後に書ける組み込みの装飾子（`checked`） */
+    decorators: { name: string; doc: string }[];
+}
+
+/** メタ関数の中だけの組み込み。wasm が使えない・古い wasm なら null。 */
+export function metaBuiltins(): MetaBuiltins | null {
+    const ex = exports_;
+    if (!ex || !ex.ar_meta_builtins) return null;
+    try {
+        const len = ex.ar_meta_builtins();
+        const out = new Uint8Array(ex.memory.buffer, ex.ar_result_ptr(), len);
+        return JSON.parse(new TextDecoder().decode(out)) as MetaBuiltins;
+    } catch {
+        return null;
     }
 }
 

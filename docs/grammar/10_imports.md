@@ -83,6 +83,7 @@ from std_lib.class_tools import default_constructor
 - モジュールの名前と型の名前は、置き場所によらず `std_lib.class_tools` です。相対の書き方（`from ..std_lib.class_tools import ..`）で届いても同じです。
 - `--compile` / `--standalone` / `--standalone-exe` でも使えます。出来たプログラムには、使ったモジュールが `modules/std_lib/`（exe なら中）に入ります。
 - リポジトリでビルドした `target/release/arrow.exe` などは、リポジトリの `std_lib/` を直接読みます。
+- VS Code 拡張は、拡張（VSIX）に入っている `std_lib/` を読みます。エントリのディレクトリの `std_lib` が優先されるのは同じです。
 
 `ar_config.json` は**エントリのディレクトリから祖先へ**遡って最初に見つかったものを使います
 （`python.search_paths` / `csharp.lib_paths` / `rust.crates_path` / `javascript`）。

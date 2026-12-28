@@ -57,7 +57,7 @@ fn with_values(mut members: Value, dep: Option<&crate::ast::DepSig>) -> Value {
 /// メタ情報（`meta_class` など）と `Code` のメンバ表。型検査が読む表（`type_check::meta_members`）をそのまま写す（metafn_env_plan.md 7-2）。
 /// 利用者が同じ名前の型を宣言していれば、そちらを残す。
 pub(super) fn add_meta_members(out: &mut Map<String, Value>) {
-    use crate::type_check::meta_members::{MetaAccess, MetaMember, CODE_MEMBERS, META_MEMBERS};
+    use crate::type_check::meta_members::{MetaAccess, MetaMember, CODE_MEMBERS, META_MEMBERS, TYPE_MEMBERS};
     use crate::type_check::MetaKind;
     let item = |m: &MetaMember| {
         let ty = m.ty.to_inferred().to_string();
@@ -81,6 +81,8 @@ pub(super) fn add_meta_members(out: &mut Map<String, Value>) {
         add(kind.name(), META_MEMBERS.iter().filter(|m| m.of.contains(kind)).map(item).collect());
     }
     add("Code", CODE_MEMBERS.iter().map(item).collect());
+    // 型の値の名前は、メタ関数の中だけにある。利用者が書けない鍵にして、拡張がメタ関数の中（`metaFns`）でだけ引く
+    add("<type>", TYPE_MEMBERS.iter().map(item).collect());
 }
 
 /// クラス・トレイト・プロトコル・列挙のメンバ表を AST から集める（`.` 補完用）。

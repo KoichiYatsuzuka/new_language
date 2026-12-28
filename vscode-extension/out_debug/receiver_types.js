@@ -3,7 +3,7 @@
  * receiver_types.ts — `.` の前の式（レシーバ）の型を、型検査器が付けた型と宣言表から引く。
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.narrowedTypeAt = exports.exprTypeOfToken = exports.receiverTypeAt = exports.memberAfterDot = exports.isAfterDot = void 0;
+exports.shownOwner = exports.narrowedTypeAt = exports.exprTypeOfToken = exports.receiverTypeAt = exports.memberAfterDot = exports.isAfterDot = void 0;
 const analysis_store_1 = require("./analysis_store");
 function isAfterDot(analysis, document, idx) {
     const before = analysis.tokens[idx - 1];
@@ -90,6 +90,13 @@ function narrowedTypeAt(analysis, document, t, sym) {
     return norm(ty) === norm(declared) ? undefined : ty;
 }
 exports.narrowedTypeAt = narrowedTypeAt;
+/** メタ関数の中の、型の値（`f.type`）のメンバ表の鍵。外の型の値は `.name` などを持たない（`crates/arrow-frontend` の `add_meta_members`）。 */
+const TYPE_IN_META = '<type>';
+/** メンバ表の鍵 `owner` を、表示する型の名前に直す。 */
+function shownOwner(owner) {
+    return owner === TYPE_IN_META ? 'type' : owner;
+}
+exports.shownOwner = shownOwner;
 /**
  * トークン `idx` で終わるレシーバの式の型（メンバ表の鍵）。分からなければ null。
  *
@@ -102,14 +109,17 @@ exports.narrowedTypeAt = narrowedTypeAt;
  *   拾いえた（VSIX_update_plan.md 5-5）。
  */
 function typeOfExprEndingAt(analysis, document, idx, depth) {
+    var _a, _b, _c;
     const t = analysis.tokens[idx];
     if (!t)
         return null;
     const text = document.getText((0, analysis_store_1.tokenRange)(t));
-    const inferred = () => {
-        const ty = exprTypeOfToken(analysis, t);
-        return (0, analysis_store_1.knownType)(analysis, ty) ? ty : null;
+    /** 型 `ty` のメンバ表の鍵。表が無ければ null。 */
+    const known = (ty) => {
+        const key = ty === 'type' && (0, analysis_store_1.inMetaFn)(analysis, t.line) ? TYPE_IN_META : ty;
+        return (0, analysis_store_1.knownType)(analysis, key) ? key : null;
     };
+    const inferred = () => known(exprTypeOfToken(analysis, t));
     if (t.kind === 'ident') {
         const before = analysis.tokens[idx - 1];
         if (before && before.kind === 'op' && document.getText((0, analysis_store_1.tokenRange)(before)) === '.') {
@@ -117,8 +127,9 @@ function typeOfExprEndingAt(analysis, document, idx, depth) {
             const owner = depth < 32 ? typeOfExprEndingAt(analysis, document, idx - 2, depth + 1) : null;
             if (owner) {
                 const mem = (0, analysis_store_1.membersOf)(analysis, owner).find(m => m.name === text);
-                if ((0, analysis_store_1.knownType)(analysis, mem === null || mem === void 0 ? void 0 : mem.type))
-                    return mem.type;
+                const ty = known(mem === null || mem === void 0 ? void 0 : mem.type);
+                if (ty)
+                    return ty;
             }
             return inferred();
         }
@@ -128,13 +139,7 @@ function typeOfExprEndingAt(analysis, document, idx, depth) {
         const sym = (0, analysis_store_1.lookup)(analysis, text, t.line, { line: t.line, col: t.col });
         // 型ガードで絞り込んだ位置（`if x is Dog:` の中の `x.`）は絞り込んだ型のメンバ（open_bugs.md の #69）
         const narrowed = sym ? narrowedTypeAt(analysis, document, t, sym) : undefined;
-        if ((0, analysis_store_1.knownType)(analysis, narrowed))
-            return narrowed;
-        if ((0, analysis_store_1.knownType)(analysis, sym === null || sym === void 0 ? void 0 : sym.typeAnn))
-            return sym.typeAnn;
-        if ((0, analysis_store_1.knownType)(analysis, sym === null || sym === void 0 ? void 0 : sym.inferred))
-            return sym.inferred;
-        return inferred();
+        return (_c = (_b = (_a = known(narrowed)) !== null && _a !== void 0 ? _a : known(sym === null || sym === void 0 ? void 0 : sym.typeAnn)) !== null && _b !== void 0 ? _b : known(sym === null || sym === void 0 ? void 0 : sym.inferred)) !== null && _c !== void 0 ? _c : inferred();
     }
     if (t.kind === 'op' && (text === ')' || text === ']'))
         return inferred();

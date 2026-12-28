@@ -4,7 +4,7 @@
 
 import * as vscode from 'vscode';
 import {
-    type Analysis, knownType, lookup, type Member, membersOf, type Symbol, type Token, tokenIndexBefore,
+    type Analysis, inMetaFn, knownType, lookup, type Member, membersOf, type Symbol, type Token, tokenIndexBefore,
     tokenRange, useIndexOf,
 } from './analysis_store';
 
@@ -88,6 +88,14 @@ export function narrowedTypeAt(analysis: Analysis, document: vscode.TextDocument
     return norm(ty) === norm(declared) ? undefined : ty;
 }
 
+/** メタ関数の中の、型の値（`f.type`）のメンバ表の鍵。外の型の値は `.name` などを持たない（`crates/arrow-frontend` の `add_meta_members`）。 */
+const TYPE_IN_META = '<type>';
+
+/** メンバ表の鍵 `owner` を、表示する型の名前に直す。 */
+export function shownOwner(owner: string): string {
+    return owner === TYPE_IN_META ? 'type' : owner;
+}
+
 /**
  * トークン `idx` で終わるレシーバの式の型（メンバ表の鍵）。分からなければ null。
  *
@@ -103,10 +111,12 @@ function typeOfExprEndingAt(analysis: Analysis, document: vscode.TextDocument, i
     const t = analysis.tokens[idx];
     if (!t) return null;
     const text = document.getText(tokenRange(t));
-    const inferred = () => {
-        const ty = exprTypeOfToken(analysis, t);
-        return knownType(analysis, ty) ? ty : null;
+    /** 型 `ty` のメンバ表の鍵。表が無ければ null。 */
+    const known = (ty: string | null | undefined): string | null => {
+        const key = ty === 'type' && inMetaFn(analysis, t.line) ? TYPE_IN_META : ty;
+        return knownType(analysis, key) ? key : null;
     };
+    const inferred = () => known(exprTypeOfToken(analysis, t));
     if (t.kind === 'ident') {
         const before = analysis.tokens[idx - 1];
         if (before && before.kind === 'op' && document.getText(tokenRange(before)) === '.') {
@@ -114,7 +124,8 @@ function typeOfExprEndingAt(analysis: Analysis, document: vscode.TextDocument, i
             const owner = depth < 32 ? typeOfExprEndingAt(analysis, document, idx - 2, depth + 1) : null;
             if (owner) {
                 const mem = membersOf(analysis, owner).find(m => m.name === text);
-                if (knownType(analysis, mem?.type)) return mem!.type;
+                const ty = known(mem?.type);
+                if (ty) return ty;
             }
             return inferred();
         }
@@ -123,10 +134,7 @@ function typeOfExprEndingAt(analysis: Analysis, document: vscode.TextDocument, i
         const sym = lookup(analysis, text, t.line, { line: t.line, col: t.col });
         // 型ガードで絞り込んだ位置（`if x is Dog:` の中の `x.`）は絞り込んだ型のメンバ（open_bugs.md の #69）
         const narrowed = sym ? narrowedTypeAt(analysis, document, t, sym) : undefined;
-        if (knownType(analysis, narrowed)) return narrowed;
-        if (knownType(analysis, sym?.typeAnn)) return sym!.typeAnn;
-        if (knownType(analysis, sym?.inferred)) return sym!.inferred;
-        return inferred();
+        return known(narrowed) ?? known(sym?.typeAnn) ?? known(sym?.inferred) ?? inferred();
     }
     if (t.kind === 'op' && (text === ')' || text === ']')) return inferred();
     return null;

@@ -20,17 +20,25 @@ use crate::type_check::{MetaKind, StaticTypeError};
 
 /// 前口上（`super::PRELUDE`）の、利用者が呼べる関数のシグネチャ。本体は見ない。
 ///
-/// ⚠ 本体に式を書かない。ここは別に構文解析するので、式の番号がプログラムのものと重なる（`BodyTypes` の型が別の式に付く）。
+/// ⚠ 本体には docstring（拡張のホバーと補完に出る）だけを書く。ここは別に構文解析するので、番号を持つ式を書くと、プログラムの式の
+///   番号と重なる（`BodyTypes` の型が別の式に付く）。
 const PRELUDE_SIGNATURES: &str = "\
 fn compile_error(message: str) -> None:
-    pass
+    \"展開を止めて、`message` を `MetaError` として出す\"
 
 fn gensym(prefix: str) -> str:
-    pass
+    \"プログラムの中でほかと重ならない名前を作る（`<! 名前 !>` で差し込む）\"
 
 fn literal(text: str) -> Code:
-    pass
+    \"文字列リテラルの `Code`（`<! literal(s) !>` は `\\\"..\\\"`・`<! s !>` は識別子になる）\"
 ";
+
+/// メタ関数の中だけで使える関数の宣言と、`!` の後に書ける組み込みの装飾子（名前と説明）。拡張の補完・ホバー・引数の表示が使う
+/// （metafn_env_plan.md 7-2・7-3）。
+#[cfg_attr(not(feature = "editor"), allow(dead_code))]
+pub fn builtins_for_editor() -> (&'static str, [(&'static str, &'static str); 1]) {
+    (PRELUDE_SIGNATURES, [(super::apply::CHECKED, "条件 `{ }` を実行時に確かめる版 `<名前>_checked` を足す")])
+}
 
 /// プログラム `stmts` と、import 先のモジュールのメタ関数の本体を検査する。
 #[allow(dead_code)] // CLI と拡張の解析器が使う（ほかのクレートは、検査し終えたプログラムを読む）

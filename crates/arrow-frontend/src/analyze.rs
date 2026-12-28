@@ -15,6 +15,7 @@
 //! | `uses`        | `editor_index.node_spans` × 型検査器の `NameUse`（使っている位置 → 束縛） | Hover / Go-to-def（name_scope_plan.md の 2-2） |
 //! | `typeRefs`    | `editor_index.type_refs`（`parse_type_expr` が控えた型位置） | Semantic tokens / Hover（型名を関数と誤認させない） |
 //! | `tokens`      | `lexer::editor_tokens`（トークンの範囲＋コメント） | Semantic tokens / 語の特定 / レシーバ判定 / 呼び出し文脈 |
+//! | `metaFns`     | 字句の列 | メタ関数の中だけの補完・ホバー |
 //! | `members`     | AST のクラス/トレイト/列挙本体 ＋ **import した名前空間** | `.` 補完 |
 //!
 //! ⚠ 構文エラーがあっても、エラーの文の行を差し替えて読み直せたら（`recover_parse`・open_bugs.md #68）宣言・型・スコープも
@@ -243,16 +244,43 @@ const KEYWORDS_IN_EXPR: &[&str] = &[
     "Union", "Option", "Intersection",
 ];
 
+/// メタ関数の予約語の説明（ホバーに出す・metafn_env_plan.md 7-3）。3 つ目は、メタ関数の中だけで使うか（外では補完に出さない）。
+const META_KEYWORDS: &[(&str, &str, bool)] = &[
+    ("exprconst", "メタ関数を定義する。`exprconst fn` は値（`Code` など）を返し、`exprconst !fn` は `quote` したコードを、呼び出した所に置く", false),
+    ("code", "`code:` の下に書いたコードを、実行せずに `Code` の値にする。中の `<! 式 !>` は、式の値を差し込む", true),
+    ("quote", "`Code` を、メタ関数を呼び出した所（装飾子なら、付けた宣言の所）に置いて終わる。`quote code:` か `quote <Code の式>` と書く", true),
+];
+
+/// メタ関数の中だけで使える関数の宣言と、`!` の後に書ける組み込みの装飾子（`wasm::ar_meta_builtins`）。
+///
+/// `{ "source": "fn gensym(..) ..", "decorators": [{ "name": "checked", "doc": ".." }] }`。`source` は拡張が `ar_builtins` の本文と
+/// 同じように解析する。
+pub fn meta_builtins_json() -> String {
+    let (source, decorators) = crate::meta_expand::builtins_for_editor();
+    let decorators: Vec<Value> = decorators.iter().map(|(name, doc)| json!({ "name": name, "doc": doc })).collect();
+    json!({ "source": source, "decorators": decorators }).to_string()
+}
+
 /// 補完に出す予約語の一覧（`wasm::ar_keywords`・open_bugs.md #86）。
 ///
 /// `[{ "name": "let", "stmt": true, "expr": true }, …]`。一覧は字句解析器のもの（`lexer::KEYWORDS`）から構文が受け付けない語
 /// （[`KEYWORDS_UNUSABLE`]）を除いたもの。`stmt` は文の先頭に来るか、`expr` は文の途中に来るか。拡張は文の先頭では `stmt`、
 /// それ以外では `expr` の語を出す（型の位置では予約語を出さない。`None` / `Self` / `Any` … は組み込みの型として出る）。
+/// `meta` の語はメタ関数の中だけで出す。`doc` は説明（[`META_KEYWORDS`]・ほかの語は `null`）。
 pub fn keywords_json() -> String {
     let items: Vec<Value> = crate::lexer::KEYWORDS
         .iter()
         .filter(|w| !KEYWORDS_UNUSABLE.contains(w))
-        .map(|w| json!({ "name": w, "stmt": !KEYWORDS_NOT_STMT_START.contains(w), "expr": KEYWORDS_IN_EXPR.contains(w) }))
+        .map(|w| {
+            let about = META_KEYWORDS.iter().find(|(name, ..)| name == w);
+            json!({
+                "name": w,
+                "stmt": !KEYWORDS_NOT_STMT_START.contains(w),
+                "expr": KEYWORDS_IN_EXPR.contains(w),
+                "meta": about.is_some_and(|k| k.2),
+                "doc": about.map(|k| k.1),
+            })
+        })
         .collect();
     Value::Array(items).to_string()
 }
@@ -266,6 +294,9 @@ mod keyword_class_tests {
             for w in table {
                 assert!(crate::lexer::KEYWORDS.contains(w), "`{w}` is not a lexer keyword");
             }
+        }
+        for (w, ..) in super::META_KEYWORDS {
+            assert!(crate::lexer::KEYWORDS.contains(w), "`{w}` is not a lexer keyword");
         }
     }
 }
@@ -350,6 +381,7 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<PathBuf>) -> St
     // レシーバ判定に使う（そこから自前の正規表現走査を消すため）。
     let (tokens, token_spans) = tokenize_with_spans(source, filename);
     let tokens_json = tables::tokens_json(&cols, &token_spans);
+    let meta_fns = tables::meta_fns_json(&cols, &tokens);
 
     let root = source_dir.clone().unwrap_or_else(|| PathBuf::from("."));
     let (mut parser, parsed) = parse_with_modules(tokens, &source_dir, &root, true);
@@ -390,6 +422,7 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<PathBuf>) -> St
                     "uses": [],
                     "typeRefs": [],
                     "tokens": tokens_json,
+                    "metaFns": meta_fns,
                     "members": {},
                 })
                 .to_string();
@@ -486,6 +519,7 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<PathBuf>) -> St
         "uses": tables::uses_json(&cols, index, &records.uses, &record_decls),
         "typeRefs": tables::type_refs_json(&cols, index),
         "tokens": tokens_json,
+        "metaFns": meta_fns,
         "parseErrorAt": parse_error_at,
         "members": Value::Object(members),
         "stmtCount": stmts.len(),

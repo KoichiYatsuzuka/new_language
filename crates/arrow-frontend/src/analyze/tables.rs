@@ -9,6 +9,7 @@ use super::{pos_json, Utf16Cols};
 use crate::lexer::editor_tokens::EditorTokenSpan;
 use crate::parser::editor_index::EditorIndex;
 use crate::type_check::annotations::AstAnnotations;
+use crate::token::{Spanned, Token};
 use crate::type_check::NameUse;
 
 /// トークンの範囲（コメントを含む）。
@@ -25,6 +26,34 @@ pub(super) fn tokens_json(cols: &Utf16Cols, token_spans: &[EditorTokenSpan]) -> 
             })
         })
         .collect()
+}
+
+/// メタ関数の定義の範囲（最初の行と、本体の終わりの行・0 始まり）。拡張が、メタ関数の中でだけ使える名前と予約語を出すのに使う
+/// （metafn_env_plan.md 7-2）。
+///
+/// 構文のエラーがあっても出せるように、AST ではなく字句から取る。終わりは、次の文の手前まで（後ろの空行を含む）。
+pub(super) fn meta_fns_json(cols: &Utf16Cols, tokens: &[Spanned]) -> Vec<Value> {
+    let is = |i: usize, t: Token| tokens.get(i).is_some_and(|s| s.token == t);
+    let mut out = Vec::new();
+    for (i, head) in tokens.iter().enumerate().filter(|(_, s)| s.token == Token::ExprConst) {
+        if !(is(i + 1, Token::Fn) || is(i + 1, Token::Bang) && is(i + 2, Token::Fn)) {
+            continue;
+        }
+        let mut depth = 0usize;
+        let mut rest = tokens[i..].iter().skip_while(|s| s.token != Token::Newline).skip(1);
+        let next = rest.find(|s| {
+            match s.token {
+                Token::Indent => depth += 1,
+                Token::Dedent => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            depth == 0 && !matches!(s.token, Token::Indent | Token::Dedent | Token::Newline)
+        });
+        // 本体の終わりがファイルの終わりなら、終わりの行は無い（`-1`）
+        let end = next.filter(|s| s.token != Token::Eof).map_or(-1, |s| s.span.line as i64 - 2);
+        out.push(json!({ "start": pos_json(cols, head.span.line, head.span.col), "endLine": end }));
+    }
+    out
 }
 
 /// 宣言表。`bound` は宣言の添字 → 束縛した型（[`bound_types`]）。
@@ -47,6 +76,8 @@ pub(super) fn symbols_json(cols: &Utf16Cols, index: &EditorIndex, bound: &HashMa
                 "typeAnn": d.type_ann,
                 "inferred": inferred,
                 "signature": d.signature,
+                // メタ関数（`!` の後に書ける・`^` は付けられない）。パーサはメタ関数のシグネチャだけを `exprconst` で始める
+                "metafn": d.signature.as_deref().is_some_and(|s| s.starts_with("exprconst ")),
                 "doc": d.doc,
                 "access": d.access,
                 "container": d.container,

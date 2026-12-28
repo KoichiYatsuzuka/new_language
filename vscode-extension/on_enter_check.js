@@ -95,6 +95,9 @@ const files = [];
 for (const r of ["gate", "examples"]) walk(path.join(repo, r), files);
 const indentOf = (l) => l.match(/^\s*/)[0].length;
 
+// メタ関数の空の断片（`mut out = code:`）は次の行が深くならないのが正しいので、規則の外れに数えない。
+const emptyFragment = (l) => /\bcode:\s*(#.*)?$/.test(l);
+
 let openers = 0, indentHit = 0, indentFalse = 0, outdentHit = 0, outdentWrong = 0;
 const falseEx = [], wrongEx = [];
 for (const f of files) {
@@ -115,7 +118,7 @@ for (const f of files) {
     if (deeper) openers++;
     if (act === "indent") {
       if (deeper) indentHit++;
-      else {
+      else if (!emptyFragment(l)) {
         indentFalse++;
         falseEx.push(where);
       }

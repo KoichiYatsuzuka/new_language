@@ -165,3 +165,36 @@ fn a_metafunction_shows_its_signature() {
     assert_eq!(of("make")["bases"], serde_json::json!(["name", "n"]));
     assert_eq!(of("frag")["signature"], "exprconst fn frag() -> Code");
 }
+
+/// メタ関数の範囲（`metaFns`・7-2）は字句から取るので、構文のエラーがあっても出る。終わりは次の文の手前の行。
+#[test]
+fn meta_fn_ranges_come_from_the_tokens() {
+    let ranges = |src: &str| {
+        let out: serde_json::Value = serde_json::from_str(&arrow_frontend::analyze::analyze_json(src, "t.ar")).unwrap();
+        let of = |m: &serde_json::Value| (m["start"]["line"].as_i64().unwrap(), m["start"]["col"].as_i64().unwrap(), m["endLine"].as_i64().unwrap());
+        out["metaFns"].as_array().unwrap().iter().map(of).collect::<Vec<_>>()
+    };
+    let body = "exprconst !fn a(m: meta_class) -> None:\n    if True:\n        quote m.code()\n    quote m.code()\n\nlet x = 1\n";
+    assert_eq!(ranges(body), [(0, 0, 4)]);
+    assert_eq!(ranges(&format!("{body}exprconst fn b() -> Code:\n    return code:\n        pass\n")), [(0, 0, 4), (6, 0, -1)]);
+    // 本体が無い・途中で切れている
+    assert_eq!(ranges("exprconst !fn a(m: meta_class) -> None:\n\nlet x = 1\n"), [(0, 0, 1)]);
+    assert_eq!(ranges("exprconst !fn a(m: meta_class) -> None:\n    let y =\nlet x = 1\n"), [(0, 0, 1)]);
+    assert_eq!(ranges("exprconst !fn a(m: meta_class"), [(0, 0, -1)]);
+    assert!(ranges("let exprconst_like = 1\n").is_empty());
+}
+
+/// 予約語の説明と、メタ関数の中だけの組み込み（7-2・7-3）。
+#[test]
+fn meta_builtins_and_keywords() {
+    let keywords: serde_json::Value = serde_json::from_str(&arrow_frontend::analyze::keywords_json()).unwrap();
+    let of = |w: &str| keywords.as_array().unwrap().iter().find(|k| k["name"] == w).unwrap().clone();
+    assert_eq!([of("quote")["meta"].clone(), of("code")["meta"].clone(), of("exprconst")["meta"].clone(), of("let")["meta"].clone()], [true, true, false, false]);
+    assert!(of("exprconst")["doc"].is_string() && of("let")["doc"].is_null());
+    let meta: serde_json::Value = serde_json::from_str(&arrow_frontend::analyze::meta_builtins_json()).unwrap();
+    let read: serde_json::Value = serde_json::from_str(&arrow_frontend::analyze::analyze_json(meta["source"].as_str().unwrap(), "m.ar")).unwrap();
+    let top = |s: &&serde_json::Value| s["kind"] == "function";
+    let names: Vec<_> = read["symbols"].as_array().unwrap().iter().filter(top).map(|s| (s["name"].as_str().unwrap(), s["doc"].is_string())).collect();
+    assert_eq!(names, [("compile_error", true), ("gensym", true), ("literal", true)]);
+    assert_eq!(meta["decorators"][0]["name"], "checked");
+}

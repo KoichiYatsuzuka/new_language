@@ -44,7 +44,7 @@ pub use method_templates::{add_late, drop_unused, share as share_methods, LateMe
 #[allow(unused_imports)]
 pub use monomorph::monomorphize;
 #[allow(unused_imports)] // `check_bodies_for_editor` は拡張の解析器だけが使う
-pub use body_check::{check_bodies, check_bodies_for_editor};
+pub use body_check::{builtins_for_editor, check_bodies, check_bodies_for_editor};
 mod ordinary;
 mod signature;
 // 単独で動くプログラム（`--standalone` のビルドと実行）だけが使う。
