@@ -1,0 +1,13 @@
+# metafn_instance_count_error.ar — 値の数が宣言と違う（metafn_env_plan.md 4-3）
+# expect-file: expand MetaError "'V' takes 1 value template(s), but"
+exprconst !fn show(m: meta_class) -> None:
+    quote code:
+        let first: <! m.fields[0].type !> = [1]
+
+class V<|N: int|>:
+    let x: list[int]<|N|>
+
+class Plain:
+    let x: list[int]
+
+show(^V<|1, 2|>)

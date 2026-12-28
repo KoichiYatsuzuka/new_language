@@ -236,6 +236,10 @@ pub(super) fn attr_type(tc: &mut TypeChecker, ty: &InferredType, attr: &str, is_
         })
     };
     let found = match ty {
+        // `^V<|3|>`: 値の数と型は展開のときに見る（宣言は展開で決まる）
+        InferredType::Meta(_) if attr == crate::dep_syntax::GIVEN_VALUES => {
+            Some(InferredType::Function { params: None, return_type: Box::new(ty.clone()), mutates_immutable: None })
+        }
         InferredType::Meta(kind) => of_kind(*kind),
         // 複数の種別を受ける装飾子の対象（`Union[meta_class, meta_function]`）は、全部の種別が持つ名前だけ読める
         InferredType::Union(members) => {

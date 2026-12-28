@@ -1,0 +1,13 @@
+# metafn_instance_plain_error.ar — 値テンプレートの無いクラスに値を与える（metafn_env_plan.md 4-3）
+# expect-file: expand MetaError "'Plain' has no value templates"
+exprconst !fn show(m: meta_class) -> None:
+    quote code:
+        let first: <! m.fields[0].type !> = [1]
+
+class V<|N: int|>:
+    let x: list[int]<|N|>
+
+class Plain:
+    let x: list[int]
+
+show(^Plain<|1|>)

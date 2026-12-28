@@ -387,6 +387,10 @@ pub fn meta_method(
         }
         return Some(src_of(m).map(|r| Value::Code(crate::interpreter::value::ShRc::new(code_lines_of(r)))));
     }
+    // `^V<|3|>`
+    if method == crate::dep_syntax::GIVEN_VALUES {
+        return Some(super::meta_instance::with_values(m, args));
+    }
     let shown = format!(".{method}()");
     let want: MemberKind = match method {
         "has_field" => MemberKind::Field,

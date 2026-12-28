@@ -26,6 +26,7 @@ mod ptr;
 mod flat;
 mod meta;
 mod meta_projection;
+mod meta_instance;
 // 生成コードが持つポインタの種類と、ポインタと参照の行き来（object_memory_plan.md 3-9）
 pub mod owned_addr;
 pub use core::*;

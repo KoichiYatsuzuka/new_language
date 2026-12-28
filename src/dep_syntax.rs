@@ -275,16 +275,31 @@ pub(crate) fn without_bound(ty: &str) -> std::borrow::Cow<'_, str> {
 ///
 /// 例: `names` が `N` なら、`dict[N,list[int]<|N + K|>]` の `<| |>` の中の `N` だけに付く。
 pub(crate) fn mark_bound(ty: &str, names: &[&str]) -> String {
+    map_names(ty, &mut |name, of_self| (!of_self && names.contains(&name)).then(|| format!("{name}{BOUND}")))
+}
+
+/// `^V<|3|>` を、`^V` のこの名前のメソッドの呼び出しとして読む（利用者には書けない名前・metafn_env_plan.md 4-3）。
+pub(crate) const GIVEN_VALUES: &str = "<|..|>";
+
+/// 型の文字列の `<| |>` の中にある名前を置き換える（`with` が `None` を返した名前はそのまま）。`self.N` は `self.` ごと 1 つの名前とし、`with` の
+/// 2 つ目の引数を `true` にする。ほかの属性の名前（`c.N`）と文字列の中は見ない。
+pub(crate) fn map_names(ty: &str, with: &mut dyn FnMut(&str, bool) -> Option<String>) -> String {
     let mut out = String::with_capacity(ty.len());
-    // 読んでいる途中の名前の始まり（`out` の中の位置）と、`.` の後か
-    let mut word: Option<(usize, bool)> = None;
+    // 読んでいる途中の名前の始まり（`out` の中の位置）
+    let mut word: Option<usize> = None;
     let mut depth = 0usize;
-    let mut last = ' ';
-    let finish = |out: &mut String, word: &mut Option<(usize, bool)>| {
-        if let Some((at, false)) = word.take() {
-            if names.contains(&&out[at..]) {
-                out.push(BOUND);
-            }
+    let mut finish = |out: &mut String, word: &mut Option<usize>| {
+        let Some(at) = word.take() else { return };
+        let from = match out[..at].strip_suffix('.') {
+            None => at,
+            Some(object) => match object.strip_suffix("self") {
+                Some(before) if !before.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.') => before.len(),
+                _ => return,
+            },
+        };
+        if let Some(new) = with(&out[at..], from < at) {
+            out.truncate(from);
+            out.push_str(&new);
         }
     };
     each_char(ty, &mut |at, c, in_text| {
@@ -292,7 +307,7 @@ pub(crate) fn mark_bound(ty: &str, names: &[&str]) -> String {
         if !part_of_name {
             finish(&mut out, &mut word);
         } else if word.is_none() {
-            word = Some((out.len(), last == '.'));
+            word = Some(out.len());
         }
         match delimiter(ty, at, in_text) {
             Some(true) => depth += 1,
@@ -300,7 +315,6 @@ pub(crate) fn mark_bound(ty: &str, names: &[&str]) -> String {
             None => {}
         }
         out.push(c);
-        last = c;
     });
     out
 }

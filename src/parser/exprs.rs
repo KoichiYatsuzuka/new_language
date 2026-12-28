@@ -594,7 +594,13 @@ impl Parser {
         while *self.current() == Token::LBracket {
             target = self.parse_type_arg_suffix(target)?;
         }
-        Ok(Expr::MetaInfo(Box::new(target)))
+        let info = Expr::MetaInfo(Box::new(target));
+        if *self.current() != Token::ValueOpen {
+            return Ok(info);
+        }
+        let span = self.current_span();
+        let values = self.parse_value_args()?;
+        Ok(super::dependent::given_values(info, values, span, || self.next_node_id()))
     }
 
     /// `expr[型, ...]` を**必ず** `Expr::TemplateInstantiate` として読む（`^Box[int]` 用・タスク 2-8）。

@@ -507,7 +507,7 @@ fn report(let xs: list[float]) -> float:
 - 長さを書いた `mut` の仮引数に、呼んでいる間にほかの所から変わりうる変数を渡すことはできません。
 - `async` のタスクと呼び出し元が同じ `mut` の値を同時に書き換える形（データ競合）は、照らし合わせの対象外です。
 - メタ関数の中の `^x.type` / `.return_type` は、`<| |>` もタグも残した型です。差し込んだ先でその名前（`N`）が見えなければ、展開時のエラーです
-  （[14_metafunctions.md](14_metafunctions.md)）。
+  （[14_metafunctions.md](14_metafunctions.md)）。`^V<|3|>` は `N` に `3` を与えたメタ情報です。
 
 ---
 

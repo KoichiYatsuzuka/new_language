@@ -6,9 +6,24 @@
 //   タグ                  tag Sorted by is_sorted / sorted(xs) assume Sorted
 
 use super::Parser;
-use crate::ast::{DepExpr, DepSig, Expr, Stmt, TemplateParam, ValueParam};
+use crate::ast::{CallArg, DepExpr, DepSig, Expr, Stmt, TemplateParam, ValueParam};
 use crate::dep_syntax;
-use crate::token::Token;
+use crate::token::{Span, Token};
+
+/// `^V<|3|>`: メタ情報 `info`（`^V`）に、値テンプレートの値を与える式。値は展開のときに計算し、メタ情報の型と条件に入れる
+/// （`interpreter/value/meta_instance.rs`）。`id`: ノードの番号を振る。
+pub(super) fn given_values(info: Expr, values: Vec<Expr>, span: Span, mut id: impl FnMut() -> u32) -> Expr {
+    let func = Expr::Attr {
+        object: Box::new(info),
+        attr: dep_syntax::GIVEN_VALUES.to_string(),
+        span: span.clone(),
+        attr_span: span.clone(),
+        cache: Default::default(),
+        node_id: id(),
+    };
+    let args = values.into_iter().map(CallArg::Positional).collect();
+    Expr::Call { func: Box::new(func), args, span, cache: Default::default(), node_id: id() }
+}
 
 impl Parser {
     /// 値テンプレートの宣言 `<|N: int, unit: str|>`。無ければ空。

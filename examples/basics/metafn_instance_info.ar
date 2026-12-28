@@ -1,0 +1,26 @@
+# metafn_instance_info.ar — `^V<|3|>` で、値テンプレートに値を与えたメタ情報を読む。
+#
+#   - フィールド・仮引数・戻り値の型と、メソッドの条件の `N` が `3` になる。
+#   - 値は展開のときに計算する（リテラル・`const`・メタ関数の仮引数）。
+
+class Samples<|N: int|>:
+    let xs: list[float]<|N|>
+
+    fn at(let self, let i: int) {0 <= i and i < self.N} -> float:
+        return self.xs[i]
+
+# 最初のフィールドと同じ型の、0 で埋めた変数を作る
+exprconst !fn blank(name: str, n: int) -> None:
+    let m = ^Samples<|n|>
+    quote code:
+        let <! name !>: <! m.fields[0].type !> = [0.0 for i in range(<! n !>)]
+
+exprconst !fn show_conditions(m: meta_class) -> None:
+    print([c.text for c in m.methods[0].conditions])     # 展開のときに表示される
+    quote code:
+
+blank("start", 3)
+show_conditions(^Samples<|3|>)       # ['0 <= i', 'i < 3']
+
+let s = Samples<|3|>(start)          # `start` は `list[float]<|3|>`
+print(s.at(2))                       # 0.0

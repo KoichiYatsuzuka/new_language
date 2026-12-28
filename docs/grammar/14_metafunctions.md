@@ -299,6 +299,9 @@ print(Point_info)     # 2
 - `^` を書けるのは、**メタ関数の中**と、**メタ関数を呼ぶ実引数**だけです（それ以外は `ParseError` か `MetaError`）。
   中置の `^`（XOR・`6 ^ 3`）とは別物です。
 - `^` は `.` より強く結合します（`^T.fields` は `(^T).fields`）。対象には `[...]` まで含みます（`^Pair[str, int]`）。
+- **値テンプレートに値を与えられます**: `^V<|3|>` は、`class V<|N: int|>` の型と条件の `N` と `self.N` が `3` になったメタ情報です（`^zeros<|3|>` の
+  ように関数にも書けます）。`.name` は `"V<|3|>"`、`.value_params` は空、`.code()` は元のコードのままです。値は展開のときに計算します
+  （リテラル・`const`・メタ関数の仮引数。`int` / `float` / `bool` / `str` / `None` とそのタプル）。数か型が宣言と違えば `MetaError`。
 - **前方のみ**: 自分より前に宣言されたものにしか当てられません（[8](#8-展開の順序と見えるもの)）。
 - メタ情報を持たない宣言（protocol・メタ関数・import など）に当てると `MetaError`。
 - `^^` は廃止しました（`ParseError`）。型の側は射影でたどります。
@@ -776,6 +779,7 @@ default_of(^Pair[str, int])
 | 識別子でない `str` のスプライス | expand | `metafn_splice_name_error.ar` |
 | `str` でない値の `literal` | static | `metafn_literal_error.ar` |
 | 型の構築子に型でない引数 | expand | `metafn_type_values_error.ar` |
+| `^V<\|..\|>` の値の数・型が宣言と違う、値テンプレートが無い | expand | `gate/lang/dependent/metafn_instance_count_error.ar`・`metafn_instance_type_error.ar`・`metafn_instance_plain_error.ar` |
 | 型の長さが読む `N` が、置いた所に無い | expand | `gate/lang/dependent/metafn_type_lengths_error.ar`・`metafn_type_captured_error.ar`・`metafn_type_owner_error.ar` |
 | テンプレート型パラメータを持つメタ関数 | parse | `metafn_template_error.ar` |
 | 関数の中のメタ関数の定義 | expand | `metafn_nested_def_error.ar` |
