@@ -13,7 +13,7 @@ const SAMPLES: &str = concat!(
     "    Red\n",
     "class Box[T: Named](Named):\n",
     "    mut x: int = 1\n",
-    "    fn at(self, let i: int = 0, let ...: int) {0 <= i} -> int:\n",
+    "    fn at<|K: int|>(self, let i: int = 0, let ...: int) {0 <= i} -> int:\n",
     "        return i\n",
     "let count: int = 1\n",
     "new_type Meter: float\n",

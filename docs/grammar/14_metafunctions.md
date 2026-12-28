@@ -321,6 +321,7 @@ print(Point_info)     # 2
 | `.methods` / `.gen_methods` | `meta_class` | メソッド・ジェネレータメソッドの列（`meta_function`） |
 | `.static_fields` | `meta_class` | `const` / `static mut` フィールドの列（`meta_member`） |
 | `.template_params` | `meta_class` / `meta_function` | テンプレート型パラメータの列（`meta_template_param`・`.name` / `.constraints`） |
+| `.value_params` | `meta_class` / `meta_function` | 値テンプレート `<\|N: int\|>` の仮引数の列（`meta_value_param`・`.name` / `.type`） |
 | `.bases` | `meta_class` | 実装する trait の名前の列 |
 | `.variants` | `meta_class`（enum） | メンバーの名前の列 |
 | `.variant_values` | `meta_class`（enum） | メンバーの値（`int`）の列（`.variants` と同じ並び）。書いていない値は、前の値の次の番号。値の式が実行時の名前を読むなら `MetaError` |

@@ -134,6 +134,8 @@ pub enum MetaKind {
     Condition,
     /// `meta_template_param` — テンプレートの型パラメータ 1 つ（`.template_params` の要素）。
     TemplateParam,
+    /// `meta_value_param` — 値テンプレートの仮引数 1 つ（`.value_params` の要素）。
+    ValueParam,
     /// `meta_location` — 宣言の位置（`.declared_at`）。
     Location,
 }
@@ -141,7 +143,8 @@ pub enum MetaKind {
 impl MetaKind {
     /// 全部の種別。
     pub const ALL: &'static [MetaKind] = &[
-        Self::Instance, Self::Function, Self::Class, Self::Member, Self::NewType, Self::Param, Self::Condition, Self::TemplateParam, Self::Location,
+        Self::Instance, Self::Function, Self::Class, Self::Member, Self::NewType, Self::Param, Self::Condition, Self::TemplateParam, Self::ValueParam,
+        Self::Location,
     ];
 
     /// 種別の名前（型注釈に書く名前・実行時の型の名前・`.kind` の値）。
@@ -155,6 +158,7 @@ impl MetaKind {
             Self::Param => "meta_param",
             Self::Condition => "meta_condition",
             Self::TemplateParam => "meta_template_param",
+            Self::ValueParam => "meta_value_param",
             Self::Location => "meta_location",
         }
     }

@@ -1,0 +1,77 @@
+# 値テンプレートの仮引数を読む `.value_params`（metafn_env_plan.md 4-1・D-5）
+from ...lib.check import check_eq
+
+exprconst !fn describe(m: Union[meta_class, meta_function]) -> None:
+    mut text = ""
+    for p in m.value_params:
+        text += p.name + ": " + p.type.name + ";"
+    quote code:
+        let <! m.name + "_values" !> = <! literal(text) !>
+
+class Grid<|W: int, H: int|>:
+    let cells: list[int]
+
+    fn at<|K: int|>(self, let xs: list[int]<|K|>) -> int:
+        return K
+
+trait Named<|name: str|>:
+    fn show(self) -> str:
+        ...
+
+class Plain:
+    let x: int
+
+enum Mode:
+    Fast
+
+fn zeros<|N: int|>() {N >= 0} -> list[int]<|N|>:
+    return [0 for i in range(N)]
+
+gen numbers() -> int:
+    yield 1
+
+describe(^Grid)
+describe(^Named)
+describe(^Plain)
+describe(^Mode)
+describe(^zeros)
+describe(^numbers)
+check_eq(Grid_values, "W: int;H: int;", "a class")
+check_eq(Named_values, "name: str;", "a trait")
+check_eq(Plain_values, "", "a class without them")
+check_eq(Mode_values, "", "an enum")
+check_eq(zeros_values, "N: int;", "a function")
+check_eq(numbers_values, "", "a generator")
+
+exprconst fn joined(ps: list[meta_value_param]) -> str:
+    return ", ".join([p.name for p in ps])
+
+exprconst !fn method_values(m: meta_class) -> None:
+    quote code:
+        let <! m.name + "_at_values" !> = <! literal(joined(m.methods[0].value_params)) !>
+
+method_values(^Grid)
+check_eq(Grid_at_values, "K", "a method")
+
+# 仮引数を写して、同じ値テンプレートを持つ関数を作る
+exprconst !fn twin(m: meta_function) -> None:
+    mut values = code:
+    mut first = True
+    for p in m.value_params:
+        let one = code:
+            <! p.name !>: <! p.type !>
+        if first:
+            values = one
+            first = False
+        else:
+            values = code:
+                <! values !>, <! one !>
+    quote m.code() + code:
+        fn <! m.name + "_size" !><|<! values !>|>(let a: list[int]<|<! m.value_params[0].name !>|>, let b: list[int]<|<! m.value_params[1].name !>|>) -> int:
+            return <! m.value_params[0].name !> * <! m.value_params[1].name !>
+
+!twin
+fn cross<|N: int, M: int|>(let a: list[int]<|N|>, let b: list[int]<|M|>) -> int:
+    return N + M
+
+check_eq([cross([1, 2], [3]), cross_size([1, 2], [3, 4, 5])], [3, 6], "copied value parameters")

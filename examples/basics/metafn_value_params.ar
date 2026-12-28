@@ -1,0 +1,28 @@
+# metafn_value_params.ar — 値テンプレート `<|N: int|>` の仮引数を、メタ関数から読む。
+#
+#   - `.value_params` は仮引数の列（`meta_value_param`）。要素は `.name` と `.type` を持つ。
+
+# 値テンプレートの値を並べて返すメソッド `shape` を足す
+exprconst !fn with_shape(m: meta_class) -> None:
+    mut items = code:
+    mut first = True
+    for p in m.value_params:
+        if p.type != int:
+            compile_error("the value parameter " + p.name + " of " + m.name + " is not an int")
+        if first:
+            items = code:
+                self.<! p.name !>
+            first = False
+        else:
+            items = code:
+                <! items !>, self.<! p.name !>
+    let method = code:
+        fn shape(self) -> list[int]:
+            return [<! items !>]
+    quote m.code() + method.indent()
+
+!with_shape
+class Grid<|W: int, H: int|>:
+    let cells: list[int]
+
+print(Grid<|2, 3|>([0, 0, 0, 0, 0, 0]).shape())     # [2, 3]

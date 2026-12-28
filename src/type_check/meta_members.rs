@@ -26,6 +26,7 @@ pub enum Projection {
     GenMethods,
     StaticFields,
     TemplateParams,
+    ValueParams,
     Bases,
     Variants,
     VariantValues,
@@ -99,7 +100,7 @@ pub struct MetaMember {
     pub doc: &'static str,
 }
 
-use MetaKind::{Class, Condition, Function, Instance, Location, Member, NewType, Param, TemplateParam};
+use MetaKind::{Class, Condition, Function, Instance, Location, Member, NewType, Param, TemplateParam, ValueParam};
 use Projection as P;
 
 const fn projection(name: &'static str, of: &'static [MetaKind], p: Projection, ty: MetaType, doc: &'static str) -> MetaMember {
@@ -134,6 +135,7 @@ pub const META_MEMBERS: &[MetaMember] = &[
     projection("variants", &[Class], P::Variants, MetaType::Names, "enum のメンバーの名前の列"),
     projection("variant_values", &[Class], P::VariantValues, MetaType::Ints, "enum のメンバーの値の列（`.variants` と同じ並び）"),
     projection("template_params", &[Function, Class], P::TemplateParams, MetaType::ListOf(TemplateParam), "テンプレートの型パラメータの列"),
+    projection("value_params", &[Function, Class], P::ValueParams, MetaType::ListOf(ValueParam), "値テンプレート `<|N: int|>` の仮引数の列"),
     projection("base_type", &[NewType], P::BaseType, MetaType::Type, "`new_type` の元の型"),
     projection("type", &[Instance, Member], P::Type, MetaType::Type, "型"),
     projection("mutable", &[Member], P::Mutable, MetaType::Bool, "`mut` か"),
@@ -153,6 +155,8 @@ pub const META_MEMBERS: &[MetaMember] = &[
     element("message", &[Condition], MetaType::Code, "満たさないときの文面（文字列リテラル）"),
     element("name", &[TemplateParam], MetaType::Str, "型パラメータの名前"),
     element("constraints", &[TemplateParam], MetaType::Names, "制約の trait の名前の列"),
+    element("name", &[ValueParam], MetaType::Str, "値テンプレートの仮引数の名前"),
+    element("type", &[ValueParam], MetaType::Type, "値テンプレートの仮引数の型"),
     element("file", &[Location], MetaType::Str, "ファイル"),
     element("line", &[Location], MetaType::Int, "行（1 から）"),
     element("col", &[Location], MetaType::Int, "桁（1 から）"),

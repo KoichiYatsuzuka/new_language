@@ -65,6 +65,16 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
         Projection::TemplateParams => {
             Ok(list(template_params_of(m)?.iter().map(template_param_record).collect()))
         }
+        Projection::ValueParams => {
+            let dep = match &*m.decl {
+                Stmt::ClassDef { dep, .. } | Stmt::TraitDef { dep, .. } | Stmt::FnDef { dep, .. } => dep.as_ref(),
+                // `gen` と enum は値テンプレートを持てない
+                Stmt::GenDef { .. } | Stmt::EnumDef { .. } => None,
+                _ => return Err(wrong_kind(m, "a class, trait, enum, function or generator")),
+            };
+            let one = |p: &crate::ast::ValueParam| record(MetaKind::ValueParam, vec![("name", Value::str(p.name.as_str())), ("type", type_value(&p.ty))]);
+            Ok(list(dep.iter().flat_map(|d| &d.values).map(one).collect()))
+        }
         Projection::Bases => Ok(list(
             bases_of(m)?.iter().map(|b| Value::str(&*crate::module_path::shown_type(b))).collect(),
         )),
