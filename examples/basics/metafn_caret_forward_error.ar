@@ -14,7 +14,7 @@
 #   MetaError: while evaluating the arguments of 'describe': `^Later` refers to nothing
 #              declared before this point (expansion only sees declarations above it)
 
-exprconst !fn describe(m) -> None:
+exprconst !fn describe(m: meta_class) -> None:
     let slot = m.name + "_seen"
     quote code:
         let <! slot !> = 1

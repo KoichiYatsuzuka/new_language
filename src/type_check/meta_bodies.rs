@@ -11,7 +11,7 @@ use super::errors::{StaticTypeError, TypeErrorKind};
 use super::meta_members::{MetaAccess, META_MEMBERS};
 use super::types::{FnTypeParam, InferredType, MetaKind};
 use super::TypeChecker;
-use crate::ast::{CodeLine, CodePiece, Expr, Stmt};
+use crate::ast::{BinOp, CodeLine, CodePiece, Expr, Stmt};
 use crate::token::Span;
 
 /// 展開のときの見え方。
@@ -94,6 +94,18 @@ pub(super) fn undefined_name(tc: &TypeChecker, name: &str) -> TypeErrorKind {
     }
 }
 
+/// `m.kind == "meta_class"` / `!=` なら `(変数名, 種別の型の名前, 否定か, 位置)`（種別の型テストとして絞り込む）。
+pub(super) fn kind_test(cond: &Expr) -> Option<(String, String, bool, Span)> {
+    let Expr::BinOp { op: op @ (BinOp::Eq | BinOp::NotEq), left, right, span, .. } = cond else { return None };
+    match (left.as_ref(), right.as_ref()) {
+        (Expr::Attr { object, attr, .. }, Expr::Str(kind)) if attr == "kind" && MetaKind::from_name(kind).is_some() => match object.as_ref() {
+            Expr::Ident { name, .. } => Some((name.clone(), kind.to_string(), *op == BinOp::NotEq, span.clone())),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// `^target` の型。宣言が見つからない・メタ情報を持たない対象は、展開のときに止まるので、ここでは分からないとする。
 pub(super) fn info_type(tc: &TypeChecker, target: &Expr) -> InferredType {
     let kinds = tc.meta.as_ref().map(|m| &m.kinds);
@@ -163,12 +175,29 @@ pub(super) fn attr_type(tc: &mut TypeChecker, ty: &InferredType, attr: &str, is_
         return_type: Box::new(ret),
         mutates_immutable: None,
     };
-    let found = match ty {
-        InferredType::Meta(kind) => META_MEMBERS.iter().find(|m| m.name == attr && m.of.contains(kind)).and_then(|m| match m.access {
+    let of_kind = |kind: MetaKind| {
+        META_MEMBERS.iter().find(|m| m.name == attr && m.of.contains(&kind)).and_then(|m| match m.access {
             MetaAccess::Projection(_) | MetaAccess::Element => Some(m.ty.to_inferred()),
             // 呼ぶ形だけ（値として読むと、展開のときに `AttributeError`）
             MetaAccess::Method(params) => is_callee.then(|| method(params.iter().map(|p| p.to_inferred()).collect(), m.ty.to_inferred())),
-        }),
+        })
+    };
+    let found = match ty {
+        InferredType::Meta(kind) => of_kind(*kind),
+        // 複数の種別を受ける装飾子の対象（`Union[meta_class, meta_function]`）は、全部の種別が持つ名前だけ読める
+        InferredType::Union(members) => {
+            let kinds = members.iter().map(|m| if let InferredType::Meta(k) = m { Some(*k) } else { None });
+            let kinds: Vec<MetaKind> = kinds.collect::<Option<_>>()?;
+            if let Some(missing) = kinds.iter().find(|k| of_kind(**k).is_none()) {
+                let (missing, member) = (InferredType::Meta(*missing), attr.to_string());
+                let kind = TypeErrorKind::MetaMemberNotInAll { union: ty.clone(), member, missing };
+                tc.report_error(StaticTypeError { kind, span: Some(span.clone()) });
+                return Some(InferredType::Unresolved);
+            }
+            let mut types: Vec<InferredType> = kinds.iter().filter_map(|k| of_kind(*k)).collect();
+            types.dedup();
+            Some(if types.len() == 1 { types.remove(0) } else { InferredType::Union(types) })
+        }
         InferredType::Code => (is_callee && matches!(attr, "indent" | "dedent")).then(|| method(Vec::new(), InferredType::Code)),
         InferredType::TypeVal if tc.meta.is_some() && attr == "name" => Some(InferredType::Str),
         _ => return None,

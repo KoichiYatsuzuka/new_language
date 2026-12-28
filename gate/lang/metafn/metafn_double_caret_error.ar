@@ -15,7 +15,7 @@
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_double_caret_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
-exprconst fn describe(t) -> Code:
+exprconst fn describe(t: meta_class) -> Code:
     let info = ^^t          # ← 廃止された形。`^t.type` などに書き換える   # expect: parse - "`^^` was removed"
     return code:
 

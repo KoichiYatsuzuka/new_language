@@ -195,7 +195,12 @@ impl TypeChecker {
             other if other.contains('[') => {
                 InferredType::from_ann(other).unwrap_or_else(|| InferredType::NamedInstance(other.to_string()))
             }
-            other => InferredType::NamedInstance(other.to_string()),
+            // 型の値と、展開のときの値（`Code`・`meta_*`・metafn_env_plan.md 2-5）も注釈と同じ型にする
+            "type" | "Code" => InferredType::from_ann(name).expect("a built-in type"),
+            other => match super::types::MetaKind::from_name(other) {
+                Some(kind) => InferredType::Meta(kind),
+                None => InferredType::NamedInstance(other.to_string()),
+            },
         }
     }
 }

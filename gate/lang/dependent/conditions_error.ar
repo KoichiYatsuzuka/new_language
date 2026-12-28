@@ -3,7 +3,7 @@
 # `Option` の中の長さは、型を絞り込まないと読めないので、式にならない。黙って除かずエラーにする。
 # expect-file: expand MetaError "the parameters of `rows` have value templates or tags that cannot be checked at run time"
 
-exprconst !fn count_conditions(m) -> None:
+exprconst !fn count_conditions(m: meta_function) -> None:
     quote code:
         let n = <! len(m.conditions) !>
 

@@ -13,7 +13,7 @@
 #   ParseError: `^^` was removed; write `^` once and follow it with a projection
 #               (for example `^T.fields`)
 
-exprconst fn describe(t) -> Code:
+exprconst fn describe(t: meta_class) -> Code:
     let info = ^^t          # ← 廃止された形。`^t.type` などに書き換える
     return code:
 

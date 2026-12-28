@@ -25,7 +25,7 @@
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: `Pass` cannot be placed in a class or trait body"
 
-exprconst !fn passy(target) -> None:
+exprconst !fn passy(target: meta_member) -> None:
     quote code:
         pass
 

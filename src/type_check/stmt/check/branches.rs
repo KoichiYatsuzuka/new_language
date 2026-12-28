@@ -438,7 +438,7 @@ impl TypeChecker {
                     self.declare_narrowed(name.clone(), ty.clone());
                 }
             }
-            let (guard_opt, partial) = Self::detect_type_guard(cond);
+            let (guard_opt, partial) = self.detect_type_guard(cond);
             // Result 型ガード (`x.is_OK()` / `x.is_ERR()`) は type_guard より優先する。
             let result_guard = self.detect_result_guard(cond);
             // この条件が偽のときに分かる型（後ろの `elif` / `else` へ持ち越す）
@@ -510,7 +510,7 @@ impl TypeChecker {
 
     /// 条件 `cond` が真だと分かった所から後ろで、型ガードの変数を絞り込む（今のスコープ）。
     pub(super) fn narrow_from_here(&mut self, cond: &Expr) {
-        let (guard, partial) = Self::detect_type_guard(cond);
+        let (guard, partial) = self.detect_type_guard(cond);
         let (narrowed, error_info) = self.narrow_by_guard(guard, partial);
         if let Some((var_name, var_type, span)) = error_info {
             self.report_error(StaticTypeError {
@@ -568,7 +568,7 @@ impl TypeChecker {
     /// 2 つ目は、型のほかの条件も付いているか: `x is C<|3|>` を消した `x is C and ..`（`refine::lower` の `sized_test`）は、真なら
     /// `x` は `C` だが、偽でも `C` かもしれない。⚠ 利用者が書いた `and` は絞り込まない（足したノードの番号で見分ける）。
     #[allow(clippy::type_complexity)]
-    fn detect_type_guard(cond: &Expr) -> (Option<(String, String, bool, Span)>, bool) {
+    fn detect_type_guard(&self, cond: &Expr) -> (Option<(String, String, bool, Span)>, bool) {
         let (mut test, mut partial, mut flipped) = (cond, false, false);
         if let Expr::UnaryOp { op: crate::ast::UnaryOp::Not, operand } = cond {
             (test, flipped) = (operand, true);
@@ -580,7 +580,9 @@ impl TypeChecker {
             (test, partial) = (left, true);
         }
         let Expr::IsType { expr, type_name, negated, span, .. } = test else {
-            return (None, false);
+            // メタ関数の本体の `m.kind == "meta_class"` は `m is meta_class` と同じ
+            let kind = self.meta.is_some().then(|| crate::type_check::meta_bodies::kind_test(test)).flatten();
+            return (kind.map(|(name, kind, negated, span)| (name, kind, negated != flipped, span)), false);
         };
         if flipped && !partial {
             return (None, false);
@@ -647,7 +649,7 @@ impl TypeChecker {
         if node_id < crate::dep_syntax::FIRST_NODE || *op != crate::ast::BinOp::And {
             return None;
         }
-        let (name, head, _, _) = Self::detect_type_guard(left).0.filter(|g| !g.2)?;
+        let (name, head, _, _) = self.detect_type_guard(left).0.filter(|g| !g.2)?;
         let ty = self.known_elements(&name, &head, false).unwrap_or_else(|| Self::type_from_guard_name(&head));
         Some((name, ty))
     }
@@ -706,7 +708,8 @@ impl TypeChecker {
                 InferredType::Unresolved => (None, None),
                 // 早期 return などで絞り込んだ変数への確かめ直し（`if v is None: return` の後の `if v is not None:`）はエラーにしない
                 // （open_bugs.md #33）。型は絞り込んだまま
-                _ if narrowed => (None, None),
+                // メタ関数の `m.kind != "meta_class"` は値の比較なので、種別が 1 つに決まっている `m` にも書ける
+                _ if narrowed || self.meta.is_some() => (None, None),
                 _ => (None, Some((var_name, var_ty.clone(), span))),
             }
         } else {

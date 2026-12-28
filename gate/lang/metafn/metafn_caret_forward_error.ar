@@ -17,7 +17,7 @@
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: while evaluating the arguments of 'describe': `^L"
 
-exprconst !fn describe(m) -> None:
+exprconst !fn describe(m: meta_class) -> None:
     let slot = m.name + "_seen"
     quote code:
         let <! slot !> = 1

@@ -435,7 +435,9 @@ wasm frontend and the REPL session), called or not, imported modules included. `
   a decorator by `check_decorator` (`MetaDecoratorTarget` / `MetaDecoratorArity`). Modules that have metafunctions are imported into
   the program with only their metafunctions and `const`s typed (`module_view`). Uses placed by `quote` are checked while expanding, by the
   run-time rule (`Interpreter::check_arg_types`).
-- A parameter without a type is `Unresolved` (nothing about it is checked).
+- Every parameter needs a type (`MissingParamTypeAnn`, nested functions included); a return type may be left out. For several kinds write
+  `Union[meta_class, meta_function]`: names that every kind has can be read (`MetaMemberNotInAll` otherwise), and `m.kind == "meta_class"`
+  narrows like `m is meta_class` (`meta_bodies::kind_test`). `compile_error(..)` does not fall through.
 
 ## Class and Trait Type System
 

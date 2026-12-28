@@ -53,6 +53,24 @@ exprconst !fn wrong_call(m: meta_class) -> None:
     let c = pure("a")                     # expect: static CallArgTypeMismatch
     quote m.code()
 
+# 仮引数の型は必須（2-5）。入れ子の関数・ファクトリが返す装飾子も
+exprconst !fn untyped(m) -> None:         # expect: static MissingParamTypeAnn
+    quote m.code()
+
+exprconst fn factory(times: int):
+    fn deco(m) -> None:                   # expect: static MissingParamTypeAnn
+        quote m.code()
+    return deco
+
+# 複数の種別を受けるなら、全部の種別が持つ名前だけ読める
+exprconst !fn either(m: Union[meta_class, meta_function]) -> None:
+    print(m.fields)                       # expect: static MetaMemberNotInAll
+    if m.kind == "meta_class":
+        print(m.params)                   # expect: static NoSuchMember
+    else:
+        print(m.fields)                   # expect: static NoSuchMember
+    quote m.code()
+
 exprconst !fn fine(m: meta_class) -> None:
     let n: int = len(m.fields)
     let first: str = m.fields[0].name

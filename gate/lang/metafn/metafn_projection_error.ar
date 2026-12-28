@@ -15,17 +15,15 @@
 # ⚠ 成功例は `metafn.ar` の `bind_first_field`（クラスに `.fields`）。
 #
 # 期待されるエラー:
-#   MetaError: while expanding 'first_field': `.fields` needs a class or trait,
-#              but 'helper' is a meta_function
+#   'meta_function' has no member 'fields'
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_projection_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: expand MetaError "MetaError: while expanding 'first_field': `.fields` needs a"
 
 fn helper(x: int) -> int:
     return x
 
-exprconst !fn first_field(m) -> None:
-    let n = m.fields[0].name
+exprconst !fn first_field(m: meta_function) -> None:
+    let n = m.fields[0].name   # expect: static NoSuchMember
     quote code:
         let <! n !> = 1
 

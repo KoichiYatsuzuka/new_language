@@ -36,14 +36,46 @@ describe(^Point, "p")
 check_eq([y_seen, own_name_known, p_tag, p_too_tag], [True, True, 1, 1], "placed names")
 check_eq(maybe, None, "a composed type")
 
-# 仮引数の型を書かないときは、何が来るか分からないものとして通す
-exprconst !fn untyped(m) -> None:
-    let n = len(m.fields)
+# 複数の種別を受けるときは `Union` と書き、`.kind` で絞り込む。全部の種別が持つ名前は、絞り込まずに読める
+exprconst !fn size_of(m: Union[meta_class, meta_function, meta_instance]) -> None:
+    mut n = 0
+    if m.kind == "meta_class":
+        n = len(m.fields)
+    elif m.kind == "meta_function":
+        n = len(m.params)
+    else:
+        n = len(m.type.name)
     quote code:
-        let field_count = <! n !>
+        let <! m.name + "_size" !> = <! n !>
 
-untyped(^Point)
-check_eq(field_count, 2, "a parameter without a type")
+const LABEL = "ab"
+fn one_param(let n: int) -> int:
+    return n
+
+size_of(^Point)
+size_of(^one_param)
+size_of(^LABEL)
+check_eq([Point_size, one_param_size, LABEL_size], [2, 1, 3], "a union of kinds")
+
+# 合わない種別を先に止めれば、後ろは絞り込んだ型になる（`compile_error` は戻らない）
+exprconst fn fields_of(m: Union[meta_class, meta_function]) -> list[str]:
+    if m.kind != "meta_class":
+        compile_error("a class is needed")
+    return [f.name for f in m.fields]
+
+exprconst fn first_or_stop(names: list[str]) -> str:
+    if len(names) > 0:
+        return names[0]
+    compile_error("no names")
+
+exprconst !fn first_field(m: meta_class) -> None:
+    if m.kind != "meta_class":              # 種別が決まっていても書ける
+        compile_error("unreachable")
+    quote code:
+        let first_is_x = <! first_or_stop(fields_of(m)) == "x" !>
+
+first_field(^Point)
+check_eq(first_is_x, True, "narrowed after compile_error")
 
 # `^` の対象の種別で、本体の中の値にも型が付く
 exprconst !fn caret() -> None:

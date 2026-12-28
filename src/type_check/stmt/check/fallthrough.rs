@@ -7,7 +7,7 @@ impl TypeChecker {
     ///
     /// 「必ず抜ける」文: `return` / `quote` / `raise` / `break` / `continue`、全部の分岐が必ず抜ける `if`（`else` あり）と網羅した `match`、
     /// `break` の無い `while True:`、本体と全部の `except` が必ず抜ける `try`（`finally` が必ず抜けるときも）。
-    /// ⚠ 呼んだ関数が戻らないか（`sys.exit()` など）は見ない（届きうる側に倒す）。
+    /// ⚠ 呼んだ関数が戻らないか（`sys.exit()` など）は見ない（届きうる側に倒す）。メタ関数の `compile_error(..)` だけは抜けると見る。
     ///
     /// 例: `if x > 0: return x` だけの本体は届きうる。`if x > 0: return x` の後に `return 0` があれば届かない。
     pub(in crate::type_check) fn can_fall_through(&self, stmts: &[Stmt]) -> bool {
@@ -19,6 +19,9 @@ impl TypeChecker {
         match s {
             // `block_return` は囲みの式（か `block:` 文）へ値を渡して抜ける
             Stmt::Return(..) | Stmt::Quote(..) | Stmt::Raise { .. } | Stmt::Break(_) | Stmt::Continue(_) | Stmt::BlockReturn(..) => false,
+            Stmt::Expr(Expr::Call { func, .. }, _) if self.meta.is_some() => {
+                !matches!(func.as_ref(), Expr::Ident { name, .. } if name == "compile_error")
+            }
             Stmt::If { branches, else_body, .. } => match else_body {
                 None => true,
                 Some(e) => branches.iter().any(|(_, b)| self.can_fall_through(b)) || self.can_fall_through(e),

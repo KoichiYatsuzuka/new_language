@@ -8,7 +8,7 @@
 #   顔ぶれは展開の前のものだった）。
 from ...lib.check import check_eq
 
-exprconst !fn replace_greet(target) -> None:
+exprconst !fn replace_greet(target: meta_function) -> None:
     quote code:
         fn greet(let self) -> str:
             return "hi " + self.name + "!"

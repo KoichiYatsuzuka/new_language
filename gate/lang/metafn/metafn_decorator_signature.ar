@@ -5,7 +5,7 @@
 from ...lib.check import check_eq
 
 # 同じシグネチャの関数に置き換え、別の名前の関数を足す
-exprconst !fn doubled(m) -> None:
+exprconst !fn doubled(m: meta_function) -> None:
     quote code:
         fn <! m.name !>(let n: <! m.return_type !>) -> int:
             return <! m.name + "_once" !>(n) * 2
@@ -19,7 +19,7 @@ fn twice(let x: int) -> int:
 check_eq([twice(1), twice_once(1)], [4, 2], "the same signature and one more function")
 
 # `mut` の仮引数の代わりに `let` の仮引数を置く・既定値を足す
-exprconst !fn read_only(m) -> None:
+exprconst !fn read_only(m: meta_function) -> None:
     quote code:
         fn <! m.name !>(let xs: list[int], let k: int = 1) -> int:
             return len(xs) + k
@@ -33,7 +33,7 @@ mut data: list[int] = [1, 2]
 check_eq([grow(data, 5), grow(data), len(data)], [7, 3, 2], "let instead of mut, and a default value")
 
 # 多重定義を足す（元と同じシグネチャのものが残っていればよい）
-exprconst !fn also_str(m) -> None:
+exprconst !fn also_str(m: meta_function) -> None:
     quote m.code() + code:
         fn <! m.name !>(let s: str) -> str:
             return s + "!"
@@ -45,7 +45,7 @@ fn shout(let x: int) -> int:
 check_eq([str(shout(1)), shout("a")], ["101", "a!"], "an added overload")
 
 # 宣言を消す・別の名前にする
-exprconst !fn renamed(m) -> None:
+exprconst !fn renamed(m: meta_function) -> None:
     quote code:
         fn <! m.name + "_text" !>() -> str:
             return "text"
@@ -57,7 +57,7 @@ fn page(let x: int) -> int:
 check_eq(page_text(), "text", "another name may have another signature")
 
 # クラスへの装飾子は、フィールドやメソッドを変えてよい
-exprconst !fn replaced(m) -> None:
+exprconst !fn replaced(m: meta_class) -> None:
     quote code:
         class <! m.name !>:
             let label: str

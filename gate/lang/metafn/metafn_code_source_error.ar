@@ -21,7 +21,7 @@ class Point:
     mut x: int
     mut y: int
 
-exprconst !fn keep_init(m) -> None:
+exprconst !fn keep_init(m: meta_class) -> None:
     quote m.methods[0].code()
 
 keep_init(^Point)

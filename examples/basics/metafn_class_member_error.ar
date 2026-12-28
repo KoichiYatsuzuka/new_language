@@ -22,7 +22,7 @@
 #              (only field declarations and `fn` / `gen` methods can);
 #              to remove the member instead, `quote` an empty `code:` block
 
-exprconst !fn passy(target) -> None:
+exprconst !fn passy(target: meta_member) -> None:
     quote code:
         pass
 

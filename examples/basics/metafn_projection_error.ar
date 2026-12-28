@@ -15,13 +15,12 @@
 # ⚠ 成功例は `metafn.ar` の `bind_first_field`（クラスに `.fields`）。
 #
 # 期待されるエラー:
-#   MetaError: while expanding 'first_field': `.fields` needs a class or trait,
-#              but 'helper' is a meta_function
+#   'meta_function' has no member 'fields'
 
 fn helper(x: int) -> int:
     return x
 
-exprconst !fn first_field(m) -> None:
+exprconst !fn first_field(m: meta_function) -> None:
     let n = m.fields[0].name
     quote code:
         let <! n !> = 1

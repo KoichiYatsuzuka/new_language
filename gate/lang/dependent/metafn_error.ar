@@ -1,5 +1,5 @@
 # metafn_error.ar — メタ関数が置いた宣言と呼び出しの条件も照らす（正常系は metafn.ar）
-exprconst !fn keep_as_is(m) -> None:
+exprconst !fn keep_as_is(m: meta_function) -> None:
     quote m.code()
 
 exprconst !fn zeros_named(name: str, n: int) -> None:

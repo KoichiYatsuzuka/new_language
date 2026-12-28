@@ -375,10 +375,6 @@ impl TypeChecker {
 
     /// 注釈の無い仮引数を報告する（`self` と可変長は除く）。`fn` と `gen` で共通。
     fn check_params_annotated(&mut self, func_name: &str, params: &[Param]) {
-        // メタ関数の仮引数の型は、まだ省略できる（metafn_env_plan.md 2-5 で必須にする）
-        if self.meta.is_some() {
-            return;
-        }
         for param in params.iter().filter(|p| p.name != "self" && !p.variadic && p.type_ann.is_none()) {
             self.report_error(StaticTypeError {
                 kind: TypeErrorKind::Annotation(AnnotationError::MissingParamTypeAnn {

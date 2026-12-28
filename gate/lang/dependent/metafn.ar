@@ -4,10 +4,10 @@
 # 禁止の形: metafn_error.ar / metafn_value_error.ar / metafn_condition_error.ar
 from ...lib.check import check_eq
 
-exprconst !fn keep_as_is(m) -> None:
+exprconst !fn keep_as_is(m: Union[meta_function, meta_class]) -> None:
     quote m.code()
 
-exprconst !fn length_of_first(m) -> None:
+exprconst !fn length_of_first(m: meta_class) -> None:
     let t = m.fields[0].type
     let name = m.name + "_length"
     quote code:

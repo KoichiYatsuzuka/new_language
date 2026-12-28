@@ -7,7 +7,7 @@ exprconst !fn getter(m: meta_member) -> None:
         fn <! "get_" + m.name !>(self) -> <! m.type !>:
             return self.<! m.name !>
 
-exprconst !fn keep(m) -> None:
+exprconst !fn keep(m: Union[meta_member, meta_function]) -> None:
     quote m.code()
 
 # 重ねた装飾子の外側も、内側が置いた宣言の区切りを読む

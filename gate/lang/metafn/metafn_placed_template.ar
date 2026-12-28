@@ -42,7 +42,7 @@ make_named("Holder", int)
 check_eq([Holder_value.v, Holder[int](9).v], [8, 9], "a spliced name and type")
 
 # `!装飾子` を付けたテンプレート
-exprconst !fn as_is(m) -> None:
+exprconst !fn as_is(m: Union[meta_function, meta_class]) -> None:
     quote m.code()
 
 !as_is

@@ -15,7 +15,7 @@
 
 let tree = parse_ar("let x = 1")
 
-exprconst !fn twin_of(m) -> None:
+exprconst !fn twin_of(m: meta_instance) -> None:
     let t = m.type
     quote code:
         let twin: <! t !> = 0

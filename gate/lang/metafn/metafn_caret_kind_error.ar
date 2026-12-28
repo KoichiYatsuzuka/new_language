@@ -19,7 +19,7 @@ exprconst !fn greet() -> None:
     quote code:
         print("hi")
 
-exprconst !fn describe(m) -> None:
+exprconst !fn describe(m: meta_function) -> None:
     let slot = m.name + "_seen"
     quote code:
         let <! slot !> = 1

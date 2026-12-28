@@ -11,12 +11,12 @@
 #              statements, and a decorator takes exactly one declaration
 #     while expanding '!keep' at ...metafn_decorator_stack_error.ar:22:1
 
-exprconst !fn split_in_two(m) -> None:
+exprconst !fn split_in_two(m: meta_function) -> None:
     quote code:
         let first_half = 1
         let second_half = 2
 
-exprconst !fn keep(m) -> None:
+exprconst !fn keep(m: meta_function) -> None:
     quote m.code()
 
 !keep

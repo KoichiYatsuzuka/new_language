@@ -21,7 +21,7 @@ exprconst !fn greet_times(n: int) -> None:
     quote out
 
 # 公開する装飾子。対象はそのまま残し、宣言されたことを示す変数を足す。
-exprconst !fn tagged(m) -> None:
+exprconst !fn tagged(m: meta_function) -> None:
     let flag = m.name + "_is_tagged"
     let extra = code:
         let <! flag !> = True

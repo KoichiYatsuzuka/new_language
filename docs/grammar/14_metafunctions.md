@@ -86,7 +86,8 @@ say("hello")      # print(hello()) が置かれる → hello
 - 配置メタ関数が `quote` に到達せずに抜けたら `MetaError`。何も置かないときは空の `Code` を `quote` します
   （[2](#2-code-型と-code-ブロック)）。
 - メタ関数の中に入れ子の関数（クロージャ）を書けます。
-- メタ関数の仮引数・戻り値の型注釈は省略できます（装飾子の対象 `m` や、ファクトリの戻り値など）。
+- メタ関数の**仮引数の型は必須**です（入れ子の関数・ファクトリが返す装飾子も。無ければ静的なエラー）。装飾子の対象は
+  `m: meta_class` のように種別を書きます。戻り値の型は省略できます（ファクトリの戻り値など）。
 
 **本体の型検査**
 
@@ -99,8 +100,7 @@ exprconst !fn sized(m: meta_class) -> None:
     quote m.code().indnt()       # StaticTypeError: 'Code' has no member 'indnt'
 ```
 
-- 仮引数に種別（`m: meta_class`）を書くと、射影の有無と型まで見ます。型を書かない仮引数からは何が来るか分からないので、
-  その値の使い方は展開のときに確かめます。
+- 射影は、仮引数の種別（`m: meta_class`）にその名前があるかと、値の型まで見ます。
 - `quote` の値は `Code`、`<! !>` の値は [4](#4-スプライス--) の表の型でなければなりません。`.type` / `.return_type`（`Option[type]`）の
   ように差し込める型を含む `Union` は通し、`None` だったときは展開のときに `MetaError` にします。
 - 戻り値は、書いた型と照らします。純粋メタ関数は、ほかのメタ関数を手伝うために `Code` でない値（`list[str]` など）を返すこともできます。
@@ -228,7 +228,7 @@ print(answer)     # 42
 `Code` を差し込むと、数の決まらない並びを組み立てられます。
 
 ```ar
-exprconst fn arguments(m) -> Code:
+exprconst fn arguments(m: meta_function) -> Code:
     mut out = code:
     mut first = True
     for p in m.params:
@@ -262,7 +262,7 @@ class Point:
     mut x: int
     mut y: int
 
-exprconst !fn count_fields(m) -> None:
+exprconst !fn count_fields(m: meta_class) -> None:
     let n = m.name + "_info"
     quote code:
         let <! n !> = <! len(m.fields) !>
@@ -322,7 +322,7 @@ exprconst fn arg_names(f: meta_function) -> Code:
 ```ar
 let seed = 7
 
-exprconst !fn twin_of(m) -> None:
+exprconst !fn twin_of(m: meta_instance) -> None:
     quote code:
         let twin: <! m.type !> = 0
 
@@ -337,14 +337,23 @@ twin_of(^seed)        # let twin: int = 0
 fn area() -> int:
     return 1
 
-exprconst !fn kinds(a, b) -> None:
-    let n = a.kind + "_" + b.kind        # "meta_class_meta_function"
+exprconst !fn size_of(m: Union[meta_class, meta_function]) -> None:
+    mut n = 0
+    if m.kind == "meta_class":
+        n = len(m.fields)                # ここでは `m` は meta_class
+    else:
+        n = len(m.params)                # ここでは meta_function
     quote code:
-        let <! n !> = 1
+        let <! m.name + "_size" !> = <! n !>
 
-kinds(^Point, ^area)
-print(meta_class_meta_function)          # 1
+size_of(^Point)
+size_of(^area)
+print(Point_size, area_size)             # 2 0
 ```
+
+- 複数の種別を受ける仮引数の型は `Union` で書きます。絞り込む前に読めるのは、**全部の種別が持つ名前**（`.name` / `.kind` など）だけです。
+- `m.kind == "meta_class"` / `!=` は、`m is meta_class` / `is not` と同じく `m` の型を絞り込みます。合わないときに `compile_error` で
+  止めれば（`compile_error` は戻らないので）、後ろでは絞り込んだ型になります。
 
 ### 5.3 メソッド
 
@@ -372,7 +381,7 @@ print(meta_class_meta_function)          # 1
 
 ```ar
 # 条件が合わなければ -1 を返す版を足す
-exprconst !fn or_minus_one(m) -> None:
+exprconst !fn or_minus_one(m: meta_function) -> None:
     let head = code:
         fn <! m.name + "_or" !>(xs: list[int]) -> int:
     mut body = code:
@@ -405,7 +414,7 @@ class Point:
     mut x: int
     mut label: str
 
-exprconst !fn containers(m) -> None:
+exprconst !fn containers(m: meta_class) -> None:
     let t = m.fields[0].type                     # 型 int
     if t != int:
         compile_error("first field is not int")
@@ -455,7 +464,7 @@ print(xs, maybe)      # [1, 2] None
 
 ```ar
 # 元の関数を別名で残し、同名のラッパーを置く（Python のデコレータでいちばん多い形）
-exprconst !fn logged(m) -> None:
+exprconst !fn logged(m: meta_function) -> None:
     let impl_name = m.name + "_impl"
     mut first = True
     mut rest = code:
@@ -481,7 +490,7 @@ print(double(21))    # calling the wrapped function / 42
 
 ```ar
 # 既に __eq__ があれば元のまま、無ければ何かを足す（展開時の分岐）
-exprconst !fn with_marker(m) -> None:
+exprconst !fn with_marker(m: meta_class) -> None:
     if m.has_method("__eq__"):
         quote m.code()
     quote m.code() + code:
@@ -494,7 +503,7 @@ exprconst !fn with_marker(m) -> None:
 （置けるのはフィールドの宣言と `fn` / `gen` のメソッドだけ。`pass` などを置くと `MetaError`）。
 
 ```ar
-exprconst !fn add_counter(target) -> None:
+exprconst !fn add_counter(target: meta_member) -> None:
     quote target.code() + code:
         mut hits: int
 
@@ -524,7 +533,7 @@ print(p.title, p.views, p.hits)     # top 3 0
 
 ```ar
 exprconst fn repeat(times: int):
-    fn deco(m) -> None:
+    fn deco(m: meta_function) -> None:
         let impl_name = m.name + "_once"
         mut first = True
         mut rest = code:
@@ -673,7 +682,7 @@ class Pair[K, V]:
     mut key: K
     mut value: V
 
-exprconst !fn default_of(m) -> None:
+exprconst !fn default_of(m: meta_class) -> None:
     let t = m.fields[1].type          # V → int に置換済み
     quote code:
         let pair_default: <! t !> = 0
@@ -718,7 +727,7 @@ default_of(^Pair[str, int])
 | `^` を後ろの宣言に当てる | expand | `metafn_caret_forward_error.ar` |
 | メタ情報を持たない宣言への `^` | expand | `metafn_caret_kind_error.ar` |
 | `^^` | parse | `metafn_double_caret_error.ar` |
-| 種別と合わない射影 | expand | `metafn_projection_error.ar` |
+| 種別と合わない射影 | static | `metafn_projection_error.ar` |
 | 型を推論できない束縛の `.type` | expand | `metafn_infer_type_error.ar` |
 | 合成された宣言の `.code()` | expand | `metafn_code_source_error.ar` |
 | メタ関数の外の `code:` | parse | `metafn_code_escape_error.ar` |

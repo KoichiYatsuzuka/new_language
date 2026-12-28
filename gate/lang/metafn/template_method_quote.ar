@@ -1,7 +1,7 @@
 # template_method_quote.ar — メタ関数が作ったクラスのテンプレートのメソッドと、メタ関数が作った呼び出し（正例・open_bugs.md #36）
 from ...lib.check import check_eq
 
-exprconst !fn make_class(name) -> None:
+exprconst !fn make_class(name: str) -> None:
     quote code:
         class Made:
             let k: int
@@ -9,11 +9,11 @@ exprconst !fn make_class(name) -> None:
                 return (x, self.k)
         fn ident[T](let x: T) -> T:
             return x
-exprconst !fn add_method(target) -> None:
+exprconst !fn add_method(target: meta_member) -> None:
     quote code:
         fn extra[T](self, let x: T) -> list[T]:
             return [x]
-exprconst !fn use_it(name) -> None:
+exprconst !fn use_it(name: str) -> None:
     quote code:
         let used = Made(3).conv[str]("q")
         let same = ident[list[str]](["q"])

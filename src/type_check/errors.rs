@@ -192,6 +192,8 @@ pub enum TypeErrorKind {
     QuoteNotCode { got: InferredType },
     /// `<! !>` に、字句に変えられない値を渡している。
     NotSpliceable { got: InferredType },
+    /// 複数の種別のどれかであるメタ情報から、持たない種別もある名前を読んだ（metafn_env_plan.md 2-5）。
+    MetaMemberNotInAll { union: InferredType, member: String, missing: InferredType },
     /// `!装飾子` の 1 つ目の仮引数が、付けた宣言の種別を受け取らない（metafn_env_plan.md 2-4）。
     MetaDecoratorTarget { decorator: String, expected: InferredType, target: String, got: InferredType },
     /// `!装飾子` が、宣言 1 つだけを渡しては呼べない。
@@ -265,6 +267,7 @@ impl TypeErrorKind {
             Self::RuntimeNameInMetafunction { .. } => "RuntimeNameInMetafunction",
             Self::QuoteNotCode { .. } => "QuoteNotCode",
             Self::NotSpliceable { .. } => "NotSpliceable",
+            Self::MetaMemberNotInAll { .. } => "MetaMemberNotInAll",
             Self::MetaDecoratorTarget { .. } => "MetaDecoratorTarget",
             Self::MetaDecoratorArity { .. } => "MetaDecoratorArity",
             Self::BareClassMember { .. } => "BareClassMember",
@@ -411,6 +414,11 @@ impl TypeErrorKind {
                 hl_q(name)
             ),
             Self::QuoteNotCode { got } => format!("`quote` places a `Code`, but this is {}", hl_q(got)),
+            Self::MetaMemberNotInAll { union, member, missing } => format!(
+                "{} has no member {}: {missing} does not have it (test the kind first, as in `if m.kind == \"meta_class\":`)",
+                hl_q(union),
+                hl_q(member)
+            ),
             Self::MetaDecoratorTarget { decorator, expected, target, got } => format!(
                 "decorator {} takes {}, but {} is {}",
                 hl_q(format!("!{decorator}")),

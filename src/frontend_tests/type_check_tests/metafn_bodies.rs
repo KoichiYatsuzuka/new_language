@@ -32,13 +32,12 @@ fn a_runtime_name_has_its_own_error_and_a_local_hides_it() {
 
 #[test]
 fn quote_takes_only_code_and_a_splice_only_what_becomes_tokens() {
-    let quoted = |v: &str| body_kinds(&format!("exprconst !fn f(m: meta_function, x) -> None:\n    quote {v}\n"));
+    let quoted = |v: &str| body_kinds(&format!("exprconst !fn f(m: meta_function, x: Any) -> None:\n    quote {v}\n"));
     assert_eq!(quoted("5"), ["QuoteNotCode"]);
     assert_eq!(quoted("m"), ["QuoteNotCode"]);
-    for ok in ["m.code()", "x", "x.code()"] {
-        assert!(quoted(ok).is_empty(), "{ok}");
-    }
-    let spliced = |v: &str| body_kinds(&format!("exprconst !fn f(m: meta_function, x) -> None:\n    quote code:\n        let a = <! {v} !>\n"));
+    assert_eq!(quoted("x"), ["QuoteNotCode"]);
+    assert!(quoted("m.code()").is_empty());
+    let spliced = |v: &str| body_kinds(&format!("exprconst !fn f(m: meta_function, x: Any) -> None:\n    quote code:\n        let a = <! {v} !>\n"));
     for bad in ["[1]", "None", "m", "m.params", "m.params[0]", "(1, 2)", "len"] {
         assert_eq!(spliced(bad), ["NotSpliceable"], "{bad}");
     }
@@ -58,6 +57,23 @@ fn quote_returns_code_from_the_function_around_it() {
     };
     assert!(nested("Code").is_empty());
     assert_eq!(nested("int"), ["ReturnTypeMismatch"]);
+}
+
+#[test]
+fn a_parameter_needs_its_type_and_a_result_does_not() {
+    assert_eq!(body_kinds("exprconst !fn f(a, b: int) -> None:\n    quote code:\n"), ["MissingParamTypeAnn"]);
+    assert_eq!(body_kinds("exprconst fn f(a: int):\n    fn g(b):\n        return b\n    return g(a)\n"), ["MissingParamTypeAnn"]);
+    assert!(body_kinds("exprconst fn f(a: int):\n    return a\n").is_empty());
+}
+
+#[test]
+fn a_union_of_kinds_is_narrowed_by_its_kind() {
+    let body = |b: &str| body_kinds(&format!("exprconst !fn f(m: Union[meta_class, meta_function]) -> None:\n{b}    quote m.code()\n"));
+    assert!(body("    print(m.name, m.kind)\n").is_empty());
+    assert_eq!(body("    print(m.fields)\n"), ["MetaMemberNotInAll"]);
+    assert!(body("    if m.kind == \"meta_class\":\n        print(m.fields)\n    else:\n        print(m.params)\n").is_empty());
+    assert!(body("    if m.kind != \"meta_class\":\n        compile_error(\"a class\")\n    print(m.fields)\n").is_empty());
+    assert_eq!(body("    if m.kind == \"meta_class\":\n        print(m.params)\n"), ["NoSuchMember"]);
 }
 
 #[test]

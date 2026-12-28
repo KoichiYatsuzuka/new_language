@@ -1,0 +1,29 @@
+# metafn_kinds.ar — 複数の種別の宣言を受けるメタ関数。
+#
+#   - メタ関数の仮引数には型を書く（省略は静的なエラー）。
+#   - クラスにも関数にも付ける装飾子は、対象を `Union[meta_class, meta_function]` で受ける。
+#   - 全部の種別が持つ情報（`.name` / `.kind` / `.code()`）はそのまま読める。
+#   - 片方だけが持つ情報は、`m.kind` を確かめてから読む。
+
+exprconst !fn count_parts(m: Union[meta_class, meta_function]) -> None:
+    mut count = 0
+    if m.kind == "meta_class":
+        count = len(m.fields)       # ここでは meta_class
+    else:
+        count = len(m.params)       # ここでは meta_function
+    let n = m.name + "_parts"
+    quote m.code() + code:
+        let <! n !> = <! count !>
+
+!count_parts
+class Point:
+    let x: int
+    let y: int
+
+!count_parts
+fn area(let w: int, let h: int, let scale: int) -> int:
+    return w * h * scale
+
+print(Point_parts)      # 2
+print(area_parts)       # 3
+print(area(2, 3, Point_parts))      # 12

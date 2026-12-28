@@ -92,7 +92,7 @@ print("=== 装飾子 ===")
 
 # ⚠ 対象が**第一引数**として渡る。ここでは対象を捨てて別の宣言に差し替えている。
 # ⚠ `@` は実行時クロージャ装飾子として据え置き。別物なので混ぜない。
-exprconst !fn replace_with_greeting(target) -> None:
+exprconst !fn replace_with_greeting(target: meta_function) -> None:
     quote code:
         fn decorated() -> str:
             return "produced by a decorator"
@@ -109,7 +109,7 @@ print("=== クラス本体への配置 ===")
 #   同じ `Code` でも置き先で読み方が変わる。
 # ⚠ 自動 `__init__` の生成は**展開後**に走る（タスク 2-4）。⇒ 装飾子が足した
 #   フィールドがちゃんと引数に入る。パース時に生成していた頃は入らなかった。
-exprconst !fn add_counter(target) -> None:
+exprconst !fn add_counter(target: meta_member) -> None:
     quote code:
         mut hits: int
 
@@ -133,7 +133,7 @@ class Marker:
 
 # ⚠ スプライスは**トークン単位**。`<! x !>_kind` は連結されず 2 トークンになる。
 #   ⇒ 名前は**メタ関数の中で組み立ててから**差し込む。
-exprconst !fn bind_named(m) -> None:
+exprconst !fn bind_named(m: meta_class) -> None:
     let slot = m.name + "_kind"
     quote code:
         let <! slot !> = 1
@@ -149,7 +149,7 @@ class Tagged:
     mut id: int
     mut label: str
 
-exprconst !fn bind_first_field(m) -> None:
+exprconst !fn bind_first_field(m: meta_class) -> None:
     if m.has_field("label"):
         let first = m.fields[0].name + "_seen"
         quote code:
@@ -164,7 +164,7 @@ print(id_seen)                      # 1
 # ⚠ 推論できなければエラー（`unknown` のような文字列を型名として返さない）。
 let seed = 7
 
-exprconst !fn twin_of(m) -> None:
+exprconst !fn twin_of(m: meta_instance) -> None:
     let t = m.type
     quote code:
         let twin: <! t !> = 0
@@ -194,7 +194,7 @@ print("=== 元のコード .code() / .declared_at ===")
 # ⚠ `.code()` は宣言の**元のコードを本体ごと**返す（設計書 §1.5）。
 #   装飾子が「元の関数を保ったまま置き直す」のに使う。
 # ⚠ 合成された宣言（自動 `__init__` など）には元のコードが無いのでエラー。
-exprconst !fn keep_as_is(m) -> None:
+exprconst !fn keep_as_is(m: meta_function) -> None:
     quote m.code()
 
 !keep_as_is
@@ -211,7 +211,7 @@ print("=== 関数を包む装飾子（Code の演算）===")
 # ⚠ `Code` の演算（設計書 §1.2）: `+`（連結）/ `.indent()` / `.dedent()` / 1 行ずつの反復。
 #   `.indent()` はメソッド形なので `+` より強く結合する。
 # ⚠ 0 未満になる行が生じる `.dedent()` はエラー。
-exprconst !fn logged(m) -> None:
+exprconst !fn logged(m: meta_function) -> None:
     let impl_name = m.name + "_impl"
     # 元の本体（1 行目の `fn ...:` 以外）を取り出す
     mut first = True
@@ -244,7 +244,7 @@ print("=== 引数を取る装飾子（装飾子ファクトリ）===")
 #   それ以外の意味は取りようがない。
 # ⚠ メタ関数を `const` に束縛して装飾子に使うこともできる（その `const` は展開後に消える）。
 exprconst fn repeat(times: int):
-    fn deco(m) -> None:
+    fn deco(m: meta_function) -> None:
         let impl_name = m.name + "_once"
         mut first = True
         mut rest = code:
