@@ -169,6 +169,15 @@ fn unclosed_splice_is_rejected() {
     let err = parse_fails(
         "exprconst fn f(n) -> Code:\n    let a = code:\n        let <! n = 1\n    return a\n",
     );
+    assert!(err.contains("`<!` in this `code:` block is never closed"), "実際のエラー: {err}");
+}
+
+/// 閉じていても、中身の式の後に余りがあれば、そこを指す。
+#[test]
+fn splice_with_leftover_tokens_is_rejected() {
+    let err = parse_fails(
+        "exprconst fn f(n) -> Code:\n    let a = code:\n        let <! n = 1 !> b\n    return a\n",
+    );
     assert!(err.contains("expected `!>` to close the splice"), "実際のエラー: {err}");
 }
 

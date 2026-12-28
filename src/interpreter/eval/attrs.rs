@@ -247,7 +247,7 @@ impl Interpreter {
             },
             Value::Class(cls) => self.class_attr(&obj, cls, attr),
             // メタ情報への射影（設計書 §1.5 / タスク 4-0）。
-            // ⚠⚠ **射影の一覧はここ 1 箇所**（D12）。増やすときは `meta_projection` を直す。
+            // ⚠⚠ **射影の一覧はここ 1 箇所**（D12）。増やすときは `type_check::meta_members` と `meta_projection` を直す。
             Value::Meta(m) => match crate::interpreter::value::Projection::from_name(attr) {
                 // ⚠ 種別違いの文面に**どの射影か**を書き込む（タスク 3-9）。
                 Some(p) => crate::interpreter::value::project(m, p, self).map_err(|e| {
@@ -260,11 +260,9 @@ impl Interpreter {
                     m.name
                 )),
             },
-            Value::Namespace(ns) => self.namespace_member(ns, attr).ok_or_else(|| {
-                format!(
-                    "AttributeError: module '{}' has no attribute '{attr}'",
-                    ns.name
-                )
+            Value::Namespace(ns) => self.namespace_member(ns, attr).ok_or_else(|| match ns.record_kind() {
+                Some(kind) => format!("AttributeError: {kind} has no attribute '{attr}'"),
+                None => format!("AttributeError: module '{}' has no attribute '{attr}'", ns.name),
             }),
             Value::PyObject(handle) => crate::interpreter::py_interop::py_getattr(handle, attr),
             // 型の値の名前（`int` / `list[int]`・D23・タスク 4-2）。型の値から識別子を組み立てるのに使う

@@ -1,0 +1,162 @@
+// type_check/meta_members.rs — メタ情報（`^` が返す値と、その要素）が持つ名前の表（metafn_env_plan.md の 2-1・D-2）。
+//
+// どの種別がどの名前を持ち、何の型を返すかは**この表だけ**が決める。実行時（`interpreter::value::meta_projection`）は名前から射影を引くのに、
+// 型検査は本体の検査に、拡張は補完とホバーに読む。
+//
+// ⚠ 射影を足すときは [`Projection`] と [`META_MEMBERS`] に足す。値を作る `project` は網羅 match なので、合わせ忘れるとビルドが止まる。
+//   表の種別・型が実際の値と合うことは、テスト（`meta_expand/tests/meta_members.rs`）が全部の行で確かめる。
+
+use super::types::{InferredType, MetaKind};
+
+/// `^` に書ける射影（引数を取らないもの）の一覧（参考B・D12）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Projection {
+    Name,
+    Kind,
+    Params,
+    ReturnType,
+    IsStatic,
+    IsClassMethod,
+    IsAbstract,
+    Access,
+    Conditions,
+    Decorators,
+    Fields,
+    Methods,
+    GenMethods,
+    StaticFields,
+    TemplateParams,
+    Bases,
+    Variants,
+    Type,
+    Mutable,
+    HasDefault,
+    DeclaredAt,
+}
+
+/// 名前が返す値の型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MetaType {
+    Str,
+    Int,
+    Bool,
+    Code,
+    /// 型の値（`int`・`list[int]`）。
+    Type,
+    /// 型の値か、注釈が無ければ `None`（`self` の仮引数の `.type`）。
+    OptionType,
+    Meta(MetaKind),
+    /// `list[str]`
+    Names,
+    /// 種別 1 つのメタ情報の列。
+    ListOf(MetaKind),
+}
+
+// ⚠ 型検査が本体を見るまで（2-2）は、テストだけが使う
+#[allow(dead_code)]
+impl MetaType {
+    pub fn to_inferred(self) -> InferredType {
+        match self {
+            MetaType::Str => InferredType::Str,
+            MetaType::Int => InferredType::Int,
+            MetaType::Bool => InferredType::Bool,
+            MetaType::Code => InferredType::Code,
+            MetaType::Type => InferredType::TypeVal,
+            MetaType::OptionType => InferredType::Union(vec![InferredType::TypeVal, InferredType::None]),
+            MetaType::Meta(kind) => InferredType::Meta(kind),
+            MetaType::Names => InferredType::ListOf(Box::new(InferredType::Str)),
+            MetaType::ListOf(kind) => InferredType::ListOf(Box::new(InferredType::Meta(kind))),
+        }
+    }
+}
+
+/// 名前の引き方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MetaAccess {
+    /// 射影（`m.fields`）。値は `project` が作る。
+    Projection(Projection),
+    /// 列の要素が持つ値（`p.name`）。値を作る側（`param_record` など）が全部の名前を入れる。
+    Element,
+    /// 呼ぶ形（`m.has_field("x")`）。中身は仮引数の型。
+    Method(&'static [MetaType]),
+}
+
+/// 表の 1 行。
+#[derive(Debug, Clone, Copy)]
+#[allow(dead_code)] // `ty` / `doc` を読むのは型検査（2-2）と拡張（7-2・7-3）
+pub struct MetaMember {
+    pub name: &'static str,
+    /// この名前を持つ種別。
+    pub of: &'static [MetaKind],
+    pub access: MetaAccess,
+    pub ty: MetaType,
+    /// 補完とホバーに出す説明。
+    pub doc: &'static str,
+}
+
+use MetaKind::{Class, Condition, Function, Instance, Location, Member, Param, TemplateParam};
+use Projection as P;
+
+const fn projection(name: &'static str, of: &'static [MetaKind], p: Projection, ty: MetaType, doc: &'static str) -> MetaMember {
+    MetaMember { name, of, access: MetaAccess::Projection(p), ty, doc }
+}
+
+const fn element(name: &'static str, of: &'static [MetaKind], ty: MetaType, doc: &'static str) -> MetaMember {
+    MetaMember { name, of, access: MetaAccess::Element, ty, doc }
+}
+
+const fn method(name: &'static str, of: &'static [MetaKind], params: &'static [MetaType], ty: MetaType, doc: &'static str) -> MetaMember {
+    MetaMember { name, of, access: MetaAccess::Method(params), ty, doc }
+}
+
+/// 全部の名前。同じ名前が種別で違う引き方・型になるものは、行を分ける。
+pub const META_MEMBERS: &[MetaMember] = &[
+    projection("name", &[Instance, Function, Class, Member], P::Name, MetaType::Str, "宣言の名前"),
+    projection("kind", &[Instance, Function, Class, Member], P::Kind, MetaType::Str, "種別の名前（`\"meta_class\"` など）"),
+    projection("params", &[Function], P::Params, MetaType::ListOf(Param), "仮引数の列"),
+    projection("return_type", &[Function], P::ReturnType, MetaType::OptionType, "戻り値の型（注釈が無ければ `None`）"),
+    projection("is_static", &[Function], P::IsStatic, MetaType::Bool, "`static fn` か"),
+    projection("is_class_method", &[Function], P::IsClassMethod, MetaType::Bool, "`class_method fn` か"),
+    projection("is_abstract", &[Function], P::IsAbstract, MetaType::Bool, "trait の本体の無いメソッドか"),
+    projection("conditions", &[Function], P::Conditions, MetaType::ListOf(Condition), "呼ぶ側が示す条件の列"),
+    projection("decorators", &[Function], P::Decorators, MetaType::Names, "`@` 装飾子の名前の列"),
+    projection("access", &[Function, Member], P::Access, MetaType::Str, "`\"public\"` / `\"private\"` / `\"protected\"`"),
+    projection("fields", &[Class], P::Fields, MetaType::ListOf(Member), "`let` / `mut` フィールドの列"),
+    projection("methods", &[Class], P::Methods, MetaType::ListOf(Function), "メソッドの列"),
+    projection("gen_methods", &[Class], P::GenMethods, MetaType::ListOf(Function), "ジェネレータのメソッドの列"),
+    projection("static_fields", &[Class], P::StaticFields, MetaType::ListOf(Member), "`const` / `static mut` フィールドの列"),
+    projection("bases", &[Class], P::Bases, MetaType::Names, "継ぐ trait の名前の列"),
+    projection("variants", &[Class], P::Variants, MetaType::Names, "enum のメンバーの名前の列"),
+    projection("template_params", &[Function, Class], P::TemplateParams, MetaType::ListOf(TemplateParam), "テンプレートの型パラメータの列"),
+    projection("type", &[Instance, Member], P::Type, MetaType::Type, "型"),
+    projection("mutable", &[Member], P::Mutable, MetaType::Bool, "`mut` か"),
+    projection("has_default", &[Member], P::HasDefault, MetaType::Bool, "既定値を持つか"),
+    projection("declared_at", &[Function, Class, Member], P::DeclaredAt, MetaType::Meta(Location), "宣言の位置"),
+    method("code", &[Function, Class, Member], &[], MetaType::Code, "宣言の元のコード（本体ごと）"),
+    method("has_field", &[Class], &[MetaType::Str], MetaType::Bool, "その名前のフィールドを持つか"),
+    method("has_method", &[Class], &[MetaType::Str], MetaType::Bool, "その名前のメソッドを持つか"),
+    method("implements", &[Class], &[MetaType::Str], MetaType::Bool, "その名前の trait を継ぐか"),
+    element("name", &[Param], MetaType::Str, "仮引数の名前"),
+    element("type", &[Param], MetaType::OptionType, "仮引数の型（`self` は `None`）"),
+    element("mutable", &[Param], MetaType::Bool, "`mut` か"),
+    element("has_default", &[Param], MetaType::Bool, "既定値を持つか"),
+    element("variadic", &[Param], MetaType::Bool, "可変長（`...`）か"),
+    element("code", &[Condition], MetaType::Code, "確かめる式"),
+    element("text", &[Condition], MetaType::Str, "書いたままの条件"),
+    element("message", &[Condition], MetaType::Code, "満たさないときの文面（文字列リテラル）"),
+    element("name", &[TemplateParam], MetaType::Str, "型パラメータの名前"),
+    element("constraints", &[TemplateParam], MetaType::Names, "制約の trait の名前の列"),
+    element("file", &[Location], MetaType::Str, "ファイル"),
+    element("line", &[Location], MetaType::Int, "行（1 から）"),
+    element("col", &[Location], MetaType::Int, "桁（1 から）"),
+];
+
+impl Projection {
+    /// 射影の名前から引く。無ければ `None`（呼び出し側が「そんな射影は無い」と言う）。
+    pub fn from_name(attr: &str) -> Option<Self> {
+        META_MEMBERS.iter().find_map(|m| match m.access {
+            MetaAccess::Projection(p) if m.name == attr => Some(p),
+            _ => None,
+        })
+    }
+}

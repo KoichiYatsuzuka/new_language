@@ -172,6 +172,23 @@ exprconst !fn twin_of(m) -> None:
 twin_of(^seed)
 print(twin)                         # 0（`int` として宣言されている）
 
+# 列の要素も種別ごとの型を持ち、注釈と `is` に書ける（`.params` の要素は `meta_param`）。
+fn area(let w: int, let h: int = 1) -> int:
+    return w * h
+
+exprconst !fn count_optional(m: meta_function) -> None:
+    fn optional(let p: meta_param) -> bool:
+        return p.has_default
+    mut n = 0
+    for p in m.params:
+        if optional(p):
+            n += 1
+    quote code:
+        let optional_args = <! n !>
+
+count_optional(^area)
+print(optional_args)                # 1
+
 print("=== 元のコード .code() / .declared_at ===")
 
 # ⚠ `.code()` は宣言の**元のコードを本体ごと**返す（設計書 §1.5）。

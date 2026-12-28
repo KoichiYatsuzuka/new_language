@@ -182,10 +182,7 @@ fn parse_plain_name(ann: &str) -> Option<InferredType> {
         "Ptr" => Some(InferredType::Ptr(Box::new(PtrElem::Unknown))),
         // メタプログラミングの型（設計書 §1.2 / §1.5）。
         "Code" => Some(InferredType::Code),
-        "meta_instance" => Some(InferredType::Meta(MetaKind::Instance)),
-        "meta_function" => Some(InferredType::Meta(MetaKind::Function)),
-        "meta_class" => Some(InferredType::Meta(MetaKind::Class)),
-        "meta_member" => Some(InferredType::Meta(MetaKind::Member)),
+        _ if ann.starts_with("meta_") => MetaKind::from_name(ann).map(InferredType::Meta),
         // ⚠⚠⚠ **ここが「素の容器型」を生む唯一の到達可能な地点**（タスク 8.1・案 A）。
         //
         //    ⚠⚠ **純 Arrow コードからは、この結果が注釈として採用されることはない。**

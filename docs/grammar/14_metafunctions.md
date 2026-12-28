@@ -266,21 +266,35 @@ print(Point_info)     # 2
 |---|---|---|
 | `.name` | すべて | 名前（`str`） |
 | `.kind` | すべて | 種別の名前（`"meta_class"` など） |
-| `.params` | `meta_function` | 仮引数の列。各要素は `.name` / `.type` / `.mutable` / `.has_default` / `.variadic` |
+| `.params` | `meta_function` | 仮引数の列（`meta_param`）。各要素は `.name` / `.type` / `.mutable` / `.has_default` / `.variadic` |
 | `.return_type` | `meta_function` | 戻り値の型（型の値。注釈が無ければ `None`） |
 | `.is_static` / `.is_class_method` / `.is_abstract` | `meta_function` | `bool` |
-| `.conditions` | `meta_function` | 呼ぶ側が示す条件の列（[5.4](#54-条件-conditions)） |
+| `.conditions` | `meta_function` | 呼ぶ側が示す条件の列（`meta_condition`・[5.4](#54-条件-conditions)） |
 | `.access` | `meta_function` / `meta_member` | `"public"` / `"private"` / `"protected"` |
 | `.decorators` | `meta_function` | `@` 装飾子の名前の列（`!` 装飾子は展開で消えるので出ない） |
 | `.fields` | `meta_class` | フィールドの列（`meta_member`） |
 | `.methods` / `.gen_methods` | `meta_class` | メソッド・ジェネレータメソッドの列（`meta_function`） |
-| `.static_fields` | `meta_class` | `const` フィールドの列 |
-| `.template_params` | `meta_class` | テンプレート型パラメータの列（`.name` / `.constraints`） |
+| `.static_fields` | `meta_class` | `const` / `static mut` フィールドの列（`meta_member`） |
+| `.template_params` | `meta_class` / `meta_function` | テンプレート型パラメータの列（`meta_template_param`・`.name` / `.constraints`） |
 | `.bases` | `meta_class` | 実装する trait の名前の列 |
 | `.variants` | `meta_class`（enum） | メンバーの名前の列 |
 | `.type` | `meta_member` / `meta_instance` | 型（型の値） |
 | `.mutable` / `.has_default` | `meta_member` | `bool`（既定値そのものはまだ取れない） |
-| `.declared_at` | `meta_class` / `meta_function` / `meta_member` | 宣言の位置（`.file` / `.line` / `.col`） |
+| `.declared_at` | `meta_class` / `meta_function` / `meta_member` | 宣言の位置（`meta_location`・`.file` / `.line` / `.col`） |
+
+列の要素の種別も型の名前で、注釈と型テスト（`is`）に書けます。
+
+```ar
+exprconst fn arg_names(f: meta_function) -> Code:
+    fn shown(let p: meta_param) -> str:
+        if p.has_default:
+            return p.name + "?"
+        return p.name
+    mut n = 0
+    for p in f.params:
+        n += len(shown(p))
+    return code(str(n))
+```
 
 **注釈の無い変数でも `.type` は型を返します**（展開時の型推論。その時点までの文で型検査を走らせて求める）。
 推論できないときは `MetaError` です（`unknown` のような名前を返さない）。

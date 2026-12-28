@@ -334,7 +334,7 @@ fn code_value_cannot_escape_through_a_plain_function() {
 #[test]
 fn meta_type_names_are_accepted_as_annotations() {
     use crate::type_check::InferredType;
-    for name in ["Code", "meta_instance", "meta_function", "meta_class", "meta_member"] {
+    for name in std::iter::once("Code").chain(crate::type_check::MetaKind::ALL.iter().map(|k| k.name())) {
         assert!(
             InferredType::from_ann(name).is_some(),
             "`{name}` を型注釈として解釈できること"

@@ -69,7 +69,6 @@ impl Interpreter {
             | Value::TemplateGenFn(_)
             | Value::JsProcFn(_) => "function",
             Value::Class(_) | Value::Type(_) | Value::Trait(_) | Value::Protocol(_) | Value::TemplateClass(_) => "type",
-            Value::Namespace(_) => "module",
             Value::Generator(_) => "generator",
             other => self.type_name(other),
         };

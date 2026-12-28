@@ -53,12 +53,7 @@ pub(crate) fn runtime_type_name(val: &Value) -> &'static str {
         // 展開時にしか存在しない AST 断片（設計書 §1.2）。
         Value::Code(_) => "Code",
         // ⚠ 種別ごとに違う型名を返す（`meta_class` と `meta_member` は別の型）。
-        Value::Meta(m) => match m.kind {
-            MetaKind::Instance => "meta_instance",
-            MetaKind::Function => "meta_function",
-            MetaKind::Class => "meta_class",
-            MetaKind::Member => "meta_member",
-        },
+        Value::Meta(m) => m.kind.name(),
         Value::List(_) => "list",
         Value::FrozenList { .. } => "fixed_list",
         Value::Function(_) | Value::OverloadedFn(_) => "function",
@@ -73,7 +68,8 @@ pub(crate) fn runtime_type_name(val: &Value) -> &'static str {
         Value::Tuple(_) => "tuple",
         Value::Set(_) => "set",
         Value::FrozenSet(_) => "frozenset",
-        Value::Namespace(_) => "module",
+        // `.params` の要素など（`meta_projection` の `record`）は、モジュールではなくメタ情報
+        Value::Namespace(ns) => ns.record_kind().map_or("module", MetaKind::name),
         Value::PyObject(_) => "object",
         Value::FileObject(_) => "FileObject",
         Value::NativeFunction(_) => "function",
@@ -180,6 +176,8 @@ pub(crate) fn primitive_ann_matches(ann: &str, val: &Value) -> Option<bool> {
         // ジェネレータも外側だけ見る（フェーズ10 10-7 で `generator[T]` を注釈に書けるようにした）。
         "generator" => matches!(val, Value::Generator(_)),
         _ if ann.starts_with("generator[") => matches!(val, Value::Generator(_)),
+        // 展開時の値（メタ情報とその要素・`Code`）。以前は表に無く、`m is meta_class` が黙って偽だった（open_bugs.md #7・2026-12-28）
+        _ if ann == "Code" || MetaKind::from_name(ann).is_some() => runtime_type_name(val) == ann,
         _ => return None,
     };
     Some(r)

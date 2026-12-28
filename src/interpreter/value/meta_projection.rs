@@ -5,6 +5,7 @@
 // 射影は**後から変更・追加・削除が入る前提**の集合。文字列の `match` で散らばらせると
 // 「足したのに片方だけ古い」が起きる。⇒ 一覧を [`Projection`] として 1 箇所に定義し、
 // 値を作る側は**網羅 match** で受ける。増減すればそこがコンパイルエラーになる。
+// 一覧と、種別ごとの名前・型の表は `type_check::meta_members`（型検査・補完も同じ表を読む・metafn_env_plan.md D-2）。
 //
 // ⚠⚠ **`_ =>` を書き足してこの仕掛けを無効化しないこと。**
 //
@@ -17,99 +18,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::ast::{Accessibility, Expr, FieldKind, Param, Stmt, TemplateParam};
-use crate::type_check::MetaKind;
+pub use crate::type_check::meta_members::Projection;
+use crate::type_check::{refine::checked, without_values, MetaKind};
 
 use super::core::Value;
 use super::meta::MetaValue;
 use super::objects::NamespaceData;
-
-/// `^` に書ける射影の一覧（参考B・D12）。
-///
-/// ⚠ 追加・削除はここだけを直す。[`project`] が網羅 match なので、合わせ忘れは止まる。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Projection {
-    // ── 種別に依らない ──
-    /// 対象の名前。
-    Name,
-    /// 種別の名前（`meta_class` など）。分岐に使う。
-    Kind,
-
-    // ── meta_function（参考B #1）──
-    /// 仮引数の列。各要素は `name` / `type` / `mutable` / `has_default` / `variadic`。
-    Params,
-    /// 戻り値の型注釈（無ければ `None`）。
-    ReturnType,
-    /// `static` 修飾。
-    IsStatic,
-    /// `class_method` 修飾。
-    IsClassMethod,
-    /// trait の抽象メソッド宣言か。
-    IsAbstract,
-    /// アクセス可能性（`public` / `private` / `protected`）。
-    Access,
-    /// 呼ぶ側が示す条件の列（依存型の前提条件・長さ・タグ）。各要素は `code` / `text` / `message`。
-    Conditions,
-    /// `@` 装飾子の名前の列。⚠ `!装飾子` は展開で消えるのでここには出ない。
-    Decorators,
-
-    // ── meta_class（参考B #2 #3 #4 #6）──
-    /// フィールドの列（各要素は `meta_member`）。
-    Fields,
-    /// メソッドの列（各要素は `meta_function`）。
-    Methods,
-    /// ジェネレータメソッドの列（各要素は `meta_function`）。
-    GenMethods,
-    /// `const` フィールドの列（クラス変数に相当）。
-    StaticFields,
-    /// テンプレート型パラメータの列（`name` / `constraints`）。
-    TemplateParams,
-    /// 基底トレイト名の列。⚠ Arrow は継承を持たずトレイトのみ。
-    Bases,
-    /// `enum` のバリアント名の列。
-    Variants,
-
-    // ── meta_member ──
-    /// フィールドの型注釈。
-    Type,
-    /// `mut` フィールドか。
-    Mutable,
-    /// 既定値を持つか。⚠ **値そのものはまだ出さない**（展開時に評価する話が要る）。
-    HasDefault,
-
-    // ── 位置（参考B #7・タスク 4-7）──
-    /// 宣言が書かれた位置（`file` / `line` / `col`）。`compile_error` の文面に使う。
-    DeclaredAt,
-}
-
-impl Projection {
-    /// 射影名から引く。未知なら `None`（呼び出し側が「そんな射影は無い」と言う）。
-    pub fn from_name(attr: &str) -> Option<Self> {
-        Some(match attr {
-            "name" => Self::Name,
-            "kind" => Self::Kind,
-            "params" => Self::Params,
-            "return_type" => Self::ReturnType,
-            "is_static" => Self::IsStatic,
-            "is_class_method" => Self::IsClassMethod,
-            "is_abstract" => Self::IsAbstract,
-            "access" => Self::Access,
-            "conditions" => Self::Conditions,
-            "decorators" => Self::Decorators,
-            "fields" => Self::Fields,
-            "methods" => Self::Methods,
-            "gen_methods" => Self::GenMethods,
-            "static_fields" => Self::StaticFields,
-            "template_params" => Self::TemplateParams,
-            "bases" => Self::Bases,
-            "variants" => Self::Variants,
-            "type" => Self::Type,
-            "mutable" => Self::Mutable,
-            "has_default" => Self::HasDefault,
-            "declared_at" => Self::DeclaredAt,
-            _ => return None,
-        })
-    }
-}
 
 /// 射影を引く（参考B・D12）。
 ///
@@ -119,7 +33,7 @@ impl Projection {
 pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>, p: Projection, interp: &crate::interpreter::Interpreter) -> Result<Value, String> {
     match p {
         Projection::Name => Ok(Value::str(m.name.as_str())),
-        Projection::Kind => Ok(Value::str(kind_name(m.kind))),
+        Projection::Kind => Ok(Value::str(m.kind.name())),
 
         Projection::Params => Ok(list(params_of(m)?.iter().map(param_record).collect())),
         Projection::ReturnType => Ok(match fn_of(m)? {
@@ -134,7 +48,7 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
             // `gen` に条件は書けない
             Stmt::GenDef { .. } => Ok(list(Vec::new())),
             Stmt::FnDef { .. } => {
-                let found = interp.meta_scene(m.owner.as_deref(), |scene| crate::type_check::refine::checked::conditions(scene, &m.decl));
+                let found = interp.meta_scene(m.owner.as_deref(), |scene| checked::conditions(scene, &m.decl));
                 let records = found.map_err(|why| format!("MetaError: {why}"))?.into_iter().map(|c| condition_record(m, c));
                 Ok(list(records.collect::<Result<_, _>>()?))
             }
@@ -166,7 +80,7 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
             let r = src_of(m)?;
             let first = &r.tokens[r.start].span;
             Ok(record(
-                "Location",
+                MetaKind::Location,
                 vec![
                     ("file", Value::str(first.file.to_string())),
                     ("line", Value::Int(first.line as i64)),
@@ -187,7 +101,7 @@ fn wrong_kind(m: &MetaValue, wanted: &str) -> String {
     format!(
         "{WRONG_KIND_HEAD}{wanted}, but '{}' is a {}",
         m.name,
-        kind_name(m.kind)
+        m.kind.name()
     )
 }
 
@@ -511,16 +425,26 @@ fn type_value(t: &str) -> Value {
     //   ように型注釈と綴りが違うことがある。読めない綴りはそのまま（差し込むときに弾かれる）。
     // ⚠ 値テンプレート（`list[int]<|N|>`）は型の値に含めない（dependent_types_plan.md 2 節の後半）。中の式は宣言した場所の名前を
     //   読むので、差し込んだ先では別のものを指しうる。
-    let t = crate::type_check::without_values(t);
+    let t = without_values(t);
     Value::Type(crate::meta_expand::canonical_type(&t).unwrap_or_else(|_| t.to_string()))
 }
 
-fn record(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
+/// 射影の値としてだけ現れるメタ情報（種別 `kind`）を、名前つきの値の組で作る。
+///
+/// ⚠ 名前は `<meta_param>` のように、モジュールの名前になりえない形にする（[`NamespaceData::record_kind`] が見分ける）。
+fn record(kind: MetaKind, fields: Vec<(&str, Value)>) -> Value {
     let mut members = HashMap::new();
     for (k, v) in fields {
         members.insert(k.to_string(), v);
     }
-    Value::Namespace(crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(), name: type_name.to_string(), members, live: None }))
+    Value::Namespace(crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(), name: format!("<{kind}>"), members, live: None }))
+}
+
+impl NamespaceData {
+    /// [`record`] が作った値なら、その種別（モジュールなどは `None`）。
+    pub fn record_kind(&self) -> Option<MetaKind> {
+        MetaKind::from_name(self.name.strip_prefix('<')?.strip_suffix('>')?)
+    }
 }
 
 /// 仮引数 1 つの記録（参考B #1）。
@@ -529,7 +453,7 @@ fn record(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
 /// 展開時に評価するなら「いつ・どの環境で」を決める必要がある。⇒ 別途。
 fn param_record(p: &Param) -> Value {
     record(
-        "Param",
+        MetaKind::Param,
         vec![
             ("name", Value::str(p.name.as_str())),
             (
@@ -550,7 +474,7 @@ fn param_record(p: &Param) -> Value {
 ///
 /// `code` は確かめる式（`if not <! c.code !>:` と差し込む）、`text` は書いたままの形、`message` は文面の文字列リテラル
 /// （`raise ValueError(<! c.message !>)`）。
-fn condition_record(m: &MetaValue, c: crate::type_check::refine::checked::Condition) -> Result<Value, String> {
+fn condition_record(m: &MetaValue, c: checked::Condition) -> Result<Value, String> {
     use crate::ast::{CodeLine, CodePiece};
     use crate::token::{Span, Spanned, Token};
     let span = match &*m.decl {
@@ -566,7 +490,7 @@ fn condition_record(m: &MetaValue, c: crate::type_check::refine::checked::Condit
     };
     let tokens = crate::lexer::Lexer::new(&source, "<condition>").tokenize().into_iter().map(|t| t.token);
     Ok(record(
-        "Condition",
+        MetaKind::Condition,
         vec![
             ("code", code(tokens.filter(|t| !matches!(t, Token::Newline | Token::Eof)).collect())),
             ("text", Value::str(c.text.as_str())),
@@ -578,7 +502,7 @@ fn condition_record(m: &MetaValue, c: crate::type_check::refine::checked::Condit
 /// テンプレート型パラメータ 1 つの記録（参考B #3）。
 fn template_param_record(tp: &TemplateParam) -> Value {
     record(
-        "TemplateParam",
+        MetaKind::TemplateParam,
         vec![
             ("name", Value::str(tp.name.as_str())),
             (
@@ -598,16 +522,6 @@ fn decorator_name(d: &Expr) -> String {
         Expr::Ident { name, .. } => name.clone(),
         Expr::Call { func, .. } => decorator_name(func),
         other => format!("<{}>", crate::vm::compiler::expr_kind(other)),
-    }
-}
-
-/// 種別の表示名。⚠ **網羅 match**。種別を足したらここが止まる。
-pub fn kind_name(kind: MetaKind) -> &'static str {
-    match kind {
-        MetaKind::Instance => "meta_instance",
-        MetaKind::Function => "meta_function",
-        MetaKind::Class => "meta_class",
-        MetaKind::Member => "meta_member",
     }
 }
 

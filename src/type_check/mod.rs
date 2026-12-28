@@ -20,6 +20,7 @@ mod overload_groups;
 mod method_instances;
 pub(crate) mod names;
 pub(crate) mod builtin_members;
+pub(crate) mod meta_members;
 // 組み込みの値のメソッドのシグネチャの表（型検査と VS Code 拡張が読む・open_bugs.md #66）
 pub mod builtin_method_sigs;
 pub mod annotations;

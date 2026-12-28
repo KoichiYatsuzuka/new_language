@@ -1,0 +1,57 @@
+# メタ情報の要素の型名（metafn_env_plan.md 2-1・2026-12-28）: `.params` などの列の要素と `.declared_at` も、種別ごとの型を持つ。
+# 以前は型の名前が無く、注釈に書けなかった（`type(p)` は `module`）。
+from ...lib.check import check_eq
+
+trait Named:
+    let name: str
+
+fn pick(let xs: list[int], let i: int = 0) {0 <= i and i < len(xs)} -> int:
+    return xs[i]
+
+class Box[T: Named]:
+    mut item: T
+
+    fn at(self, let i: int) {0 <= i} -> int:
+        return i
+
+# 注釈・`is`・`type()`
+exprconst !fn method_info(m: meta_class) -> None:
+    fn shown(let p: meta_param) -> str:
+        if p.type is None:
+            return p.name
+        return p.name + ":typed"
+    let at = m.methods[0]
+    mut names: list[str] = []
+    for p in at.params:
+        names.append(shown(p))
+    let first: meta_param = at.params[0]
+    let condition: meta_condition = at.conditions[0]
+    let place: meta_location = at.declared_at
+    let t: meta_template_param = m.template_params[0]
+    let kinds = [type(first).__name__, type(condition).__name__, type(place).__name__, type(t).__name__, type(at).__name__]
+    let type_names = kinds == ["meta_param", "meta_condition", "meta_location", "meta_template_param", "meta_function"]
+    let tests = [first is meta_param, first is meta_condition, place is meta_location, at is meta_function, m is meta_class, m is meta_function, m.code() is Code]
+    let values = [names == ["self", "i:typed"], condition.text == "0 <= i", t.name == "T", t.constraints == ["Named"], place.line == 14]
+    quote code:
+        let type_names_agree = <! type_names !>
+        let type_tests = [<! tests[0] !>, <! tests[1] !>, <! tests[2] !>, <! tests[3] !>, <! tests[4] !>, <! tests[5] !>, <! tests[6] !>]
+        let element_values = [<! values[0] !>, <! values[1] !>, <! values[2] !>, <! values[3] !>, <! values[4] !>]
+
+method_info(^Box)
+check_eq(type_names_agree, True, "the names of the element types")
+check_eq(type_tests, [True, False, True, True, True, False, True], "`is` with the types of meta information (always false before; open_bugs.md #7)")
+check_eq(element_values, [True, True, True, True, True], "the values of the elements")
+
+# 要素の型の列を受け取る補助関数
+exprconst !fn fn_info(m: meta_function) -> None:
+    fn count_defaults(let ps: list[meta_param]) -> int:
+        mut n = 0
+        for p in ps:
+            if p.has_default:
+                n += 1
+        return n
+    quote code:
+        let defaults = <! count_defaults(m.params) !>
+
+fn_info(^pick)
+check_eq(defaults, 1, "a list of element types as a parameter")

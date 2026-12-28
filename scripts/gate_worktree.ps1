@@ -10,8 +10,8 @@
 #   -Path <dir>      # 作業ツリーの置き場（既定は リポジトリの隣の nl_gate。無ければ作る。このスクリプト専用で、中の変更は捨てる）
 #   -Skip <名前,..>  # 飛ばす段: wasm（wasm のビルドと、それを使う compare_wasm / metafn_env の拡張の側）・repl
 #
-# 走らせるもの: structure_check → release の exe と wasm のビルド（並べて）→ gates_every_time → repl_session・stale_doc_refs・
-# compare_wasm_frontend・metafn_env（metafn_env は通った数を出すだけで、合否に入れない）。
+# 走らせるもの: structure_check → release の exe と wasm のビルド（並べて）→ gates_every_time → 単体テスト（cargo test --lib）・
+# repl_session・stale_doc_refs・compare_wasm_frontend・metafn_env（metafn_env は通った数を出すだけで、合否に入れない）。
 # 出力は <作業ツリー>\target\gate_worktree\<段>.txt。最後の行は `GATE-WORKTREE: OK <tree>`（tree はステージした内容の `git write-tree`）。
 # 1 つでも落ちたら `GATE-WORKTREE: FAILED <段>` で exit 1。時間切れは exit 2。
 # ⚠ 作業ツリーの vscode-extension\node_modules は手元のものへのジャンクション。作業ツリーを消すときは、先にこれを `cmd /c rmdir` で外す
@@ -105,6 +105,8 @@ Stop-IfFailed
 Wait-Steps @(Start-Step 'every_time' (Get-ScriptCommand 'gates_every_time.ps1'))
 # ⚠ ここからは .arc を作り直さないものだけなので並べてよい（compare_wasm は gate/ の .arc を読む）
 $steps = @(Start-Step 'stale_refs' (Get-ScriptCommand 'stale_doc_refs.ps1'))
+# 毎回のゲートは単体テストのビルドだけを見る。ビルドは済んでいるので、走らせるのは十数秒
+$steps += Start-Step 'unit_tests' 'cargo test --lib'
 if ($Skip -notcontains 'repl') { $steps += Start-Step 'repl' (Get-ScriptCommand 'repl_session.ps1') }
 if ($withWasm) { $steps += Start-Step 'compare_wasm' (Get-ScriptCommand ('compare_wasm_frontend.ps1 -Wasm "' + $wasmDir + '\wasm32-unknown-unknown\release\arrow_frontend.wasm"')) }
 $steps += Start-Step 'metafn_env' (Get-ScriptCommand $(if ($withWasm) { 'metafn_env.ps1 -Reasons' } else { 'metafn_env.ps1 -Reasons -CliOnly' }))

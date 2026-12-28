@@ -83,7 +83,7 @@ python -m impl_python examples/basics/control_flow.ar
 | Script | What it checks | Run it when |
 |---|---|---|
 | **`gates_every_time.ps1`** | **「毎回」のゲートの入口**: `test_build_gate` → `gate/` の `.arc` を作る（`compile_arcs`・`-SkipArcs` で飛ばす）→ `gate/` のテストを 1 回だけ走らせる（並列・約 30 秒）→ 判定（下の `gate_expect` / `force_gate` / `gate_kinds` と同じ）→ 下の `cli_errors.py`。1 つでも落ちたら exit 1。最後の行は `GATES-EVERY-TIME: OK` | **毎回**（言語を変えたら必ず） |
-| `gate_worktree.ps1 [-Skip wasm,repl]` | **ステージした内容だけ**を別の作業ツリー（隣の `nl_gate`・このスクリプト専用）でビルドし、`structure_check`・`gates_every_time`・`repl_session`・`stale_doc_refs`・`compare_wasm_frontend`・`metafn_env` を通す。最後の行は `GATE-WORKTREE: OK <tree>`。通った tree を `git commit-tree` でそのままコミットにする（使い方はスクリプトの先頭） | タスクのゲートを**裏で**走らせ、待つ間に手元で次のタスクを編集するとき |
+| `gate_worktree.ps1 [-Skip wasm,repl]` | **ステージした内容だけ**を別の作業ツリー（隣の `nl_gate`・このスクリプト専用）でビルドし、`structure_check`・`gates_every_time`・単体テスト（`cargo test --lib`）・`repl_session`・`stale_doc_refs`・`compare_wasm_frontend`・`metafn_env` を通す。最後の行は `GATE-WORKTREE: OK <tree>`。通った tree を `git commit-tree` でそのままコミットにする（使い方はスクリプトの先頭） | タスクのゲートを**裏で**走らせ、待つ間に手元で次のタスクを編集するとき |
 | `test_build_gate.ps1` | **`cargo test`（debug）がビルドできるか**（`cargo test --no-run`）と、**評価コア**（`cargo check --no-default-features --features vm`・`target/nodefault`）・**VM の無い lib**（`cargo check -p arrow-core`）・**VS Code 拡張のフロントエンド**（`crates/arrow-frontend` の `cargo check`）がビルドできるか | **毎回**（`gates_every_time` / `scan_examples` / `force_gate` が前段で自動実行。`-SkipTestBuild` で飛ばせる） |
 | `gate_expect.ps1` | `gate/` のテストを照らす: 正常系は exit 0 で診断 0 件（結果はテストのコードの中で確かめる）、禁止の形（`_error`）は**期待した行で期待した段階・種類のエラーが出て、ほかのエラーが出ない**こと | **毎回**（`gates_every_time` に含む） |
 | `scan_examples.ps1` | `gate/` の正常系が失敗しないか（タイムアウト付き）。`-Root examples` で利用者向けの例題 | **毎回**（`gates_every_time` の判定が含む） |

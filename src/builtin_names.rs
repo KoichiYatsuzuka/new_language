@@ -147,7 +147,7 @@ pub(crate) fn protocol_arity(name: &str) -> Option<usize> {
 const LOWERCASE_TYPE_NAMES: &[&str] = &[
     "int", "uint", "float", "complex", "str", "bytes", "bool", "list", "fixed_list", "list_like", "dict", "set",
     "frozenset", "py_list", "py_set", "py_dict", "tuple", "type", "object", "function", "meta_instance", "meta_function",
-    "meta_class", "meta_member",
+    "meta_class", "meta_member", "meta_param", "meta_condition", "meta_template_param", "meta_location",
 ];
 
 /// 型の注釈 `ann` が関数の型（`function`・`function[..]->R`・`function{..}->R`・`function->R`）なら、`function` の後ろ。

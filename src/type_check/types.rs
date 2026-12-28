@@ -75,6 +75,10 @@ pub const BUILTIN_TYPE_NAMES: &[BuiltinTypeName] = &[
     builtin_type("meta_function", "meta_function", 0, "関数のメタ情報"),
     builtin_type("meta_class", "meta_class", 0, "クラスのメタ情報"),
     builtin_type("meta_member", "meta_member", 0, "メンバのメタ情報"),
+    builtin_type("meta_param", "meta_param", 0, "仮引数の情報（`.params` の要素）"),
+    builtin_type("meta_condition", "meta_condition", 0, "条件の情報（`.conditions` の要素）"),
+    builtin_type("meta_template_param", "meta_template_param", 0, "型パラメータの情報（`.template_params` の要素）"),
+    builtin_type("meta_location", "meta_location", 0, "宣言の位置（`.declared_at`）"),
 ];
 
 // ---------------------------------------------------------------------------
@@ -107,11 +111,9 @@ pub struct FnTypeParam {
 /// メタ情報型の種別（設計書 §1.5 / タスク 1-5）。
 ///
 /// ⚠ **フィールドとメソッドは別の型に分ける**（`meta_member` と `meta_function`）。
-/// 射影の一覧（D12・タスク 4-1）はこの種別ごとに決まる。
+/// 種別ごとの射影の一覧は [`super::meta_members::META_MEMBERS`]。
 ///
-/// ⚠⚠ 種別を足すときは、**種別で分岐している箇所をすべて網羅 match にしておくこと**
-/// （`language-dev-principles` §2）。今はまだ分岐が無いので、最初の分岐を書く人が
-/// この約束を引き受ける。
+/// ⚠ 種別を足すときは [`MetaKind::ALL`] にも足す（名前から引くのも補完もこれを読む）。
 #[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MetaKind {
@@ -123,16 +125,46 @@ pub enum MetaKind {
     Class,
     /// `meta_member` — クラスのフィールドのメタ情報。
     Member,
+    // ── `^` では作れず、射影の値としてだけ現れるもの（metafn_env_plan.md 2-1）。補助の関数の仮引数に型を書けるように名前を持つ ──
+    /// `meta_param` — 仮引数 1 つ（`.params` の要素）。
+    Param,
+    /// `meta_condition` — 呼ぶ側が示す条件 1 つ（`.conditions` の要素）。
+    Condition,
+    /// `meta_template_param` — テンプレートの型パラメータ 1 つ（`.template_params` の要素）。
+    TemplateParam,
+    /// `meta_location` — 宣言の位置（`.declared_at`）。
+    Location,
+}
+
+impl MetaKind {
+    /// 全部の種別。
+    pub const ALL: &'static [MetaKind] = &[
+        Self::Instance, Self::Function, Self::Class, Self::Member, Self::Param, Self::Condition, Self::TemplateParam, Self::Location,
+    ];
+
+    /// 種別の名前（型注釈に書く名前・実行時の型の名前・`.kind` の値）。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Instance => "meta_instance",
+            Self::Function => "meta_function",
+            Self::Class => "meta_class",
+            Self::Member => "meta_member",
+            Self::Param => "meta_param",
+            Self::Condition => "meta_condition",
+            Self::TemplateParam => "meta_template_param",
+            Self::Location => "meta_location",
+        }
+    }
+
+    /// 名前から引く。
+    pub fn from_name(name: &str) -> Option<MetaKind> {
+        Self::ALL.iter().copied().find(|k| k.name() == name)
+    }
 }
 
 impl std::fmt::Display for MetaKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Instance => write!(f, "meta_instance"),
-            Self::Function => write!(f, "meta_function"),
-            Self::Class => write!(f, "meta_class"),
-            Self::Member => write!(f, "meta_member"),
-        }
+        f.write_str(self.name())
     }
 }
 
