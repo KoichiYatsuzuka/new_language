@@ -296,7 +296,7 @@ fn namespace_members(body: &[Stmt]) -> Vec<Value> {
                 "doc": doc.as_deref().map(crate::parser::editor_index::clean_docstring),
             }),
             Stmt::TagDef { name, .. } => json!({ "name": name, "kind": "tag", "access": "public" }),
-            Stmt::NewTypeDef { name, original } => json!({
+            Stmt::NewTypeDef { name, original, .. } => json!({
                 "name": name, "kind": "new_type", "type": original, "access": "public",
             }),
             // py スタブ（`let loads: function->str`）と、モジュールの定数。

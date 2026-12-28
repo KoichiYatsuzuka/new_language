@@ -129,7 +129,7 @@ fn top_level_stub(stmt: &Stmt) -> Option<String> {
             dep,
         } => Some(type_stub("trait", name, template_params, dep.as_deref(), "", body)),
 
-        Stmt::NewTypeDef { name, original } => Some(format!("new_type {name}: {original}\n")),
+        Stmt::NewTypeDef { name, original, .. } => Some(format!("new_type {name}: {original}\n")),
 
         Stmt::EnumDef { src: _, name, variants, .. } => Some(enum_stub(name, variants)),
 

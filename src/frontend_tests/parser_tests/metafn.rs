@@ -328,7 +328,7 @@ fn stacked_meta_decorators_collect_into_one_wrapper() {
 fn meta_decorator_on_a_non_declaration_is_rejected() {
     let err = parse_fails("!deco\nprint(1)\n");
     assert!(
-        err.contains("can only be applied to a class, enum, function, field or variable binding"),
+        err.contains("can only be applied to a class, enum, new_type, function, field or variable binding"),
         "実際のエラー: {err}"
     );
 }

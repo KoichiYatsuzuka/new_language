@@ -220,7 +220,7 @@ impl Lower<'_> {
             }
             Stmt::TraitDef { .. } | Stmt::ProtocolDef { .. } => self.iface_def(s),
             Stmt::EnumDef { variants, .. } => variants.iter_mut().filter_map(|(_, e)| e.as_mut()).for_each(|e| self.expr(e)),
-            Stmt::NewTypeDef { name: _, original } => self.ty_without_values(original, "`new_type`"),
+            Stmt::NewTypeDef { original, .. } => self.ty_without_values(original, "`new_type`"),
             Stmt::TagDef { name, span, .. } => {
                 *s = self.tag_class(name, span);
                 self.changed = true;

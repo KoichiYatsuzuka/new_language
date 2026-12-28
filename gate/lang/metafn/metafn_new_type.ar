@@ -1,0 +1,58 @@
+# `new_type` に付ける `!装飾子` と、メタ情報 `meta_new_type`（metafn_env_plan.md 3-3・D-8）
+from ...lib.check import check_eq
+
+exprconst !fn with_maker(m: meta_new_type) -> None:
+    quote m.code() + code:
+        fn <! "make_" + m.name !>(let v: <! m.base_type !>) -> <! m.name !>:
+            return <! m.name !>(v)
+
+!with_maker
+new_type Meter: float
+
+let m = make_Meter(2.5)
+check_eq((m => float) + 1.0, 3.5, "a decorated new_type")
+check_eq(m is Meter, True, "its type")
+
+class Vec2:
+    let x: int
+    let y: int
+
+exprconst !fn with_reader(m: meta_new_type) -> None:
+    quote m.code() + code:
+        fn <! "read_" + m.name !>(let v: <! m.base_type !>) -> int:
+            return v.x
+
+!with_reader
+new_type Pos: Vec2
+
+check_eq(read_Pos(Pos(1, 2)), 1, "a new_type of a class")
+
+# `new_type` の `new_type` と、コレクション
+new_type Km: Meter
+new_type Names: list[str]
+
+exprconst !fn describe(m: meta_new_type, name: str) -> None:
+    let base: type = m.base_type
+    quote code:
+        let <! name !> = <! literal(m.name + ": " + base.name + " " + m.kind + " " + str(base == float)) !>
+
+describe(^Meter, "of_meter")
+describe(^Km, "of_km")
+describe(^Names, "of_names")
+check_eq(of_meter, "Meter: float meta_new_type True", "a new_type of float")
+check_eq(of_km, "Km: Meter meta_new_type False", "a new_type of a new_type")
+check_eq(of_names, "Names: list[str] meta_new_type False", "a new_type of a list")
+
+# ほかの種別と合わせて受ける
+exprconst !fn lines_of(m: Union[meta_class, meta_new_type], name: str) -> None:
+    mut n = 0
+    if m.kind == "meta_new_type":
+        n = m.declared_at.line
+    else:
+        n = len(m.fields)
+    quote code:
+        let <! name !> = <! n !>
+
+lines_of(^Km, "km_line")
+lines_of(^Vec2, "vec2_fields")
+check_eq([km_line, vec2_fields], [31, 2], "a union of kinds")

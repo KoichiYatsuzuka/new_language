@@ -251,6 +251,7 @@ fn declared_kind(st: &Stmt) -> Option<(&str, MetaKind)> {
         // `!装飾子` は種別を変えないので、中を見る
         Stmt::MetaDecorated { target, .. } => return declared_kind(target),
         Stmt::ClassDef { name, .. } | Stmt::TraitDef { name, .. } | Stmt::EnumDef { name, .. } => (name, MetaKind::Class),
+        Stmt::NewTypeDef { name, .. } => (name, MetaKind::NewType),
         Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } => (name, MetaKind::Function),
         Stmt::Let(name, ..) | Stmt::Mut(name, ..) | Stmt::Const(name, ..) => (name, MetaKind::Instance),
         Stmt::Field { name, .. } => (name, MetaKind::Member),

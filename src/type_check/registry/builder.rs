@@ -404,7 +404,7 @@ impl TypeRegistryBuilder {
             }
         }
         for stmt in stmts {
-            if let Stmt::NewTypeDef { name, original } = stmt {
+            if let Stmt::NewTypeDef { name, original, .. } = stmt {
                 self.shadow_builtin_protocol(name);
                 // 元の型の名前（`m.C`・`from m import C` した `C`）を、この文脈の表で宣言の名前（`m.C`）へ引き直す
                 let prev = self.reg.scopes.enter_table(self.cur_scope);

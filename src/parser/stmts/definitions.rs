@@ -266,6 +266,6 @@ impl Parser {
         self.note_signature(decl_h, &name);
         // 名前を登録して再代入を禁止する
         self.known_new_types.insert(name.clone());
-        Ok(Stmt::NewTypeDef { name, original })
+        Ok(Stmt::NewTypeDef { name, original, src: None })
     }
 }

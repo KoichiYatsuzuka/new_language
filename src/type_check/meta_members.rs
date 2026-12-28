@@ -29,6 +29,7 @@ pub enum Projection {
     Bases,
     Variants,
     VariantValues,
+    BaseType,
     Type,
     Mutable,
     HasDefault,
@@ -98,7 +99,7 @@ pub struct MetaMember {
     pub doc: &'static str,
 }
 
-use MetaKind::{Class, Condition, Function, Instance, Location, Member, Param, TemplateParam};
+use MetaKind::{Class, Condition, Function, Instance, Location, Member, NewType, Param, TemplateParam};
 use Projection as P;
 
 const fn projection(name: &'static str, of: &'static [MetaKind], p: Projection, ty: MetaType, doc: &'static str) -> MetaMember {
@@ -115,8 +116,8 @@ const fn method(name: &'static str, of: &'static [MetaKind], params: &'static [M
 
 /// 全部の名前。同じ名前が種別で違う引き方・型になるものは、行を分ける。
 pub const META_MEMBERS: &[MetaMember] = &[
-    projection("name", &[Instance, Function, Class, Member], P::Name, MetaType::Str, "宣言の名前"),
-    projection("kind", &[Instance, Function, Class, Member], P::Kind, MetaType::Str, "種別の名前（`\"meta_class\"` など）"),
+    projection("name", &[Instance, Function, Class, Member, NewType], P::Name, MetaType::Str, "宣言の名前"),
+    projection("kind", &[Instance, Function, Class, Member, NewType], P::Kind, MetaType::Str, "種別の名前（`\"meta_class\"` など）"),
     projection("params", &[Function], P::Params, MetaType::ListOf(Param), "仮引数の列"),
     projection("return_type", &[Function], P::ReturnType, MetaType::OptionType, "戻り値の型（注釈が無ければ `None`）"),
     projection("is_static", &[Function], P::IsStatic, MetaType::Bool, "`static fn` か"),
@@ -133,11 +134,12 @@ pub const META_MEMBERS: &[MetaMember] = &[
     projection("variants", &[Class], P::Variants, MetaType::Names, "enum のメンバーの名前の列"),
     projection("variant_values", &[Class], P::VariantValues, MetaType::Ints, "enum のメンバーの値の列（`.variants` と同じ並び）"),
     projection("template_params", &[Function, Class], P::TemplateParams, MetaType::ListOf(TemplateParam), "テンプレートの型パラメータの列"),
+    projection("base_type", &[NewType], P::BaseType, MetaType::Type, "`new_type` の元の型"),
     projection("type", &[Instance, Member], P::Type, MetaType::Type, "型"),
     projection("mutable", &[Member], P::Mutable, MetaType::Bool, "`mut` か"),
     projection("has_default", &[Member], P::HasDefault, MetaType::Bool, "既定値を持つか"),
-    projection("declared_at", &[Function, Class, Member], P::DeclaredAt, MetaType::Meta(Location), "宣言の位置"),
-    method("code", &[Function, Class, Member], &[], MetaType::Code, "宣言の元のコード（本体ごと）"),
+    projection("declared_at", &[Function, Class, Member, NewType], P::DeclaredAt, MetaType::Meta(Location), "宣言の位置"),
+    method("code", &[Function, Class, Member, NewType], &[], MetaType::Code, "宣言の元のコード（本体ごと）"),
     method("has_field", &[Class], &[MetaType::Str], MetaType::Bool, "その名前のフィールドを持つか"),
     method("has_method", &[Class], &[MetaType::Str], MetaType::Bool, "その名前のメソッドを持つか"),
     method("implements", &[Class], &[MetaType::Str], MetaType::Bool, "その名前の trait を継ぐか"),

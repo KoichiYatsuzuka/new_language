@@ -512,7 +512,7 @@ fn definition_to_value(stmt: &Stmt) -> Value {
         Stmt::TagDef { name, by, .. } => {
             ns("StmtTagDef", vec![("name", Value::str(name.as_str())), ("by", Value::str(by.as_str()))])
         }
-        Stmt::NewTypeDef { name, original } => ns(
+        Stmt::NewTypeDef { name, original, .. } => ns(
             "StmtNewTypeDef",
             vec![
                 ("name", Value::str(name.as_str())),

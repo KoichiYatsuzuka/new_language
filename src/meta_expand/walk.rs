@@ -429,7 +429,6 @@ fn non_meta_kind(decl: &Stmt) -> &'static str {
         Stmt::MetaFnDef { is_placing: true, .. } => "a placing metafunction",
         Stmt::MetaFnDef { is_placing: false, .. } => "a pure metafunction",
         Stmt::ProtocolDef { .. } => "a protocol",
-        Stmt::NewTypeDef { .. } => "a `new_type`",
         Stmt::Import { .. } | Stmt::FromImport { .. } => "an imported name",
         Stmt::LetTuple { .. } => "a name bound by tuple unpacking",
         _ => "a declaration of a kind that has no meta information",

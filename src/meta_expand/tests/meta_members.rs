@@ -16,6 +16,7 @@ const SAMPLES: &str = concat!(
     "    fn at(self, let i: int = 0, let ...: int) {0 <= i} -> int:\n",
     "        return i\n",
     "let count: int = 1\n",
+    "new_type Meter: float\n",
 );
 
 fn type_matches(v: &Value, ty: MetaType) -> bool {

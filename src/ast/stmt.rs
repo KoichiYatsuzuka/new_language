@@ -326,10 +326,10 @@ pub enum Stmt {
     ///
     /// バインドは常に `const`（再代入はパースエラー）。元の型がクラスの場合はクラス定義をコピー、プリミティブの場合はラッパークラスを自動生成する。
     NewTypeDef {
-        /// 新しい型の名前。
         name: String,
         /// 元の型の名前（クラス名またはプリミティブ型名）。
         original: String,
+        src: Option<SrcRange>,
     },
     /// `exprconst fn` / `exprconst !fn` — **メタ関数**の定義（コンパイル時に展開される）。
     ///
@@ -385,7 +385,6 @@ pub enum Stmt {
     /// 各バリアントは**型 `Name` の値**（`value: int` を 1 つ持つインスタンス）として
     /// クラス `Name` の const メンバーに格納される。値は 0 から始まる自動採番、または明示的に指定可能。
     EnumDef {
-        /// 列挙型の名前。
         name: String,
         /// バリアントのリスト（名前と省略可能な値式のペア）。
         variants: Vec<(String, Option<Expr>)>,
@@ -561,6 +560,7 @@ impl Stmt {
             | Stmt::ClassDef { src: Some(src), .. }
             | Stmt::TraitDef { src: Some(src), .. }
             | Stmt::EnumDef { src: Some(src), .. }
+            | Stmt::NewTypeDef { src: Some(src), .. }
             | Stmt::MetaFnDef { src: Some(src), .. }
             | Stmt::Field { src: Some(src), .. } => &src.tokens.get(src.start)?.span,
             _ => return None,

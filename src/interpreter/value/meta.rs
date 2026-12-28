@@ -32,7 +32,7 @@ pub enum MetaDecl {
 /// 全部を展開しておくと、使われない射影のために毎回 AST を舐めることになる。
 #[derive(Debug, Clone)]
 pub struct MetaValue {
-    /// 種別。`meta_instance` / `meta_function` / `meta_class` / `meta_member` のどれか。
+    /// 種別。`^` で作れるもの（[`Self::kind_of`]）のどれか。
     ///
     /// ⚠ 型検査側の [`MetaKind`] と**同じ定義を使う**。種別が 2 か所にあると、
     /// 片方だけ増やしたときに黙ってずれる。
@@ -64,6 +64,7 @@ impl MetaValue {
     pub fn kind_of(decl: &Stmt) -> Option<MetaKind> {
         Some(match decl {
             Stmt::ClassDef { .. } | Stmt::TraitDef { .. } | Stmt::EnumDef { .. } => MetaKind::Class,
+            Stmt::NewTypeDef { .. } => MetaKind::NewType,
             Stmt::FnDef { .. } | Stmt::GenDef { .. } => MetaKind::Function,
             Stmt::Field { .. } => MetaKind::Member,
             // 変数束縛は「値（インスタンス）のメタ情報」。
@@ -86,6 +87,7 @@ impl MetaValue {
             Stmt::ClassDef { name, .. }
             | Stmt::TraitDef { name, .. }
             | Stmt::EnumDef { name, .. }
+            | Stmt::NewTypeDef { name, .. }
             | Stmt::FnDef { name, .. }
             | Stmt::GenDef { name, .. }
             | Stmt::Field { name, .. } => name.clone(),

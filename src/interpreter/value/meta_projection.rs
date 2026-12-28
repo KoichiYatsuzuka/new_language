@@ -73,6 +73,10 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
         )),
         Projection::VariantValues => Ok(list(interp.enum_values(variants_of(m)?)?.into_iter().map(|(_, v)| Value::Int(v)).collect())),
 
+        Projection::BaseType => match &*m.decl {
+            Stmt::NewTypeDef { original, .. } => Ok(type_value(original)),
+            _ => Err(wrong_kind(m, "a new_type")),
+        },
         Projection::Type => binding_or_field_type(m),
         Projection::Mutable => Ok(Value::Bool(matches!(field_of(m)?.0, FieldKind::Mut))),
         Projection::HasDefault => Ok(Value::Bool(field_of(m)?.2)),
@@ -293,11 +297,12 @@ fn src_of(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaVal
         | Stmt::ClassDef { src, .. }
         | Stmt::TraitDef { src, .. }
         | Stmt::EnumDef { src, .. }
+        | Stmt::NewTypeDef { src, .. }
         | Stmt::Field { src, .. } => src,
         _ => {
             return Err(format!(
                 "'{}' is a variable binding; its source is not recorded \
-                 (only classes, traits, enums, functions and fields keep it)",
+                 (only classes, traits, enums, new_types, functions and fields keep it)",
                 m.name
             ))
         }

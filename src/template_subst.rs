@@ -904,7 +904,7 @@ fn subst_decl(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stmt {
             default: default.as_ref().map(|e| subst_expr(e, type_map)),
             access: access.clone(),
         },
-        Stmt::NewTypeDef { name, original } => Stmt::NewTypeDef {
+        Stmt::NewTypeDef { name, original, src } => Stmt::NewTypeDef { src: src.clone(),
             name: name.clone(),
             original: subst_type(original, type_map),
         },

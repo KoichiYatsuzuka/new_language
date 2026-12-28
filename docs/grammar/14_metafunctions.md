@@ -279,6 +279,7 @@ exprconst fn arguments(m: meta_function) -> Code:
 | `class` / `trait` / `enum`、テンプレートの具体化（`^Box[int]`） | `meta_class` |
 | `fn` / `gen`（メソッドを含む） | `meta_function` |
 | クラスのフィールド | `meta_member` |
+| `new_type` | `meta_new_type` |
 | 変数の束縛（`let` / `mut` / `const` / `static`） | `meta_instance` |
 
 ```ar
@@ -323,9 +324,10 @@ print(Point_info)     # 2
 | `.bases` | `meta_class` | 実装する trait の名前の列 |
 | `.variants` | `meta_class`（enum） | メンバーの名前の列 |
 | `.variant_values` | `meta_class`（enum） | メンバーの値（`int`）の列（`.variants` と同じ並び）。書いていない値は、前の値の次の番号。値の式が実行時の名前を読むなら `MetaError` |
+| `.base_type` | `meta_new_type` | 元の型（型の値） |
 | `.type` | `meta_member` / `meta_instance` | 型（型の値） |
 | `.mutable` / `.has_default` | `meta_member` | `bool`（既定値そのものはまだ取れない） |
-| `.declared_at` | `meta_class` / `meta_function` / `meta_member` | 宣言の位置（`meta_location`・`.file` / `.line` / `.col`） |
+| `.declared_at` | `meta_class` / `meta_function` / `meta_member` / `meta_new_type` | 宣言の位置（`meta_location`・`.file` / `.line` / `.col`） |
 
 列の要素の種別も型の名前で、注釈と型テスト（`is`）に書けます。
 
@@ -384,7 +386,7 @@ print(Point_size, area_size)             # 2 0
 
 | メソッド | 使える種別 | 値 |
 |---|---|---|
-| `.code()` | `meta_class` / `meta_function` / `meta_member` | 宣言の**元のコード**（本体ごと）を `Code` で |
+| `.code()` | `meta_class` / `meta_function` / `meta_member` / `meta_new_type` | 宣言の**元のコード**（本体ごと）を `Code` で |
 | `.has_field(名前)` / `.has_method(名前)` | `meta_class` | `bool` |
 | `.implements(trait 名)` | `meta_class` | `bool` |
 
@@ -468,7 +470,7 @@ print(xs, maybe)      # [1, 2] None
 
 - 対象は**第一引数**として渡ります。値は `^対象` と同じメタ情報です。第一引数の型に合わない種別の宣言に付けると静的なエラーです。
   ほかの仮引数があるなら、既定値が要ります（値を渡すときは [7.3](#73-引数を取る装飾子装飾子ファクトリ)）。
-- 付けられる対象は **クラス・`enum`・関数・クラスのフィールド・変数の束縛**です（それ以外は `ParseError`）。
+- 付けられる対象は **クラス・`enum`・`new_type`・関数・クラスのフィールド・変数の束縛**です（それ以外は `ParseError`）。
 - 装飾子に使えるのは配置メタ関数（`exprconst !fn`）、またはメタ関数が返したクロージャです
   （宣言されていない名前・呼べないものは `MetaError`）。
 - 重ねたときは**内側（下）から**適用します。内側の装飾子が宣言を 1 つに保たなかった（2 つの文を置いた）とき、

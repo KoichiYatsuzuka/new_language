@@ -1,0 +1,14 @@
+# `new_type` のメタ情報の種別は `meta_new_type`（metafn_env_plan.md 3-3）
+exprconst !fn count(m: meta_class) -> None:
+    quote m.code()
+
+exprconst !fn fields_of(m: meta_new_type) -> None:
+    print(m.fields)             # expect: static NoSuchMember
+    quote m.code()
+
+exprconst !fn base_of(m: meta_class) -> None:
+    print(m.base_type)          # expect: static NoSuchMember
+    quote m.code()
+
+!count                          # expect: static MetaDecoratorTarget
+new_type Meter: float

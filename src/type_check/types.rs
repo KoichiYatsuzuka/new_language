@@ -125,6 +125,8 @@ pub enum MetaKind {
     Class,
     /// `meta_member` — クラスのフィールドのメタ情報。
     Member,
+    /// `meta_new_type` — `new_type` のメタ情報。
+    NewType,
     // ── `^` では作れず、射影の値としてだけ現れるもの（metafn_env_plan.md 2-1）。補助の関数の仮引数に型を書けるように名前を持つ ──
     /// `meta_param` — 仮引数 1 つ（`.params` の要素）。
     Param,
@@ -139,7 +141,7 @@ pub enum MetaKind {
 impl MetaKind {
     /// 全部の種別。
     pub const ALL: &'static [MetaKind] = &[
-        Self::Instance, Self::Function, Self::Class, Self::Member, Self::Param, Self::Condition, Self::TemplateParam, Self::Location,
+        Self::Instance, Self::Function, Self::Class, Self::Member, Self::NewType, Self::Param, Self::Condition, Self::TemplateParam, Self::Location,
     ];
 
     /// 種別の名前（型注釈に書く名前・実行時の型の名前・`.kind` の値）。
@@ -149,6 +151,7 @@ impl MetaKind {
             Self::Function => "meta_function",
             Self::Class => "meta_class",
             Self::Member => "meta_member",
+            Self::NewType => "meta_new_type",
             Self::Param => "meta_param",
             Self::Condition => "meta_condition",
             Self::TemplateParam => "meta_template_param",
