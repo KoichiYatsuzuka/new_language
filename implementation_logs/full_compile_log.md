@@ -1,6 +1,6 @@
 # full_compile_plan.md の記録
 
-[full_compile_plan.md](../implementation_plans/full_compile_plan.md) のタスクの記録（調べた結果・測った数）。番号は計画書のもの。
+[full_compile_plan.md](full_compile_plan.md)（済み）のタスクの記録（調べた結果・測った数）。番号は計画書のもの。
 
 ## 1-1 目標の試験（2026-12-21）
 
@@ -1357,7 +1357,7 @@ import したテンプレートの型引数が、書いた所の型を指すよ�
   ヘッダがこの PC に無い `test_real_dxlib_header_structs`・前から）。
 - していないこと: master の exe との出力・速度の比較（`.arc` の版が 12 と 13 で違い、互いの `.arc` を読めない）。
 
-## 計画書の「決めたこと」（D-1〜D-30・計画書から移した）
+## 計画書の「決めたこと」（D-1〜D-31・計画書から移した）
 
 番号は計画書のもの。object_memory_log.md の D-21・D-24 とは別。
 
@@ -1390,6 +1390,7 @@ import したテンプレートの型引数が、書いた所の型を指すよ�
 | D-28 | `--target` で作る側は、今は Windows x86-64 だけ、相手は目標 4 の表の 6 つにする（元の U-15 の (A)）。ただし、違う OS・CPU からもビルドできるように広げられる作りにする。言語を公開し、ほかのデバイスでも広く使えるようにするため（利用者 2026-12-26） |
 | D-29 | Arrow のライセンスは MIT にする（元の U-16 の (A)。利用者 2026-12-27・8-4 で書いた） |
 | D-30 | 配る Windows 版の `arrow` の隣にも部品の `lib/` を置く。利用者は Visual Studio と Windows SDK を入れずに、clang と lld だけで `--compile`・`--standalone`・`--standalone-exe` を使える（元の U-17 の (A)。利用者 2026-12-28） |
+| D-31 | 計画書を閉じる前に、最後のソースを CI で全部走らせる（元の U-18）。全部通ったら計画書を `implementation_logs/` へ移して閉じ（元の U-19）、master に載せ替えたソースから 1.0.0 をリリースする（利用者 2026-12-28） |
 
 ## 7-1 目標 4 の試験（2026-12-25）
 
@@ -1919,3 +1920,65 @@ CI（`made_programs.yml`・`made-2` のタグ）。Windows x86-64 で作り、�
 ### 試験の進め方で踏んだ誤り
 - ⚠ 裏で待つ処理は、待つ相手が始まったことを先に確かめる。仮想マシンに無いスクリプトを呼んだまま終わりの行を待ち、9 分を無駄にした。
 - ⚠ 走っている間に PC がスタンバイに入ると（19:43〜20:02・Windows のイベントログ）、プログラムを作る処理が時間切れになり、目標 2 が 838 / 844 になった。もう一度走らせて 843 / 844（285 秒）。
+
+## master への 2 回目の載せ替え（2026-12-28・利用者の指示）
+
+`full_compile` の 17 個のコミットを、`orign/master`（`e1268ec7`・分かれた所から 76 コミット先）に 1 つずつ載せ直した。並びと分け方は変えていない。最後に、
+つなぎ目を直すコミット（`c5ad220b`）を 1 つ足した。`v0_15_0` の版を上げるコミット（`f655a9f1`）は master に無いので、入っていない。
+
+### 合わせたこと
+- 衝突は 5 か所: `scripts/structure_check/exceptions.json`（項目ごとに合わせた）・`codebase-map`（作り直した）・`src/partial_compiler/standalone.rs`（master の処理に、相手の引数を足した）・
+  `src/syntax_cov.rs`（8-9 と同じ直しが master にもあったので、master のもの）・VSIX（master のもの）。
+- `exceptions.json` の上限を 6 つ上げた（相手の OS・CPU の値 `Target` を渡す分が、master の変更と合わさって増えた）。要らなくなった例外 2 件は消した。
+- この記録の #159・#160 は、master で直っていた（known_bugs.md の #177・#178）。
+
+### 単独のプログラムの試験で見つけたこと
+目標 1・2 に、新しく落ちるものが 2 件出た。どちらも載せ替えのつなぎ目の誤りではない。
+
+| テスト | 原因 | 扱い |
+|---|---|---|
+| `async/async_deep_values.ar` | 深い再帰。コンパイルした関数ではプロセスが終わる | 仕様（2026-12-27 の決定。`recursion_limit` と同じ） |
+| `ffi/py_int_refcount.ar` | 入れ子の関数へ Python のオブジェクトを渡すとき、CPython の参照カウントが 1 少ない。漏れは無い。master だけでも、コンパイルすると起きる | open_bugs.md の #5（2026-12-28 からの番号） |
+
+- `platform_gate.py` は、この 2 件を既知（`KNOWN_COMPILED`）と数える。
+- `gate/ffi/cs_dll_no_bridge_error.ar` は、期待するエラーの文に `.dll` が入っていて Linux で落ちたので、OS によらない文にした。
+
+### 確かめ（`c5ad220b`）
+- Windows x86-64: `gates_every_time` OK（1,622 / 1,622・`cli` 14 / 14）。`compare_native_ir`（基準は master だけの exe）は 372 のモジュールの全部で同じ。`compare_wasm_frontend` の食い違い 0 件。
+  `dependent_types` 614 / 614。`type_obligations` 退行なし。`repl_session` 19・`debug_session` 9・`structure_check`・`stale_doc_refs`・`hash_eq_identity`・`compare_tm_grammar`: OK。
+- `standalone_gate`: 目標 1・目標 2 とも 834 / 836・Python 154 / 155（落ちるのは上の表の 2 件と `recursion_limit`）。VM・起動時のソースの処理は 0 件。
+- `cargo test -p arrow`: 1,896 件が通り、`test_real_dxlib_header_structs` だけが落ちる（DxLib のヘッダがこの PC に無い）。`arrow-runtime`・`arrow-launcher`・`arrow-standalone`: 14 / 14。
+- `check_examples`: 936 件が通り、4 件が落ちる。この PC に pygame（`spider_render`・`spider_solitaire`）と Rust の `libm`（`event_external_handler`・`importation`）が無いため。
+- していないこと: `check_ptr_protocol`（`ar_config.json` の Visual Studio の場所が、もう 1 台の PC のもの）。
+
+## 最後のソースの CI（2026-12-28〜29・D-31）
+
+`platforms.yml` は、その機械で `arrow` をビルドして `gate/` の全部と目標 1・2 を走らせる。`made_programs.yml` は、Windows x86-64 で `--target` を使って作ったプログラムを、相手の機械で走らせる。
+
+### その機械でビルドしたもの（`platforms-3`・`c5ad220b`）
+| OS・CPU | `.arc` | `gate/` | 禁止の形（`cli`） | 目標 1 | 目標 2 |
+|---|---|---|---|---|---|
+| Linux x86-64 | 300 / 300 | 1,621 / 1,621 | 14 / 14 | 987 / 991 | 988 / 991 |
+| Linux AArch64 | 300 / 300 | 1,621 / 1,621 | 14 / 14 | 987 / 991 | 988 / 991 |
+| Windows AArch64 | 300 / 300 | 1,622 / 1,622 | 14 / 14 | 988 / 991 | 988 / 991 |
+| macOS AArch64 | 300 / 300 | 1,622 / 1,622 | 14 / 14 | 987 / 991 | 988 / 991 |
+| macOS x86-64 | 300 / 300 | 1,622 / 1,622 | 14 / 14 | 987 / 991 | 988 / 991 |
+
+- 落ちるのは既知のものだけ: `recursion_limit`・`async_deep_values`（深い再帰・仕様）・`py_int_refcount`（open_bugs.md の #5・2026-12-28 からの番号）と、Windows 以外の目標 1 の `modules.ar`。
+- Linux の `gate/` が 1 件少ないのは、`"os": "linux"` を違う OS として使うテストを飛ばすため。
+- RISC-V 64 は CI に機械が無いので、同じソースをこの PC の仮想マシンで走らせた（`host_clang.py`・制限時間 600 秒）: `.arc` 299 / 299、`gate/` 1,594 / 1,594（C# の 27 件と、上の 1 件を除く）、`cli` 14 / 14。
+  目標 1・2 は `--only '^(lang/functions/|lang/classes/|ffi/py|async/)'` の 322 件で、どちらも 319 / 322（落ちるのは上の 3 件）。残りの約 670 件は走らせていない。
+
+### Windows x86-64 で作ったプログラム（`made-4`・`made-5`・同じコミット）
+| 相手 | 作れた数（目標 1 / 2） | 目標 1 | 目標 2 |
+|---|---|---|---|
+| Windows AArch64 | 991 / 991・991 / 991 | 988 / 991 | 988 / 991 |
+| macOS AArch64 | 990 / 991・991 / 991 | 987 / 991 | 988 / 991 |
+| macOS x86-64 | 990 / 991・991 / 991 | 987 / 991 | 988 / 991 |
+
+- 3 つとも、その機械で作ったとき（上の表）と同じ。Windows AArch64 は `made-4` と `made-5`、macOS AArch64 は `made-4`、macOS x86-64 は `made-5` で走った。作れない 1 件は、目標 1 の `modules.ar`。
+
+### CI で踏んだこと
+- GitHub が macOS の機械を割り当てず、`cancelled`（`The job was not acquired by Runner of type hosted even after multiple attempts`）で終わることがある（`platforms-2` と `made-5` の AArch64・`made-4` の x86-64）。
+  試験は走っていないので、同じコミットに新しい番号のタグを付けて push し直す。
+- 1 つ前のソース（載せ替える前の `99c66682`・`platforms-2` と `made-3`）は、Linux の 2 つ・macOS x86-64 が 842 / 844・843 / 844、Windows AArch64 が 843 / 844・843 / 844 で、`gate/` は全部通った（macOS AArch64 は機械が無く、走っていない）。

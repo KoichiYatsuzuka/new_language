@@ -962,6 +962,7 @@ vscode-extension/  (10 files, 3665 lines; src/ + syntaxes/ only)
     arrow-stub.tmLanguage.json (8)
 
 examples/  (recursive .ar counts per category)
+  __pycache__/ (0 .ar)
   apps/ (4 .ar)
   archived/ (72 .ar)
   async/ (15 .ar)
@@ -974,6 +975,7 @@ examples/  (recursive .ar counts per category)
   interop/ (402 .ar)
   practical_examples/ (10 .ar)
   repl/ (0 .ar)
+  test_modules/ (0 .ar)
   typing/ (174 .ar)
   (2 loose .ar at top level)
 
@@ -1055,7 +1057,8 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   enum_member_type_plan.md (224)
   eval_core_extraction_plan.md (186)
   ffi_value_exchange_plan.md (1851)
-  full_compile_log.md (1921)
+  full_compile_log.md (1983)
+  full_compile_plan.md (86)
   FUTURE_FEATURE.md (558)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
@@ -1095,5 +1098,5 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   CLAUDE.md (249)
   README.md (397)
 ```
-_Generated 2026-12-28 by generate-codebase-map.ps1_
+_Generated 2026-12-29 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->
