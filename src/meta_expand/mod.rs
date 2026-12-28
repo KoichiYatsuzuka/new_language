@@ -281,6 +281,9 @@ struct Expander {
     module_cache: std::collections::HashMap<String, std::rc::Rc<modules::ExpandedModule>>,
     /// 本体を展開しているクラス（本体は空）。メンバーの装飾子が、クラスの値テンプレートを読む。
     owner: Option<std::rc::Rc<Stmt>>,
+    /// 今の文（クラスか trait）が、展開でメンバーの変わったものだったか。立っていれば、展開した後の形で登録し直す。後ろの `^クラス` が、
+    /// 足されたメンバーと、展開の後に作った `__init__` を読めるようにするため（open_bugs.md #4・2026-12-28）。
+    reshaped: bool,
     /// 今のファイルがどこかで `checked` というメタ関数を宣言しているか（組み込みの [`CHECKED`] より優先する）。
     own_checked: bool,
     /// 展開時の単相化の状態（タスク 2-8）。テンプレートは**枠ごと**、具体化の数は全体で 1 つ。
@@ -306,6 +309,7 @@ impl Expander {
             modules: std::collections::HashMap::new(),
             module_cache: std::collections::HashMap::new(),
             owner: None,
+            reshaped: false,
             own_checked: false,
             mono,
         }

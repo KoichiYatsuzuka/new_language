@@ -2,8 +2,9 @@
 #
 #   git add <このタスクのファイル>
 #   ./scripts/gate_worktree.ps1                 # 裏で走らせる（全部で約 10 分・初回はビルドのぶん長い）
-#   （手元では次のタスクを編集する。⚠ 結果が出るまで index には足さない）
-#   git commit                                  # `GATE-WORKTREE: OK` を見てから。index のままコミットすれば、試したものと同じになる
+#   （手元では次のタスクを編集し、ステージしてもよい。試しているのは始めたときの tree）
+#   `GATE-WORKTREE: OK <tree>` を見てから、その tree をコミットにする（index と手元のファイルは動かない）:
+#   git update-ref HEAD $(git commit-tree <tree> -p HEAD -F <文面のファイル>)
 #
 #   -Path <dir>      # 作業ツリーの置き場（既定は リポジトリの隣の nl_gate。無ければ作る。このスクリプト専用で、中の変更は捨てる）
 #   -Skip <名前,..>  # 飛ばす段: wasm（wasm のビルドと、それを使う compare_wasm / metafn_env の拡張の側）・repl

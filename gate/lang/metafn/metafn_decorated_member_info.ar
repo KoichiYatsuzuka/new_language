@@ -1,0 +1,106 @@
+# `!装飾子` を付けたメンバーのメタ情報（open_bugs.md #4・2026-12-28）。以前は `.fields` / `.methods` から黙って抜けた。
+#
+# - クラスの装飾子は、メンバーの装飾子の展開より前に走る。⇒ 付けた宣言そのものを読む（足されるメンバーは見えない）。
+# - クラスより後ろの `^クラス` は、展開した後のメンバー（足されたもの・自動の `__init__`）を読む。
+from ...lib.check import check_eq
+
+exprconst !fn keep_field(m: meta_member) -> None:
+    quote m.code()
+
+exprconst !fn keep_method(m: meta_function) -> None:
+    quote m.code()
+
+exprconst !fn getter(m: meta_member) -> None:
+    quote m.code() + code:
+        fn <! "get_" + m.name !>(self) -> <! m.type !>:
+            return self.<! m.name !>
+
+exprconst !fn renamed(m: meta_member) -> None:
+    quote code:
+        let <! m.name + "_new" !>: <! m.type !>
+
+# メンバーの数と、名前の有無を、クラスの名前を頭に付けた変数に置く
+exprconst !fn summary(m: meta_class, prefix: str) -> None:
+    let has_hp = m.has_field("hp")
+    let has_g = m.has_method("g")
+    let has_get_hp = m.has_method("get_hp")
+    let has_init = m.has_method("__init__")
+    quote code:
+        let <! prefix + "_counts" !> = [<! len(m.fields) !>, <! len(m.methods) !>, <! len(m.gen_methods) !>, <! len(m.static_fields) !>]
+        let <! prefix + "_has" !> = [<! has_hp !>, <! has_g !>, <! has_get_hp !>, <! has_init !>]
+
+# クラスの装飾子から見た数（`summary` と同じ形）
+exprconst !fn seen(m: meta_class) -> None:
+    let has_get_hp = m.has_method("get_hp")
+    quote m.code() + code:
+        let <! m.name + "_seen" !> = [<! len(m.fields) !>, <! len(m.methods) !>, <! len(m.gen_methods) !>, <! len(m.static_fields) !>]
+        let <! m.name + "_seen_getter" !> = <! has_get_hp !>
+
+!seen
+class A:
+    let id: int
+    !getter
+    mut hp: int
+    !keep_field
+    const LIMIT: int = 3
+    !keep_method
+    fn g(self) -> int:
+        return self.id
+    !keep_method
+    gen each(self) -> int:
+        yield self.hp
+
+summary(^A, "a")
+let a = A(1, 2)
+check_eq([a.g(), a.get_hp(), A.LIMIT], [1, 2, 3], "the class still works")
+check_eq(A_seen, [2, 1, 1, 1], "members seen by the class decorator")
+check_eq(A_seen_getter, False, "the class decorator runs before the member decorators")
+check_eq(a_counts, [2, 3, 1, 1], "members seen by ^A (`g`, `get_hp` and the automatic `__init__`)")
+check_eq(a_has, [True, True, True, True], "has_field / has_method on ^A")
+
+# 改名する装飾子: 後ろの `^` は改名した後の名前を見る
+class B:
+    !renamed
+    let hp: int
+
+exprconst !fn field_names(m: meta_class) -> None:
+    for f in m.fields:
+        quote code:
+            let first_field = <! m.name !>(5).<! f.name !>
+
+field_names(^B)
+check_eq(first_field, 5, "the renamed field")
+summary(^B, "b")
+check_eq(b_has, [False, False, False, True], "the old name is gone")
+
+# trait も同じ
+trait T:
+    !keep_method
+    fn g(self) -> int:
+        return 7
+    !getter
+    let hp: int
+
+summary(^T, "t")
+check_eq(t_counts, [1, 2, 0, 0], "members of a trait")
+
+# 装飾子の無いメンバーを `.fields` から写すクラスの装飾子と、メンバーの装飾子の併用
+exprconst !fn total(m: meta_class) -> None:
+    mut body = code:
+        mut sum = 0
+    for f in m.fields:
+        body = body + code:
+            sum += self.<! f.name !>
+    let head = code:
+        fn total(self) -> int:
+    let last = code:
+        return sum
+    quote m.code() + (head + (body + last).indent()).indent()
+
+!total
+class C:
+    !getter
+    let x: int
+    let y: int
+
+check_eq([C(3, 4).total(), C(3, 4).get_x()], [7, 3], "a class decorator with member decorators")

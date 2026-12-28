@@ -135,6 +135,7 @@ fn expand_class_body(
         .map_err(|e| format!("MetaError: while finishing class '{name}': {e}"))?;
         out.extend(ex.mono.templates.traits.finished(name, 0, bases));
     }
+    ex.reshaped = deferred && ex.has_metafns;
     Ok(body)
 }
 
@@ -171,6 +172,7 @@ fn expand_trait_body(
         let info = crate::parser::classes::trait_info_from_body(template_params, &body, deferred);
         ex.known_traits.insert(name.to_string(), info);
     }
+    ex.reshaped = deferred && ex.has_metafns;
     Ok(body)
 }
 
@@ -347,6 +349,7 @@ pub(super) fn expand_stmts(
             //   `ordinary::check` が弾く（タスク 2-11）。
             other => out.push(other),
         }
+        register_reshaped(ex, &out, ctx);
 
         // テンプレートとクラスの宣言を覚える。テンプレートの宣言より前に書かれていた具体化は
         // ここで作り、宣言の後ろに置く（タスク 2-14）。
@@ -402,6 +405,16 @@ fn register_decl(ex: &mut Expander, stmt: &Stmt) {
     };
     for name in names {
         ex.interp.add_meta_decl(name, entry.clone());
+    }
+}
+
+/// 今出した文が、展開でメンバーの変わったクラスか trait なら、展開した後の形で登録し直す（[`Expander::reshaped`]）。
+fn register_reshaped(ex: &mut Expander, out: &[Stmt], ctx: Context) {
+    if !std::mem::take(&mut ex.reshaped) || ctx != Context::TopLevel {
+        return;
+    }
+    if let Some(decl) = out.last() {
+        register_decl(ex, decl);
     }
 }
 

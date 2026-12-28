@@ -329,10 +329,15 @@ enum MemberKind {
 ///
 /// ⚠ `const` フィールドは「クラス変数」に当たるので `static_fields` 側へ分ける
 /// （参考B #2 の「`FieldKind` は Mut/Let/Const/StaticMut の 4 種」）。
+/// ⚠ `!装飾子` の付いたメンバーは**包みの中の宣言**を出す（クラスの装飾子は、メンバーの装飾子の展開より前に走る）。以前は
+/// 包みを飛ばし、クラスの装飾子がそのメンバーを黙って見落とした（open_bugs.md #4・2026-12-28）。
 fn members_of(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>, want: MemberKind) -> Result<Vec<Value>, String> {
     let body = body_of(m)?;
     let mut out = Vec::new();
-    for st in body {
+    for mut st in body {
+        while let Stmt::MetaDecorated { target, .. } = st {
+            st = target;
+        }
         let matched = match (want, st) {
             (MemberKind::Field, Stmt::Field { kind, .. }) => {
                 matches!(kind, FieldKind::Mut | FieldKind::Let)
