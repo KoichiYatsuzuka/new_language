@@ -1494,11 +1494,11 @@ RISC-V 64 は CI に無く、7-8 と 7-10 のソースでは走らせ直して�
   取る（1.99 までは自分で import を持っていた）。CI の Rust が新しかったので、目標 2 が全部落ちた。
 - **Windows: VC++ の環境の場所。** 決まった場所の一覧に無いとき、`vswhere.exe` に尋ねる。
 - **Python を 2 つ以上入れた機械で、実行に使う版と違う Python の site-packages を見ていた**（`import_fs::found_python`）。ビルドに使った版と同じものを先に
-  選ぶ。VS Code の拡張には同じ問題が残る（open_bugs.md #159）。
+  選ぶ。VS Code の拡張には同じ問題が残っていた（起票の番号は #159。master で直した: known_bugs.md の #177）。
 - **macOS: mimalloc の v3 は、スレッドごとの値を決まった番号の場所に置く**ので、`arrow` と付属ライブラリの 2 つが互いの値を壊した（付属ライブラリの版が
   0 の並びとして読め、目標 1 が全部落ちた）。macOS だけ v2 にした。
 - **C#（`cs-proc`）のホストが無い・起動できないとき、呼び出しが黙って `None` を返していた。** 理由つきの `RuntimeError` にした
-  （`gate/ffi/cs_proc_no_host.ar`）。js-proc の同じ誤りは open_bugs.md #160。
+  （`gate/ffi/cs_proc_no_host.ar`）。js-proc の同じ誤りも master で直した（起票の番号は #160・known_bugs.md の #178）。
 - 試験の側: 作った .NET のホストに .NET の場所（`DOTNET_ROOT`）を渡す（macOS）。CI の Python をレジストリに登録する（Windows）。
 - 2 回目の Linux x86-64 で 1 件だけ落ちたのは、複数のスレッドで共有した値の借用の誤りだった（known_bugs.md の #9）。
 

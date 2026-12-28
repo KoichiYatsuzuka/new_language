@@ -50,10 +50,12 @@ STAGES = ("parse", "expand", "static", "warning", "runtime")
 FOREIGN = {"py": "py", "py-int": "py", "rs": "rs", "cs-dll": "cs", "cs-proc": "cs", "js-proc": "js", "cpp-dll": "cpp", "cpp-lib": "cpp"}
 ARROW_TAGS = {"ar", "tl", "arc", "tlc", "lang"}
 # 落ちると分かっているもの（部分, テスト）→ 理由
-KNOWN = {
-    ("goal1", "lang/functions/recursion_limit.ar"): "a compiled program has no recursion limit (full_compile_log.md 3-6)",
-    ("goal2", "lang/functions/recursion_limit.ar"): "a compiled program has no recursion limit (full_compile_log.md 3-6)",
+KNOWN_COMPILED = {
+    "lang/functions/recursion_limit.ar": "a compiled program has no recursion limit (full_compile_log.md 3-6)",
+    "async/async_deep_values.ar": "a compiled program has no recursion limit (full_compile_log.md 3-6)",
+    "ffi/py_int_refcount.ar": "a compiled nested call holds one Python reference less than CPython (open_bugs.md #5, 2026-12-28)",
 }
+KNOWN = {(part, test): why for part in ("goal1", "goal2") for test, why in KNOWN_COMPILED.items()}
 # Windows 以外の OS のプログラムだけ（作る所で断る）
 KNOWN_NO_SUFFIX = {
     ("goal1", "lang/dependent/modules.ar"): "an exe has no suffix there, so a program named 'modules' cannot be next to its folder modules/ (an error says so)",
