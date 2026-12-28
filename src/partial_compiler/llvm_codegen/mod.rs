@@ -184,7 +184,7 @@ fn harvest_local_slots(body: &[Stmt]) -> HashMap<String, u16> {
                         CallArg::Positional(x)
                         | CallArg::Keyword { value: x, .. }
                         | CallArg::Spread(x)
-                        | CallArg::KwSpread(x) => walk_expr(x, out),
+                        | CallArg::KwSpread(x) | CallArg::VariadicSpread(x) => walk_expr(x, out),
                         CallArg::Variadic(xs) => {
                             for x in xs {
                                 walk_expr(x, out);
@@ -1653,7 +1653,7 @@ fn expr_eligible<'s>(expr: &'s Expr, sc: &mut EligScope<'s>) -> Elig {
             if !positional && !sc.keyword_call_ok(func, args) {
                 return Err(if args.iter().any(|a| matches!(a, CallArg::Spread(_) | CallArg::KwSpread(_))) {
                     "a call with `*` / `**` arguments".to_string()
-                } else if args.iter().any(|a| matches!(a, CallArg::Variadic(_))) {
+                } else if args.iter().any(|a| matches!(a, CallArg::Variadic(_) | CallArg::VariadicSpread(_))) {
                     "a call with variadic arguments (`... = a, b`)".to_string()
                 } else {
                     "a call with keyword arguments to something other than a function of this module".to_string()

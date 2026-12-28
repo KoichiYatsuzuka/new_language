@@ -59,14 +59,14 @@ impl TypeChecker {
     ///   可変長引数そのものは [`Self::variadic_arg_expr`]。
     pub(super) fn arg_expr(args: &[CallArg], i: usize) -> Option<&Expr> {
         args.iter()
-            .filter(|a| !matches!(a, CallArg::Spread(_) | CallArg::KwSpread(_) | CallArg::Variadic(_)))
+            .filter(|a| !matches!(a, CallArg::Spread(_) | CallArg::KwSpread(_) | CallArg::Variadic(_) | CallArg::VariadicSpread(_)))
             .nth(i)
             .map(CallArg::expr)
     }
 
-    /// 可変長引数（`... = a, b`）の最初の式。要素型の不一致を指す。
+    /// 可変長引数（`... = a, b`）の最初の式（`... = *xs` なら `xs`）。要素型の不一致を指す。
     pub(super) fn variadic_arg_expr(args: &[CallArg]) -> Option<&Expr> {
-        args.iter().find(|a| matches!(a, CallArg::Variadic(_))).map(CallArg::expr)
+        args.iter().find(|a| matches!(a, CallArg::Variadic(_) | CallArg::VariadicSpread(_))).map(CallArg::expr)
     }
 
     /// エラーを式 `at` の錨で報告する。`at` が無い（対応する実引数が見つからない）ときは今の錨のまま。
@@ -371,6 +371,7 @@ impl TypeChecker {
         let keys: Vec<Option<&str>> = normal_args.iter().map(|((k, _), _)| k.as_deref()).collect();
         let exprs: Vec<Option<&Expr>> = normal_args.iter().map(|(_, a)| Some(a.expr())).collect();
         let count_matching = self.sigs_with_arg_names(fname, count_matching, 0, &keys, &exprs);
+        let count_matching = variadic::sigs_taking_variadic(self, fname, count_matching, variadic_entry.is_some(), args);
         // ⚠ 個数で 1 本に絞れないときは**実引数の型**で絞る（タスク 5.7・検体 `C12`）。
         let count_matching =
             self.narrow_overloads_by_arg_types(fname, count_matching, arg_data, false);
@@ -441,24 +442,7 @@ impl TypeChecker {
             }
         }
 
-        // 可変長引数の型チェック
-        if let (Some((_, IT::ListOf(elem_ty))), Some(expected_elem_ty)) =
-            (variadic_entry, &sig.variadic_type)
-        {
-            // ⚠ これは**要素型同士**の比較で、仮引数への束縛ではない（実行時に
-            //    `__cast__` は挟まらない）ので `Site::Other`。
-            if !self.types_compatible(elem_ty, expected_elem_ty, Site::Other) {
-                self.report_error_at_opt(Self::variadic_arg_expr(args), StaticTypeError {
-                    kind: TypeErrorKind::Call(CallError::CallArgTypeMismatch {
-                        func_name: fname.to_string(),
-                        param_index: usize::MAX, // 可変長引数を示す特殊値
-                        expected: expected_elem_ty.clone(),
-                        got: *elem_ty.clone(),
-                    }),
-                    span: None,
-                });
-            }
-        }
+        variadic::check_variadic_elems(self, fname, sig, variadic_entry, args);
 
         // Protocol 型パラメータへの引数の適合チェック
         let mut pos_idx = 0usize;

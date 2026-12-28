@@ -35,7 +35,7 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
         Projection::Name => Ok(Value::str(m.name.as_str())),
         Projection::Kind => Ok(Value::str(m.kind.name())),
 
-        Projection::Params => Ok(list(params_of(m)?.iter().map(|p| param_record(m, p)).collect())),
+        Projection::Params => Ok(list(params_of(m)?.iter().map(|p| param_record(m, p)).collect::<Result<_, _>>()?)),
         Projection::ReturnType => Ok(match fn_of(m)? {
             (_, Some(rt), ..) => type_value(m, rt),
             _ => Value::None,
@@ -481,10 +481,13 @@ impl NamespaceData {
 
 /// 仮引数 1 つの記録（参考B #1）。
 ///
-/// ⚠ **既定値そのものは出さない**（`has_default` だけ）。式のまま渡しても使えず、
-/// 展開時に評価するなら「いつ・どの環境で」を決める必要がある。⇒ 別途。
-fn param_record(m: &MetaValue, p: &Param) -> Value {
-    record(
+/// 既定値は、書いたままの式の `Code`（metafn_env_plan.md 6-3）。中の名前は、置いた先で読む（`.code()` と同じ）。
+fn param_record(m: &crate::interpreter::value::ShRc<MetaValue>, p: &Param) -> Result<Value, String> {
+    let default = match p.default {
+        Some(_) => default_code(src_of(m)?, m, p)?,
+        None => Value::None,
+    };
+    Ok(record(
         MetaKind::Param,
         vec![
             ("name", Value::str(p.name.as_str())),
@@ -497,9 +500,63 @@ fn param_record(m: &MetaValue, p: &Param) -> Value {
             ),
             ("mutable", Value::Bool(p.mutable)),
             ("has_default", Value::Bool(p.default.is_some())),
+            ("default", default),
             ("variadic", Value::Bool(p.variadic)),
         ],
-    )
+    ))
+}
+
+/// 関数の宣言 `m`（元のソースは `r`）の仮引数 `p` の、`=` の後の式。
+///
+/// 例: `fn f(let a: int, let b: int = g(1, 2)) -> int:` の `b` は `g(1, 2)`
+fn default_code(r: &crate::ast::SrcRange, m: &MetaValue, p: &Param) -> Result<Value, String> {
+    use crate::token::Token;
+    let all = &r.tokens[r.start..r.end];
+    let named = |t: &Token, name: &str| matches!(t, Token::Ident(n) if n == name);
+    // `fn 名前`（前に `@` の装飾子が並びうる）。具体化（`^zeros<|3|>`）の名前は、書いた名前の後に値が付く
+    let written = m.name.split(['<', '[']).next().unwrap_or_default();
+    let head = all.windows(2).position(|w| matches!(w[0].token, Token::Fn | Token::Gen) && named(&w[1].token, written));
+    let mut depth = 0usize;
+    let mut in_params = false;
+    let mut found: Option<Vec<CodePiece>> = None;
+    // いま読んでいる仮引数の名前（`let` / `mut` の後の最初の字句）が `p` か
+    let (mut at_name, mut ours) = (false, false);
+    for t in all.iter().skip(head.map_or(all.len(), |i| i + 2)) {
+        let closes = matches!(t.token, Token::RParen | Token::RBracket | Token::RBrace | Token::ValueClose);
+        if in_params && depth == 1 && (closes || t.token == Token::Comma) {
+            if found.is_some() || closes {
+                break;
+            }
+            (at_name, ours) = (true, false);
+            continue;
+        }
+        if let Some(pieces) = &mut found {
+            if t.token != Token::Newline {
+                pieces.push(CodePiece::Token(t.clone()));
+            }
+        } else if in_params && depth == 1 {
+            if ours && t.token == Token::Eq {
+                found = Some(Vec::new());
+            } else if at_name && !matches!(t.token, Token::Let | Token::Mut | Token::Newline) {
+                (at_name, ours) = (false, named(&t.token, &p.name));
+            }
+        }
+        match t.token {
+            Token::LParen if depth == 0 => {
+                (in_params, at_name, depth) = (true, true, 1);
+            }
+            Token::LParen | Token::LBracket | Token::LBrace | Token::ValueOpen => depth += 1,
+            _ if closes => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    match found {
+        Some(pieces) if !pieces.is_empty() => {
+            let span = all[0].span.clone();
+            Ok(Value::Code(crate::interpreter::value::ShRc::new(vec![CodeLine { pieces, indent: 0, span }])))
+        }
+        _ => Err(format!("MetaError: the source of the default value of '{}' of '{}' is not recorded", p.name, m.name)),
+    }
 }
 
 /// 呼ぶ側が示す条件 1 つの記録。

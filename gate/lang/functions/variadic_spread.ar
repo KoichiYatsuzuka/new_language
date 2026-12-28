@@ -1,0 +1,104 @@
+# variadic_spread.ar — 列をそのまま可変長引数にする `f(... = *xs)`（metafn_env_plan.md 6-3・2026-12-29）
+#
+# 対になる禁止の形: variadic_spread_error.ar
+from ...lib.check import check_eq
+from .variadic_spread_mods import relays
+
+fn total(let ...: int) -> int:
+    mut n = 0
+    if local::args is not None:
+        for v in local::args:
+            n += v
+    return n
+
+fn given(let head: str, let ...: str) -> str:
+    if local::args is None:
+        return head + ":none"
+    return head + ":" + str(len(local::args))
+
+# 受けた可変長をそのまま渡す（`local::args` は `Option[list[int]]`。`None` なら何も渡さない）
+fn relay(let ...: int) -> int:
+    return total(... = *local::args)
+
+gen up(let n: int) -> int:
+    for i in range(n):
+        yield i
+
+let xs = [1, 2, 3]
+check_eq(total(... = *xs), 6, "a list")
+check_eq(total(... = *xs,), 6, "a trailing comma")
+check_eq([total(... = *(1, 2)), total(... = *{7}), total(... = *up(4)), total(... = *range(3))], [3, 7, 6, 3], "a tuple, a set, a generator, a range")
+check_eq(total(... = *[10, *xs]), 16, "with other values")
+check_eq([relay(... = 4, 5), relay()], [9, 0], "a relay")
+check_eq([given("a", ... = *["x", "y"]), given("b", ... = *[]), given("c", ... = *None)], ["a:2", "b:none", "c:none"], "no value is the same as nothing passed")
+check_eq(given(head="d", ... = *"abc"), "d:3", "after a keyword argument")
+
+# 渡した列そのものではなく、要素を並べた新しい列が渡る
+fn grow(mut ...: int) -> int:
+    if local::args is not None:
+        local::args.append(9)
+        return len(local::args)
+    return 0
+
+mut ys = [1, 2]
+check_eq(grow(... = *ys), 3, "the callee's list")
+check_eq(ys, [1, 2], "the caller's list stays")
+
+# メソッド・static fn・入れ子の関数・テンプレート・オーバーロード
+class Acc:
+    mut n: int
+    fn add(mut self, let ...: int) -> int:
+        self.n += total(... = *local::args)
+        return self.n
+    static fn sum(let ...: int) -> int:
+        return total(... = *local::args)
+
+mut acc = Acc(1)
+check_eq([acc.add(... = *xs), acc.add(), Acc.sum(... = *xs)], [7, 7, 6], "methods")
+
+fn outer() -> int:
+    fn inner(let ...: int) -> int:
+        return total(... = *local::args)
+    return inner(... = *xs)
+
+check_eq(outer(), 6, "a nested function")
+
+fn count[T](let ...: T) -> int:
+    if local::args is None:
+        return 0
+    return len(local::args)
+
+check_eq([count[int](... = *xs), count[str](... = *None)], [3, 0], "a template")
+
+fn pick(let a: int) -> str:
+    return "one"
+fn pick(let a: int, let b: int, let ...: int) -> str:
+    return "many"
+
+check_eq([pick(1), pick(1, 2, ... = *xs), pick(1, 2, ... = 3)], ["one", "many", "many"], "an overload")
+
+# 呼び先の型が静的に分からない呼び出しは、要素の型と `...` の有無を実行時に見る
+fn plain(let a: int = 1) -> int:
+    return a
+
+let raw: Any = ["a"]
+let f: function = total
+let g: function = plain
+mut errors: list[str] = []
+try:
+    f(... = *raw)
+except TypeError as e:
+    errors.append(str(e))
+try:
+    g(... = *xs)
+except TypeError as e:
+    errors.append(str(e))
+check_eq(f(... = *xs), 6, "a function value")
+check_eq(errors, [
+    "parameter '...' of 'total' expects 'int', but got 'str'",
+    "unexpected variadic argument `... =` (the function has no `...` parameter)",
+], "checked at run time")
+
+# コンパイル済みのモジュール
+check_eq(relays.all_forms(), [6, 9, 0, 16, 6, 7, 0], "compiled")
+check_eq(relays.errors(), errors, "compiled: checked at run time")

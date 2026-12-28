@@ -24,6 +24,12 @@ fn overload_param_range(f: &FnValue, has_self: bool) -> (usize, usize) {
     params.fold((0, 0), |(req, max), p| (req + usize::from(p.default.is_none()), max + 1))
 }
 
+/// 引数の個数 `count`（可変長引数を除く）を `f` が受けるか。可変長引数を渡す呼び出し（`variadic`）なら、`...` を持つものだけ。
+fn takes_args(f: &FnValue, has_self: bool, count: usize, variadic: bool) -> bool {
+    let (req, max) = overload_param_range(f, has_self);
+    (req..=max).contains(&count) && (!variadic || f.params.iter().any(|p| p.variadic))
+}
+
 /// オーバーロードの候補の仮引数へ、実引数の値をどう渡すか（[`Interpreter::overload_arg_fit`]）。
 enum ArgFit {
     /// そのまま合う（束縛の決まり以外は何もしない）。
@@ -137,11 +143,9 @@ impl Interpreter {
     ) -> Result<(Rc<FnValue>, Vec<(Option<String>, Value, bool)>), String> {
         // 可変長引数を除いた通常引数の数
         let call_count = evaled.iter().filter(|(k, _, _)| k.as_deref() != Some("...")).count();
+        let variadic = call_count != evaled.len();
         // 呼び出し引数数が有効範囲に収まる候補（⚠ `Vec` を作らない: 呼び出しのたびに通る）
-        let takes_count = |f: &&Rc<FnValue>| {
-            let (req, max) = overload_param_range(f, has_self);
-            (req..=max).contains(&call_count)
-        };
+        let takes_count = |f: &&Rc<FnValue>| takes_args(f, has_self, call_count, variadic);
         let mut by_count = candidates.iter().filter(takes_count);
         let Some(first) = by_count.next() else {
             let available: Vec<String> = candidates
@@ -193,10 +197,7 @@ impl Interpreter {
         let call_count = evaled.iter().filter(|(k, _, _)| k.as_deref() != Some("...")).count();
         let by_count: Vec<&Rc<FnValue>> = candidates
             .iter()
-            .filter(|f| {
-                let (req, max) = overload_param_range(f, has_self);
-                (req..=max).contains(&call_count)
-            })
+            .filter(|f| takes_args(f, has_self, call_count, call_count != evaled.len()))
             .collect();
         match by_count.as_slice() {
             [only] => Some(*only),

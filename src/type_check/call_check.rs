@@ -10,6 +10,7 @@ mod methods;
 mod arg_names;
 mod args;
 mod templates;
+mod variadic;
 mod overloads;
 mod builtin_calls;
 mod builtin_returns;

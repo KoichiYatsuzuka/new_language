@@ -314,7 +314,7 @@ print(Point_info)     # 2
 |---|---|---|
 | `.name` | すべて | 名前（`str`） |
 | `.kind` | すべて | 種別の名前（`"meta_class"` など） |
-| `.params` | `meta_function` | 仮引数の列（`meta_param`）。各要素は `.name` / `.type` / `.mutable` / `.has_default` / `.variadic` |
+| `.params` | `meta_function` | 仮引数の列（`meta_param`）。各要素は `.name` / `.type` / `.mutable` / `.has_default` / `.default` / `.variadic` |
 | `.return_type` | `meta_function` | 戻り値の型（型の値。注釈が無ければ `None`） |
 | `.is_static` / `.is_class_method` / `.is_abstract` | `meta_function` | `bool` |
 | `.conditions` | `meta_function` | 呼ぶ側が示す条件の列（`meta_condition`・[5.4](#54-条件-conditions)） |
@@ -330,8 +330,25 @@ print(Point_info)     # 2
 | `.variant_values` | `meta_class`（enum） | メンバーの値（`int`）の列（`.variants` と同じ並び）。書いていない値は、前の値の次の番号。値の式が実行時の名前を読むなら `MetaError` |
 | `.base_type` | `meta_new_type` | 元の型（型の値） |
 | `.type` | `meta_member` / `meta_instance` | 型（型の値） |
-| `.mutable` / `.has_default` | `meta_member` | `bool`（既定値そのものはまだ取れない） |
+| `.mutable` / `.has_default` | `meta_member` | `bool` |
 | `.declared_at` | `meta_class` / `meta_function` / `meta_member` / `meta_new_type` | 宣言の位置（`meta_location`・`.file` / `.line` / `.col`） |
+
+仮引数の **`.default`** は、既定値の式を書いたままの 1 行の `Code` で返します（既定値が無ければ `None`）。`None` でないことを確かめてから
+差し込みます。中の名前は、`.code()` と同じく置いた先で読みます。
+
+```ar
+exprconst fn same_params(m: meta_function) -> Code:      # `fn f(let a: int, let b: int = 10)` から let a: int, let b: int = 10,
+    mut out = code:
+    for p in m.params:
+        let d = p.default
+        if d is None:
+            out = code:
+                <! out !>let <! p.name !>: <! p.type !>,
+        else:
+            out = code:
+                <! out !>let <! p.name !>: <! p.type !> = <! d !>,
+    return out
+```
 
 列の要素の種別も型の名前で、注釈と型テスト（`is`）に書けます。
 

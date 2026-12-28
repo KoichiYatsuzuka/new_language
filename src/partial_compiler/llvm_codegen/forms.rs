@@ -422,11 +422,11 @@ impl Forms<'_> {
         }
         let mut names: Vec<String> = Vec::with_capacity(args.len());
         for a in std::mem::take(args) {
+            let spread = a.spread_key();
             let (name, value, force) = match a {
                 CallArg::Positional(x) => (String::new(), x, false),
                 CallArg::Keyword { name, value } => (name, value, false),
-                CallArg::Spread(x) => (crate::ast::SPREAD_ARG_KEY.to_string(), x, false),
-                CallArg::KwSpread(x) => (crate::ast::KW_SPREAD_ARG_KEY.to_string(), x, false),
+                CallArg::Spread(x) | CallArg::KwSpread(x) | CallArg::VariadicSpread(x) => (spread.unwrap_or_default().to_string(), x, false),
                 CallArg::Variadic(xs) => {
                     ("...".to_string(), Expr::List(xs.into_iter().map(SeqEntry::Item).collect(), Default::default()), true)
                 }
@@ -509,7 +509,7 @@ impl Forms<'_> {
         };
         args.iter().enumerate().any(|(i, a)| match a {
             CallArg::Positional(e) => casts(params.and_then(|ps| ps.get(i)), e),
-            CallArg::Keyword { value: e, .. } | CallArg::Spread(e) | CallArg::KwSpread(e) => casts(None, e),
+            CallArg::Keyword { value: e, .. } | CallArg::Spread(e) | CallArg::KwSpread(e) | CallArg::VariadicSpread(e) => casts(None, e),
             CallArg::Variadic(es) => es.iter().any(|e| casts(None, e)),
         })
     }

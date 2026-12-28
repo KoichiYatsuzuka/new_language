@@ -1,0 +1,27 @@
+# metafn_param_default.ar — 仮引数の既定値を読む（.default）
+#
+# 元の関数と同じ仮引数を持つ関数を作る。既定値も写すので、作った関数でも引数を省略できる。
+
+fn area(let width: float, let height: float = 1.0, let scale: float = 2.0 * 0.5) -> float:
+    return width * height * scale
+
+exprconst !fn doubled(m: meta_function) -> None:
+    mut params = code:
+    mut values = code:
+    for p in m.params:
+        let d = p.default
+        if d is None:
+            params = code:
+                <! params !>let <! p.name !>: <! p.type !>,
+        else:
+            params = code:
+                <! params !>let <! p.name !>: <! p.type !> = <! d !>,
+        values = code:
+            <! values !><! p.name !>,
+    quote code:
+        fn <! "double_" + m.name !>(<! params !>) -> <! m.return_type !>:
+            return <! m.name !>(<! values !>) * 2.0
+
+doubled(^area)
+print(double_area(3.0))              # 6.0（height と scale は既定値）
+print(double_area(3.0, 2.0))         # 12.0

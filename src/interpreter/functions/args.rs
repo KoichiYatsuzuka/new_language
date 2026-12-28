@@ -7,6 +7,16 @@ use {
     },
 };
 
+/// `... = *xs` の `xs` の値 `v` から作る可変長引数。`None` か空なら無し（`... =` で何も渡さない呼び出しと同じ）。
+fn variadic_values(interp: &mut Interpreter, v: Value) -> Result<Option<(Option<String>, Value, bool)>, String> {
+    if matches!(v, Value::None) {
+        return Ok(None);
+    }
+    let items = interp.drain_iterable(v)?;
+    // 可変長は保守的に mutable 扱い（`... = a, b` と同じ）
+    Ok((!items.is_empty()).then(|| (Some("...".to_string()), Value::List(crate::interpreter::ListRef::new(items)), true)))
+}
+
 impl Interpreter {
     /// 呼び出し引数リスト（AST の `CallArg`）を評価して `(name, value, is_mutable)` トリプルのリストを返す。
     ///
@@ -27,7 +37,10 @@ impl Interpreter {
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Vec<(Option<String>, Value, bool)>, String> {
         let has = evaled.iter().any(|(k, _, _)| {
-            matches!(k.as_deref(), Some(crate::ast::SPREAD_ARG_KEY) | Some(crate::ast::KW_SPREAD_ARG_KEY))
+            matches!(
+                k.as_deref(),
+                Some(crate::ast::SPREAD_ARG_KEY | crate::ast::KW_SPREAD_ARG_KEY | crate::ast::VARIADIC_SPREAD_ARG_KEY)
+            )
         });
         if !has {
             return Ok(evaled);
@@ -37,6 +50,7 @@ impl Interpreter {
             match k.as_deref() {
                 Some(crate::ast::SPREAD_ARG_KEY) => self.expand_spread_into(v, m, false, &mut out)?,
                 Some(crate::ast::KW_SPREAD_ARG_KEY) => self.expand_spread_into(v, m, true, &mut out)?,
+                Some(crate::ast::VARIADIC_SPREAD_ARG_KEY) => out.extend(variadic_values(self, v)?),
                 _ => out.push((k, v, m)),
             }
         }
@@ -131,6 +145,10 @@ impl Interpreter {
                     let v = self.eval(e)?;
                     self.expand_spread_into(v, is_mutable, true, &mut result)?;
                 }
+                CallArg::VariadicSpread(e) => {
+                    let v = self.eval(e)?;
+                    result.extend(variadic_values(self, v)?);
+                }
                 // 可変長引数: 各要素を評価してリストに集約し、特殊キー "..." で渡す
                 CallArg::Variadic(exprs) => {
                     let mut vals = Vec::new();
@@ -223,6 +241,9 @@ impl Interpreter {
             .iter()
             .find(|(k, _, _)| k.as_deref() == Some("..."))
             .map(|(_, v, _)| v.clone());
+        if variadic_value.is_some() && variadic_idx.is_none() {
+            return Err("TypeError: unexpected variadic argument `... =` (the function has no `...` parameter)".to_string());
+        }
         let non_variadic_evaled: Vec<&(Option<String>, Value, bool)> = evaled
             .iter()
             .filter(|(k, _, _)| k.as_deref() != Some("..."))

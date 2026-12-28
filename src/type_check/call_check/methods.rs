@@ -298,6 +298,8 @@ impl TypeChecker {
         let keys: Vec<Option<&str>> = normal_args.iter().map(|(k, _)| k.as_deref()).collect();
         let exprs: Vec<Option<&Expr>> = (0..normal_args.len()).map(|i| Self::arg_expr(args, i)).collect();
         let count_matching = self.sigs_with_arg_names(&format!("{cls_name}.{method_name}"), count_matching, implicit, &keys, &exprs);
+        let count_matching =
+            variadic::sigs_taking_variadic(self, &format!("{cls_name}.{method_name}"), count_matching, variadic_entry.is_some(), args);
         // ⚠ 個数で 1 本に絞れないときは**実引数の型**で絞る（タスク 5.7・検体 `C12`）。
         let count_matching = self.narrow_overloads_by_arg_types(
             &format!("{cls_name}.{method_name}"),
@@ -316,24 +318,7 @@ impl TypeChecker {
             return None;
         }
         let sig = &count_matching[0];
-        // 可変長引数の型チェック
-        if let (Some((_, IT::ListOf(elem_ty))), Some(expected_elem_ty)) =
-            (variadic_entry, &sig.variadic_type)
-        {
-            // ⚠ これは**要素型同士**の比較で、仮引数への束縛ではない（実行時に
-            //    `__cast__` は挟まらない）ので `Site::Other`。
-            if !self.types_compatible(elem_ty, expected_elem_ty, Site::Other) {
-                self.report_error_at_opt(Self::variadic_arg_expr(args), StaticTypeError {
-                    kind: TypeErrorKind::Call(CallError::CallArgTypeMismatch {
-                        func_name: format!("{cls_name}.{method_name}"),
-                        param_index: usize::MAX,
-                        expected: expected_elem_ty.clone(),
-                        got: *elem_ty.clone(),
-                    }),
-                    span: None,
-                });
-            }
-        }
+        variadic::check_variadic_elems(self, &format!("{cls_name}.{method_name}"), sig, variadic_entry, args);
         // ── 引数の型検査（0-4）─────────────────────────────────────────────
         // ⚠⚠ ここは長らく**個数と `SelfType` しか見ていなかった**ので、インスタンス／
         //    クラス／`static` すべてのメソッドで引数型が素通りしていた（実測）。

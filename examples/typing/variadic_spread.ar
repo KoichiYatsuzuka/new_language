@@ -1,0 +1,24 @@
+# variadic_spread.ar — 列をそのまま可変長引数として渡す: f(... = *xs)
+#
+# `... = 1, 2, 3` は値を 1 つずつ書く形、`... = *xs` は列の要素を全部渡す形。
+
+fn total(let ...: int) -> int:
+    mut s = 0
+    if local::args is not None:
+        for v in local::args:
+            s += v
+    return s
+
+let xs = [1, 2, 3]
+print(total(... = *xs))              # 6
+print(total(... = *[10, *xs]))       # 16（ほかの値と混ぜるとき）
+print(total(... = *range(5)))        # 10（反復できるものなら何でもよい）
+
+# 受けた可変長を、そのまま別の関数へ渡す。何も渡されなければ（local::args が None）何も渡さない
+fn logged_total(let label: str, let ...: int) -> int:
+    let n = total(... = *local::args)
+    print(label, n)
+    return n
+
+logged_total("sum:", ... = 4, 5)     # sum: 9
+logged_total("nothing:")             # nothing: 0

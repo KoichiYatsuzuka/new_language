@@ -564,7 +564,7 @@ impl<'r, 'a> Results<'r, 'a> {
                     CallArg::Positional(_) => Slot::Pos,
                     CallArg::Keyword { name, .. } => Slot::Named(name.clone()),
                     CallArg::Variadic(_) => Slot::Tail,
-                    CallArg::Spread(_) | CallArg::KwSpread(_) => Slot::Spread,
+                    CallArg::Spread(_) | CallArg::KwSpread(_) | CallArg::VariadicSpread(_) => Slot::Spread,
                 };
                 given.push(self.arg(sc, slot, x));
             }

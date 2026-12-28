@@ -103,6 +103,7 @@ impl At {
                     CallArg::Keyword { name, value } => CallArg::Keyword { name: name.clone(), value: self.copy(value) },
                     CallArg::Spread(e) => CallArg::Spread(self.copy(e)),
                     CallArg::KwSpread(e) => CallArg::KwSpread(self.copy(e)),
+                    CallArg::VariadicSpread(e) => CallArg::VariadicSpread(self.copy(e)),
                     CallArg::Variadic(es) => CallArg::Variadic(es.iter().map(|e| self.copy(e)).collect()),
                 };
                 self.call(self.copy(func), args.iter().map(arg).collect())

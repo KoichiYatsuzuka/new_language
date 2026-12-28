@@ -30,7 +30,7 @@ pub(super) fn may_rebind_locals(e: &Expr) -> bool {
         Expr::Call { func, args, .. } => {
             may_rebind_locals(func)
                 || args.iter().any(|a| match a {
-                    CallArg::Positional(e) | CallArg::Keyword { value: e, .. } => may_rebind_locals(e),
+                    CallArg::Positional(e) | CallArg::Keyword { value: e, .. } | CallArg::VariadicSpread(e) => may_rebind_locals(e),
                     CallArg::Variadic(es) => es.iter().any(may_rebind_locals),
                     _ => true,
                 })

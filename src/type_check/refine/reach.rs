@@ -261,7 +261,7 @@ fn mutating(method: &str) -> bool {
 
 fn arg_exprs(a: &CallArg) -> &[Expr] {
     match a {
-        CallArg::Positional(e) | CallArg::Spread(e) | CallArg::KwSpread(e) | CallArg::Keyword { value: e, .. } => std::slice::from_ref(e),
+        CallArg::Positional(e) | CallArg::Spread(e) | CallArg::KwSpread(e) | CallArg::VariadicSpread(e) | CallArg::Keyword { value: e, .. } => std::slice::from_ref(e),
         CallArg::Variadic(es) => es,
     }
 }
@@ -298,7 +298,7 @@ fn into_mut(args: &[CallArg], params: &[Par], skip: usize, f: &mut dyn FnMut(&Ex
         let at = match a {
             CallArg::Positional(_) if !spread => Some(i + skip).filter(|i| *i < params.len()).or(tail),
             CallArg::Keyword { name, .. } => params.iter().position(|p| p.name == *name),
-            CallArg::Variadic(_) => tail,
+            CallArg::Variadic(_) | CallArg::VariadicSpread(_) => tail,
             CallArg::Positional(_) | CallArg::Spread(_) | CallArg::KwSpread(_) => {
                 spread = true;
                 None

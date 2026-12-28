@@ -9,6 +9,7 @@ use crate::shared_text::SharedText;
 /// - `Positional(Expr)`                     : 位置引数。式の値をそのまま渡す。
 /// - `Keyword { name: String, value: Expr }`: キーワード引数。`name=value` の形式で渡す。
 /// - `Variadic(Vec<Expr>)`                  : 可変長引数。`... = A, B, C` の形式で渡す。
+/// - `VariadicSpread(Expr)`                 : 列をそのまま可変長引数にする。`... = *xs` の形式で渡す。
 #[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub enum CallArg {
@@ -18,6 +19,11 @@ pub enum CallArg {
     Keyword { name: String, value: Expr },
     /// 可変長引数: `f(... = A, B, C)` の形式。呼び出し引数の最後にのみ使用可能。
     Variadic(Vec<Expr>),
+    /// 列の要素を全部、可変長引数として渡す: `f(... = *xs)`（metafn_env_plan.md 6-3）。`Variadic` と同じく最後にのみ書ける。
+    ///
+    /// `xs` が `None` か空なら、可変長引数を渡さないのと同じ（呼び先の `local::args` は `None`）。⇒ 受けたものをそのまま渡す中継の関数は
+    /// `f(... = *local::args)` と書ける。
+    VariadicSpread(Expr),
     /// 位置引数の展開: `f(*xs)`。`xs` の各要素を**その位置に**位置引数として並べる。
     ///
     /// ⚠ 展開後の個数は実行時に決まるので、静的な引数個数検査は**降りる**
@@ -36,9 +42,20 @@ impl CallArg {
         match self {
             Self::Positional(e)
             | Self::Keyword { value: e, .. }
+            | Self::VariadicSpread(e)
             | Self::Spread(e)
             | Self::KwSpread(e) => e,
             Self::Variadic(exprs) => exprs.first().expect("variadic must have at least one expression"),
+        }
+    }
+
+    /// 展開する引数（`*xs` / `**d` / `... = *xs`）なら、VM と生成コードが値を運ぶときの番兵キー。
+    pub fn spread_key(&self) -> Option<&'static str> {
+        match self {
+            Self::Spread(_) => Some(super::SPREAD_ARG_KEY),
+            Self::KwSpread(_) => Some(super::KW_SPREAD_ARG_KEY),
+            Self::VariadicSpread(_) => Some(super::VARIADIC_SPREAD_ARG_KEY),
+            Self::Positional(_) | Self::Keyword { .. } | Self::Variadic(_) => None,
         }
     }
 }

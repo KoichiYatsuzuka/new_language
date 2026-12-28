@@ -453,7 +453,7 @@ impl Interpreter {
                 CallArg::Keyword { name, .. } => {
                     return Err(format!("TypeError: enumerate() got unexpected keyword argument '{name}'"));
                 }
-                CallArg::Variadic(_) => {
+                CallArg::Variadic(_) | CallArg::VariadicSpread(_) => {
                     return Err("TypeError: enumerate() does not support variadic arguments".to_string());
                 }
                 // ⚠ `enumerate` は引数を自前で読むので展開を扱えない。

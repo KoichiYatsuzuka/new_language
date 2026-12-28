@@ -1,0 +1,44 @@
+# variadic_spread.ar が使うモジュール（コンパイルして、同じ形を機械語で走らせる）
+
+fn total(let ...: int) -> int:
+    mut n = 0
+    if local::args is not None:
+        for v in local::args:
+            n += v
+    return n
+
+fn relay(let ...: int) -> int:
+    return total(... = *local::args)
+
+fn plain(let a: int = 1) -> int:
+    return a
+
+gen up(let n: int) -> int:
+    for i in range(n):
+        yield i
+
+class Acc:
+    mut n: int
+    fn add(mut self, let ...: int) -> int:
+        self.n += total(... = *local::args)
+        return self.n
+
+fn all_forms() -> list[int]:
+    let xs = [1, 2, 3]
+    mut acc = Acc(1)
+    return [total(... = *xs), relay(... = 4, 5), relay(), total(... = *[10, *xs]), total(... = *up(4)), acc.add(... = *xs), total(... = *None)]
+
+fn errors() -> list[str]:
+    let raw: Any = ["a"]
+    let f: function = total
+    let g: function = plain
+    mut out: list[str] = []
+    try:
+        f(... = *raw)
+    except TypeError as e:
+        out.append(str(e))
+    try:
+        g(... = *raw)
+    except TypeError as e:
+        out.append(str(e))
+    return out

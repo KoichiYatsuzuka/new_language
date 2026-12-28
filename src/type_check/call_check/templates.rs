@@ -201,7 +201,10 @@ impl TypeChecker {
         let exprs: Vec<Option<&Expr>> = (0..normal.len()).map(|i| Self::arg_expr(args, i)).collect();
         let shown = if implicit == 1 { format!("{inst}.__init__") } else { inst.clone() };
         let matching = self.sigs_with_arg_names(&shown, matching.into_iter().cloned().collect(), implicit, &keys, &exprs);
+        let variadic = arg_data.iter().find(|(k, _)| k.as_deref() == Some("..."));
+        let matching = variadic::sigs_taking_variadic(self, &shown, matching, variadic.is_some(), args);
         let [sig] = &matching[..] else { return };
+        variadic::check_variadic_elems(self, &shown, sig, variadic, args);
         let mut positional_idx = 0usize;
         for (arg_i, (key, arg_ty)) in normal.into_iter().enumerate() {
             let param_idx = match key {

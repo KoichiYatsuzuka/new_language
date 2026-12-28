@@ -7,6 +7,7 @@ use crate::shared_text::SharedText;
 
 mod fstring;
 mod literals;
+mod variadic;
 
 impl Parser {
     // --- 式のパース（優先順位昇順）---
@@ -413,21 +414,7 @@ impl Parser {
                     while *self.current() != Token::RParen && *self.current() != Token::Eof {
                         // 可変長引数: `... = A, B, C` — 最後の引数としてのみ使用可能
                         if *self.current() == Token::Ellipsis && *self.peek1() == Token::Eq {
-                            self.advance(); // consume `...`
-                            self.advance(); // consume `=`
-                            let mut variadic_exprs = Vec::new();
-                            while *self.current() != Token::RParen && *self.current() != Token::Eof {
-                                variadic_exprs.push(self.parse_expr()?);
-                                if *self.current() == Token::Comma {
-                                    self.advance();
-                                } else {
-                                    break;
-                                }
-                            }
-                            if variadic_exprs.is_empty() {
-                                return Err("ParseError: variadic argument `... = ...` requires at least one expression".to_string());
-                            }
-                            args.push(CallArg::Variadic(variadic_exprs));
+                            args.push(variadic::variadic_arg(self)?);
                             break; // variadic は最後の引数
                         }
                         // ★ 引数の展開: `f(*xs)` / `f(**d)`。

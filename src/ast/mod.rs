@@ -416,6 +416,8 @@ pub const PY_KWARGS_PARAM: &str = "**kwargs";
 pub const SPREAD_ARG_KEY: &str = "*";
 /// `f(**d)` を VM が「名前付き引数」として運ぶときの番兵キー。
 pub const KW_SPREAD_ARG_KEY: &str = "**";
+/// `f(... = *xs)` を「名前付き引数」として運ぶときの番兵キー。束縛の直前に可変長の `"..."` に変える（`None` か空なら捨てる）。
+pub const VARIADIC_SPREAD_ARG_KEY: &str = "...*";
 
 // ---------------------------------------------------------------------------
 // 内包表記（comprehension）の脱糖

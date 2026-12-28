@@ -10,7 +10,7 @@
 | `42` / `3.14` / `"s"` / `True` / `None` | `Int` / `Float` / `Str` / `Bool` / `None` |
 | `x` | `Ident { name, node_id, res }` |
 | `[..]` / `(..)` / `{k: v}` / `{..}` | `List` / `Tuple` / `Dict` / `Set` |
-| `f(args)` | `Call { func, args, .. }`（引数は `CallArg::Positional` / `Keyword` / `Spread` / `KwSpread` / `Variadic`） |
+| `f(args)` | `Call { func, args, .. }`（引数は `CallArg::Positional` / `Keyword` / `Spread` / `KwSpread` / `Variadic` / `VariadicSpread`） |
 | `obj.attr` | `Attr { object, attr, .. }` |
 | `obj::Trait.attr` | `TraitAccess { object, trait_name, attr }` |
 | `xs[i]` / `xs[a:b:c]` | `Subscript` / `Slice`（項を並べた添字は `Tuple`） |

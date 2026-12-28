@@ -142,7 +142,8 @@ pub fn each_subpart<'a>(expr: &'a Expr, f: &mut impl FnMut(SubPart<'a>)) {
                     CallArg::Positional(x)
                     | CallArg::Keyword { value: x, .. }
                     | CallArg::Spread(x)
-                    | CallArg::KwSpread(x) => f(SubPart::Plain(x)),
+                    | CallArg::KwSpread(x)
+                    | CallArg::VariadicSpread(x) => f(SubPart::Plain(x)),
                     CallArg::Variadic(xs) => {
                         for x in xs {
                             f(SubPart::Plain(x));

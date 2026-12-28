@@ -1,0 +1,14 @@
+# variadic_spread_error.ar — `... = *xs` の要素の型は、`...` の型に合わなければならない
+#
+# 期待されるエラー（静的）:
+#   StaticTypeError: the variadic argument of 'total' expects 'int' but got 'str'
+
+fn total(let ...: int) -> int:
+    mut s = 0
+    if local::args is not None:
+        for v in local::args:
+            s += v
+    return s
+
+let names = ["ann", "bob"]
+print(total(... = *names))           # ⛔ str の列は渡せない

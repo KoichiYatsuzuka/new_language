@@ -92,7 +92,7 @@ fn render(e: &Expr, short: bool) -> Option<String> {
                     CallArg::Keyword { name, value } => format!("{name} = {}", text(value)?),
                     CallArg::Spread(e) => format!("*{}", text(e)?),
                     CallArg::KwSpread(e) => format!("**{}", text(e)?),
-                    CallArg::Variadic(_) => other()?,
+                    CallArg::Variadic(_) | CallArg::VariadicSpread(_) => other()?,
                 })
             })
             .collect::<Option<Vec<_>>>()

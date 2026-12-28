@@ -184,6 +184,7 @@ fn call_args_list(args: &[CallArg]) -> Value {
                 CallArg::KwSpread(expr) => {
                     ns("CallArgKwSpread", vec![("expr", expr_to_value(expr))])
                 }
+                CallArg::VariadicSpread(expr) => ns("CallArgVariadicSpread", vec![("expr", expr_to_value(expr))]),
                 CallArg::Variadic(exprs) => ns(
                     "CallArgVariadic",
                     vec![("exprs", Value::List(crate::interpreter::ListRef::new(

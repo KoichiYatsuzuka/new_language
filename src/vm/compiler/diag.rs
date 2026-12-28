@@ -135,6 +135,7 @@ pub(super) fn has_named_args(args: &[CallArg]) -> bool {
                 a,
                 CallArg::Keyword { .. }
                     | CallArg::Variadic(_)
+                    | CallArg::VariadicSpread(_)
                     | CallArg::Spread(_)
                     | CallArg::KwSpread(_)
             )

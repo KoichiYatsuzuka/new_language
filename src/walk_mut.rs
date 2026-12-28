@@ -78,7 +78,7 @@ pub(crate) fn each_expr_part_mut(expr: &mut Expr, f: &mut impl FnMut(PartMut<'_>
             f(P::Expr(func));
             for arg in args {
                 match arg {
-                    CallArg::Positional(x) | CallArg::Keyword { value: x, .. } | CallArg::Spread(x) | CallArg::KwSpread(x) => f(P::Expr(x)),
+                    CallArg::Positional(x) | CallArg::Keyword { value: x, .. } | CallArg::Spread(x) | CallArg::KwSpread(x) | CallArg::VariadicSpread(x) => f(P::Expr(x)),
                     CallArg::Variadic(xs) => xs.iter_mut().for_each(|x| f(P::Expr(x))),
                 }
             }

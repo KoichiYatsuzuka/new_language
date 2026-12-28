@@ -3,7 +3,7 @@
 // ⚠ **FFI 境界検査の表示情報（`ffi_call_info`）を落とすと VM 経路だけ素通りする**（#22-a と同型）。
 // ⚠ native の `mut` ポインタ書き戻しは**引数式が有るコンパイル時に**先を決めて副表へ置く（#48）。
 
-use crate::ast::{ArgSource, CallArg, Expr, Resolution, Stmt, KW_SPREAD_ARG_KEY, SPREAD_ARG_KEY};
+use crate::ast::{ArgSource, CallArg, Expr, Resolution, Stmt};
 use crate::interpreter::{FastBuiltin, FastMethod};
 use crate::token::Span;
 use crate::type_check::InferredType;
@@ -327,26 +327,18 @@ impl Compiler {
                     names.push(Some(name.clone()));
                     any_named = true;
                 }
-                // ★ `f(*xs)` / `f(**d)` — **番兵名で運ぶ**（新しい op を足さない）。
-                //   展開元をそのまま 1 つの引数として push し、名前に `"*"` / `"**"` を
-                //   付ける。束縛の直前に `expand_spread_args` が位置/キーワード引数列へ
+                // ★ `f(*xs)` / `f(**d)` / `f(... = *xs)` — **番兵名で運ぶ**（新しい op を足さない）。
+                //   展開元をそのまま 1 つの引数として push し、名前に `"*"` / `"**"` / `"...*"` を
+                //   付ける。束縛の直前に `expand_spread_args` が位置/キーワード引数列・可変長引数へ
                 //   展開して番兵を消す（ツリーウォークと同じ `expand_spread_into` を通る）。
                 //   ⚠ 既存の `CallKw` 経路にそのまま乗るので、バイトコードの形は変わらない。
-                CallArg::Spread(e) => {
+                CallArg::Spread(e) | CallArg::KwSpread(e) | CallArg::VariadicSpread(e) => {
                     // 展開した要素が `mut` の値かは、展開元と同じ（`expand_spread_into`）
                     if self.arg_is_mutable(e) {
                         mask |= mut_arg_bit(i);
                     }
                     self.compile_expr(e)?;
-                    names.push(Some(SPREAD_ARG_KEY.to_string()));
-                    any_named = true;
-                }
-                CallArg::KwSpread(e) => {
-                    if self.arg_is_mutable(e) {
-                        mask |= mut_arg_bit(i);
-                    }
-                    self.compile_expr(e)?;
-                    names.push(Some(KW_SPREAD_ARG_KEY.to_string()));
+                    names.push(arg.spread_key().map(str::to_string));
                     any_named = true;
                 }
                 CallArg::Variadic(exprs) => {

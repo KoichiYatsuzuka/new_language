@@ -22,7 +22,8 @@ const SAMPLES: &str = concat!(
 fn type_matches(v: &Value, ty: MetaType) -> bool {
     match (ty, v) {
         (MetaType::Str, Value::Str(_)) | (MetaType::Int, Value::Int(_)) | (MetaType::Bool, Value::Bool(_)) => true,
-        (MetaType::Code, Value::Code(_)) | (MetaType::Type | MetaType::OptionType, Value::Type(_)) | (MetaType::OptionType, Value::None) => true,
+        (MetaType::Code, Value::Code(_)) | (MetaType::Type | MetaType::OptionType, Value::Type(_)) | (MetaType::OptionType | MetaType::OptionCode, Value::None) => true,
+        (MetaType::OptionCode, Value::Code(_)) => true,
         (MetaType::Meta(kind), v) => crate::interpreter::ops::typecheck::runtime_type_name(v) == kind.to_string(),
         (MetaType::Names, Value::List(items)) => items.borrow().iter().all(|v| type_matches(&v, MetaType::Str)),
         (MetaType::Ints, Value::List(items)) => items.borrow().iter().all(|v| type_matches(&v, MetaType::Int)),

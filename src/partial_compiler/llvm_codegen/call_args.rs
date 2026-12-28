@@ -69,7 +69,7 @@ pub(super) fn positional_args_with(params: &[Param], args: &[CallArg], fills: im
         let (at, e) = match a {
             CallArg::Positional(e) => (i, e),
             CallArg::Keyword { name, value } => (params.iter().position(|p| distinct_names::shown_name(&p.name) == name)?, value),
-            CallArg::Variadic(_) | CallArg::Spread(_) | CallArg::KwSpread(_) => return None,
+            CallArg::Variadic(_) | CallArg::Spread(_) | CallArg::KwSpread(_) | CallArg::VariadicSpread(_) => return None,
         };
         let slot = given.get_mut(at)?;
         if slot.is_some() {

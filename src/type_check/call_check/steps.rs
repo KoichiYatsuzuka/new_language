@@ -30,6 +30,12 @@ impl TypeChecker {
                         spread_elems.push((**v).clone());
                     }
                 }
+                // `f(... = *xs)`: `xs` の要素の型のリストとして登録する（`None` は何も渡さないのと同じなので外す）
+                CallArg::VariadicSpread(e) => {
+                    let ty = self.infer(e);
+                    let elem = variadic::variadic_spread_elem(self, &ty, e);
+                    arg_data.push((Some("...".to_string()), InferredType::ListOf(Box::new(elem))));
+                }
                 // 可変長引数: 各要素の型を推論し、リスト型として "..." キーで登録
                 //
                 // ⚠⚠ **以前は「全要素が同じ型のときだけ `list[T]`、混ざったら素の `list`」**

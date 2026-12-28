@@ -48,6 +48,8 @@ pub enum MetaType {
     Type,
     /// 型の値か、注釈が無ければ `None`（`self` の仮引数の `.type`）。
     OptionType,
+    /// `Code` か、無ければ `None`（仮引数の `.default`）。
+    OptionCode,
     Meta(MetaKind),
     /// `list[str]`
     Names,
@@ -68,6 +70,7 @@ impl MetaType {
             MetaType::Code => InferredType::Code,
             MetaType::Type => InferredType::TypeVal,
             MetaType::OptionType => InferredType::Union(vec![InferredType::TypeVal, InferredType::None]),
+            MetaType::OptionCode => InferredType::Union(vec![InferredType::Code, InferredType::None]),
             MetaType::Meta(kind) => InferredType::Meta(kind),
             MetaType::Names => InferredType::ListOf(Box::new(InferredType::Str)),
             MetaType::Ints => InferredType::ListOf(Box::new(InferredType::Int)),
@@ -149,6 +152,7 @@ pub const META_MEMBERS: &[MetaMember] = &[
     element("type", &[Param], MetaType::OptionType, "仮引数の型（`self` は `None`）"),
     element("mutable", &[Param], MetaType::Bool, "`mut` か"),
     element("has_default", &[Param], MetaType::Bool, "既定値を持つか"),
+    element("default", &[Param], MetaType::OptionCode, "既定値の式（無ければ `None`）"),
     element("variadic", &[Param], MetaType::Bool, "可変長（`...`）か"),
     element("code", &[Condition], MetaType::Code, "確かめる式"),
     element("text", &[Condition], MetaType::Str, "書いたままの条件"),

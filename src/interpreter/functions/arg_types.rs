@@ -26,8 +26,8 @@ type Evaled = (Option<String>, Value, bool);
 
 /// 引数の列に、展開（`*xs` / `**d`）の印があるか（`Interpreter::expand_spread_args` で広げる前に見る）。
 pub(crate) fn has_spread_key(evaled: &[Evaled]) -> bool {
-    use crate::ast::{KW_SPREAD_ARG_KEY, SPREAD_ARG_KEY};
-    evaled.iter().any(|(k, ..)| matches!(k.as_deref(), Some(SPREAD_ARG_KEY | KW_SPREAD_ARG_KEY)))
+    use crate::ast::{KW_SPREAD_ARG_KEY, SPREAD_ARG_KEY, VARIADIC_SPREAD_ARG_KEY};
+    evaled.iter().any(|(k, ..)| matches!(k.as_deref(), Some(SPREAD_ARG_KEY | KW_SPREAD_ARG_KEY | VARIADIC_SPREAD_ARG_KEY)))
 }
 
 /// 注釈を読むまでもなく合うと分かる値か（よくある型）。

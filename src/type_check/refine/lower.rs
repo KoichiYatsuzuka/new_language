@@ -729,7 +729,7 @@ impl Lower<'_> {
                         CallArg::Positional(e)
                         | CallArg::Keyword { name: _, value: e }
                         | CallArg::Spread(e)
-                        | CallArg::KwSpread(e) => self.expr(e),
+                        | CallArg::KwSpread(e) | CallArg::VariadicSpread(e) => self.expr(e),
                         CallArg::Variadic(es) => es.iter_mut().for_each(|e| self.expr(e)),
                     }
                 }
@@ -930,7 +930,7 @@ pub(super) fn replace_names(e: &mut Expr, f: &dyn Fn(&str) -> Option<Expr>) {
             }
             for a in args {
                 match a {
-                    CallArg::Positional(e) | CallArg::Keyword { name: _, value: e } | CallArg::Spread(e) | CallArg::KwSpread(e) => replace_names(e, f),
+                    CallArg::Positional(e) | CallArg::Keyword { name: _, value: e } | CallArg::Spread(e) | CallArg::KwSpread(e) | CallArg::VariadicSpread(e) => replace_names(e, f),
                     CallArg::Variadic(es) => es.iter_mut().for_each(|e| replace_names(e, f)),
                 }
             }

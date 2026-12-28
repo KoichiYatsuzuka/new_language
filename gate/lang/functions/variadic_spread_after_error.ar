@@ -1,0 +1,6 @@
+# variadic_spread_after_error.ar — `... = *xs` の後に値は書けない（metafn_env_plan.md 6-3・2026-12-29）
+fn total(let ...: int) -> int:
+    return 0
+
+let xs = [1, 2]
+total(... = *xs, 1)                     # expect: parse - "must be the only value"

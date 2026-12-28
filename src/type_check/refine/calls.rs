@@ -207,7 +207,7 @@ impl<'a> Flow<'a> {
             let (name, loose, exprs) = match a {
                 CallArg::Positional(e) => (None, false, std::slice::from_ref(e)),
                 CallArg::Keyword { name, value } => (Some(name.as_str()), false, std::slice::from_ref(value)),
-                CallArg::Spread(e) | CallArg::KwSpread(e) => (None, true, std::slice::from_ref(e)),
+                CallArg::Spread(e) | CallArg::KwSpread(e) | CallArg::VariadicSpread(e) => (None, true, std::slice::from_ref(e)),
                 CallArg::Variadic(es) => (None, true, &es[..]),
             };
             for expr in exprs {

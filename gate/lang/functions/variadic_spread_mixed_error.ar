@@ -1,0 +1,6 @@
+# variadic_spread_mixed_error.ar — `... = *xs` は、ほかの値と並べて書けない（`... = *[1, *xs]` と書く・metafn_env_plan.md 6-3・2026-12-29）
+fn total(let ...: int) -> int:
+    return 0
+
+let xs = [1, 2]
+total(... = 1, *xs)                     # expect: parse - "must be the only value"

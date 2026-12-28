@@ -1,0 +1,35 @@
+# variadic_spread_error.ar — `f(... = *xs)` で渡せないもの（metafn_env_plan.md 6-3・2026-12-29）
+#
+# 対になる正常系: variadic_spread.ar
+
+fn total(let ...: int) -> int:
+    return 0
+fn plain(let a: int = 1) -> int:
+    return a
+fn count[T](let ...: T) -> int:
+    return 0
+fn pick(let a: int) -> int:
+    return 1
+fn pick(let a: int, let b: int) -> int:
+    return 2
+class Acc:
+    let n: int
+    fn get(self) -> int:
+        return self.n
+
+let xs = [1, 2]
+let names: Option[list[str]] = None
+total(... = *5)                         # expect: static SpreadArgNotIterable
+total(... = *["a"])                     # expect: static CallArgTypeMismatch "variadic argument"
+total(... = *names)                     # expect: static CallArgTypeMismatch "variadic argument"
+count[int](... = *["a"])                # expect: static CallArgTypeMismatch "variadic argument"
+count[int](... = "a")                   # expect: static CallArgTypeMismatch "variadic argument"
+total(*xs, ... = *missing)              # expect: static UndefinedName
+
+# `...` を持たない関数へは渡せない。⚠ 以前は、渡した値が黙って捨てられた（open_bugs.md #12・2026-12-29）
+plain(... = *xs)                        # expect: static UnknownKeywordArg "..."
+plain(... = 1)                          # expect: static UnknownKeywordArg "..."
+pick(1, ... = 1)                        # expect: static UnknownKeywordArg "..."
+Acc(1).get(... = 1)                     # expect: static UnknownKeywordArg "..."
+Acc(1, ... = 1)                         # expect: static UnknownKeywordArg "..."
+print(... = *xs)                        # expect: static UnknownKeywordArg "..."

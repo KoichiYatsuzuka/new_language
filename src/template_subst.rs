@@ -316,6 +316,7 @@ pub(crate) fn subst_call_arg(arg: &CallArg, type_map: &HashMap<String, String>) 
         }
         CallArg::Spread(e) => CallArg::Spread(subst_expr(e, type_map)),
         CallArg::KwSpread(e) => CallArg::KwSpread(subst_expr(e, type_map)),
+        CallArg::VariadicSpread(e) => CallArg::VariadicSpread(subst_expr(e, type_map)),
     }
 }
 

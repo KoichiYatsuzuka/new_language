@@ -248,7 +248,7 @@ pub(crate) fn in_expr(r: &mut impl Rewriter, expr: &mut Expr) {
             }
             for a in args {
                 match a {
-                    CallArg::Positional(x) | CallArg::Keyword { value: x, .. } | CallArg::Spread(x) | CallArg::KwSpread(x) => in_expr(r, x),
+                    CallArg::Positional(x) | CallArg::Keyword { value: x, .. } | CallArg::Spread(x) | CallArg::KwSpread(x) | CallArg::VariadicSpread(x) => in_expr(r, x),
                     CallArg::Variadic(xs) => {
                         for x in xs {
                             in_expr(r, x);
