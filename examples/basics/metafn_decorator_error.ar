@@ -12,7 +12,7 @@
 # ⚠ 成功例は `metafn.ar` の「装飾子」「クラス本体への配置」「引数を取る装飾子」。
 #
 # 期待されるエラー:
-#   ParseError: `!` decorators can only be applied to a class, function, field or
+#   ParseError: `!` decorators can only be applied to a class, enum, function, field or
 #               variable binding, got `Expr`
 
 !log_calls

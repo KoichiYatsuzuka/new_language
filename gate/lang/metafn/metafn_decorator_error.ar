@@ -12,12 +12,12 @@
 # ⚠ 成功例は `metafn.ar` の「装飾子」「クラス本体への配置」「引数を取る装飾子」。
 #
 # 期待されるエラー:
-#   ParseError: `!` decorators can only be applied to a class, function, field or
+#   ParseError: `!` decorators can only be applied to a class, enum, function, field or
 #               variable binding, got `Expr`
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_decorator_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 !log_calls
-print("これは宣言ではない")   # expect: parse - "`!` decorators can only be applied to a class, function, fie"
+print("これは宣言ではない")   # expect: parse - "`!` decorators can only be applied to a class, enum, functio"
 
 print("unreachable")

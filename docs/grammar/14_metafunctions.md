@@ -322,6 +322,7 @@ print(Point_info)     # 2
 | `.template_params` | `meta_class` / `meta_function` | テンプレート型パラメータの列（`meta_template_param`・`.name` / `.constraints`） |
 | `.bases` | `meta_class` | 実装する trait の名前の列 |
 | `.variants` | `meta_class`（enum） | メンバーの名前の列 |
+| `.variant_values` | `meta_class`（enum） | メンバーの値（`int`）の列（`.variants` と同じ並び）。書いていない値は、前の値の次の番号。値の式が実行時の名前を読むなら `MetaError` |
 | `.type` | `meta_member` / `meta_instance` | 型（型の値） |
 | `.mutable` / `.has_default` | `meta_member` | `bool`（既定値そのものはまだ取れない） |
 | `.declared_at` | `meta_class` / `meta_function` / `meta_member` | 宣言の位置（`meta_location`・`.file` / `.line` / `.col`） |
@@ -467,7 +468,7 @@ print(xs, maybe)      # [1, 2] None
 
 - 対象は**第一引数**として渡ります。値は `^対象` と同じメタ情報です。第一引数の型に合わない種別の宣言に付けると静的なエラーです。
   ほかの仮引数があるなら、既定値が要ります（値を渡すときは [7.3](#73-引数を取る装飾子装飾子ファクトリ)）。
-- 付けられる対象は **クラス・関数・クラスのフィールド・変数の束縛**です（それ以外は `ParseError`）。
+- 付けられる対象は **クラス・`enum`・関数・クラスのフィールド・変数の束縛**です（それ以外は `ParseError`）。
 - 装飾子に使えるのは配置メタ関数（`exprconst !fn`）、またはメタ関数が返したクロージャです
   （宣言されていない名前・呼べないものは `MetaError`）。
 - 重ねたときは**内側（下）から**適用します。内側の装飾子が宣言を 1 つに保たなかった（2 つの文を置いた）とき、

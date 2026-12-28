@@ -285,7 +285,7 @@ impl Parser {
         let target = if in_class { self.parse_class_stmt()? } else { self.parse_stmt()? };
         if !is_decoratable(&target) {
             return Err(format!(
-                "`!` decorators can only be applied to a class, function, field or \
+                "`!` decorators can only be applied to a class, enum, function, field or \
                  variable binding, got `{}`",
                 crate::stmt_walk::stmt_kind_of(&target)
             ));
@@ -386,6 +386,7 @@ fn is_decoratable(stmt: &Stmt) -> bool {
         Stmt::ClassDef { .. }
             | Stmt::FnDef { .. }
             | Stmt::GenDef { .. }
+            | Stmt::EnumDef { .. }
             | Stmt::Field { .. }
             | Stmt::Let(..)
             | Stmt::Mut(..)

@@ -1,0 +1,13 @@
+# 実行時に決まる値を持つ enum の `.variant_values` は、展開のときに読めない（metafn_env_plan.md 3-2）
+# expect-file: expand MetaError "MetaError: while expanding 'show': 'pick' is declared at run time"
+fn pick() -> int:
+    return 3
+
+enum Level:
+    Low = pick()
+
+exprconst !fn show(m: meta_class) -> None:
+    print(m.variant_values)
+    quote code:
+
+show(^Level)

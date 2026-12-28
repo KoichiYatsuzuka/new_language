@@ -427,13 +427,19 @@ impl Interpreter {
         name: &str,
         variants: &[(String, Option<Expr>)],
     ) -> Result<ExecResult, String> {
+        let values = self.enum_values(variants)?;
+        let enum_cls = self.build_enum_classes(name, values);
+        self.declare_var(name.to_string(), Var::new(Value::Class(crate::interpreter::PtRef::new(enum_cls)), false));
+        Ok(ExecResult::Normal)
+    }
+
+    /// `enum` のメンバーの名前と値。明示の値は、ここで評価する。
+    pub(crate) fn enum_values<'a>(&mut self, variants: &'a [(String, Option<Expr>)]) -> Result<Vec<(&'a str, i64)>, String> {
         let mut values = Vec::with_capacity(variants.len());
         for (variant, value) in variants {
             values.push((variant.as_str(), value.as_ref().map(|e| self.eval_definition_expr(e)).transpose()?));
         }
-        let enum_cls = self.build_enum_classes(name, values)?;
-        self.declare_var(name.to_string(), Var::new(Value::Class(crate::interpreter::PtRef::new(enum_cls)), false));
-        Ok(ExecResult::Normal)
+        numbered(self, values)
     }
 
     /// 関数の中の `enum` 用（VM の `Op::EnumDef`〔#68〕・生成コードの `FORM_ENUM`）。`Name` クラスを**値として返す**
@@ -443,7 +449,8 @@ impl Interpreter {
         name: &str,
         variants: Vec<(&str, Option<Value>)>,
     ) -> Result<Value, String> {
-        Ok(Value::Class(crate::interpreter::PtRef::new(self.build_enum_classes(name, variants)?)))
+        let values = numbered(self, variants)?;
+        Ok(Value::Class(crate::interpreter::PtRef::new(self.build_enum_classes(name, values))))
     }
 
     /// `enum` 定義から、メンバーのクラスと `Name` クラスの 2 つを組み立てて `Name` クラスを返す（#68）。
@@ -469,31 +476,12 @@ impl Interpreter {
     fn build_enum_classes(
         &mut self,
         name: &str,
-        variants: Vec<(&str, Option<Value>)>,
-    ) -> Result<Rc<crate::interpreter::ClassValue>, String> {
+        values: Vec<(&str, i64)>,
+    ) -> Rc<crate::interpreter::ClassValue> {
         // ⚠ ここで `declare_var` はしない（#68）。記憶域は呼び出し元が決める。
-        // 各バリアントの値を計算する（クラスは `built_in_types::enum_class` が作る）
-        let mut values: Vec<(&str, i64)> = Vec::with_capacity(variants.len());
-        let mut next_value: i64 = 0;
-        for (variant_name, value) in variants {
-            let int_val = match value {
-                None => next_value,
-                Some(Value::Int(n)) => n,
-                Some(other) => {
-                    return Err(format!(
-                        "TypeError: enum variant '{}' value must be int, got '{}'",
-                        variant_name,
-                        self.type_name(&other)
-                    ))
-                }
-            };
-            next_value = int_val + 1;
-            values.push((variant_name, int_val));
-        }
-
         let module_name = self.global_module_names.get(self.cur_globals as usize).cloned().flatten();
         let desc = || crate::interpreter::value::ClassPtr::new_user(name);
-        Ok(crate::interpreter::built_in_types::enum_class(name, (desc(), desc()), module_name, values.into_iter()))
+        crate::interpreter::built_in_types::enum_class(name, (desc(), desc()), module_name, values.into_iter())
     }
 
     /// クラスのメソッドの `__qualname__`（`C.m`・python_builtins_plan.md のタスク 1-14）。
@@ -782,4 +770,26 @@ fn reject_unexpanded_member_decorators(
         }
     }
     Ok(())
+}
+
+/// 評価した明示の値から、全部のメンバーの値を決める（書いていなければ、前の値の次の番号）。
+fn numbered<'a>(interp: &Interpreter, variants: Vec<(&'a str, Option<Value>)>) -> Result<Vec<(&'a str, i64)>, String> {
+    let mut values: Vec<(&str, i64)> = Vec::with_capacity(variants.len());
+    let mut next_value: i64 = 0;
+    for (variant_name, value) in variants {
+        let int_val = match value {
+            None => next_value,
+            Some(Value::Int(n)) => n,
+            Some(other) => {
+                return Err(format!(
+                    "TypeError: enum variant '{}' value must be int, got '{}'",
+                    variant_name,
+                    interp.type_name(&other)
+                ))
+            }
+        };
+        next_value = int_val + 1;
+        values.push((variant_name, int_val));
+    }
+    Ok(values)
 }

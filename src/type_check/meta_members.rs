@@ -28,6 +28,7 @@ pub enum Projection {
     TemplateParams,
     Bases,
     Variants,
+    VariantValues,
     Type,
     Mutable,
     HasDefault,
@@ -48,6 +49,8 @@ pub enum MetaType {
     Meta(MetaKind),
     /// `list[str]`
     Names,
+    /// `list[int]`
+    Ints,
     /// 種別 1 つのメタ情報の列。
     ListOf(MetaKind),
 }
@@ -65,6 +68,7 @@ impl MetaType {
             MetaType::OptionType => InferredType::Union(vec![InferredType::TypeVal, InferredType::None]),
             MetaType::Meta(kind) => InferredType::Meta(kind),
             MetaType::Names => InferredType::ListOf(Box::new(InferredType::Str)),
+            MetaType::Ints => InferredType::ListOf(Box::new(InferredType::Int)),
             MetaType::ListOf(kind) => InferredType::ListOf(Box::new(InferredType::Meta(kind))),
         }
     }
@@ -127,6 +131,7 @@ pub const META_MEMBERS: &[MetaMember] = &[
     projection("static_fields", &[Class], P::StaticFields, MetaType::ListOf(Member), "`const` / `static mut` フィールドの列"),
     projection("bases", &[Class], P::Bases, MetaType::Names, "継ぐ trait の名前の列"),
     projection("variants", &[Class], P::Variants, MetaType::Names, "enum のメンバーの名前の列"),
+    projection("variant_values", &[Class], P::VariantValues, MetaType::Ints, "enum のメンバーの値の列（`.variants` と同じ並び）"),
     projection("template_params", &[Function, Class], P::TemplateParams, MetaType::ListOf(TemplateParam), "テンプレートの型パラメータの列"),
     projection("type", &[Instance, Member], P::Type, MetaType::Type, "型"),
     projection("mutable", &[Member], P::Mutable, MetaType::Bool, "`mut` か"),

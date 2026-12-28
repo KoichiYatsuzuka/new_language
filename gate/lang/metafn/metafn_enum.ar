@@ -1,0 +1,68 @@
+# enum に付ける `!装飾子` と、メンバーの値 `.variant_values`（metafn_env_plan.md 3-2・D-8）
+from ...lib.check import check_eq
+import metafn_enum_mods.colors as colors
+
+const BASE = 10
+
+exprconst !fn from_value(m: meta_class) -> None:
+    let head = code:
+        fn <! m.name + "_from_value" !>(let v: int) -> <! m.name !>:
+    mut body = code:
+    for n in m.variants:
+        body = body + code:
+            if v == <! m.name !>.<! n !>.value:
+                return <! m.name !>.<! n !>
+    let last = code:
+        raise ValueError(str(v))
+    quote m.code() + head + (body + last).indent()
+
+exprconst !fn count_of(m: meta_class) -> None:
+    quote m.code() + code:
+        const <! m.name + "_COUNT" !> = <! len(m.variants) !>
+
+!count_of
+enum Size:
+    Small
+    Large
+
+check_eq(Size_COUNT, 2, "count_of")
+
+!from_value
+enum Color:
+    "色"
+    Red
+    Green = 5
+    Blue
+    Base = BASE * 2 + 1
+    Next
+    Low = -3
+    Last
+
+check_eq(Color_from_value(5) == Color.Green, True, "from_value")
+check_eq(Color_from_value(6) == Color.Blue, True, "from_value of an automatic value")
+
+# 値は、書いた値か、前の値の次の番号。前の `const` も読める
+exprconst !fn table(m: meta_class, name: str) -> None:
+    let names: list[str] = m.variants
+    let values: list[int] = m.variant_values
+    mut entries = code:
+    mut first = True
+    for i in range(len(names)):
+        let entry = code:
+            <! literal(names[i]) !>: <! values[i] !>
+        if first:
+            entries = entry
+            first = False
+        else:
+            entries = code:
+                <! entries !>, <! entry !>
+    quote code:
+        let <! name !> = {<! entries !>}
+
+table(^Color, "color_values")
+check_eq(color_values, {"Red": 0, "Green": 5, "Blue": 6, "Base": 21, "Next": 22, "Low": -3, "Last": -2}, "variant_values")
+check_eq([Color.Base.value, Color.Next.value, Color.Last.value], [21, 22, -2], "the same values at run time")
+
+# import したモジュールの enum（装飾子もモジュールのもの）
+check_eq(colors.Shade_names(), ["Dark", "Light"], "a decorated enum of a module")
+check_eq(colors.Shade.Light.value, 4, "its values")

@@ -28,9 +28,9 @@ use super::objects::NamespaceData;
 /// 射影を引く（参考B・D12）。
 ///
 /// ⚠⚠ **`match` は網羅**。射影を足すとここが止まる。`_ =>` を書かないこと。
-/// `interp` は前の文を読むため（`.conditions` のタグとクラス）。
+/// `interp` は前の文を読むため（`.conditions` のタグとクラス）と、書いた値を評価するため（`.variant_values`）。
 /// ⚠ 種別と噛み合わない射影は **`Err`**。空リストを返すと「0 個」と読めて間違いが通る。
-pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>, p: Projection, interp: &crate::interpreter::Interpreter) -> Result<Value, String> {
+pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>, p: Projection, interp: &mut crate::interpreter::Interpreter) -> Result<Value, String> {
     match p {
         Projection::Name => Ok(Value::str(m.name.as_str())),
         Projection::Kind => Ok(Value::str(m.kind.name())),
@@ -71,6 +71,7 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
         Projection::Variants => Ok(list(
             variants_of(m)?.iter().map(|(n, _)| Value::str(n.as_str())).collect(),
         )),
+        Projection::VariantValues => Ok(list(interp.enum_values(variants_of(m)?)?.into_iter().map(|(_, v)| Value::Int(v)).collect())),
 
         Projection::Type => binding_or_field_type(m),
         Projection::Mutable => Ok(Value::Bool(matches!(field_of(m)?.0, FieldKind::Mut))),
