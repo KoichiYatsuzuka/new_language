@@ -420,10 +420,11 @@ pub fn build(entry: &Path, out: &Path, runtime: Option<&RuntimeFiles>, target: T
             }
             format!("Error: cannot write to '{}': {e}", out.display())
         })?;
-    // 起動用 exe と付属 DLL。隣に写してから名前を変える（前に作ったものを置き換える。走っている exe は置き換えられずエラー）
+    // 起動用 exe と付属 DLL。隣に写してから名前を変える（前に作ったものを置き換える。走っている exe は置き換えられずエラー）。
+    // 実行の許可は、部品のものに頼らずに付ける: Windows で展開してから写した部品には無い（8-9）
     for (from, to) in &copies {
         let tmp = to.with_extension(format!("{}.tmp", std::process::id()));
-        std::fs::copy(from, &tmp).and_then(|_| std::fs::rename(&tmp, to)).map_err(|e| {
+        std::fs::copy(from, &tmp).and_then(|_| linker::allow_to_run(&tmp)).and_then(|()| std::fs::rename(&tmp, to)).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             format!("Error: cannot write '{}': {e}", to.display())
         })?;

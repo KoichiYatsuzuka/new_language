@@ -11,13 +11,14 @@
 見るもの（`--parts`・既定は全部）:
   arcs   gate/arc_modules.txt のモジュールを、この機械の arrow で `--compile` する（ほかの部分の前に要る）
   gate   gate/ のテスト: 正常系は exit 0 で診断 0 件、`_error` / `_warning` は `# expect:` のとおり（scripts/gate_judge.ps1 と同じ規則）
+  cli    `--compile`・`--standalone` などが、だめな引数と足りない部品を断るか（cli_errors.py・一覧は gate/cli/build_errors.txt）
   goal1  正常系のうち外部言語が Python だけのものまでを `--standalone` でビルドし、ソースを消し、環境を絞って走らせ、
          `arrow <テスト>.ar` と exit・stdout・stderr が同じか（scripts/standalone_gate.ps1 と同じ規則）
   goal2  同じことを `--standalone-exe`（1 つの exe）で
 
 - Python 3.8 以降の標準ライブラリだけで動く（Linux・macOS・Windows）。Windows の「毎回」のゲートは今までどおり scripts/gates_every_time.ps1。
 - 外部言語のテストは、その言語の道具がこの機械に無ければ飛ばし、理由ごとに数える（黙って通さない）。
-- 最後の行: `PLATFORM-GATE (<OS>-<CPU>): arcs a/b, gate c/d, goal1 e/f, goal2 g/h`。落ちたものがあれば exit 1（KNOWN は除く）。
+- 最後の行: `PLATFORM-GATE (<OS>-<CPU>): arcs a/b, gate c/d, cli e/f, goal1 g/h, goal2 i/j`。落ちたものがあれば exit 1（KNOWN は除く）。
 - 結果の一覧は `--out`（既定 target/platform_gate）の report_<部分>.txt。
 """
 import argparse
@@ -36,6 +37,7 @@ import sysconfig
 import tempfile
 import time
 
+import cli_errors
 import made_programs
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -446,6 +448,9 @@ class Gate:
         self.ref.update(zip(rest, parallel(rest, self.a.jobs, self.run_test)))
         self.report("gate", [(r, judge(r, *self.ref[r])) for r in chosen], skipped)
 
+    def cli(self):
+        self.report("cli", cli_errors.run_cases(self.exe))
+
     def make(self, n):
         """目標 n のプログラムを相手 `--target` 向けに作り、`--make` のフォルダに置く（判定はしない・8-1）"""
         part = f"goal{n}"
@@ -805,7 +810,7 @@ NO_PYTHON = {"AR_PY_NO_REGISTRY": "1"} if WINDOWS else {"AR_PYTHON_LIB": "/nonex
 def main():
     ap = argparse.ArgumentParser(formatter_class=argparse.RawDescriptionHelpFormatter, description=__doc__)
     ap.add_argument("--bin", required=True, help="arrow と付属のファイルのあるフォルダ")
-    ap.add_argument("--parts", default="arcs,gate,goal1,goal2")
+    ap.add_argument("--parts", default="arcs,gate,cli,goal1,goal2")
     ap.add_argument("--only", default="", help="テストの相対パス（/ 区切り）の正規表現")
     ap.add_argument("--fast-arcs", action="store_true", help="--only のとき、もうある .arc を作り直さない")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2)))
@@ -836,7 +841,7 @@ def main():
         if sys.platform == "darwin":
             g.files()
         for part in a.parts.split(","):
-            {"arcs": g.arcs, "gate": g.gate, "goal1": lambda: g.goal(1), "goal2": lambda: g.goal(2)}[part]()
+            {"arcs": g.arcs, "gate": g.gate, "cli": g.cli, "goal1": lambda: g.goal(1), "goal2": lambda: g.goal(2)}[part]()
     finally:
         shutil.rmtree(g.logs, ignore_errors=True)
     print(f"PLATFORM-GATE ({HERE}): {', '.join(g.summary)}")

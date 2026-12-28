@@ -313,7 +313,7 @@ pub const ALL_STMT_KINDS: &[&str] = &[
     "ClassDef", "TraitDef", "ProtocolDef", "Field", "NewTypeDef", "EnumDef", "Try", "Raise",
     // メタ関数（コンパイル時展開・タスク 1-1）。成功例は `examples/basics/metafn.ar`。
     // ⚠ 観測は**展開前**の AST（`lib.rs` で展開より先に早期 return する）。展開後は消える。
-    "MetaFnDef", "Quote", "MetaDecorated",
+    "MetaFnDef", "Quote", "MetaDecorated", "TagDef",
     "Import", "FromImport", "AsyncAssign", "BreakPoint", "DebugLet", "EventSubscribe",
     "EventUnsubscribe",
 ];
@@ -324,7 +324,7 @@ pub const ALL_EXPR_KINDS: &[&str] = &[
     "CodeBlock", "MetaInfo",
     "TraitAccess", "BinOp", "UnaryOp", "Call", "TemplateInstantiate", "Subscript", "Slice", "Dict",
     "Tuple", "Set", "Block", "IfExpr", "ForExpr", "WhileExpr", "MatchExpr", "Cast", "IsType",
-    "MustBe", "DebugVar", "LocalVar",
+    "MustBe", "DebugVar", "LocalVar", "Dep",
 ];
 
 #[cfg(test)]
@@ -342,12 +342,12 @@ mod tests {
         for k in ALL_STMT_KINDS {
             assert!(seen.insert(*k), "duplicate stmt kind: {k}");
         }
-        assert_eq!(ALL_STMT_KINDS.len(), 40, "Stmt variant の数が変わった");
+        assert_eq!(ALL_STMT_KINDS.len(), 44, "Stmt variant の数が変わった");
         let mut seen = std::collections::HashSet::new();
         for k in ALL_EXPR_KINDS {
             assert!(seen.insert(*k), "duplicate expr kind: {k}");
         }
-        assert_eq!(ALL_EXPR_KINDS.len(), 30, "Expr variant の数が変わった");
+        assert_eq!(ALL_EXPR_KINDS.len(), 33, "Expr variant の数が変わった");
     }
 
     /// 走査が「文脈」を正しく付けることの検査（負の対照つき）。

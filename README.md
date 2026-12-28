@@ -110,14 +110,20 @@ target/release/arrow examples/basics/variable.ar
   A Linux program needs only the system's glibc and `libgcc_s`; Python 3.12's shared library is needed only by programs that use Python. Programs built by a
   packaged `arrow` (one with a `lib/` folder next to it) run on glibc 2.34 or newer; those built by an `arrow` compiled from source as above need the glibc of the
   machine that built them, or a newer one.
+- 配布された Linux 版の `arrow` で、その Linux 自身に向けて作るときに要るのは、clang と GNU ld（binutils。Ubuntu では clang と一緒に入ります）です。C のライブラリの開発用パッケージは要りません。/
+  To build for the same Linux machine, a packaged Linux `arrow` needs clang and GNU ld (binutils; Ubuntu installs it with clang), but no C development package.
 - 配布された Windows 版の `arrow`（隣に `lib/` があるもの）では、`--compile`・`--standalone`・`--standalone-exe` に要るのは clang と lld（LLVM）だけです。ソースから
   ビルドした `arrow` では、ほかに Visual Studio の C++ のビルド ツールと Windows SDK が要ります。C / C++ を import するプログラムには、どちらの `arrow` でも要ります。/
   With a packaged Windows `arrow` (one with a `lib/` folder next to it), `--compile`, `--standalone` and `--standalone-exe` need only clang and lld (LLVM). An `arrow`
   compiled from source also needs Visual Studio's C++ build tools and the Windows SDK, and so does either `arrow` for programs that import C / C++.
 - 別の OS・CPU 向けのプログラムは `--target` で作れます（例: `arrow --standalone-exe run.ar -o out --target windows-aarch64`）。要るのは clang・lld と、`arrow` のフォルダの
-  `targets/<OS>-<CPU>/` に展開した相手向けの部品（`arrow-<版>-target-<OS>-<CPU>.tar.gz`）だけです。Windows 向けに Windows SDK と Visual Studio は要らず、macOS 向けに Mac と Xcode は要りません。/
+  `targets/<OS>-<CPU>/` に展開した相手向けの部品（`arrow-<版>-target-<OS>-<CPU>.tar.gz`）だけです。Windows 向けに Windows SDK と Visual Studio は要らず、macOS 向けに Mac と Xcode は要りません。
+  部品はどの機械で作るときも同じものを使います。作る側として試験したのは、Windows x86-64（上の表の全部の相手）と Linux x86-64（Linux AArch64 向け）です。Python を使うプログラムを作るときは、
+  作る側にも Python 3.12 が要ります。Windows から Linux・macOS へ写したプログラムには、1 回だけ `chmod +x <プログラム>` が要ります。/
   `--target` builds a program for another system. It needs clang, lld and the parts for that system unpacked in `arrow`'s folder; no Windows SDK or Visual Studio is
-  needed for Windows, and no Mac or Xcode for macOS.
+  needed for Windows, and no Mac or Xcode for macOS. The parts are the same whichever machine builds. Tested build machines: Windows x86-64 (for every system in the table)
+  and Linux x86-64 (for Linux AArch64). A program that uses Python also needs Python 3.12 on the build machine. A program copied from Windows to Linux or macOS needs
+  `chmod +x <program>` once.
   macOS で動く版は、AArch64 が 11.0 以降、x86-64 が 10.12 以降です。プログラムの署名は、配る人を示さない形（ad-hoc）だけなので、ブラウザーなどで受け取った
   macOS は、はじめは開くのを止めます。広く配るときは、Mac の上で自分の証明書で署名し直してください。/ Programs for macOS run on 11.0 or newer (AArch64) and
   10.12 or newer (x86-64). They carry only an ad-hoc signature, so macOS blocks them at first when they were downloaded with a browser; sign them again with
@@ -139,6 +145,7 @@ arrow.exe --repl //対話画面起動
 arrow.exe --compile examples/interop/test_modules/physics.ar //モジュールとしてコンパイル
 arrow.exe --standalone examples/basics/variable.ar -o out //arrow.exe なしで動くプログラム out/variable.exe を作る
 arrow.exe --standalone-exe examples/apps/one_exe.ar -o out //同じプログラムを 1 つの exe out/one_exe.exe にまとめる
+arrow.exe --standalone-exe examples/apps/one_exe.ar -o out --target linux-aarch64 //Linux AArch64 で動く out/one_exe を作る（相手向けの部品が要る。上の「Windows x86-64 以外の OS と CPU」）
 ```
 
 `--standalone` は `arrow.exe` の隣にある `arrow_runtime.dll` と `arrow_launcher.exe` を出力のフォルダに写します。`--standalone-exe` は
