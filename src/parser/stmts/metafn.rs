@@ -160,12 +160,19 @@ impl Parser {
         let mut current: Vec<CodePiece> = Vec::new();
         // 行の先頭要素を読んだ位置。⚠ 展開後の診断がここを指す（タスク 2-3）。
         let mut line_span: Option<crate::token::Span> = None;
+        // ここより前のトークンは、括弧の対応を確かめてある。
+        let mut brackets_ok_until = self.pos;
 
         loop {
+            if self.pos >= brackets_ok_until {
+                // エラーの位置は今のトークンなので、誤っている括弧まで動かす。
+                brackets_ok_until = brackets_end(&self.tokens, self.pos).map_err(|(at, message)| {
+                    self.pos = at;
+                    message
+                })?;
+            }
             match self.current() {
-                Token::Eof => {
-                    return Err("unterminated `code:` block".to_string());
-                }
+                Token::Eof => return Err("unterminated `code:` block".to_string()),
                 Token::Code => {
                     return Err(
                         "`code:` blocks cannot be nested (the inner block would \
@@ -177,12 +184,6 @@ impl Parser {
                 Token::SpliceOpen => {
                     line_span.get_or_insert_with(|| self.current_span());
                     current.push(CodePiece::Splice(self.parse_splice()?));
-                }
-                // 対応する `<!` の無い `!>`。素通しすると地の文に紛れて消えるので弾く。
-                Token::SpliceClose => {
-                    return Err(
-                        "`!>` has no matching `<!` in this `code:` block".to_string(),
-                    );
                 }
                 Token::Indent => {
                     indent += 1;
@@ -207,9 +208,7 @@ impl Parser {
                     self.advance();
                 }
                 // 展開したコードでも `;` は区切りにならない（[`Parser::expect_stmt_end`]・open_bugs.md の #20）
-                Token::Semicolon => {
-                    return Err("`;` does not separate statements; write each statement on its own line".to_string());
-                }
+                Token::Semicolon => return Err("`;` does not separate statements; write each statement on its own line".to_string()),
                 Token::Newline => {
                     if !current.is_empty() {
                         lines.push(CodeLine {
@@ -292,6 +291,48 @@ impl Parser {
             ));
         }
         Ok(Stmt::MetaDecorated { decorators, spans, target: Box::new(target) })
+    }
+}
+
+/// `code:` の中の位置 `start` が開き括弧（`<!` を含む）なら、対応する閉じ括弧の次の位置を返す（括弧でなければ次の位置）。
+/// 閉じていない・種類が違う・開き括弧の無い閉じ括弧は、その括弧の位置と文面のエラーにする。
+///
+/// ⚠ 中身はパースしないので、ここで見ないと誤りが消える。字句解析は括弧の中で改行も字下げも出さないため、閉じ忘れると
+/// ファイルの残りが全部この行に入り、後ろのプログラムが走らずに exit 0 で終わった（open_bugs.md #5・2026-12-28）。
+/// 同じ理由で、括弧は 1 つの `code:` の中で閉じるしかない（続きをほかの断片に書いてもつながらない）。
+///
+/// ⚠ 括弧を見つけたときに先まで調べる。1 つずつ進めると、飲み込んだ残りにある別の `code:` や `;` のエラーが先に出る。
+fn brackets_end(tokens: &[crate::token::Spanned], start: usize) -> Result<usize, (usize, String)> {
+    let mut open: Vec<(usize, &Token)> = Vec::new();
+    for (at, spanned) in tokens.iter().enumerate().skip(start) {
+        let token = &spanned.token;
+        let opener = match token {
+            Token::LParen | Token::LBracket | Token::LBrace | Token::SpliceOpen => {
+                open.push((at, token));
+                continue;
+            }
+            Token::RParen => Token::LParen,
+            Token::RBracket => Token::LBracket,
+            Token::RBrace => Token::LBrace,
+            Token::SpliceClose => Token::SpliceOpen,
+            _ if open.is_empty() => return Ok(at + 1),
+            _ => continue,
+        };
+        match open.pop() {
+            Some((_, o)) if *o == opener => {
+                if open.is_empty() {
+                    return Ok(at + 1);
+                }
+            }
+            Some((open_at, o)) => {
+                return Err((open_at, format!("`{o}` in this `code:` block is not closed (found `{token}` instead)")));
+            }
+            None => return Err((at, format!("`{token}` has no matching `{opener}` in this `code:` block"))),
+        }
+    }
+    match open.pop() {
+        Some((open_at, o)) => Err((open_at, format!("`{o}` in this `code:` block is never closed"))),
+        None => Ok(tokens.len()),
     }
 }
 

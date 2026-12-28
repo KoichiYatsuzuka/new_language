@@ -101,6 +101,8 @@ let body = code:
 
 - 中身は**その場ではパースしません**（行ごとに字句だけを持つ）。⇒ `if cond:` のような**本体の無い断片**も
   作れます。パースは `quote` で置くときの 1 回だけです。
+- **括弧の対応だけはその場で確かめます**（メタ関数を呼ばなくても `ParseError`）。`( )` / `[ ]` / `{ }` は、開いた `code:` の
+  中で閉じます。括弧の中では改行が行の終わりにならないので、続きを別の断片に書いてつなぐことはできません。
 - **空の `Code`** は、`code:` の次の行をインデントせずに書いて作ります。
 
   ```ar
@@ -677,6 +679,8 @@ default_of(^Pair[str, int])
 | 合成された宣言の `.code()` | expand | `metafn_code_source_error.ar` |
 | メタ関数の外の `code:` | parse | `metafn_code_escape_error.ar` |
 | `code:` の入れ子 | parse | `metafn_code_nested_error.ar` |
+| `code:` の中で閉じていない括弧 | parse | `metafn_code_unclosed_bracket_error.ar` |
+| `code:` の中の種類の違う閉じ括弧・余った閉じ括弧 | parse | `metafn_code_bracket_kind_error.ar`・`metafn_code_extra_bracket_error.ar` |
 | メタ関数の外の `quote` | parse | `metafn_quote_outside_error.ar` |
 | 同じブロックの `quote` の後の文 | parse | `metafn_after_quote_error.ar` |
 | `quote` に到達しない配置メタ関数 | expand | `metafn_no_quote_error.ar` |

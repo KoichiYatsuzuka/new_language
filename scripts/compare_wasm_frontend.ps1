@@ -35,7 +35,8 @@ param(
     [int]$Jobs = 0,
     [switch]$Fresh,
     [switch]$PerFile,
-    [switch]$VerboseDiff
+    [switch]$VerboseDiff,
+    [string]$Wasm = ''   # another arrow_frontend.wasm (metafn_env.ps1 builds one into target\metafn_env)
 )
 
 $ErrorActionPreference = 'Continue'
@@ -44,7 +45,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrEmpty($Root)) { $Root = Join-Path $repo 'gate' }
 $rootDir = (Resolve-Path $Root).Path.TrimEnd('\')
 $exe  = Join-Path $repo 'target\release\arrow.exe'
-$wasm = Join-Path $repo 'crates\arrow-frontend\target\wasm32-unknown-unknown\release\arrow_frontend.wasm'
+if (-not $Wasm) { $Wasm = Join-Path $repo 'crates\arrow-frontend\target\wasm32-unknown-unknown\release\arrow_frontend.wasm' }
 $dump = Join-Path $repo 'crates\arrow-frontend\dump_diags.js'
 
 if (-not (Test-Path $exe))  { throw "not built: $exe  (cargo build --release)" }

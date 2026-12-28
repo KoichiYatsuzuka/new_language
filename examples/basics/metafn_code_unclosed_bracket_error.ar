@@ -1,0 +1,13 @@
+# metafn_code_unclosed_bracket_error.ar — `code:` の中の括弧は、その `code:` の中で閉じる
+#
+# `code:` の中身は置くときまで構文解析されないが、括弧の対応だけはその場で確かめる。閉じ忘れ・種類の違う閉じ括弧・
+# 余った閉じ括弧は、メタ関数を呼ばなくても `ParseError` になる。
+#
+# 期待されるエラー:
+#   ParseError: `(` in this `code:` block is never closed
+
+exprconst !fn greet(name: str) -> None:
+    quote code:
+        print("hello", <! name !>    # ⛔ `)` が無い
+
+print("ここには来ない")

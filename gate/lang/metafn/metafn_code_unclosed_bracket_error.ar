@@ -1,0 +1,13 @@
+# `code:` の中で閉じ忘れた括弧は、開いた括弧の行のエラー（open_bugs.md #5・2026-12-28）
+# 以前はファイルの残りが全部 `code:` に入り、後ろの文が 1 つも走らずに exit 0 で終わった。メタ関数を呼ばなくても起きた。
+# ⚠ 後ろの `code:`（入れ子のエラーに見える）や `;` より先に、この括弧を指すこと。
+exprconst !fn never_called(m: meta_class) -> None:
+    quote code:
+        let xs = [1, 2]
+        foo(bar(1),   # expect: parse - "`(` in this `code:` block is never closed"
+
+exprconst !fn another(m: meta_class) -> None:
+    quote code:
+        let a = (1)
+
+print("not reached")

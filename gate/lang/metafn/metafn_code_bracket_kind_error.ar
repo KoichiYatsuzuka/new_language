@@ -1,0 +1,8 @@
+# `code:` の中で、開いた括弧と違う種類の括弧で閉じている（open_bugs.md #5・2026-12-28）
+# 以前は呼ばなければエラーにならず、`([..)` の形では後ろのプログラムも消えた。指すのは閉じていない `[`。
+exprconst !fn never_called(m: meta_class) -> None:
+    quote code:
+        foo(
+            [1, 2)   # expect: parse - "`[` in this `code:` block is not closed (found `)` instead)"
+
+print("not reached")
