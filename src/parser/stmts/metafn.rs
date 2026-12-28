@@ -18,7 +18,7 @@
 // リテラルの中にも書けるので、**境界を正しく決められるのはパーサだけ**。
 
 use {
-    crate::ast::{CodeLine, CodePiece, Stmt},
+    crate::ast::{CodeLine, CodePiece, Expr, SeqEntry, Stmt},
     crate::parser::Parser,
     crate::token::Token,
 };
@@ -276,7 +276,8 @@ impl Parser {
         while *self.current() == Token::Bang {
             spans.push(self.current_span());
             self.advance(); // `!` を消費
-            decorators.push(self.parse_expr()?);
+            let together = *self.current() == Token::LBracket;
+            decorators.push(check_together(self.parse_expr()?, together)?);
             while *self.current() == Token::Newline {
                 self.advance();
             }
@@ -291,6 +292,17 @@ impl Parser {
             ));
         }
         Ok(Stmt::MetaDecorated { decorators, spans, target: Box::new(target) })
+    }
+}
+
+/// `[` で始まる装飾子（`together`）なら、同時適用 `![a, b]` の並びの形を確かめる。
+fn check_together(deco: Expr, together: bool) -> Result<Expr, String> {
+    let plain = |e: &SeqEntry| matches!(e, SeqEntry::Item(e) if !matches!(e, Expr::List(..)));
+    match &deco {
+        _ if !together => Ok(deco),
+        Expr::List(items, _) if items.is_empty() => Err("`![]` applies no decorator; write at least one, as in `![a, b]`".to_string()),
+        Expr::List(items, _) if items.iter().all(plain) => Ok(deco),
+        _ => Err("`![..]` takes the decorators to apply together, one by one, as in `![a, b(1)]`".to_string()),
     }
 }
 

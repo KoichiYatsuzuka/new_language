@@ -1,0 +1,19 @@
+# metafn_together_head_error.ar — 同時適用した 2 つの装飾子が、クラスの頭の行を違う形に変える（metafn_env_plan.md 5-3）
+# expect-file: expand MetaError "change the first line of 'P' in different ways"
+trait A:
+    fn a(self) -> int:
+        return 1
+trait B:
+    fn b(self) -> int:
+        return 2
+
+exprconst fn based(name: str):
+    fn deco(m: meta_class) -> None:
+        quote code:
+            class <! m.name !>(<! name !>):
+                let x: int
+    return deco
+
+![based("A"), based("B")]
+class P:
+    let x: int

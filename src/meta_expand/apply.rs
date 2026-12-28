@@ -1,10 +1,11 @@
 // meta_expand/apply.rs — `!装飾子` の適用（docs/grammar/14_metafunctions.md 7 節）。
 //
-// 縦に並べた装飾子は**順次適用**: 内側（下）から 1 つずつ、前の結果に適用する。
+// 縦に並べた装飾子は**順次適用**: 内側（下）から 1 つずつ、前の結果に適用する。1 行の `![a, b]`（装飾子の式がリスト）は**同時適用**: 全部を同じ宣言に
+// 適用し、結果を合わせる（`merge.rs`）。
 
-use super::{render_trail, signature, Context, Expander, Frame, Stage, Value, MAX_TRAIL};
-use crate::ast::{member_access_mut, CodeLine, Expr, Stmt};
-use crate::interpreter::value::{MetaValue, ShRc};
+use super::{merge, render_trail, signature, Context, Expander, Frame, ShRc, Stage, Value, MAX_TRAIL};
+use crate::ast::{member_access_mut, CodeLine, Expr, SeqEntry, Stmt};
+use crate::interpreter::value::{meta_method, MetaValue};
 use crate::token::Span;
 
 /// `!装飾子` を適用して、置き換える文の列を返す（設計書 §1.6）。
@@ -36,9 +37,12 @@ pub(super) fn apply_decorators(
         let mut one = || -> Result<(), String> {
             let at = declaration_in(&current, name.as_deref())
                 .map_err(|why| format!("MetaError: decorator '!{label}' cannot be applied — {why}"))?;
-            let mut placed = match run(ex, &deco, &label, &current[at])? {
-                Outcome::Code(code) => ex.place(&code, ctx)?,
-                Outcome::Added(st) => vec![current[at].clone(), *st],
+            let mut placed = match &deco {
+                Expr::List(items, _) => run_together(ex, items, &label, &current[at], ctx)?,
+                _ => match run(ex, &deco, &label, &current[at])? {
+                    Outcome::Code(code) => ex.place(&code, ctx)?,
+                    Outcome::Added(st) => vec![current[at].clone(), *st],
+                },
             };
             if let Some(why) = signature::cannot_stand_for(&current[at], &placed) {
                 return Err(format!("MetaError: decorator '!{label}' changes the signature: {why}"));
@@ -54,6 +58,60 @@ pub(super) fn apply_decorators(
         one().map_err(|e| e + &render_trail(&frames))?;
     }
     Ok(current)
+}
+
+/// 同時適用: 装飾子 `decorators` を全部、同じ宣言 `target` に適用し、結果を合わせた文の列。
+fn run_together(ex: &mut Expander, decorators: &[SeqEntry], shown: &str, target: &Stmt, ctx: Context) -> Result<Vec<Stmt>, String> {
+    let refused = |why: String| format!("MetaError: '!{shown}' cannot be applied together: {why}; write them on separate lines to apply one after another");
+    let (mut codes, mut builtin) = (Vec::new(), Vec::new());
+    let labels: Vec<String> = decorators.iter().map(|d| decorator_label(d.expr())).collect();
+    for (i, deco) in decorators.iter().map(SeqEntry::expr).enumerate() {
+        let label = labels[i].clone();
+        // 同じ呼び名のものが 2 つあれば、何番目かも言う
+        let twice = labels.iter().filter(|l| **l == label).count() > 1;
+        let shown = if twice { format!("`!{label}` (item {})", i + 1) } else { format!("`!{label}`") };
+        match run(ex, deco, &label, target)? {
+            Outcome::Code(code) => {
+                let read = |chunk| Ok(ex.place(chunk, ctx)?.iter().filter_map(declared).collect());
+                let names = merge::split(&code, 0).into_iter().map(read).collect::<Result<_, String>>();
+                let names = names.map_err(|e| format!("{e} (in the code of '!{label}')"))?;
+                codes.push(merge::Placed { label: shown, code: code.to_vec(), names });
+            }
+            Outcome::Added(st) => builtin.push((shown, *st)),
+        }
+    }
+    // 変数の束縛は元のコードを持たない。同じ名前の束縛は全部「変えたもの」になる
+    let base = match target {
+        Stmt::Let(..) | Stmt::Mut(..) | Stmt::Const(..) | Stmt::Static(..) => Vec::new(),
+        _ => match meta_value_for(ex, target) {
+            Some(Value::Meta(m)) => match meta_method(&m, "code", &[]) {
+                Some(Ok(Value::Code(lines))) => lines.to_vec(),
+                Some(Err(why)) => return Err(refused(why)),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        },
+    };
+    let name = declared(target).unwrap_or_default();
+    let mut placed = match codes.is_empty() {
+        true => vec![target.clone()],
+        false => ex.place(&merge::merge(&base, &name, &codes).map_err(refused)?, ctx)?,
+    };
+    for (label, st) in builtin {
+        if let Some(n) = declared(&st).filter(|n| placed.iter().any(|p| declared(p).as_ref() == Some(n))) {
+            return Err(refused(format!("{label} adds '{n}', and another decorator adds it too")));
+        }
+        placed.push(st);
+    }
+    Ok(placed)
+}
+
+/// 文が宣言する名前（`!装飾子` の付いたものは中を見る）。
+fn declared(st: &Stmt) -> Option<String> {
+    match st {
+        Stmt::MetaDecorated { target, .. } => declared(target),
+        _ => MetaValue::name_of(st),
+    }
 }
 
 /// 内側の装飾子が置いた文の列 `placed` のうち、外側の装飾子を適用する宣言の位置（metafn_env_plan.md 5-2）。文が 1 つならそれ（改名した宣言でもよい）、
@@ -157,6 +215,7 @@ fn checked_version(ex: &Expander, decl: &Stmt) -> Result<Stmt, String> {
 /// 装飾子式の呼び名（診断用・タスク 4-8）。`!repeat(3)` なら `repeat(...)`。
 pub(super) fn decorator_label(deco: &Expr) -> String {
     match deco {
+        Expr::List(items, _) => format!("[{}]", items.iter().map(|e| decorator_label(e.expr())).collect::<Vec<_>>().join(", ")),
         Expr::Ident { name, .. } => name.clone(),
         Expr::Call { func, .. } => format!("{}(...)", decorator_label(func)),
         Expr::Attr { object, attr, .. } => format!("{}.{attr}", decorator_label(object)),

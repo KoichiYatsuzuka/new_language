@@ -1,0 +1,7 @@
+# metafn_together_nested_error.ar — 同時適用の並びの中に、並びを書く（metafn_env_plan.md 5-3）
+exprconst !fn keep(m: meta_function) -> None:
+    quote m.code()
+
+![keep, [keep]]   # expect: parse - "`![..]` takes the decorators to apply together"
+fn f() -> int:
+    return 1

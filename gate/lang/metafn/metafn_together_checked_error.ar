@@ -1,0 +1,9 @@
+# metafn_together_checked_error.ar — 組み込みの `!checked` が足す名前と、同じ名前を足す（metafn_env_plan.md 5-3）
+# expect-file: expand MetaError "`!checked` adds 'f_checked', and another decorator adds it too"
+exprconst !fn mine(m: meta_function) -> None:
+    quote m.code() + code:
+        let <! m.name + "_checked" !> = 1
+
+![checked, mine]
+fn f(let n: int) {n > 0} -> int:
+    return n

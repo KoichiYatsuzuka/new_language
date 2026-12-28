@@ -116,7 +116,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (681 files, 254981 lines)
+src/  (682 files, 255350 lines)
   alloc.rs (112)
   ar_config.rs (326)
   arc_format.rs (376)
@@ -511,12 +511,13 @@ src/  (681 files, 254981 lines)
   mem_dll/
     tests.rs (105)
   meta_expand/
-    apply.rs (173)
-    body_check.rs (260)
+    apply.rs (232)
+    body_check.rs (265)
     code.rs (409)
     local_templates.rs (206)
+    merge.rs (291)
     method_templates.rs (364)
-    mod.rs (786)
+    mod.rs (787)
     modules.rs (157)
     monomorph.rs (916)
     ordinary.rs (376)
@@ -530,7 +531,7 @@ src/  (681 files, 254981 lines)
       code.rs (420)
       meta_members.rs (105)
       modules.rs (169)
-      projections.rs (653)
+      projections.rs (652)
       templates.rs (549)
       type_names.rs (63)
   parser/
@@ -564,7 +565,7 @@ src/  (681 files, 254981 lines)
       fstring.rs (258)
       literals.rs (283)
     fragment/
-      tests.rs (75)
+      tests.rs (77)
     imports/
       ar_modules.rs (419)
       cpp.rs (402)
@@ -585,7 +586,7 @@ src/  (681 files, 254981 lines)
       core.rs (464)
       definitions.rs (271)
       functions.rs (292)
-      metafn.rs (399)
+      metafn.rs (411)
       mod.rs (37)
   partial_compiler/
     linker.rs (199)
@@ -979,7 +980,7 @@ examples/  (recursive .ar counts per category)
   apps/ (4 .ar)
   archived/ (72 .ar)
   async/ (15 .ar)
-  basics/ (259 .ar)
+  basics/ (261 .ar)
   bench/ (37 .ar)
   classes/ (113 .ar)
   collections/ (42 .ar)
@@ -1113,5 +1114,5 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   CLAUDE.md (248)
   README.md (366)
 ```
-_Generated 2026-12-28 by generate-codebase-map.ps1_
+_Generated 2026-12-29 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

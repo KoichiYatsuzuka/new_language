@@ -1,0 +1,19 @@
+# metafn_together_error.ar — 同時に適用する 2 つの装飾子が、同じ名前を足す。
+#
+# 期待されるエラー: MetaError: '![by_name, by_size]' cannot be applied together: `!by_name` and `!by_size` both add 'key' to 'Item'; ...
+exprconst !fn by_name(m: meta_class) -> None:
+    let key = code:
+        fn key(self) -> str:
+            return self.name
+    quote m.code() + key.indent()
+
+exprconst !fn by_size(m: meta_class) -> None:
+    let key = code:
+        fn key(self) -> int:
+            return self.size
+    quote m.code() + key.indent()
+
+![by_name, by_size]
+class Item:
+    let name: str
+    let size: int

@@ -28,6 +28,7 @@
 
 
 mod apply;
+mod merge;
 mod body_check;
 mod code;
 mod modules;
@@ -55,7 +56,7 @@ use apply::{decorator_label, CHECKED};
 use walk::expand_stmts;
 
 use crate::ast::{CodeLine, Stmt};
-use crate::interpreter::{Interpreter, Value};
+use crate::interpreter::{value::ShRc, Interpreter, Value};
 use crate::parser::{Parser, TraitInfo};
 use crate::token::Span;
 
@@ -495,7 +496,7 @@ impl Expander {
         callee: Value,
         name: &str,
         args: Vec<Value>,
-    ) -> Result<crate::interpreter::value::ShRc<Vec<CodeLine>>, String> {
+    ) -> Result<ShRc<Vec<CodeLine>>, String> {
         let evaled: Vec<(Option<String>, Value, bool)> =
             args.into_iter().map(|v| (None, v, false)).collect();
         self.last_expanded = Some(name.to_string());

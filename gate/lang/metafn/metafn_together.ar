@@ -1,0 +1,241 @@
+# 同時適用 `![a, b]`: 全部が元の宣言を見て、足したもの・変えたものを合わせる（metafn_env_plan.md 5-3・D-4）
+# 禁止の形: metafn_together_*_error.ar
+from ...lib.check import check_eq
+import .metafn_body_mods.helpers as gm
+
+exprconst fn constant(name: str, value: int):
+    fn deco(m: meta_class) -> None:
+        let one = code:
+            fn <! name !>(self) -> int:
+                return <! value !>
+        quote m.code() + one.indent()
+    return deco
+
+exprconst !fn counted(m: meta_class) -> None:
+    let method = code:
+        fn method_count(self) -> int:
+            return <! len(m.methods) !>
+    quote m.code() + method.indent()
+
+# 同時と順次で結果が違う
+![counted, constant("one", 1), constant("two", 2)]
+class Together:
+    let x: int
+
+!counted
+!constant("one", 1)
+!constant("two", 2)
+class InOrder:
+    let x: int
+
+![constant("two", 2), counted, constant("one", 1)]
+class OtherOrder:
+    let x: int
+
+let t = Together(0)
+let s = InOrder(0)
+let o = OtherOrder(0)
+check_eq([t.one(), t.two(), t.method_count()], [1, 2, 1], "together: every decorator sees the class as written")
+check_eq([s.one(), s.two(), s.method_count()], [1, 2, 3], "one after another")
+check_eq([o.one(), o.two(), o.method_count()], [1, 2, 1], "the order of the list does not matter")
+
+# メンバーを変える・消す・足す
+exprconst fn rebuilt(changed: str, body: Option[int]):
+    fn deco(m: meta_class) -> None:
+        mut out = code:
+            class <! m.name !>:
+        for f in m.fields:
+            out = out + f.code().indent()
+        for g in m.methods:
+            if g.name == "__init__":
+                continue
+            if g.name != changed:
+                out = out + g.code().indent()
+            elif body is not None:
+                let new = code:
+                    fn <! g.name !>(self) -> int:
+                        return <! body !>
+                out = out + new.indent()
+        quote out
+    return deco
+
+![rebuilt("a", 10), rebuilt("b", 20), rebuilt("c", None), constant("d", 40)]
+class Edited:
+    let x: int
+    fn a(self) -> int:
+        return 1
+    fn b(self) -> int:
+        return 2
+    fn c(self) -> int:
+        return 3
+    fn same(self) -> int:
+        return self.x
+
+exprconst fn method_names(m: meta_class) -> str:
+    return " ".join([g.name for g in m.methods])
+
+exprconst !fn note_methods(m: meta_class) -> None:
+    quote code:
+        let <! m.name + "_methods" !> = <! literal(method_names(m)) !>
+
+note_methods(^Edited)
+let e = Edited(5)
+check_eq([e.a(), e.b(), e.same(), e.d()], [10, 20, 5, 40], "each change is kept")
+check_eq(Edited_methods, "a b same d __init__", "a removed method, and the order of the members")
+
+# 同じ形に変えるのは衝突ではない
+![rebuilt("a", 7), rebuilt("a", 7)]
+class SameChange:
+    let x: int
+    fn a(self) -> int:
+        return 1
+
+check_eq(SameChange(0).a(), 7, "the same change twice")
+
+# 区切り: 足したものも、元のメンバーも、入っていた区切りに残る
+exprconst fn private_field(name: str):
+    fn deco(m: meta_class) -> None:
+        let field = code:
+            private:
+            mut <! name !>: int
+        quote m.code() + field.indent()
+    return deco
+
+exprconst fn first_field(name: str):
+    fn deco(m: meta_class) -> None:
+        mut out = code:
+            class <! m.name !>:
+                let <! name !>: int
+        mut first = True
+        for line in m.code():
+            if not first:
+                out = out + line
+            first = False
+        quote out
+    return deco
+
+![private_field("p"), first_field("f"), private_field("q"), constant("shown", 3)]
+class Sections:
+    let x: int
+    private:
+    let secret: int
+    public:
+    fn total(self) -> int:
+        return self.f + self.x + self.secret + self.p + self.q
+
+exprconst fn accesses(m: meta_class) -> str:
+    return " ".join([f.name + ":" + f.access for f in m.fields] + [g.name + ":" + g.access for g in m.methods if g.name != "__init__"])
+
+exprconst !fn note_access(m: meta_class) -> None:
+    quote code:
+        let <! m.name + "_access" !> = <! literal(accesses(m)) !>
+
+note_access(^Sections)
+check_eq(Sections_access, "f:public x:public secret:private p:private q:private total:public shown:public", "sections")
+check_eq([Sections(1, 2, 3, 4, 5).total(), Sections(1, 2, 3, 4, 5).shown()], [15, 3], "members of every section")
+
+# 宣言の前後に置いた文
+mut order: list[str] = []
+
+exprconst fn around(name: str):
+    fn deco(m: Union[meta_class, meta_function]) -> None:
+        let before = code:
+            order.append(<! literal("before " + name) !>)
+        let after = code:
+            order.append(<! literal("after " + name) !>)
+        quote before + m.code() + after
+    return deco
+
+exprconst !fn logged(m: meta_function) -> None:
+    mut body = code:
+    mut first = True
+    for line in m.code():
+        if not first:
+            body = body + line
+        first = False
+    let head = code:
+        fn <! m.name + "_inner" !>(let x: int) -> int:
+    quote head + body + code:
+        fn <! m.name !>(let x: int) -> int:
+            order.append(<! literal(m.name) !>)
+            return <! m.name + "_inner" !>(x)
+
+exprconst !fn doubled(m: meta_function) -> None:
+    quote m.code() + code:
+        fn <! m.name + "_doubled" !>(let x: int) -> int:
+            return <! m.name !>(x) * 2
+
+exprconst !fn named(m: meta_function) -> None:
+    quote m.code() + code:
+        let <! m.name + "_name" !> = <! literal(m.name) !>
+
+![around("a"), around("b"), logged, doubled]
+fn inc(let x: int) -> int:
+    return x + 1
+
+check_eq([inc(1), inc_inner(1), inc_doubled(1)], [2, 2, 4], "a function changed by one of them")
+check_eq(order, ["before a", "before b", "after a", "after b", "inc", "inc"], "the statements around it")
+
+# 組み込みの `!checked` と、縦の並びとの組み合わせ
+order.clear()
+!around("outer")
+![checked, named, gm.mark_as]
+fn half(let x: int) {x % 2 == 0} -> int:
+    return x // 2
+
+check_eq([half(4), half_checked(6)], [2, 3], "with the built-in decorator")
+check_eq(half_marked, True, "a decorator of another module")
+check_eq(half_name, "half", "an addition next to the built-in decorator")
+check_eq(order, ["before outer", "after outer"], "a group inside a single decorator")
+
+![counted]
+!constant("one", 1)
+class Single:
+    let x: int
+
+check_eq([Single(0).one(), Single(0).method_count()], [1, 2], "a group of one, over a single decorator")
+
+# enum・`!` の付いたメンバー・メンバーへの同時適用・変数の束縛
+exprconst fn variant(name: str):
+    fn deco(m: meta_class) -> None:
+        let one = code:
+            <! name !>
+        quote m.code() + one.indent()
+    return deco
+
+![variant("Blue"), variant("Red")]
+enum Color:
+    Green = 4
+
+check_eq([Color.Green.value, Color.Blue.value, Color.Red.value], [4, 5, 6], "added variants")
+
+exprconst fn getter(prefix: str):
+    fn deco(m: meta_member) -> None:
+        quote m.code() + code:
+            fn <! prefix + m.name !>(self) -> <! m.type !>:
+                return self.<! m.name !>
+    return deco
+
+![constant("one", 1), constant("two", 2)]
+class Members:
+    private:
+    ![getter("get_"), getter("read_")]
+    let n: int
+    public:
+    fn both(self) -> int:
+        return self.get_n() + self.read_n()
+
+check_eq([Members(4).both(), Members(4).one(), Members(4).two()], [8, 1, 2], "decorated members")
+
+exprconst !fn with_shown(m: meta_instance) -> None:
+    quote code:
+        let <! m.name !>: <! m.type !> = 3
+        let <! m.name + "_type" !> = <! literal(m.type.name) !>
+
+exprconst !fn kept_as_three(m: meta_instance) -> None:
+    quote code:
+        let <! m.name !>: <! m.type !> = 3
+
+![with_shown, kept_as_three]
+let count: int = 1
+check_eq((count, count_type), (3, "int"), "a binding, changed in the same way")

@@ -634,7 +634,7 @@ print(A(0).method_count(), B(0).method_count())     # 2 1（自動の `__init__`
 
 **同時適用**
 
-- どの装飾子にも元の宣言を渡し、置いたコードを元の宣言（`m.code()`）と比べて合わせます。クラス・trait・`enum` は、本体のメンバーごとに比べます。
+- どの装飾子にも元の宣言を渡し、置いたコードを元の宣言（`m.code()`）と比べて合わせます。クラスと `enum` は、本体のメンバーごとに比べます。
   - **足したもの**（メンバー・宣言の前後の文）は全部残ります。違う装飾子が**同じ名前**を足せば `MetaError` です。
   - **変えたもの・消したもの**は、変えた装飾子が 1 つだけならその結果になります。2 つ以上が同じもの（同じメンバー・クラスの頭の行・関数）を違う形に
     変えれば `MetaError` です。
@@ -846,13 +846,16 @@ default_of(^Pair[str, int])
 | 宣言されていない装飾子 | expand | `metafn_decorator_member_error.ar` |
 | 呼べないものを装飾子に使う | expand | `metafn_decorator_callable_error.ar` |
 | 重ねた装飾子の内側が、元と同じ名前の宣言を 1 つに保たなかった | expand | `metafn_decorator_stack_error.ar` |
+| 同時適用 `![a, b]` の空・入れ子 | parse | `metafn_together_empty_error.ar`・`metafn_together_nested_error.ar` |
+| 同時適用の装飾子が、同じ名前を足す | expand | `metafn_together_same_name_error.ar`・`metafn_together_same_statement_error.ar`・`metafn_together_checked_error.ar` |
+| 同時適用の装飾子が、同じものを違う形に変える | expand | `metafn_together_member_error.ar`・`metafn_together_function_error.ar`・`metafn_together_head_error.ar`・`metafn_together_binding_error.ar` |
 | `private:` / `protected:` のメンバーに付けた装飾子が足したメンバーを、外から読む | static | `metafn_member_access_error.ar` |
 | 装飾子が関数のシグネチャを変えた | expand | `metafn_decorator_signature_error.ar` |
 | `compile_error` | expand | `metafn_compile_error.ar` |
 | 展開が終わらない（文の数） | expand | `metafn_budget_error.ar` |
 | メタ関数が終わらない（命令数） | expand | `metafn_endless_error.ar` |
 
-正常系のテストは `metafn.ar`（全体）・`metafn_body.ar`（本体の型検査）・`metafn_use_types.ar`（使う側の型検査）・`metafn_type_values.ar`・`metafn_template.ar`・`metafn_expansion_print.ar` と
+正常系のテストは `metafn.ar`（全体）・`metafn_body.ar`（本体の型検査）・`metafn_use_types.ar`（使う側の型検査）・`metafn_type_values.ar`・`metafn_template.ar`・`metafn_decorator_order.ar`（順次適用）・`metafn_together.ar`（同時適用）・`metafn_expansion_print.ar` と
 `gate/modules/metafn_module.ar`。利用者向けの例題は `examples/basics/metafn*.ar`。
 
 ---

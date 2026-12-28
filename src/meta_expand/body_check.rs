@@ -194,7 +194,12 @@ impl Known {
                     //   外側は展開のときに照らす
                     let sure = if kind == MetaKind::Function { decorators.len() } else { 1 };
                     for (deco, span) in decorators.iter().zip(spans).rev().take(sure) {
-                        if self.roots.contains(root_name(deco)) {
+                        // `![a, b]` は、どれも同じ宣言を受け取る
+                        let each: Vec<&Expr> = match deco {
+                            Expr::List(items, _) => items.iter().map(crate::ast::SeqEntry::expr).collect(),
+                            one => vec![one],
+                        };
+                        for deco in each.into_iter().filter(|d| self.roots.contains(root_name(d))) {
                             let (deco, label, span) = (deco.clone(), decorator_label(deco), span.clone());
                             out.push(MetaUse::Decorator { deco, label, span, kind, target: name.to_string() });
                         }
