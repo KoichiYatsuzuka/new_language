@@ -1,18 +1,8 @@
-# metafn_decorator_stack_error.ar — 重ねた装飾子の内側が宣言を 1 つに保たなかった（設計書 §1.6）。
+# metafn_decorator_stack_error.ar — 縦に並べた装飾子の内側が、元と同じ名前の宣言を置かなかった（metafn_env_plan.md 5-2）。
 #
-# 装飾子は**内側から**（宣言に近い方から）適用する。外側の装飾子は、内側が置いた結果を
-# 対象として受け取る。⇒ 内側が宣言を 2 つ以上に増やした（あるいは消した）ら、
-# 外側には渡すべき「1 つの宣言」が無い。
-#
-# ⚠ 黙って先頭の 1 つだけを渡すと、残りが外側の装飾を**すり抜ける**。⇒ エラーにする。
-#
-# 期待されるエラー:
-#   MetaError: decorator '!keep' cannot be applied — the inner decorator produced 2
-#              statements, and a decorator takes exactly one declaration
-#     while expanding '!keep' at ...metafn_decorator_stack_error.ar:22:1
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_decorator_stack_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
-#   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: expand MetaError "MetaError: decorator '!keep' cannot be applied — the inner d"
+# 縦に並べた装飾子は**内側から**（宣言に近い方から）適用する。外側の装飾子は、内側が置いた文のうち、元と同じ名前の宣言を受け取る
+# （`f` のほかに文を足すのはよい: metafn_decorator_order.ar）。ここでは `f` が無くなっているので、外側に渡す宣言が無い。
+# expect-file: expand MetaError "decorator '!keep' cannot be applied — the inner decorator placed 2 statements, and none of them declares 'f'"
 
 exprconst !fn split_in_two(m: meta_function) -> None:
     quote code:

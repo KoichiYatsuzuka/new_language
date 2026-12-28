@@ -1,0 +1,23 @@
+# metafn_decorator_order.ar — 装飾子を縦に並べると、内側（下）から順に適用する。
+#
+#   - 外側の装飾子は、内側を適用した**結果**の宣言を受け取る。
+#   - 内側は、宣言のほかに文を足してもよい。外側は、元と同じ名前の宣言に適用される。
+
+# クラスの隣に、名前の一覧を置く
+exprconst !fn with_names(m: meta_class) -> None:
+    quote m.code() + code:
+        let <! m.name + "_fields" !> = <! literal(", ".join([f.name for f in m.fields])) !>
+
+# 数を数えるフィールドを足す
+exprconst !fn with_hits(m: meta_class) -> None:
+    let field = code:
+        mut hits: int
+    quote m.code() + field.indent()
+
+!with_names          # 2 番目: `hits` を足した後のクラスを見る
+!with_hits           # 1 番目
+class Page:
+    let title: str
+
+print(Page_fields)            # title, hits
+print(Page("top", 0).hits)    # 0

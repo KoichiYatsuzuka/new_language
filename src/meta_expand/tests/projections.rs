@@ -623,7 +623,6 @@ fn checked_says_why_it_cannot_be_applied() {
         ("!checked\nfn f(let n: Intersection[int, Pos]) -> int:\n    return n\nfn is_pos(let n: int) -> bool:\n    return n > 0\ntag Pos by is_pos\n", "the tag `Pos` must be declared before `f`"),
         ("class C<|N: int|>:\n    let xs: list[int]<|N|>\n    !checked\n    fn __init__(mut self, let n: int) {n == 0} -> None:\n        self.N = n\n        self.xs = []\n", "a constructor"),
         ("trait T:\n    !checked\n    static fn f(let n: int) {n > 0} -> int:\n        return n\n", "`T.f` does not take `self`"),
-        ("!checked\n!checked\nfn f(let n: int) {n > 0} -> int:\n    return n\n", "produced 2 statements"),
     ];
     for (src, why) in cases {
         let e = expand(src).err().unwrap_or_else(|| panic!("エラーになるはず: {src}"));

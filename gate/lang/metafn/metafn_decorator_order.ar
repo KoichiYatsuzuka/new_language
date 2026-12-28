@@ -1,0 +1,107 @@
+# 縦に並べた装飾子（順次適用）: 内側が宣言のほかに文を置いても、外側は同じ名前の宣言に適用される（metafn_env_plan.md 5-2）
+# 決まらない形: metafn_decorator_stack_error.ar / metafn_decorator_two_same_error.ar / metafn_decorator_nothing_error.ar
+from ...lib.check import check_eq
+
+mut order: list[str] = []
+
+# 宣言の前と後に文を置く
+exprconst !fn noted(m: Union[meta_class, meta_function]) -> None:
+    let before = code:
+        order.append(<! literal("before " + m.name) !>)
+    let after = code:
+        order.append(<! literal("after " + m.name) !>)
+    quote before + m.code() + after
+
+exprconst !fn with_method_count(m: meta_class) -> None:
+    let method = code:
+        fn method_count(self) -> int:
+            return <! len(m.methods) !>
+    quote m.code() + method.indent()
+
+exprconst !fn with_first_count(m: meta_class) -> None:
+    let method = code:
+        fn first_count(self) -> int:
+            return <! len(m.methods) !>
+    quote m.code() + method.indent()
+
+exprconst !fn with_flag(m: meta_class) -> None:
+    quote m.code() + code:
+        let <! m.name + "_flag" !> = <! len(m.methods) !>
+
+!with_flag
+!with_method_count
+!noted
+!with_first_count
+class P:
+    let x: int
+    fn get(self) -> int:
+        return self.x
+
+# `.methods` には自動の `__init__` も入る
+let p = P(5)
+check_eq([p.get(), p.first_count(), p.method_count(), P_flag], [5, 2, 3, 4], "each decorator sees the result of the one below")
+check_eq(order, ["before P", "after P"], "the statements of the inner decorator stay where they were")
+
+# 関数: 内側が別の名前の関数を足す
+exprconst !fn doubled(m: meta_function) -> None:
+    quote m.code() + code:
+        fn <! m.name + "_doubled" !>(let x: int) -> int:
+            return <! m.name !>(x) * 2
+
+exprconst !fn logged(m: meta_function) -> None:
+    let kept = m.name + "_inner"
+    mut body = code:
+    mut first = True
+    for line in m.code():
+        if first:
+            first = False
+        else:
+            body = body + line
+    let head = code:
+        fn <! kept !>(let x: int) -> int:
+    quote head + body + code:
+        fn <! m.name !>(let x: int) -> int:
+            order.append(<! literal(m.name) !>)
+            return <! kept !>(x)
+
+order.clear()
+!logged
+!doubled
+fn inc(let x: int) -> int:
+    return x + 1
+
+check_eq([inc(1), inc_doubled(1)], [2, 4], "decorated functions")
+check_eq(order, ["inc", "inc"], "the added function calls the outer wrapper")
+
+# `!checked` の内側と外側
+!checked
+!noted
+fn half(let x: int) {x % 2 == 0} -> int:
+    return x // 2
+
+order.clear()
+!noted
+!checked
+fn third(let x: int) {x % 3 == 0} -> int:
+    return x // 3
+
+check_eq([half_checked(4), third_checked(9)], [2, 3], "with the built-in decorator")
+check_eq(order, ["before third", "after third"], "outside the built-in decorator")
+
+# メンバー
+exprconst !fn with_getter(m: meta_member) -> None:
+    quote m.code() + code:
+        fn <! "get_" + m.name !>(self) -> <! m.type !>:
+            return self.<! m.name !>
+
+exprconst !fn with_twice(m: meta_member) -> None:
+    quote m.code() + code:
+        fn <! "twice_" + m.name !>(self) -> int:
+            return self.<! m.name !> * 2
+
+class Q:
+    !with_twice
+    !with_getter
+    let n: int
+
+check_eq([Q(4).get_n(), Q(4).twice_n()], [4, 8], "decorated fields")

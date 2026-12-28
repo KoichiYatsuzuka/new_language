@@ -481,8 +481,7 @@ print(xs, maybe)      # [1, 2] None
 - 付けられる対象は **クラス・`enum`・`new_type`・関数・クラスのフィールド・変数の束縛**です（それ以外は `ParseError`）。
 - 装飾子に使えるのは配置メタ関数（`exprconst !fn`）、またはメタ関数が返したクロージャです
   （宣言されていない名前・呼べないものは `MetaError`）。
-- 重ねたときは**内側（下）から**適用します。内側の装飾子が宣言を 1 つに保たなかった（2 つの文を置いた）とき、
-  外側は適用できず `MetaError` です。
+- 2 つ以上を適用する書き方は 2 つあります（[7.4](#74-2-つ以上の装飾子順次適用と同時適用)）。縦に並べると順次適用、1 行に `![a, b]` と書くと同時適用です。
 - 対象を消したいときは空の `Code` を `quote` します。
 - 組み込みの装飾子は `!checked` だけです（関数・クラスと trait のメソッドに付けられます。[15_dependent_types.md 5.1](15_dependent_types.md#51-checked)）。同じファイルに `checked` という
   メタ関数を書くと、そちらを使います。
@@ -594,6 +593,55 @@ cheer()      # hooray / hooray
 ```
 
 メタ関数を `const` に束縛して装飾子に使うこともできます（その `const` は展開の後に消えます）。
+
+### 7.4 2 つ以上の装飾子（順次適用と同時適用）
+
+| | 書き方 | 各装飾子が受け取る宣言 | 結果 |
+|---|---|---|---|
+| 順次適用 | 縦に並べる（`!a` の次の行に `!b`） | 1 つ内側（下）を適用した**結果** | いちばん外側の結果 |
+| 同時適用 | 1 行に `![a, b]` | 全部が**同じ**（元の）宣言 | それぞれが足したもの・変えたものを合わせた宣言 |
+
+```ar
+exprconst !fn add_helper(m: meta_class) -> None:
+    let helper = code:
+        fn helper(self) -> int:
+            return 1
+    quote m.code() + helper.indent()
+
+exprconst !fn add_count(m: meta_class) -> None:
+    let count = code:
+        fn method_count(self) -> int:
+            return <! len(m.methods) !>
+    quote m.code() + count.indent()
+
+!add_count
+!add_helper
+class A:                       # 順次: `add_count` は `helper` を足した後のクラスを見る
+    let x: int
+
+![add_count, add_helper]
+class B:                       # 同時: `add_count` は書いたままのクラスを見る
+    let x: int
+
+print(A(0).method_count(), B(0).method_count())     # 2 1（自動の `__init__` も数える）
+```
+
+**順次適用**
+
+- **内側（下）から**適用します。内側が宣言のほかに文も置いたときは、外側を、内側が置いた文のうち**元と同じ名前の宣言**に適用し、残りの文はそのまま
+  置きます。
+- 内側が 2 つ以上の文を置き、その中に同じ名前の宣言が無いか 2 つ以上あるとき、または何も置かなかったときは、外側を適用できず `MetaError` です。
+
+**同時適用**
+
+- どの装飾子にも元の宣言を渡し、置いたコードを元の宣言（`m.code()`）と比べて合わせます。クラス・trait・`enum` は、本体のメンバーごとに比べます。
+  - **足したもの**（メンバー・宣言の前後の文）は全部残ります。違う装飾子が**同じ名前**を足せば `MetaError` です。
+  - **変えたもの・消したもの**は、変えた装飾子が 1 つだけならその結果になります。2 つ以上が同じもの（同じメンバー・クラスの頭の行・関数）を違う形に
+    変えれば `MetaError` です。
+- 足したものの並びは書いた順です。フィールドを足す装飾子の順は、自動の `__init__` の引数の順になります。ほかの結果は、書く順で変わりません。
+- 変数の束縛は `.code()` を持たないので、元と同じ名前の束縛は全部「変えたもの」と数えます。
+- 引数を取る装飾子（`![repeat(2), logged]`）と `!checked` も並べられます。空の `![]`・入れ子・`*` の展開は `ParseError` です。
+- 縦の並びと混ぜられます。`![a, b]` の行は、1 つの装飾子として順次適用に入ります。
 
 ---
 
@@ -797,7 +845,7 @@ default_of(^Pair[str, int])
 | 宣言に付けられない `!装飾子` | parse | `metafn_decorator_error.ar` |
 | 宣言されていない装飾子 | expand | `metafn_decorator_member_error.ar` |
 | 呼べないものを装飾子に使う | expand | `metafn_decorator_callable_error.ar` |
-| 重ねた装飾子の内側が 2 文を置いた | expand | `metafn_decorator_stack_error.ar` |
+| 重ねた装飾子の内側が、元と同じ名前の宣言を 1 つに保たなかった | expand | `metafn_decorator_stack_error.ar` |
 | `private:` / `protected:` のメンバーに付けた装飾子が足したメンバーを、外から読む | static | `metafn_member_access_error.ar` |
 | 装飾子が関数のシグネチャを変えた | expand | `metafn_decorator_signature_error.ar` |
 | `compile_error` | expand | `metafn_compile_error.ar` |

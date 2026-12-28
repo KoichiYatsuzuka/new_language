@@ -1,7 +1,7 @@
 // meta_expand/walk.rs — 文の列を前から順に歩き、メタ関数の定義・配置呼び出し・`!装飾子` を展開する。
 
-use super::{modules, monomorph, ordinary, render_trail, signature, Context, Expander, Frame, Stage, Value, MAX_TRAIL, STEP_BUDGET};
-use crate::ast::{member_access_mut, Expr, Stmt};
+use super::{apply, modules, monomorph, ordinary, render_trail, Context, Expander, Frame, Stage, Value, MAX_TRAIL, STEP_BUDGET};
+use crate::ast::{Expr, Stmt};
 use crate::token::Span;
 
 /// クラス・trait の本体を展開した後に残った呼び出しの文（配置メタ関数でない呼び出し・`print(1)` など）をエラーにする
@@ -268,7 +268,7 @@ pub(super) fn expand_stmts(
             // `!装飾子` 付きの宣言 → 装飾子が返した中身で置き換える。
             Stmt::MetaDecorated { decorators, spans, target } => {
                 // ⚠ 位置は `!` のもの（`Expr::Ident` は `Span` を持たないので AST 側に控えてある・3-9）。
-                let placed = apply_decorators(ex, decorators, spans, *target, ctx, &here)?;
+                let placed = apply::apply_decorators(ex, decorators, spans, *target, ctx, &here)?;
                 for s in placed.into_iter().rev() {
                     pending.push_front((s, std::rc::Rc::clone(&here)));
                 }
@@ -456,18 +456,6 @@ fn placing_call_name(ex: &Expander, func: &Expr) -> Option<String> {
     }
 }
 
-/// 宣言そのものからメタ情報の値を作る（タスク 4-0）。
-///
-/// ⚠ 装飾子の第一引数に使う。`^名前` と違って**表を引かない**（対象はもう手元にある）。
-fn meta_value_for(ex: &Expander, decl: &Stmt) -> Option<Value> {
-    // ⚠ `decl_names` ではなく `name_of`。フィールドは `decl_names` が報告しない
-    //   （スコープの名前ではないため）ので、混ぜると名前が空になる。
-    let name = crate::interpreter::value::MetaValue::name_of(decl)?;
-    // ⚠ 装飾される宣言は**まだ展開済みの文に入っていない**（これから置き換える）。
-    //   ⇒ 推論の前提に足して推論させる（タスク 4-4）。
-    ex.interp.make_meta_value(&name, std::rc::Rc::new(decl.clone()), true, ex.owner.clone())
-}
-
 /// 実引数を展開時に評価する。
 ///
 /// ⚠ 展開時に確定しないもの（実行時の変数など）はここで失敗する。
@@ -493,140 +481,4 @@ fn eval_args(
         }
     }
     Ok(out)
-}
-
-/// `!装飾子` を適用して、置き換える文の列を返す（設計書 §1.6）。
-///
-/// ⚠ **内側から**適用する（§1.6）。宣言に一番近い装飾子＝リストの**末尾**が先。
-/// ⚠ 対象は**第一引数**として渡る。渡す形は `ast_value` の AST 値（4-0 で `meta_*` に寄せる）。
-fn apply_decorators(
-    ex: &mut Expander,
-    decorators: Vec<Expr>,
-    spans: Vec<Span>,
-    target: Stmt,
-    ctx: Context,
-    trail: &std::rc::Rc<Vec<Frame>>,
-) -> Result<Vec<Stmt>, String> {
-    let mut current = vec![target];
-    // クラスの本体なら、置いたメンバーは全部、元の宣言の区切り（`private:` など）に入る（open_bugs.md #3・2026-12-28。例外を設けないのは
-    // 利用者の決定・metafn_env_plan.md D-6）。⚠ 置いたコードには区切りを書けないので、読み直したままだと public になる。
-    let access = member_access_mut(&mut current[0]).cloned();
-    // ⚠ 位置が欠けていても装飾子は落とさない（`zip` だと短い方で黙って切れる）。
-    let spans = spans.into_iter().map(Some).chain(std::iter::repeat(None));
-    for (deco, span) in decorators.into_iter().zip(spans).collect::<Vec<_>>().into_iter().rev() {
-        // ⚠⚠ 装飾子は**式**（設計書 §1.6「装飾子にはクロージャも書ける」・タスク 4-8）。
-        //   - `!name`          … 名前で登録されたメタ関数
-        //   - `!alias`         … `const` に束縛したメタ関数（3-6 で展開時に評価される）
-        //   - `!repeat(3)`     … **装飾子ファクトリ**。`repeat(3)` を評価して返ってきた
-        //                        クロージャを対象に適用する（Python の `@deco(args)` と同じ形）
-        //   ⚠ ファクトリが返したクロージャの中の `quote` は**そのクロージャを抜ける**。
-        //     ファクトリは既に返っているので、それ以外の意味は取りようがない。
-        //     §1.3 の未決（外側のメタ関数の実行中に呼ばれた補助クロージャの `quote`）とは別の場合。
-        let name = decorator_label(&deco);
-        // ⚠⚠ この装飾子の**出所**を先に積む（タスク 3-9）。以降の失敗はすべてこれを添える。
-        //   以前は位置を持っておらず、装飾子の失敗が**どの宣言のものか分からなかった**（実測）。
-        let mut frames = (**trail).clone();
-        if frames.len() < MAX_TRAIL {
-            frames.push(Frame { name: format!("!{name}"), span: span.unwrap_or_else(Span::unknown) });
-        }
-        let callee = match &deco {
-            Expr::Ident { name: n, .. } if ex.metafns.contains_key(n) => {
-                ex.interp.vm_load_name(n)
-            }
-            // ⚠ 名前が引けないのは「前に宣言されていない」（§1.7）。下で言う。
-            Expr::Ident { .. } => ex.interp.eval(&deco).ok(),
-            // ⚠⚠ 式（`!repeat(3)` など）の評価の失敗は**握り潰さない**（タスク 3-8）。
-            //   以前は `.ok()` で捨てていたので、ファクトリの実引数の `1 // 0` が
-            //   「前に宣言されていない」という無関係な診断になった（実測）。
-            _ => match ex.interp.eval(&deco) {
-                Ok(v) => Some(v),
-                Err(e) => {
-                    return Err(
-                        ex.describe_failure(e, Stage::Decorator(&name)) + &render_trail(&frames)
-                    )
-                }
-            },
-        };
-        let builtin = matches!(&deco, Expr::Ident { name, .. } if name == CHECKED) && callee.is_none() && !ex.own_checked;
-        if builtin && current.len() == 1 {
-            let added = checked_version(ex, &current[0]).map_err(|why| {
-                format!("MetaError: decorator '!{name}' cannot be applied: {why}") + &render_trail(&frames)
-            })?;
-            current.push(added);
-            continue;
-        }
-        let Some(callee) = callee.or(builtin.then_some(Value::None)) else {
-            return Err(format!(
-                "MetaError: decorator '!{name}' is not a metafunction declared before this point"
-            ) + &render_trail(&frames));
-        };
-        if !builtin && !is_callable(&callee) {
-            return Err(format!(
-                "MetaError: decorator '!{name}' did not produce something callable \
-                 (got '{}'); a decorator must be a metafunction, or an expression that \
-                 returns one",
-                ex.interp.type_name(&callee)
-            ) + &render_trail(&frames));
-        }
-        if current.len() != 1 {
-            return Err(format!(
-                "MetaError: decorator '!{name}' cannot be applied — the inner decorator produced \
-                 {} statements, and a decorator takes exactly one declaration",
-                current.len()
-            ) + &render_trail(&frames));
-        }
-        // ⚠ 装飾子には**メタ情報**を渡す（タスク 4-0）。`parse_ar` の `Namespace` 木ではない。
-        //   名前が無い宣言（`pass` など）は対象外なので、そこは弾かれている。
-        let arg = meta_value_for(ex, &current[0]).ok_or_else(|| {
-            format!(
-                "MetaError: decorator '!{name}' cannot be applied to this declaration \
-                 (meta information exists for classes, traits, enums, functions, fields \
-                 and variable bindings)"
-            ) + &render_trail(&frames)
-        })?;
-        let code = ex
-            .call_for_code(callee, &name, vec![arg])
-            .map_err(|e| e + &render_trail(&frames))?;
-        let placed = ex.place(&code, ctx).map_err(|e| e + &render_trail(&frames))?;
-        if let Some(why) = signature::cannot_stand_for(&current[0], &placed) {
-            return Err(format!("MetaError: decorator '!{name}' changes the signature: {why}") + &render_trail(&frames));
-        }
-        current = placed;
-        if let Some(access) = &access {
-            for slot in current.iter_mut().filter_map(member_access_mut) {
-                *slot = access.clone();
-            }
-        }
-    }
-    Ok(current)
-}
-
-/// 組み込みの装飾子 `!checked`（dependent_types_plan.md の D-14）。条件を実行時に確かめる版 `<名前>_checked` を、元の関数の後に足す。
-///
-/// ⚠ Arrow の前口上（[`PRELUDE`]）ではなくここで作る。既定値や型引数まで写すので、元の宣言の構文木が要る。
-pub(super) const CHECKED: &str = "checked";
-
-/// `!checked` が足す関数。作れないなら、その理由。
-fn checked_version(ex: &Expander, decl: &Stmt) -> Result<Stmt, String> {
-    let made = ex.interp.meta_scene(ex.owner.as_deref(), |scene| crate::type_check::refine::checked::checked_fn(scene, decl))?;
-    // 写した既定値が元の式と番号を分け合わないように、ファイルの番号を振り直す（設計書 §0.3）
-    Ok(crate::template_subst::subst_stmt_renumbered(&made, &std::collections::HashMap::new(), &ex.node_counter))
-}
-
-/// 装飾子式の呼び名（診断用・タスク 4-8）。`!repeat(3)` なら `repeat(...)`。
-pub(super) fn decorator_label(deco: &Expr) -> String {
-    match deco {
-        Expr::Ident { name, .. } => name.clone(),
-        Expr::Call { func, .. } => format!("{}(...)", decorator_label(func)),
-        Expr::Attr { object, attr, .. } => format!("{}.{attr}", decorator_label(object)),
-        _ => "<expression>".to_string(),
-    }
-}
-
-/// 呼べる値か（装飾子として適用できるか）。
-///
-/// ⚠ メタ関数も、ファクトリが返したクロージャも、展開用インタプリタの中では
-/// ただの関数値（`Value::Function`）。
-fn is_callable(v: &Value) -> bool {
-    matches!(v, Value::Function(_) | Value::OverloadedFn(_))
 }

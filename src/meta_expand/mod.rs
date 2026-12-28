@@ -27,6 +27,7 @@
 //   （`src/vm/compiler/`）。⇒ 展開器のためだけの評価器は要らない。
 
 
+mod apply;
 mod body_check;
 mod code;
 mod modules;
@@ -50,7 +51,8 @@ pub mod shared_instances;
 
 pub use code::{code_concat, code_lines_as_values, code_shift, fill_splices, splice_count, Context};
 pub(crate) use code::canonical_type;
-use walk::{decorator_label, expand_stmts, CHECKED};
+use apply::{decorator_label, CHECKED};
+use walk::expand_stmts;
 
 use crate::ast::{CodeLine, Stmt};
 use crate::interpreter::{Interpreter, Value};
