@@ -3,7 +3,7 @@
 use {
     crate::ast::{Accessibility, Expr},
     crate::interpreter::{
-        value::BoundTarget, Interpreter, Value,
+        value, Interpreter, Value,
     },
 };
 
@@ -82,8 +82,8 @@ impl Interpreter {
 
     /// 名前空間のメンバーを読む（フェーズ10 10-11）。モジュールの `mut` 変数は、コピーではなく
     /// **モジュールの大域の今の値**を返す（`NamespaceData::live` の doc）。
-    pub(crate) fn namespace_member(&self, ns: &crate::interpreter::value::NamespaceData, name: &str) -> Option<Value> {
-        if let Some(crate::interpreter::value::NsLive::Python(module)) = &ns.live {
+    pub(crate) fn namespace_member(&self, ns: &value::NamespaceData, name: &str) -> Option<Value> {
+        if let Some(value::NsLive::Python(module)) = &ns.live {
             // `import[py]` のモジュール: 今の属性を読んで Arrow の値にする（`NsLive::Python`）。⚠ 読めない名前は
             // `None`（呼び出し側が `AttributeError` にする）。Python が投げた例外（`__getattr__` の中など）も同じ
             return crate::interpreter::py_interop::py_getattr(module, name)
@@ -98,7 +98,7 @@ impl Interpreter {
                 return self.template_instance(t, args);
             }
         }
-        if let Some(crate::interpreter::value::NsLive::Globals(globals, names)) = &ns.live {
+        if let Some(value::NsLive::Globals(globals, names)) = &ns.live {
             if let Some(v) = names.contains(name).then(|| self.global_value_in(*globals, name)).flatten() {
                 return Some(v);
             }
@@ -183,11 +183,11 @@ impl Interpreter {
         let (name, qualname, body): (&str, Option<&str>, &[crate::ast::Stmt]) = match f {
             Value::Function(fv) => match fv.bound.as_deref() {
                 Some(b) => match &b.target {
-                    BoundTarget::Methods(ms) | BoundTarget::Class(ms) => {
+                    value::BoundTarget::Methods(ms) | value::BoundTarget::Class(ms) => {
                         return self.function_attr(&Value::Function(crate::interpreter::PtRef::new(ms[0].clone())), attr)
                     }
-                    BoundTarget::Gen(g) => return self.function_attr(&Value::GeneratorFn(crate::interpreter::PtRef::new(g.clone())), attr),
-                    BoundTarget::Builtin(n) => {
+                    value::BoundTarget::Gen(g) => return self.function_attr(&Value::GeneratorFn(crate::interpreter::PtRef::new(g.clone())), attr),
+                    value::BoundTarget::Builtin(n) => {
                         return match attr {
                             "__name__" => Value::str(n.as_str()),
                             "__qualname__" => Value::str(format!("{}.{n}", self.type_name(&b.receiver))),
@@ -239,7 +239,7 @@ impl Interpreter {
                 Some(crate::interpreter::exec::TraitVar::Static(cell)) => Ok(cell.borrow().clone()),
                 // `T.m` を値として読むと、trait を束縛した関数。呼ぶと `T.m(..)` と同じ入口（`call_trait_method`）へ届く
                 Some(crate::interpreter::exec::TraitVar::Method(_)) => {
-                    Ok(crate::interpreter::FnValue::bind(obj.clone(), BoundTarget::Builtin(attr.to_string())))
+                    Ok(crate::interpreter::FnValue::bind(obj.clone(), value::BoundTarget::Builtin(attr.to_string())))
                 }
                 // クラスの値（`class_attr`）と同じく、trait の名前
                 None if matches!(attr, "__name__" | "__qualname__" | "name") => Ok(Value::str(desc.name())),
@@ -248,10 +248,10 @@ impl Interpreter {
             Value::Class(cls) => self.class_attr(&obj, cls, attr),
             // メタ情報への射影（設計書 §1.5 / タスク 4-0）。
             // ⚠⚠ **射影の一覧はここ 1 箇所**（D12）。増やすときは `type_check::meta_members` と `meta_projection` を直す。
-            Value::Meta(m) => match crate::interpreter::value::Projection::from_name(attr) {
+            Value::Meta(m) => match value::Projection::from_name(attr) {
                 // ⚠ 種別違いの文面に**どの射影か**を書き込む（タスク 3-9）。
-                Some(p) => crate::interpreter::value::project(m, p, self).map_err(|e| {
-                    crate::interpreter::value::name_the_projection(e, &format!(".{attr}"))
+                Some(p) => value::project(m, p, self).map_err(|e| {
+                    value::name_the_projection(e, &format!(".{attr}"))
                 }),
                 // ⚠ 未知の射影は**黙って `None` を返さない**。綴り間違いが通ってしまう。
                 None => Err(format!(
@@ -272,6 +272,7 @@ impl Interpreter {
                 "name" | "__name__" | "__qualname__" => Ok(Value::str(&*crate::dep_syntax::without_bound(crate::builtin_names::builtin_instance_base(t).unwrap_or(t)))),
                 // メタ関数の中だけ: 値テンプレートを除いた型（`list[int]<|N|>` なら `list[int]`・metafn_env_plan.md 4-2）
                 "without_values" if self.is_meta_expanding() => Ok(Value::Type(crate::dep_syntax::strip_values(t).into_owned())),
+                "class_info" if self.is_meta_expanding() => value::class_info(self, t),
                 // 組み込み関数の docstring は持たない（型検査が関数の `__doc__` を `Option[str]` とするのに合わせる・タスク 1-14）。
                 "__doc__" if crate::interpreter::eval::is_builtin_function_name(t) => Ok(Value::None),
                 _ => Err(format!("AttributeError: type '{t}' has no attribute '{attr}'")),
@@ -318,7 +319,7 @@ impl Interpreter {
                 // 読める名前は型検査と同じ表（`names::BUILTIN_VALUE_METHODS`）。呼ぶと `eval_method_call_full`。
                 let kind = self.type_name(&obj);
                 if crate::type_check::names::is_builtin_value_method(kind, attr) {
-                    return Ok(crate::interpreter::FnValue::bind(obj.clone(), BoundTarget::Builtin(attr.to_string())));
+                    return Ok(crate::interpreter::FnValue::bind(obj.clone(), value::BoundTarget::Builtin(attr.to_string())));
                 }
                 Err(format!("AttributeError: '{kind}' object has no attribute '{attr}'"))
             }
@@ -420,12 +421,12 @@ impl Interpreter {
             // ⚠ アクセス制御は**ここで**見る（呼ぶ時点では見ない・`call_bound_method` の doc）。
             let overloads = cls.methods.get(attr).unwrap().clone();
             drop(inst);
-            return Ok(crate::interpreter::FnValue::bind(obj.clone(), BoundTarget::Methods(overloads)));
+            return Ok(crate::interpreter::FnValue::bind(obj.clone(), value::BoundTarget::Methods(overloads)));
         }
         // `gen` メソッド（タスク 1-10）。呼ぶとジェネレータ（`obj.gen_m(..)` と同じ）。
         if let Some(gen_fn) = cls.gen_methods.get(attr).cloned() {
             drop(inst);
-            return Ok(crate::interpreter::FnValue::bind(obj.clone(), BoundTarget::Gen(gen_fn)));
+            return Ok(crate::interpreter::FnValue::bind(obj.clone(), value::BoundTarget::Gen(gen_fn)));
         }
         Err(format!(
             "AttributeError: '{}' object has no attribute '{attr}'",
@@ -458,12 +459,12 @@ impl Interpreter {
         // 呼ぶと `bridge.Calculator.Sqrt(..)` と同じ入口（`eval_class_method`）で C# へ届く（open_bugs.md #50 の ①。
         // 以前はスタブの空の本体の関数になり、`s on bridge.Calculator.Sqrt` の `emit` が黙って何もしなかった）。
         if cls.methods.contains_key(attr) && crate::interpreter::cs_values::bridge_path_of(cls.rc()).is_some() {
-            return Ok(crate::interpreter::FnValue::bind(obj.clone(), BoundTarget::Builtin(attr.to_string())));
+            return Ok(crate::interpreter::FnValue::bind(obj.clone(), value::BoundTarget::Builtin(attr.to_string())));
         }
         if let Some(overloads) = cls.methods.get(attr) {
             // `class_method` はクラスを束縛した関数（open_bugs.md の #82）
             if cls.class_method_names.contains(attr) || cls.self_static_names.contains(attr) {
-                return Ok(crate::interpreter::FnValue::bind(obj.clone(), BoundTarget::Class(overloads.clone())));
+                return Ok(crate::interpreter::FnValue::bind(obj.clone(), value::BoundTarget::Class(overloads.clone())));
             }
             return Ok(Self::unbound_methods(overloads));
         }
@@ -483,7 +484,7 @@ impl Interpreter {
     }
 
     /// `Signal` の属性。
-    fn signal_attr(&mut self, sig_rc: &crate::interpreter::value::SignalRef, attr: &str) -> Result<Value, String> {
+    fn signal_attr(&mut self, sig_rc: &value::SignalRef, attr: &str) -> Result<Value, String> {
         // Signal[T] には read-only プロパティのみ。メソッドは eval_method_call が処理する。
         match attr {
             "handler_count" => Ok(Value::Int(sig_rc.borrow().handlers.len() as i64)),
@@ -550,7 +551,7 @@ impl Interpreter {
                         "TypeError: cannot assign to immutable field '{attr}'"
                     ));
                 }
-                if inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0 {
+                if inst.flags() & value::INST_IMMUTABLE != 0 {
                     return Err(format!(
                         "TypeError: cannot assign field '{attr}' on immutable instance"
                     ));
@@ -735,10 +736,10 @@ impl Interpreter {
             //    `let` / `const`・関数などは型検査が弾く（6-1）。ここは型検査を通らない経路の砦。
             Value::Namespace(ns) => {
                 // `import[py]` のモジュール: CPython の `setattr`（Python のモジュールの大域は外から書き換えられる・2-9）
-                if let Some(crate::interpreter::value::NsLive::Python(module)) = &ns.live {
+                if let Some(value::NsLive::Python(module)) = &ns.live {
                     return crate::interpreter::py_interop::py_setattr(module, attr, &rhs);
                 }
-                if let Some(crate::interpreter::value::NsLive::Globals(globals, names)) = &ns.live {
+                if let Some(value::NsLive::Globals(globals, names)) = &ns.live {
                     if names.contains(attr) {
                         // ⚠ 今の大域は `scopes[0]` にある（`namespace_member` と同じ）。
                         let scope = if *globals == self.cur_globals {
@@ -771,7 +772,7 @@ impl Interpreter {
     /// インスタンスごとの検査（不変のフィールド・不変インスタンスの未初期化 slot）と格納時の型検査をしてから格納する。
     /// [`Self::attr_assign_ic`] の命中経路とミス経路が共有する（IC で省けない検査はここに集める・2-3）。
     pub(crate) fn store_field_checked(
-        inst: &mut crate::interpreter::value::InstanceData,
+        inst: &mut value::InstanceData,
         idx: usize,
         attr: &str,
         rhs: Value,
@@ -780,7 +781,7 @@ impl Interpreter {
         if inst.field_mutable(idx) == Some(false) {
             return Err(format!("TypeError: cannot assign to immutable field '{attr}'"));
         }
-        if !inst.slot_initialized(idx) && inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0 {
+        if !inst.slot_initialized(idx) && inst.flags() & value::INST_IMMUTABLE != 0 {
             return Err(format!("TypeError: cannot assign field '{attr}' on immutable instance"));
         }
         if !inst.store_field(idx, rhs, is_mutable) {
@@ -928,7 +929,7 @@ fn async_manager_attr(mgr: &crate::interpreter::async_mgr::AsyncManagerData, att
 }
 
 /// C# のオブジェクトの属性（`obj` は `obj_data` の値）。
-fn cs_object_attr(obj: &Value, obj_data: &crate::interpreter::value::CsObjectData, attr: &str) -> Result<Value, String> {
+fn cs_object_attr(obj: &Value, obj_data: &value::CsObjectData, attr: &str) -> Result<Value, String> {
     // 引数を取るインスタンスメソッド（`acc.Accumulate`）を値として読むと、オブジェクトをレシーバに束縛した関数
     // （呼ぶと `acc.Accumulate(..)` と同じ入口・open_bugs.md #50 の ①。以前は下のプロパティの読みとして引数なしで
     // 呼んでいた）。⚠ 引数を取らないメンバーはプロパティの getter とスタブで見分けられないので、読むと呼ぶ（従来どおり）。
@@ -936,7 +937,7 @@ fn cs_object_attr(obj: &Value, obj_data: &crate::interpreter::value::CsObjectDat
         ov.iter().all(|f| f.params.iter().any(|p| p.name != "self"))
     });
     if takes_args {
-        return Ok(crate::interpreter::FnValue::bind(obj.clone(), BoundTarget::Builtin(attr.to_string())));
+        return Ok(crate::interpreter::FnValue::bind(obj.clone(), value::BoundTarget::Builtin(attr.to_string())));
     }
     // C# property getter: dispatch as zero-arg instance method.
     let class_name = obj_data.class_name.clone();

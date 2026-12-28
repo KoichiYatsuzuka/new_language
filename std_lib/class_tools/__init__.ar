@@ -10,7 +10,7 @@
 #
 #   mut p = Player("ann", 10, ["key"])
 #
-# 中身: `!default_constructor`（全部のフィールドを受け取る `__init__`）・`!delegate("engine", ^Engine)`（フィールドのメソッドを自分のものにする）
+# 中身: `!default_constructor`（全部のフィールドを受け取る `__init__`）・`!delegate`（フィールドに付けて、そのフィールドのメソッドをクラスのものにする）
 #
 # ⚠ 言語が自動で作る `__init__` を無くすための段階的な置き換え。今は両方あり、この装飾子を付けたクラスでは、言語のほうは
 #   作られない（同じシグネチャの `__init__` があるため）。
@@ -110,20 +110,6 @@ exprconst fn _same_params(m: meta_function) -> Code:
         out = _listed(out, item, p.name == m.params[0].name)
     return out
 
-# `_same_params` で受けたものを、そのまま渡す引数の並び（`a, b, ... = *local::args`）。
-exprconst fn _same_args(m: meta_function) -> Code:
-    mut out = code:
-    mut first = True
-    for p in m.params[1:]:
-        mut item = code:
-            ... = *local::args
-        if not p.variadic:
-            item = code:
-                <! p.name !>
-        out = _listed(out, item, first)
-        first = False
-    return out
-
 # テンプレートの型パラメータと値テンプレートの宣言（`[T: Named, U]<|N: int|>`）。どちらも無ければ空。
 exprconst fn _same_templates(m: meta_function) -> Code:
     mut out = code:
@@ -170,7 +156,7 @@ exprconst fn _relay(m: meta_function, field: str, is_gen: bool) -> Code:
         callee = code:
             <! callee !>[<! types !>]
     let call = code:
-        <! callee !>(<! _same_args(m) !>)
+        <! callee !>(<! m.args !>)
     let head = code:
         <! m.name !><! _same_templates(m) !>(<! _same_params(m) !>)
     if is_gen:
@@ -197,11 +183,11 @@ exprconst fn _relay(m: meta_function, field: str, is_gen: bool) -> Code:
         fn <! head !> <! conditions !> -> <! m.return_type !>:
             return <! call !>
 
-# クラスのフィールド `field` が持つ `part` のメソッドを、クラス自身のメソッドとして足す装飾子（中継）。
+# フィールドの持つメソッドを、クラス自身のメソッドとして足す装飾子（中継）。クラスではなく、フィールドに付ける。
 #
-#   !delegate("engine", ^Engine)
 #   class Car:
 #       let name: str
+#       !delegate
 #       mut engine: Engine
 #
 #   # Engine の `fn rev(mut self, let by: int = 1) -> None:` から、次のメソッドが足される
@@ -212,35 +198,35 @@ exprconst fn _relay(m: meta_function, field: str, is_gen: bool) -> Code:
 #   c.rev(5)
 #
 # - 仮引数（`let` / `mut`・既定値・可変長）・戻り値の型・前提条件 `{ }`・テンプレート・オーバーロード・`gen` は元の宣言のとおり。
+# - 足すメソッドは、フィールドと同じ区切り（`public:` / `private:` / `protected:`）に入る。
 # - 中継しないもの: `__init__`・`private:` / `protected:` のメソッド・`static fn`・`class_method fn`・クラスに同じ名前のメソッドがあるもの
 #   （クラスのものが残る）。フィールドが `let` なら、`mut self` のメソッドも中継しない（呼べないため）。
-# - 値テンプレートを持つクラスは `^V<|3|>` と値を付けて渡す。
-# - 2 つ付けるときは `![delegate("a", ^A), delegate("b", ^B)]` と並べる。同じ名前を足せばエラーになる。⚠ 縦に並べると、上の装飾子は下が
-#   足したメソッドをクラスのものとして残す。
-exprconst fn delegate(field: str, part: meta_class):
-    fn deco(target: meta_class) -> None:
-        let found = [f for f in target.fields if f.name == field]
-        if len(found) == 0:
-            compile_error("delegate: '" + target.name + "' has no field '" + field + "'")
-        let holder = found[0]
-        if holder.type.name != part.name:
-            compile_error("delegate: the field '" + field + "' of '" + target.name + "' is '" + holder.type.name + "', not '" + part.name + "'")
-        let own = [m.name for m in target.methods] + [m.name for m in target.gen_methods]
-        mut added = code:
-        mut count = 0
-        for m in part.methods:
-            let skipped = m.is_static or m.is_class_method or m.access != "public" or m.name == "__init__" or m.name in own
-            if not skipped and (holder.mutable or not m.params[0].mutable):
-                added = added + _relay(m, field, False)
-                count += 1
-        for m in part.gen_methods:
-            if m.access == "public" and m.name not in own:
-                added = added + _relay(m, field, True)
-                count += 1
-        if count == 0:
-            compile_error("delegate: '" + part.name + "' has no method to relay to '" + target.name + "'")
-        # クラスの最後の区切りが private: / protected: でも public にする。
-        let head = code:
-            public:
-        quote target.code() + (head + added).indent()
-    return deco
+# - `__str__` / `__eq__` / `__len__` などの特殊メソッドは、`!delegate(special=True)` と書いたときだけ中継する。
+# - 2 つのフィールドに付けてよい。同じ名前を足せばエラーになる（クラスに同じ名前のメソッドを書けば、それが残る）。
+# - ⚠ フィールドの型は、同じファイルで前に宣言したクラス・trait だけ（import したクラスのフィールドには付けられない）。
+exprconst !fn delegate(m: meta_member, special: bool = False) -> None:
+    let part = m.type.class_info
+    if part is None:
+        compile_error("delegate: the type '" + m.type.name + "' of the field '" + m.name + "' is not a class declared before in this file")
+    let owner = m.owner
+    let own = [f.name for f in owner.methods] + [f.name for f in owner.gen_methods]
+    mut added = code:
+    mut count = 0
+    for f in part.methods:
+        let hidden = f.is_static or f.is_class_method or f.access != "public" or f.name in own
+        if not hidden and _relayed_name(f.name, special) and (m.mutable or not f.params[0].mutable):
+            added = added + _relay(f, m.name, False)
+            count += 1
+    for f in part.gen_methods:
+        if f.access == "public" and f.name not in own and _relayed_name(f.name, special):
+            added = added + _relay(f, m.name, True)
+            count += 1
+    if count == 0:
+        compile_error("delegate: '" + part.name + "' has no method to relay to '" + owner.name + "'")
+    quote m.code() + added
+
+# 名前 `name` のメソッドを中継するか。特殊メソッド（`__str__` など）は `special` のときだけで、`__init__` はどちらでもしない。
+exprconst fn _relayed_name(name: str, special: bool) -> bool:
+    if name.startswith("__") and name.endswith("__"):
+        return special and name != "__init__"
+    return True

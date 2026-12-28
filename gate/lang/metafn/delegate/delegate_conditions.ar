@@ -22,8 +22,8 @@ class Row:
     fn over(self, let i: int) {i > self.base and i < 100} -> int:
         return i - self.base
 
-!delegate("row", ^Row)
 class Holder:
+    !delegate
     let row: Row
 
 let h = Holder(Row(3))
@@ -42,8 +42,8 @@ class V<|N: int|>:
     fn all(self) -> list[int]<|N|>:
         return self.x
 
-!delegate("v", ^V<|3|>)
 class Three:
+    !delegate
     let v: V<|3|>
 
 let three = Three(V<|3|>([1, 2, 3]))

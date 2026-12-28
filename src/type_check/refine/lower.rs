@@ -231,7 +231,7 @@ impl Lower<'_> {
                 self.stmts(body);
                 (self.module, self.at) = (outer, at);
             }
-            Stmt::MetaDecorated { decorators, spans: _, target } => {
+            Stmt::MetaDecorated { decorators, spans: _, target, section: _ } => {
                 decorators.iter_mut().for_each(|d| self.expr(d));
                 self.stmt(target);
             }

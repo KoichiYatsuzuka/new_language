@@ -1,0 +1,15 @@
+# delegate_on_class_error.ar — `!delegate` はフィールドに付ける。クラスには付けられない（metafn_env_plan.md D-13・2026-12-29）
+from std_lib.class_tools import delegate
+
+class Engine:
+    let rpm: int
+    fn speed(self) -> int:
+        return self.rpm
+
+!delegate                                # expect: static MetaDecoratorTarget "delegate"
+class Car:
+    let engine: Engine
+
+!delegate(special=True)                  # expect: static MetaDecoratorTarget "delegate"
+class Bus:
+    let engine: Engine

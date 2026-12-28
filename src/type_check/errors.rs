@@ -431,8 +431,8 @@ impl TypeErrorKind {
                 hl_q(got)
             ),
             Self::MetaDecoratorArity { decorator, takes } => format!(
-                "decorator {} is called with the declaration as its only argument, but it takes {takes} (to pass more, write a \
-                 metafunction that returns the decorator and use `!name(..)`)",
+                "decorator {} is called with the declaration as its only argument, but it takes {takes} (to pass more, write \
+                 `!{decorator}(..)` with the arguments after the first)",
                 hl_q(format!("!{decorator}"))
             ),
             Self::NotSpliceable { got } => format!(

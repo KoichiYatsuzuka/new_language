@@ -54,8 +54,8 @@
 |---|---|
 | 6-1 | **済み（2026-12-29）** `import std_lib…` を探す（10_imports.md）。入口に自分の `std_lib` があればそれだけを見る。Cargo が作った exe はリポジトリの `std_lib` を読む。拡張のホストは環境変数 `AR_STD_LIB` で答える |
 | 6-2 | **済み（2026-12-29）** `release.ps1` と `cross_build.py --package` が `std_lib` を入れ、`release_smoke.ps1` が別のフォルダからの import を確かめる |
-| 6-3 | **`.args` / `.kwargs` を除いて済み（2026-12-29）** `f(... = *xs)`（`CallArg::VariadicSpread`・05_functions.md）。`None` か空なら何も渡さないので、中継は `f(... = *local::args)`。仮引数の `.default` は、書いたままの式の `Code` |
-| 6-4 | **済み（2026-12-29）** `std_lib/class_tools` の `!delegate("engine", ^Engine)`。扱う形は下の表。このために `.preconditions`（`{ }` に書いた条件の列）と `Code` の `.replace_name(名前, コード)` を足した |
+| 6-3 | **済み（2026-12-29）** `f(... = *xs)`（`CallArg::VariadicSpread`・05_functions.md）。`None` か空なら何も渡さないので、中継は `f(... = *local::args)`。仮引数の `.default` は、書いたままの式の `Code`。`.args` / `.kwargs` は、呼び出しに並べる `Code`（利用者が案 A に決めた） |
+| 6-4 | **済み（2026-12-29）** `std_lib/class_tools` の `!delegate`。扱う形は下の表。はじめはクラスに付ける `!delegate("engine", ^Engine)` で作り、利用者の指示でフィールドに付ける形に作り直した（D-13）。そのとき、引数を渡す `!deco(x=1)`・`.owner`・`.class_info` と、違うメンバーの装飾子が同じ名前を足すときのエラーを足し、アクセスの区切りの #6 を直した。このために `.preconditions`（`{ }` に書いた条件の列）と `Code` の `.replace_name(名前, コード)` を足した |
 | 6-5 | **済み（2026-12-29）** テスト `gate/lang/metafn/delegate/`・例題 `metafn_delegate`・文書 14_metafunctions.md 7.5 |
 
 | 扱う形 | 動き |
@@ -66,4 +66,6 @@
 | 同じ名前のメソッドが自分にある | 自分のものを残す |
 | 2 つの `delegate` が同じ名前を足す | エラー |
 | `private:` / `protected:`・`__init__`・`static fn`・`class_method fn` | 中継しない |
-| フィールドが無い・型が違う | `compile_error` |
+| `__str__` などの特殊メソッド | `!delegate(special=True)` のときだけ中継する |
+| `private:` / `protected:` のフィールド | 足すメソッドもその区切りに入る |
+| フィールドの型が同じファイルのクラスでない | `compile_error` |

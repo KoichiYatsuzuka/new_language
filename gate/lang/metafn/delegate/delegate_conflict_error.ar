@@ -1,5 +1,5 @@
-# delegate_conflict_error.ar — 並べた 2 つの中継が、同じ名前を足す（metafn_env_plan.md 6-4・2026-12-29）
-# expect-file: expand MetaError "both add 'show' to 'Both'"
+# delegate_conflict_error.ar — 2 つのフィールドの中継が、同じ名前を足す（metafn_env_plan.md 6-4・2026-12-29）
+# expect-file: expand MetaError "`!delegate` on 'a' and `!delegate` on 'b' both add 'show' to 'Both'"
 from std_lib.class_tools import delegate
 
 class A:
@@ -12,7 +12,8 @@ class B:
     fn show(self) -> int:
         return self.y
 
-![delegate("a", ^A), delegate("b", ^B)]
 class Both:
+    !delegate
     let a: A
+    !delegate
     let b: B

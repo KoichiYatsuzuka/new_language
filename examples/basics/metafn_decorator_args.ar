@@ -1,0 +1,23 @@
+# metafn_decorator_args.ar — 引数を渡すメタ関数の装飾子
+#
+# `!deco(x=1)` は、装飾する宣言を 1 つ目の引数に、書いた引数をその後に渡す。引数は展開のときに計算する。
+exprconst !fn getter(m: meta_member, prefix: str = "get_") -> None:
+    quote m.code() + code:
+        fn <! prefix + m.name !>(self) -> <! m.type !>:
+            return self.<! m.name !>
+
+class Point:
+    !getter
+    let x: int
+    !getter(prefix="read_")
+    let y: int
+    # 装飾子が足すメソッドは、フィールドと同じ区切り（ここでは private）に入る
+    private:
+    !getter
+    let z: int
+    public:
+    fn depth(self) -> int:
+        return self.get_z()
+
+let p = Point(1, 2, 3)
+print(p.get_x(), p.read_y(), p.depth())    # 1 2 3

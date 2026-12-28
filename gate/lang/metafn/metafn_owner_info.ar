@@ -1,0 +1,111 @@
+# メンバーのメタ情報から読む宣言: `.owner`（宣言したクラス）と `f.type.class_info`（型のクラス・metafn_env_plan.md D-13・2026-12-29）
+from ...lib.check import check_eq
+from .metafn_enum_mods.colors import Shade as Imported
+
+enum Mode:
+    Fast
+    Slow
+
+trait Named:
+    let name: str
+
+class Part:
+    let n: int
+    fn size(self) -> int:
+        return self.n
+
+class Box[T]:
+    let item: T
+    fn get(self) -> T:
+        return self.item
+
+class V<|N: int|>:
+    let xs: list[int]<|N|>
+    fn at(self, let i: int) {0 <= i and i < N} -> int:
+        return self.xs[i]
+
+exprconst fn described(t: meta_member, is_enum: bool = False) -> str:
+    let info = t.type.class_info
+    if info is None:
+        return t.name + ": none"
+    if is_enum:
+        return t.name + ": " + info.name + " " + "+".join(info.variants)
+    mut out = t.name + ": " + info.name
+    for f in [one for one in info.methods if one.name != "__init__"]:
+        out += " " + f.name
+        let rt = f.return_type
+        if rt is not None:
+            out += "->" + rt.name
+    return out
+
+exprconst !fn show(m: meta_member, is_enum: bool = False) -> None:
+    let owner = m.owner
+    # メンバーの装飾子の中の `.owner` は、書いたままのクラス（ほかの装飾子が足すものは入らない）
+    let text = owner.name + "." + described(m, is_enum) + " | " + "+".join([f.name for f in owner.fields]) + " | " + "+".join([f.name for f in owner.methods])
+    quote m.code() + code:
+        fn <! "about_" + m.name !>(self) -> str:
+            return <! literal(text) !>
+
+class Whole<|M: int|>:
+    !show
+    let part: Part
+    !show
+    let box: Box[int]
+    !show
+    let v: V<|3|>
+    !show
+    let count: int
+    fn own(self) -> int:
+        return self.count
+
+trait Holder:
+    !show(is_enum=True)
+    let mode: Mode
+    fn hold(self) -> int:
+        return 1
+
+class Held(Holder):
+    let named: Named
+
+class Tag(Named):
+    let k: int
+
+let w = Whole<|1|>(Part(1), Box[int](2), V<|3|>([1, 2, 3]), 4)
+check_eq(w.about_part(), "Whole.part: Part size->int | part+box+v+count | own", "a class")
+check_eq(w.about_box(), "Whole.box: Box[int] get->int | part+box+v+count | own", "a template instance")
+check_eq(w.about_v(), "Whole.v: V<|3|> at->int | part+box+v+count | own", "a class with a value")
+check_eq(w.about_count(), "Whole.count: none | part+box+v+count | own", "a built-in type")
+check_eq(Held(Mode.Fast, Tag("t", 1)).about_mode(), "Holder.mode: Mode Fast+Slow | mode | hold", "an enum field of a trait")
+
+# 値テンプレートは、書いたままの式で入る（`V<|M|>` の条件は `M` を使う）
+exprconst !fn conditions(m: meta_member) -> None:
+    let info = m.type.class_info
+    if info is None:
+        compile_error("no class")
+    let cond = info.methods[0].preconditions
+    quote m.code() + code:
+        fn at(self, let i: int) {<! cond[0] !> and <! cond[1] !>} -> int:
+            return self.<! m.name !>.at(i)
+
+class Uses<|M: int|>:
+    !conditions
+    let v: V<|M|>
+
+check_eq(Uses<|2|>(V<|2|>([1, 2])).at(1), 2, "the values of the type")
+
+# `^クラス` から読んだフィールドも同じ。前に宣言していないクラス・import したクラスは `None`
+class Later:
+    let a: Next
+    let b: Imported
+    let c: Part
+
+class Next:
+    let x: int
+
+exprconst !fn of_fields(m: meta_class) -> None:
+    let texts = [described(f) + " in " + f.owner.name for f in m.fields]
+    quote code:
+        let found = <! literal(" / ".join(texts)) !>
+
+of_fields(^Later)
+check_eq(found, "a: Next in Later / b: none in Later / c: Part size->int in Later", "fields of `^`")

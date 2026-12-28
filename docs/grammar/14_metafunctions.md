@@ -316,6 +316,7 @@ print(Point_info)     # 2
 | `.name` | すべて | 名前（`str`） |
 | `.kind` | すべて | 種別の名前（`"meta_class"` など） |
 | `.params` | `meta_function` | 仮引数の列（`meta_param`）。各要素は `.name` / `.type` / `.mutable` / `.has_default` / `.default` / `.variadic` |
+| `.args` / `.kwargs` | `meta_function` | 仮引数で受けたものを、そのまま渡す引数の並び（`Code`・下） |
 | `.return_type` | `meta_function` | 戻り値の型（型の値。注釈が無ければ `None`） |
 | `.is_static` / `.is_class_method` / `.is_abstract` | `meta_function` | `bool` |
 | `.conditions` | `meta_function` | 呼ぶ側が示す条件の列（`meta_condition`・[5.4](#54-条件-conditions)） |
@@ -333,7 +334,28 @@ print(Point_info)     # 2
 | `.base_type` | `meta_new_type` | 元の型（型の値） |
 | `.type` | `meta_member` / `meta_instance` | 型（型の値） |
 | `.mutable` / `.has_default` | `meta_member` | `bool` |
+| `.owner` | `meta_member` | フィールドを宣言したクラス・trait（`meta_class`） |
 | `.declared_at` | `meta_class` / `meta_function` / `meta_member` / `meta_new_type` | 宣言の位置（`meta_location`・`.file` / `.line` / `.col`） |
+
+**`.args`** / **`.kwargs`** は、同じ仮引数の関数を呼ぶときの引数の並びです。`self` / `cls` は入らず、引数が無ければ空になります。
+`fn f(self, let a: int, let b: int, let ...: int)` なら次の形です（可変長が無ければ `...` の部分は無い）。
+
+- `.args`: `a, b, ... = *local::args`
+- `.kwargs`: `a = a, b = b, ... = *local::args`
+
+```ar
+exprconst !fn traced(m: meta_function) -> None:
+    quote code:
+        fn <! "traced_" + m.name !>(let width: int, let height: int) -> int:
+            print("call", <! m.args !>)
+            return <! m.name !>(<! m.kwargs !>)
+
+fn area(let width: int, let height: int) -> int:
+    return width * height
+
+traced(^area)
+print(traced_area(3, 4))      # call 3 4 / 12
+```
 
 仮引数の **`.default`** は、既定値の式を書いたままの 1 行の `Code` で返します（既定値が無ければ `None`）。`None` でないことを確かめてから
 差し込みます。中の名前は、`.code()` と同じく置いた先で読みます。
@@ -489,6 +511,8 @@ print(xs, maybe)      # [1, 2] None
   等しくありません。差し込んだ `N` は、置いた所で見えている `N`（それを囲む宣言の値テンプレートか仮引数・同じブロックで先に束縛した変数・置き先の
   クラスの値テンプレート）を読みます。どれにも無ければ `MetaError` です（最上位に別の `const N` があっても読みません）。
   長さを問わない型が要るときは `t.without_values`（`list[int]`）。
+- **型からクラスのメタ情報へ**: `t.class_info` は、`t` が同じファイルで前に宣言したクラス・trait・enum なら、そのメタ情報です（`^` と同じ。
+  `V<|3|>` なら `^V<|3|>` のように値を入れたもの）。ほかの型と import したクラスでは `None` なので、確かめてから読みます。
 - `list` / `dict` / `Option` などの型の構築子は、展開中にだけ値として使えます。型の合成の型引数は型に限ります
   （`list[3]` は `MetaError`）。
 - 合成した型・差し込んだ型は、型注釈と同じパーサで読めるかを確かめます（壊れた型は展開時のエラー）。
@@ -578,7 +602,13 @@ print(p.title, p.views, p.hits)     # top 3 0
 自動で作る `__init__` は**展開の後**に作るので、装飾子が足したフィールドも引数に入ります。
 
 `private:` / `protected:` の中のメンバーに付けたとき、装飾子が置いたメンバーは全部その区切りに入ります（`!getter` が足す
-`get_hp` も外から呼べません）。public なものを足すには、`public:` の中のメンバーに付けます。
+`get_hp` も外から呼べません）。public なものを足すには、`public:` の中のメンバーに付けます。クラスの本体に書いた配置メタ関数の
+呼び出しが足すメンバーも、呼び出しを書いた区切りに入ります。
+
+違うメンバーに付けた装飾子が、同じ名前のメンバーを足せば `MetaError` です（1 つの装飾子が同じ名前を並べる多重定義は書けます）。
+
+メンバーの装飾子の中では、**`m.owner`** で、そのメンバーを宣言したクラス・trait を読めます。書いたままのメンバーが並び、ほかの装飾子が
+足すものと自動の `__init__` は入りません。
 
 メンバーに装飾子を付けたクラスのメタ情報は、読む場所で変わります。
 
@@ -586,8 +616,28 @@ print(p.title, p.views, p.hits)     # top 3 0
   （装飾子が足す・変えるメンバーと、自動の `__init__` は見えません。`.code()` に `!装飾子` の行は入りません）。
 - **クラスより後ろの `^クラス`** は、展開した後のメンバーを読みます（足されたものと、自動の `__init__` も出ます）。
 
-### 7.3 引数を取る装飾子（装飾子ファクトリ）
+### 7.3 引数を取る装飾子
 
+**配置メタ関数に引数を渡す**: `!getter(prefix="read_")` は、装飾する宣言を 1 つ目の引数に、書いた引数をその後に渡します。引数は展開の
+ときに計算し、型は走らせる前に照らします。
+
+```ar
+exprconst !fn getter(m: meta_member, prefix: str = "get_") -> None:
+    quote m.code() + code:
+        fn <! prefix + m.name !>(self) -> <! m.type !>:
+            return self.<! m.name !>
+
+class Point:
+    !getter
+    let x: int
+    !getter(prefix="read_")
+    let y: int
+
+let p = Point(1, 2)
+print(p.get_x(), p.read_y())      # 1 2
+```
+
+**装飾子ファクトリ**: 呼ぶものが配置メタ関数でなければ（装飾子を返す `exprconst fn`）、書いた引数だけを渡し、返ってきたものを装飾子にします。
 `!repeat(3)` は `repeat(3)` を展開時に評価し、返ってきたクロージャを対象に適用します（Python の `@repeat(3)` と同じ形）。
 
 ```ar
@@ -671,7 +721,7 @@ print(A(0).method_count(), B(0).method_count())     # 2 1（自動の `__init__`
 ### 7.5 付属の装飾子（`std_lib.class_tools`）
 
 ```ar
-from std_lib.class_tools import delegate, default_constructor
+from std_lib.class_tools import delegate
 
 class Engine:
     mut rpm: int
@@ -680,9 +730,9 @@ class Engine:
     fn speed(self) -> int:
         return self.rpm
 
-!delegate("engine", ^Engine)
 class Car:
     let name: str
+    !delegate
     mut engine: Engine
 
 mut c = Car("ann", Engine(0))
@@ -690,14 +740,16 @@ c.rev()               # c.engine.rev() と同じ
 print(c.speed())      # 100
 ```
 
-- **`!delegate(フィールドの名前, ^クラス)`** は、フィールドの持つ public なメソッド（`gen` と trait から継いだものも）を、そのフィールドへ渡すメソッドとして
-  足します。仮引数・戻り値の型・前提条件・テンプレート・オーバーロードは元の宣言のとおりです。
+- **`!delegate`** は、付けたフィールドの持つ public なメソッド（`gen` と trait から継いだものも）を、そのフィールドへ渡すメソッドとして
+  クラスに足します。仮引数・戻り値の型・前提条件・テンプレート・オーバーロードは元の宣言のとおりです。クラスには付けられません。
+  - 足すメソッドは、フィールドと同じ区切りに入ります（`private:` のフィールドに付ければ、足すメソッドも private）。
+  - `__str__` / `__eq__` / `__len__` などの特殊メソッドは足しません。足すときは `!delegate(special=True)` と書きます。
   - `__init__`・`private:` / `protected:` のメソッド・`static fn`・`class_method fn` は足しません。クラスに同じ名前のメソッドがあれば、クラスのものが残ります。
     フィールドが `let` なら、`mut self` のメソッドも足しません。
-  - 2 つのフィールドから足すときは `![delegate("a", ^A), delegate("b", ^B)]` と並べます。同じ名前のメソッドを足せば `MetaError` です。
-  - フィールドが無い・型が違う・足せるメソッドが 1 つも無いのは `MetaError` です。
-  - ⚠ 渡せるのは同じファイルのクラスだけです（`^` は import した名前に使えない）。trait の `...` のメソッドを、足したメソッドで満たすこともまだ
-    できません（open_bugs.md #14）。
+  - 2 つのフィールドに付けられます。同じ名前のメソッドを足せば `MetaError` です（クラスに同じ名前のメソッドを書けば、それが残ります）。
+  - 足したメソッドで、クラスが継ぐ trait の `...` のメソッドを満たせます。
+  - フィールドの型が同じファイルで前に宣言したクラス・trait でないとき（import したクラスも）と、足せるメソッドが 1 つも無いときは
+    `MetaError` です。
 - **`!default_constructor`** は、全部の `let` / `mut` フィールドの値を受け取る `__init__` を足します。
 
 ---
@@ -908,8 +960,11 @@ default_of(^Pair[str, int])
 | 同時適用の装飾子が、同じものを違う形に変える | expand | `metafn_together_member_error.ar`・`metafn_together_function_error.ar`・`metafn_together_head_error.ar`・`metafn_together_binding_error.ar` |
 | `.replace_name` の引数の型・個数が違う | static | `metafn_code_replace_name_error.ar` |
 | `.replace_name` に 2 行以上の `Code` を渡す | expand | `metafn_code_replace_lines_error.ar` |
-| `!delegate` のフィールドが無い・型が違う・足すメソッドが無い・2 つが同じ名前を足す | expand | `delegate/delegate_missing_field_error.ar`・`delegate_wrong_type_error.ar`・`delegate_nothing_error.ar`・`delegate_conflict_error.ar` |
-| `private:` / `protected:` のメンバーに付けた装飾子が足したメンバーを、外から読む | static | `metafn_member_access_error.ar` |
+| `!deco(..)` で配置メタ関数に渡す引数が合わない | static | `metafn_decorator_args_error.ar` |
+| 違うメンバーに付けた装飾子が、同じ名前を足す | expand | `delegate/delegate_conflict_error.ar` |
+| `!delegate` をクラスに付ける | static | `delegate/delegate_on_class_error.ar` |
+| `!delegate` のフィールドの型がクラスでない・足すメソッドが無い | expand | `delegate/delegate_not_class_error.ar`・`delegate_nothing_error.ar` |
+| `private:` / `protected:` の中の装飾子・配置メタ関数が足したメンバーを、外から読む | static | `metafn_member_access_error.ar` |
 | 装飾子が関数のシグネチャを変えた | expand | `metafn_decorator_signature_error.ar` |
 | `compile_error` | expand | `metafn_compile_error.ar` |
 | 展開が終わらない（文の数） | expand | `metafn_budget_error.ar` |

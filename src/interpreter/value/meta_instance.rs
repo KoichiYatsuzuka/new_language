@@ -13,10 +13,7 @@ use crate::ast_rewrite::{in_expr, Rewriter};
 /// `m` の値テンプレートに `values` を与えたメタ情報。
 pub(super) fn with_values(m: &MetaValue, values: &[Value]) -> Result<Value, String> {
     let mut decl = (*m.decl).clone();
-    let wanted = match dep_of(&mut decl) {
-        Some(Some(dep)) => std::mem::take(&mut dep.values),
-        _ => Vec::new(),
-    };
+    let wanted = take_values(&mut decl);
     if wanted.is_empty() {
         return Err(format!("MetaError: '{}' has no value templates, so `^{}<|..|>` cannot give them values", m.name, m.name));
     }
@@ -38,7 +35,53 @@ pub(super) fn with_values(m: &MetaValue, values: &[Value]) -> Result<Value, Stri
         }
         given.push((p.name.clone(), value));
     }
-    let mut give = Give { values: given };
+    Ok(given_to(m, decl, given))
+}
+
+/// 型 `t` がこのファイルのクラス・trait・enum なら、そのメタ情報（`f.type.class_info`・metafn_env_plan.md D-13）。`V<|3|>` は、値を与えたもの。
+/// ほかの型・まだ宣言していないもの・import したものは `None`。
+///
+/// ⚠ `^V<|3|>` と違い、値は書いたままの式で入れる: `class Holder<|N: int|>` の `let v: V<|N|>` なら、`V` の条件の中に `Holder` の `N` が出る。
+pub(crate) fn class_info(interp: &crate::interpreter::Interpreter, t: &str) -> Result<Value, String> {
+    // 型の全体に付いた値テンプレート（`Box[list[int]<|2|>]<|3|>` の `<|3|>`）の始まり
+    let (mut at, mut depth, mut brackets) = (None, 0usize, 0usize);
+    crate::dep_syntax::each_char(t, &mut |i, c, quoted| match crate::dep_syntax::delimiter(t, i, quoted) {
+        Some(true) => {
+            if depth == 0 && brackets == 0 {
+                at = Some(i);
+            }
+            depth += 1;
+        }
+        Some(false) => depth = depth.saturating_sub(1),
+        None if depth == 0 && c == '[' => brackets += 1,
+        None if depth == 0 && c == ']' => brackets = brackets.saturating_sub(1),
+        None => {}
+    });
+    let (base, values) = t.split_at(at.unwrap_or(t.len()));
+    let Some(Value::Meta(m)) = interp.meta_lookup(base).filter(|v| matches!(v, Value::Meta(m) if matches!(&*m.decl, Stmt::ClassDef { .. } | Stmt::TraitDef { .. } | Stmt::EnumDef { .. }))) else {
+        return Ok(Value::None);
+    };
+    let Some(values) = values.strip_prefix("<|").and_then(|v| v.strip_suffix("|>")) else { return Ok(Value::Meta(m)) };
+    let values = crate::meta_expand::exprs_of(values)?;
+    let mut decl = (*m.decl).clone();
+    let wanted = take_values(&mut decl);
+    if wanted.len() != values.len() {
+        return Err(format!("MetaError: '{}' takes {} value template(s), but its type '{t}' gives {}", m.name, wanted.len(), values.len()));
+    }
+    Ok(given_to(&m, decl, wanted.into_iter().map(|p| p.name).zip(values).collect()))
+}
+
+/// 宣言から値テンプレートを取り外す。
+fn take_values(decl: &mut Stmt) -> Vec<crate::ast::ValueParam> {
+    match dep_of(decl) {
+        Some(Some(dep)) => std::mem::take(&mut dep.values),
+        _ => Vec::new(),
+    }
+}
+
+/// 値テンプレートを取り外した宣言 `decl`（`m` の写し）に、値を入れたメタ情報。
+fn given_to(m: &MetaValue, mut decl: Stmt, values: Vec<(String, Expr)>) -> Value {
+    let mut give = Give { values };
     let shown = give.values.iter().map(|(_, e)| crate::dep_syntax::text(e)).collect::<Option<Vec<_>>>().unwrap_or_default().join(", ");
     give.in_header(&mut decl);
     if let Stmt::ClassDef { body, .. } | Stmt::TraitDef { body, .. } = &mut decl {
@@ -49,7 +92,7 @@ pub(super) fn with_values(m: &MetaValue, values: &[Value]) -> Result<Value, Stri
             give.in_header(st);
         }
     }
-    Ok(Value::Meta(super::ShRc::new(MetaValue { name: format!("{}<|{shown}|>", m.name), decl: Rc::new(decl), ..m.clone() })))
+    Value::Meta(super::ShRc::new(MetaValue { name: format!("{}<|{shown}|>", m.name), decl: Rc::new(decl), ..m.clone() }))
 }
 
 /// 値テンプレートと条件を持てる宣言の `dep`。

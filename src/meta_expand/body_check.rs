@@ -197,7 +197,7 @@ impl Known {
             Stmt::Expr(Expr::Call { func, .. }, _) if self.metafns.get(&decorator_label(func)) == Some(&true) => {
                 out.push(MetaUse::Call(st.clone()));
             }
-            Stmt::MetaDecorated { decorators, spans, target } => {
+            Stmt::MetaDecorated { decorators, spans, target, section: _ } => {
                 if let Some((name, kind)) = declared_kind(target) {
                     // ⚠ 関数の装飾子は関数を置く（`signature::cannot_stand_for`）。ほかの宣言では、内側の装飾子が種別を変えうるので、
                     //   外側は展開のときに照らす
@@ -210,7 +210,9 @@ impl Known {
                         };
                         for deco in each.into_iter().filter(|d| self.roots.contains(root_name(d))) {
                             let (deco, label, span) = (deco.clone(), decorator_label(deco), span.clone());
-                            out.push(MetaUse::Decorator { deco, label, span, kind, target: name.to_string() });
+                            // `!deco(x=1)`: 配置メタ関数に、対象の後の引数を渡している
+                            let given = matches!(&deco, Expr::Call { func, .. } if self.metafns.get(&decorator_label(func)) == Some(&true));
+                            out.push(MetaUse::Decorator { deco, label, span, kind, target: name.to_string(), given });
                         }
                     }
                 }

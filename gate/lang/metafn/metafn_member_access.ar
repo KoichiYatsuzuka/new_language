@@ -59,3 +59,27 @@ exprconst !fn accesses(m: meta_class) -> None:
 
 accesses(^A)
 check_eq(private_get_hp_shown_private_, True, "the access of placed members")
+
+# 配置メタ関数の呼び出しが足すメンバーも、呼び出しを書いた区切りに入る（open_bugs.md #6・2026-12-29）
+exprconst !fn add_two(name: str) -> None:
+    quote code:
+        fn <! name !>(self) -> int:
+            return 2
+
+trait Base:
+    protected:
+    add_two("in_trait")
+
+class Sections(Base):
+    add_two("open")
+    private:
+    add_two("hidden")
+    add_two("deep")
+    public:
+    add_two("open_again")
+    fn all(self) -> int:
+        return self.hidden() + self.deep() + self.in_trait()
+
+let s = Sections()
+check_eq([s.open(), s.open_again(), s.all()], [2, 2, 6], "calls in the sections of a class")
+check_eq([hasattr(s, n) for n in ["open", "open_again", "hidden", "deep"]], [True, True, False, False], "only the public ones")

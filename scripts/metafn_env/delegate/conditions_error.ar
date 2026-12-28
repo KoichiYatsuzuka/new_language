@@ -6,8 +6,8 @@ class Row:
     fn at(self, let i: int) {0 <= i} -> int:
         return self.x[i]
 
-!delegate("row", ^Row)
 class Holder:
+    !delegate
     let row: Row
 
 let h = Holder(Row([1, 2, 3]))

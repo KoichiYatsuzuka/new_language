@@ -20,8 +20,8 @@ class Engine(Part):
     fn secret(self) -> int:
         return 3
 
-!delegate("engine", ^Engine)
 class Car:
+    !delegate
     let engine: Engine
 
 mut c = Car(Engine(1))
@@ -31,3 +31,11 @@ print(c.kind())          # expect: static NoSuchMember "kind"
 print(c.secret())        # expect: static NoSuchMember "secret"
 print(c.inner())         # expect: static NoSuchMember "inner"
 c.rev()                  # expect: static NoSuchMember "rev"
+
+# private のフィールドに付けると、足すメソッドも private
+class Hidden:
+    private:
+    !delegate
+    let engine: Engine
+
+print(Hidden(Engine(1)).open())   # expect: static PrivateAccessError "open"

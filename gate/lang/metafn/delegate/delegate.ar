@@ -1,4 +1,4 @@
-# delegate.ar — `std_lib.class_tools` の `!delegate("engine", ^Engine)`: フィールドの持つメソッドを自分のメソッドとして足す
+# delegate.ar — `std_lib.class_tools` の フィールドに付ける `!delegate`: フィールドの持つメソッドを自分のメソッドとして足す
 # （metafn_env_plan.md 6-4・2026-12-29）
 #
 # 仮引数の写し: delegate_params.ar ／ テンプレートと条件: delegate_conditions.ar ／ 禁止の形: delegate_*_error.ar
@@ -29,9 +29,9 @@ class Engine(Loud):
     fn show(self, let v: str) -> str:
         return "str"
 
-!delegate("engine", ^Engine)
 class Car:
     let name: str
+    !delegate
     mut engine: Engine
     fn label(self) -> str:
         return self.name
@@ -46,30 +46,40 @@ check_eq([x for x in c.steps(2)], [6, 7], "a generator")
 check_eq([x for x in c.own_gen()], [2], "the class's own generator stays")
 check_eq([c.show(1), c.show("a")], ["int", "str"], "overloads")
 check_eq(c.shout(), "loud", "a method that the field's class inherits from a trait")
-check_eq(len(c), 6, "a special method")
 
-# 最後の区切りが `private:` でも、足すメソッドは public
-!delegate("engine", ^Engine)
+exprconst !fn has(name: str, m: meta_class) -> None:
+    quote code:
+        let <! name !> = [<! m.has_method("rev") !>, <! m.has_method("speed") !>, <! m.has_method("__len__") !>]
+
+# 特殊メソッドは、`special=True` のときだけ中継する
+class Tank:
+    !delegate(special=True)
+    mut engine: Engine
+
+has("of_car", ^Car)
+has("of_tank", ^Tank)
+check_eq([of_car, of_tank], [[True, True, False], [True, True, True]], "special methods")
+check_eq(len(Tank(Engine(4))), 4, "a special method")
+
+# 足すメソッドは、フィールドと同じ区切りに入る（private のフィールドなら、クラスの中からだけ呼べる）
 class Hidden:
+    fn run(mut self) -> int:
+        self.rev(1)
+        return self.speed()
     private:
+    !delegate
     mut engine: Engine
 
 mut h = Hidden(Engine(2))
-h.rev(1)
-check_eq(h.speed(), 3, "a private field")
+check_eq(h.run(), 3, "a private field")
 
 # `let` のフィールドでは、`mut self` のメソッドを中継しない（呼べないため）
-!delegate("engine", ^Engine)
 class Fixed:
+    !delegate
     let engine: Engine
 
-exprconst !fn has_rev(name: str, m: meta_class) -> None:
-    quote code:
-        let <! name !> = [<! m.has_method("rev") !>, <! m.has_method("speed") !>]
-
-has_rev("of_fixed", ^Fixed)
-has_rev("of_car", ^Car)
-check_eq([of_fixed, of_car], [[False, True], [True, True]], "`mut self` methods of a `let` field")
+has("of_fixed", ^Fixed)
+check_eq(of_fixed, [False, True, False], "`mut self` methods of a `let` field")
 
 # 2 つの中継を並べる
 class Radio:
@@ -77,11 +87,37 @@ class Radio:
     fn tune(self) -> str:
         return self.station
 
-![delegate("engine", ^Engine), delegate("radio", ^Radio)]
 class Truck:
+    !delegate
     mut engine: Engine
+    !delegate
     let radio: Radio
 
 mut t = Truck(Engine(1), Radio("fm"))
 t.rev(1)
 check_eq([str(t.speed()), t.tune()], ["2", "fm"], "two relays")
+
+# 足したメソッドで、クラスが継ぐ trait の `...` のメソッドを満たせる。trait のフィールドにも付けられる
+trait Drive:
+    fn rev(mut self, let by: int) -> None:
+        ...
+
+class Bus(Drive):
+    !delegate
+    mut engine: Engine
+
+trait Powered:
+    !delegate
+    mut engine: Engine
+
+class Boat(Powered):
+    let k: int
+
+fn drive(mut d: Drive) -> None:
+    d.rev(4)
+
+mut bus = Bus(Engine(1))
+drive(bus)
+mut boat = Boat(Engine(1), 3)
+boat.rev(3)
+check_eq([bus.speed(), boat.speed()], [5, 4], "a trait's method and a trait's field")

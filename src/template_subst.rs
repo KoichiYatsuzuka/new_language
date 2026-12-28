@@ -811,7 +811,8 @@ fn subst_decl(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stmt {
         },
         // ⚠ メタ関数はテンプレート本体には書けない（展開はテンプレート実体化より前）。
         //   到達しないが、網羅性のために複製だけしておく。
-        Stmt::MetaDecorated { decorators, spans, target } => Stmt::MetaDecorated {
+        Stmt::MetaDecorated { decorators, spans, target, section } => Stmt::MetaDecorated {
+            section: section.clone(),
             decorators: decorators.iter().map(|d| subst_expr(d, type_map)).collect(),
             spans: spans.clone(),
             target: Box::new(subst_stmt(target, type_map)),

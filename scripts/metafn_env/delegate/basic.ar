@@ -11,9 +11,9 @@ class Engine:
     fn label(self) -> str:
         return "engine"
 
-!delegate("engine", ^Engine)
 class Car:
     let name: str
+    !delegate
     mut engine: Engine
     fn label(self) -> str:
         return self.name

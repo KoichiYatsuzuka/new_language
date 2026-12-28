@@ -309,11 +309,8 @@ impl Parser {
             let mut stmt = self.parse_class_stmt()?;
             self.expect_stmt_end()?;
             // apply current accessibility to fields and method definitions
-            // ⚠ `!装飾子` は対象の文を**包む**ので、ここで剥がしてから access を入れる。
-            //   剥がさないと `private:` 節の中の装飾子付きフィールドが public のままになる。
-            if let Some(access) = crate::ast::member_access_mut(&mut stmt) {
-                *access = current_access.clone();
-            }
+            // ⚠ `!装飾子` の付いたメンバーと、配置メタ関数の呼び出しも入れる（展開が足すメンバーの区切りになる）。
+            crate::ast::put_in_section(&mut stmt, &current_access);
             // 同じ判断を索引側にも反映する（hover の "public mut x: int" 表示に使う）。
             self.note_access(decls_before, match current_access {
                 Accessibility::Public => "public",

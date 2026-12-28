@@ -1,0 +1,70 @@
+# 仮引数をそのまま渡す引数の並び `.args` / `.kwargs`（metafn_env_plan.md 6-3・D-12・2026-12-29）
+from ...lib.check import check_eq
+
+exprconst !fn relays(m: meta_function) -> None:
+    quote code:
+        fn <! m.name + "_by_order" !>(let a: int, mut b: list[int], let c: int = 3, let ...: int) -> int:
+            return <! m.name !>(<! m.args !>)
+        fn <! m.name + "_by_name" !>(let a: int, mut b: list[int], let c: int = 3, let ...: int) -> int:
+            return <! m.name !>(<! m.kwargs !>)
+
+fn total(let a: int, mut b: list[int], let c: int = 3, let ...: int) -> int:
+    b.append(a)
+    mut n = a * 100 + c * 10
+    if local::args is not None:
+        n += sum(local::args)
+    return n
+
+relays(^total)
+mut xs: list[int] = []
+check_eq([total_by_order(1, xs), total_by_order(2, xs, 5, ... = 1, 2)], [130, 253], "in order")
+check_eq([total_by_name(3, xs), total_by_name(4, xs, 5, ... = 1, 2)], [330, 453], "by name")
+check_eq(xs, [1, 2, 3, 4], "a `mut` argument is the caller's list")
+
+# 引数の無い関数では空。`self` と、`class_method fn` の `cls` は入らない
+fn five() -> int:
+    return 5
+
+class Tool:
+    let n: int
+    fn add(self, let k: int) -> int:
+        return self.n + k
+    class_method fn make(let cls: type[Self], let k: int) -> int:
+        return k
+    static fn twice(let k: int) -> int:
+        return k * 2
+    gen up(self, let to: int) -> int:
+        for i in range(to):
+            yield i + self.n
+
+exprconst !fn wrapper(m: meta_class) -> None:
+    mut body = code:
+        let tool: Tool
+    for one in m.methods:
+        if one.name != "__init__":
+            mut callee = code:
+                self.tool.<! one.name !>
+            if one.is_static or one.is_class_method:
+                callee = code:
+                    <! m.name !>.<! one.name !>
+            body = body + code:
+                fn <! one.name !>(self, let k: int) -> list[int]:
+                    return [<! callee !>(<! one.args !>), <! callee !>(<! one.kwargs !>)]
+    for one in m.gen_methods:
+        body = body + code:
+            fn <! one.name !>(self, let to: int) -> list[int]:
+                return [v for v in self.tool.<! one.name !>(<! one.args !>)] + [v for v in self.tool.<! one.name !>(<! one.kwargs !>)]
+    let head = code:
+        class Wrapped:
+    quote head + body.indent()
+
+exprconst !fn call_empty(f: meta_function) -> None:
+    quote code:
+        check_eq(<! f.name !>(<! f.args !>) + <! f.name !>(<! f.kwargs !>), 10, "no arguments")
+
+call_empty(^five)
+wrapper(^Tool)
+
+let w = Wrapped(Tool(10))
+check_eq([w.add(1), w.make(2), w.twice(3)], [[11, 11], [2, 2], [6, 6]], "methods")
+check_eq(w.up(2), [10, 11, 10, 11], "a generator method")

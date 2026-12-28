@@ -8,10 +8,10 @@
 use std::collections::{HashMap, HashSet};
 
 use super::errors::{StaticTypeError, TypeErrorKind};
-use super::meta_members::{MetaAccess, MetaMember, CODE_MEMBERS, META_MEMBERS};
+use super::meta_members::{MetaAccess, MetaMember, CODE_MEMBERS, META_MEMBERS, TYPE_MEMBERS};
 use super::types::{FnTypeParam, InferredType, MetaKind};
 use super::TypeChecker;
-use crate::ast::{BinOp, CodeLine, CodePiece, Expr, Stmt};
+use crate::ast::{BinOp, CallArg, CodeLine, CodePiece, Expr, Stmt};
 use crate::parser::fragment::FragmentLine;
 use crate::token::{Span, Spanned, Token};
 
@@ -36,8 +36,9 @@ pub struct MetaScope {
 pub enum MetaUse {
     /// 配置メタ関数の呼び出し文。
     Call(Stmt),
-    /// `!deco` を、種別 `kind` の宣言 `target` に付けている。`label` は診断に出す名前。
-    Decorator { deco: Expr, label: String, span: Span, kind: MetaKind, target: String },
+    /// `!deco` を、種別 `kind` の宣言 `target` に付けている。`label` は診断に出す名前。`given`: `deco` は配置メタ関数の呼び出しで、
+    /// 対象が 1 つ目の引数・書いた引数がその後に渡る（`!delegate(special=True)`）。
+    Decorator { deco: Expr, label: String, span: Span, kind: MetaKind, target: String, given: bool },
 }
 
 /// メタ関数の本体の式と変数の型（[`check`] が控える・VS Code 拡張のホバーなど・metafn_env_plan.md 7-1）。
@@ -78,9 +79,31 @@ pub(crate) fn check(view: &[Stmt], mut scope: MetaScope, types: Option<&mut Body
     for used in uses {
         match used {
             MetaUse::Call(st) => tc.check_stmts(std::slice::from_ref(&st)),
-            MetaUse::Decorator { deco, label, span, kind, target } => {
+            MetaUse::Decorator { mut deco, label, span, kind, target, given } => {
                 tc.stmt_pos = Some(span);
-                check_decorator(&mut tc, &deco, label, kind, target);
+                match &mut deco {
+                    Expr::Call { func, args, .. } if given => {
+                        if check_decorator(&mut tc, func, label, kind, target, false) {
+                            // 対象を渡した呼び出しとして、ほかの引数を照らす
+                            if let Some(scope) = &mut tc.meta {
+                                scope.kinds.insert(DECORATED.to_string(), kind);
+                            }
+                            let name = Expr::Ident {
+                                name: DECORATED.to_string(),
+                                node_id: 0,
+                                konst: Default::default(),
+                                res: crate::ast::Resolution::Unresolved,
+                                span: Span::unknown(),
+                            };
+                            let info = Expr::MetaInfo(Box::new(name));
+                            args.insert(0, CallArg::Positional(info));
+                            let _ = tc.infer(&deco);
+                        }
+                    }
+                    _ => {
+                        check_decorator(&mut tc, &deco, label, kind, target, true);
+                    }
+                }
             }
         }
     }
@@ -90,21 +113,25 @@ pub(crate) fn check(view: &[Stmt], mut scope: MetaScope, types: Option<&mut Body
     tc.diags.into_parts().0
 }
 
-/// `!deco` が、種別 `kind` の宣言 `target` を 1 つ目の引数に取れるか。
-fn check_decorator(tc: &mut TypeChecker, deco: &Expr, decorator: String, kind: MetaKind, target: String) {
+/// 装飾する宣言を指す、利用者には書けない名前（`!deco(x=1)` を、対象を渡した呼び出しとして照らすときに使う）。
+const DECORATED: &str = "<decorated>";
+
+/// `!deco` が、種別 `kind` の宣言 `target` を 1 つ目の引数に取れるか。取れなければ報告して `false`。`alone`: ほかの引数を渡さない。
+fn check_decorator(tc: &mut TypeChecker, deco: &Expr, decorator: String, kind: MetaKind, target: String, alone: bool) -> bool {
     // ⚠ 呼べない値・型の分からない関数の値（注釈の無いファクトリの結果など）は、展開のときに確かめる
-    let InferredType::Function { params: Some(params), .. } = tc.infer(deco) else { return };
+    let InferredType::Function { params: Some(params), .. } = tc.infer(deco) else { return !alone };
     let got = InferredType::Meta(kind);
     let kind = match params.split_first() {
-        Some((first, rest)) if rest.iter().all(|p| p.has_default) => {
+        Some((first, rest)) if !alone || rest.iter().all(|p| p.has_default) => {
             if tc.check_expected(&got, &first.ty, false, "decorated declaration") {
-                return;
+                return true;
             }
             TypeErrorKind::MetaDecoratorTarget { decorator, expected: first.ty.clone(), target, got }
         }
         _ => TypeErrorKind::MetaDecoratorArity { decorator, takes: params.len() },
     };
     tc.report_error(StaticTypeError { kind, span: None });
+    false
 }
 
 /// 見えない名前 `name` のエラーの種類。メタ関数の本体で実行時の宣言を読んだなら、そう言う。
@@ -273,8 +300,10 @@ pub(super) fn attr_type(tc: &mut TypeChecker, ty: &InferredType, attr: &str, is_
             Some(if types.len() == 1 { types.remove(0) } else { InferredType::Union(types) })
         }
         InferredType::Code => CODE_MEMBERS.iter().find(|m| m.name == attr).and_then(type_of),
-        InferredType::TypeVal if tc.meta.is_some() && attr == "name" => Some(InferredType::Str),
-        InferredType::TypeVal if tc.meta.is_some() && attr == "without_values" => Some(InferredType::TypeVal),
+        InferredType::TypeVal if tc.meta.is_some() => match TYPE_MEMBERS.iter().find(|m| m.name == attr).and_then(type_of) {
+            None => return None,
+            found => found,
+        },
         _ => return None,
     };
     if found.is_none() {

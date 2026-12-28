@@ -12,8 +12,8 @@ class Source:
     fn show(self, let v: str) -> str:
         return "str"
 
-!delegate("source", ^Source)
 class Holder:
+    !delegate
     let source: Source
 
 let h = Holder(Source(3))

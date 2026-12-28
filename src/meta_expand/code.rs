@@ -1,7 +1,7 @@
 // meta_expand/code.rs — `Code`（トークン行）の値の操作: スプライスの埋め込み・連結・字下げと、文の列への読み戻し。
 
 use super::Value;
-use crate::ast::{CodeLine, CodePiece, Stmt};
+use crate::ast::{CodeLine, CodePiece, Expr, Stmt};
 use crate::token::{Span, Spanned, Token};
 
 /// 雛形に残っているスプライス（`<! !>`）の数。
@@ -137,6 +137,15 @@ pub(crate) fn canonical_type(t: &str) -> Result<String, String> {
     match crate::type_check::InferredType::from_ann(&crate::dep_syntax::strip_values(&canon)) {
         Some(ty) if !matches!(ty, crate::type_check::InferredType::Unresolved) => Ok(canon),
         _ => Err(not_a_type("the type checker cannot read it".to_string())),
+    }
+}
+
+/// `,` で並べた式の文字列（型の中の値テンプレート `3, N + 1`）を読む。
+pub(crate) fn exprs_of(text: &str) -> Result<Vec<Expr>, String> {
+    let read = super::parse_internal(&format!("[{text}]\n"), "<type>", None).map_err(|e| format!("MetaError: '{text}' cannot be read as values ({e})"))?;
+    match read.into_iter().next() {
+        Some(Stmt::Expr(Expr::List(items, _), _)) => Ok(items.iter().map(|item| item.expr().clone()).collect()),
+        _ => Err(format!("MetaError: '{text}' cannot be read as values")),
     }
 }
 

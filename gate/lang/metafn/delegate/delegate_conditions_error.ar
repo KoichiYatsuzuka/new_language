@@ -8,8 +8,8 @@ class Row:
     fn over(self, let i: int) {i > self.base} -> int:
         return i
 
-!delegate("row", ^Row)
 class Holder:
+    !delegate
     let row: Row
 
 let h = Holder(Row(1))

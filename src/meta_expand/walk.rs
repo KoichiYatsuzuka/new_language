@@ -1,7 +1,8 @@
 // meta_expand/walk.rs — 文の列を前から順に歩き、メタ関数の定義・配置呼び出し・`!装飾子` を展開する。
 
 use super::{apply, modules, monomorph, ordinary, render_trail, Context, Expander, Frame, Stage, Value, MAX_TRAIL, STEP_BUDGET};
-use crate::ast::{Expr, Stmt};
+use crate::ast::{CallArg, Expr, Stmt};
+use crate::parser::classes;
 use crate::token::Span;
 
 /// クラス・trait の本体を展開した後に残った呼び出しの文（配置メタ関数でない呼び出し・`print(1)` など）をエラーにする
@@ -69,7 +70,7 @@ fn bind_const(ex: &mut Expander, name: &str, init: &Expr) -> bool {
 }
 
 /// 出所の列 `here` に、`name` の呼び出し（位置 `span`）を積んだ列。
-fn push_frame(here: &std::rc::Rc<Vec<Frame>>, name: &str, span: &Span) -> std::rc::Rc<Vec<Frame>> {
+pub(super) fn push_frame(here: &std::rc::Rc<Vec<Frame>>, name: &str, span: &Span) -> std::rc::Rc<Vec<Frame>> {
     if here.len() >= MAX_TRAIL {
         // ⚠ 上限に達したら**伸ばさない**（そのまま使い回す）。複製が二次になるのを防ぐ。
         return std::rc::Rc::clone(here);
@@ -83,7 +84,7 @@ fn push_frame(here: &std::rc::Rc<Vec<Frame>>, name: &str, span: &Span) -> std::r
 fn expand_placing_call(
     ex: &mut Expander,
     func: &Expr,
-    args: &[crate::ast::CallArg],
+    args: &[CallArg],
     name: &str,
     ctx: Context,
 ) -> Result<Vec<Stmt>, String> {
@@ -115,7 +116,7 @@ fn expand_class_body(
     // ⚠ 本体に書いた配置メタ関数の呼び出し（`Stmt::Expr`・open_bugs.md #29）もメンバーを足すので、パーサは
     //   仕上げを保留している（`parse_class_def`）。
     // ⚠ 展開で増えるメンバーを持つ trait を継ぐクラスも保留してある（open_bugs.md #60）。判定はパーサと同じ関数
-    let deferred = crate::parser::classes::class_finalize_deferred(&ex.known_traits, bases, &body);
+    let deferred = classes::class_finalize_deferred(&ex.known_traits, bases, &body);
     let mut body = expand_stmts(ex, body, Context::TypeBody, std::rc::Rc::clone(here))?;
     reject_leftover_body_calls(&body, name)?;
     if deferred {
@@ -125,7 +126,7 @@ fn expand_class_body(
             .cloned()
             .zip(base_args.iter().cloned())
             .collect();
-        crate::parser::classes::finalize_class_body(
+        classes::finalize_class_body(
             &ex.known_traits,
             name,
             &bases_with_args,
@@ -148,10 +149,10 @@ fn expand_trait_body(
     body: Vec<Stmt>,
     here: &std::rc::Rc<Vec<Frame>>,
 ) -> Result<Vec<Stmt>, String> {
-    let deferred = crate::parser::classes::body_has_expansions(&body);
+    let deferred = classes::body_has_expansions(&body);
     let owner = ex.has_metafns.then(|| {
         let (name, template_params) = (name.to_string(), template_params.to_vec());
-        std::rc::Rc::new(Stmt::TraitDef { src: None, name, template_params, body: Vec::new(), dep: dep.clone() })
+        std::rc::Rc::new(Stmt::TraitDef { src: None, name, template_params, body: as_written(&body), dep: dep.clone() })
     });
     let outer = std::mem::replace(&mut ex.owner, owner);
     let body = expand_stmts(ex, body, Context::TypeBody, std::rc::Rc::clone(here));
@@ -163,13 +164,13 @@ fn expand_trait_body(
     // 展開するときに仕上げる（`class_finalize_deferred`）。⚠ 置いたメソッドの型注釈もパーサと同じ規則で確かめる
     // ⚠ モジュールの trait は、パーサの情報がここまで届かない（モジュールごとの別のパーサが読む）ので、いつも作る
     if deferred {
-        crate::parser::classes::check_trait_method_annotations(&body)
+        classes::check_trait_method_annotations(&body)
             .map_err(|e| format!("MetaError: while finishing trait '{name}': {e}"))?;
         let absolute = crate::module_path::absolute_type(&ex.mono.templates.module, name);
         ex.mono.templates.traits.note_deferred(absolute);
     }
     if ex.has_metafns && (deferred || !ex.known_traits.contains_key(name)) {
-        let info = crate::parser::classes::trait_info_from_body(template_params, &body, deferred);
+        let info = classes::trait_info_from_body(template_params, &body, deferred);
         ex.known_traits.insert(name.to_string(), info);
     }
     ex.reshaped = deferred && ex.has_metafns;
@@ -189,6 +190,7 @@ pub(super) fn expand_stmts(
     let mut pending: std::collections::VecDeque<(Stmt, std::rc::Rc<Vec<Frame>>)> =
         stmts.into_iter().map(|s| (s, std::rc::Rc::clone(&trail))).collect();
     let mut out: Vec<Stmt> = Vec::new();
+    let mut added = apply::AddedMembers::of(ex.owner.as_deref());
 
     while let Some((mut stmt, here)) = pending.pop_front() {
         ex.steps += 1;
@@ -234,6 +236,7 @@ pub(super) fn expand_stmts(
             register_decl(ex, &stmt);
         }
 
+        let (stmt, section) = apply::out_of_section(stmt);
         match stmt {
             // 定義は登録して AST から消す。
             Stmt::MetaFnDef { .. } => ex.define_metafn(&stmt)?,
@@ -257,8 +260,9 @@ pub(super) fn expand_stmts(
                 let name = placing_call_name(ex, func).expect("checked by the guard");
                 // ⚠ 出所を積んでから呼ぶ。失敗の報告にこの列を添える（タスク 3-3）。
                 let frames = push_frame(&here, &name, span);
-                let placed =
+                let mut placed =
                     expand_placing_call(ex, func, args, &name, ctx).map_err(|e| e + &render_trail(&frames))?;
+                apply::into_section(&mut placed, section.as_ref());
                 // ⚠ **置いたものを先に歩く**。置いたコードがさらにメタ関数を呼ぶことはある。
                 for s in placed.into_iter().rev() {
                     pending.push_front((s, std::rc::Rc::clone(&frames)));
@@ -266,9 +270,13 @@ pub(super) fn expand_stmts(
             }
 
             // `!装飾子` 付きの宣言 → 装飾子が返した中身で置き換える。
-            Stmt::MetaDecorated { decorators, spans, target } => {
-                // ⚠ 位置は `!` のもの（`Expr::Ident` は `Span` を持たないので AST 側に控えてある・3-9）。
-                let placed = apply::apply_decorators(ex, decorators, spans, *target, ctx, &here)?;
+            Stmt::MetaDecorated { decorators, spans, target, section: _ } => {
+                let placed = if ctx == Context::TypeBody {
+                    added.decorated(ex, decorators, spans, *target, &here)?
+                } else {
+                    // ⚠ 位置は `!` のもの（`Expr::Ident` は `Span` を持たないので AST 側に控えてある・3-9）。
+                    apply::apply_decorators(ex, decorators, spans, *target, ctx, &here)?
+                };
                 for s in placed.into_iter().rev() {
                     pending.push_front((s, std::rc::Rc::clone(&here)));
                 }
@@ -303,40 +311,9 @@ pub(super) fn expand_stmts(
             }
 
             // クラス／トレイト本体もその場で展開する（メンバーの装飾子がここで消える）。
-            Stmt::ClassDef { src,
-                name,
-                template_params,
-                bases,
-                base_args,
-                body,
-                decorators,
-                dep,
-            } => {
-                let owner = ex.has_metafns.then(|| {
-                    std::rc::Rc::new(Stmt::ClassDef {
-                        src: None,
-                        name: name.clone(),
-                        template_params: template_params.clone(),
-                        bases: bases.clone(),
-                        base_args: base_args.clone(),
-                        body: Vec::new(),
-                        decorators: Vec::new(),
-                        dep: dep.clone(),
-                    })
-                });
-                let outer = std::mem::replace(&mut ex.owner, owner);
-                let body = expand_class_body(ex, &name, &bases, &base_args, body, &here, &mut out);
-                ex.owner = outer;
-                let body = body?;
-                out.push(Stmt::ClassDef { src: src.clone(),
-                    name,
-                    template_params,
-                    bases,
-                    base_args,
-                    body,
-                    decorators,
-                    dep,
-                });
+            class @ Stmt::ClassDef { .. } => {
+                let class = expand_class(ex, class, &here, &mut out)?;
+                out.push(class);
             }
             Stmt::TraitDef { src, name, template_params, body, dep } => {
                 let body = expand_trait_body(ex, &name, &template_params, &dep, body, &here)?;
@@ -439,7 +416,7 @@ fn non_meta_kind(decl: &Stmt) -> &'static str {
 ///
 /// ⚠ `m.greet()`（`import` したモジュールのメタ関数・タスク 2-12）も配置呼び出し。
 ///   返す名前は `"m.greet"`（診断用の呼び名）。
-fn placing_call_name(ex: &Expander, func: &Expr) -> Option<String> {
+pub(super) fn placing_call_name(ex: &Expander, func: &Expr) -> Option<String> {
     match func {
         Expr::Ident { name, .. } => match ex.metafns.get(name) {
             Some(true) => Some(name.clone()),
@@ -456,28 +433,53 @@ fn placing_call_name(ex: &Expander, func: &Expr) -> Option<String> {
     }
 }
 
-/// 実引数を展開時に評価する。
+/// クラスの宣言 1 つを、本体ごと展開する。`out` は前に出した文（具体化をここへ足す）。
+fn expand_class(ex: &mut Expander, class: Stmt, here: &std::rc::Rc<Vec<Frame>>, out: &mut Vec<Stmt>) -> Result<Stmt, String> {
+    let Stmt::ClassDef { src, name, template_params, bases, base_args, body, decorators, dep } = class else {
+        return Ok(class);
+    };
+    let owner = ex.has_metafns.then(|| {
+        std::rc::Rc::new(Stmt::ClassDef {
+            src: None,
+            name: name.clone(),
+            template_params: template_params.clone(),
+            bases: bases.clone(),
+            base_args: base_args.clone(),
+            body: as_written(&body),
+            decorators: Vec::new(),
+            dep: dep.clone(),
+        })
+    });
+    let outer = std::mem::replace(&mut ex.owner, owner);
+    let body = expand_class_body(ex, &name, &bases, &base_args, body, here, out);
+    ex.owner = outer;
+    Ok(Stmt::ClassDef { src, name, template_params, bases, base_args, body: body?, decorators, dep })
+}
+
+/// 本体を展開する宣言の、`Expander::owner` に置く本体。展開するメンバーが無ければ、読まれないので空にする。
+fn as_written(body: &[Stmt]) -> Vec<Stmt> {
+    if classes::body_has_expansions(body) { body.to_vec() } else { Vec::new() }
+}
+
+/// 実引数（位置と `名前=値`）を展開時に評価する。`callee`: 診断に出す呼び先の名前。
 ///
 /// ⚠ 展開時に確定しないもの（実行時の変数など）はここで失敗する。
 /// 「何が確定するか」の診断は 3-0（§1.8）。
-fn eval_args(
+pub(super) fn eval_args(
     ex: &mut Expander,
-    args: &[crate::ast::CallArg],
+    args: &[CallArg],
     callee: &str,
-) -> Result<Vec<Value>, String> {
+) -> Result<Vec<(Option<String>, Value)>, String> {
     let mut out = Vec::with_capacity(args.len());
     for a in args {
-        match a {
-            crate::ast::CallArg::Positional(e) => match ex.interp.eval(e) {
-                Ok(v) => out.push(v),
-                Err(err) => return Err(ex.describe_failure(err, Stage::Args(callee))),
-            },
-            _ => {
-                return Err(
-                    "MetaError: metafunction calls take positional arguments only (for now)"
-                        .to_string(),
-                )
-            }
+        let (name, e) = match a {
+            CallArg::Positional(e) => (None, e),
+            CallArg::Keyword { name, value } => (Some(name.clone()), value),
+            _ => return Err("MetaError: metafunction calls take positional and named arguments only (no `*` / `**` / `...`)".to_string()),
+        };
+        match ex.interp.eval(e) {
+            Ok(v) => out.push((name, v)),
+            Err(err) => return Err(ex.describe_failure(err, Stage::Args(callee))),
         }
     }
     Ok(out)

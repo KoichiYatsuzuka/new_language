@@ -1,0 +1,7 @@
+# delegate_not_class_error.ar — フィールドの型が、同じファイルで前に宣言したクラスではない（metafn_env_plan.md 6-4・2026-12-29）
+# expect-file: expand MetaError "the type 'int' of the field 'size' is not a class declared before in this file"
+from std_lib.class_tools import delegate
+
+class Car:
+    !delegate
+    let size: int

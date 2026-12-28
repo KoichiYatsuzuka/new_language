@@ -36,6 +36,8 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
         Projection::Kind => Ok(Value::str(m.kind.name())),
 
         Projection::Params => Ok(list(params_of(m)?.iter().map(|p| param_record(m, p)).collect::<Result<_, _>>()?)),
+        Projection::Args => Ok(tokens_code(m, relayed_args(params_of(m)?, fn_of(m)?.3, false))),
+        Projection::Kwargs => Ok(tokens_code(m, relayed_args(params_of(m)?, fn_of(m)?.3, true))),
         Projection::ReturnType => Ok(match fn_of(m)? {
             (_, Some(rt), ..) => type_value(m, rt),
             _ => Value::None,
@@ -102,6 +104,12 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
         Projection::Type => binding_or_field_type(m),
         Projection::Mutable => Ok(Value::Bool(matches!(field_of(m)?.0, FieldKind::Mut))),
         Projection::HasDefault => Ok(Value::Bool(field_of(m)?.2)),
+
+        Projection::Owner => {
+            field_of(m)?;
+            let owner = m.owner.as_ref().and_then(|decl| interp.make_meta_value(&MetaValue::name_of(decl)?, Rc::clone(decl), false, None));
+            owner.ok_or_else(|| format!("MetaError: the class that declares '{}' is not known here", m.name))
+        }
 
         Projection::DeclaredAt => {
             let r = src_of(m)?;
@@ -573,6 +581,28 @@ fn default_code(r: &crate::ast::SrcRange, m: &MetaValue, p: &Param) -> Result<Va
         }
         _ => Err(format!("MetaError: the source of the default value of '{}' of '{}' is not recorded", p.name, m.name)),
     }
+}
+
+/// 仮引数 `params` で受けたものを、そのまま同じ仮引数の関数へ渡す引数の並び（metafn_env_plan.md D-12）。`named`: `名前 = 名前` の形で渡す。
+///
+/// 例: `fn f(self, let a: int, let ...: int)` → `a, ... = *local::args`（`named` なら `a = a, ... = *local::args`）
+fn relayed_args(params: &[Param], class_method: bool, named: bool) -> Vec<crate::token::Token> {
+    use crate::token::Token;
+    let mut out = Vec::new();
+    // 呼び出しの受け手（型の注釈の無い `self`・`class_method fn` の `cls`）は、引数ではない
+    let receiver = params.first().is_some_and(|p| if class_method { p.name == "cls" } else { p.name == "self" && p.type_ann.is_none() });
+    for p in &params[usize::from(receiver)..] {
+        if !out.is_empty() {
+            out.push(Token::Comma);
+        }
+        let name = Token::Ident(p.name.clone());
+        match (p.variadic, named) {
+            (true, _) => out.extend([Token::Ellipsis, Token::Eq, Token::Star, Token::Ident("local".into()), Token::ColonColon, Token::Ident("args".into())]),
+            (false, true) => out.extend([name.clone(), Token::Eq, name]),
+            (false, false) => out.push(name),
+        }
+    }
+    out
 }
 
 /// 宣言 `m` の位置に置いた、字句 1 行の `Code`。

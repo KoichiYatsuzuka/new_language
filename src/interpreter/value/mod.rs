@@ -32,6 +32,7 @@ pub mod owned_addr;
 pub use core::*;
 pub use meta::*;
 pub use meta_projection::*;
+pub(crate) use meta_instance::class_info;
 pub use exceptions::*;
 pub use callables::*;
 pub use init_calc::*;

@@ -373,12 +373,12 @@ pub enum Stmt {
         decorators: Vec<Expr>,
         /// 各装飾子の `!` の位置（`decorators` と**同じ長さ・同じ順**・タスク 3-9）。
         ///
-        /// ⚠ 展開時の診断の「どこで」に使う。`Expr::Ident` は位置を持たないので、
-        /// これが無いと装飾子の失敗が**どの宣言のものか分からない**（実測）。
-        /// ⚠ 組み立てるのはパーサの 1 か所だけ（`parse_meta_decorated`）。
+        /// ⚠ 展開時の診断の「どこで」に使う（これが無いと、装飾子の失敗がどの宣言のものか分からない）。
         spans: Vec<crate::token::Span>,
         /// 装飾される宣言。
         target: Box<Stmt>,
+        /// `private:` / `protected:` の中の、配置メタ関数の呼び出しの文（`target`・`decorators` は空）の区切り（`put_in_section`）。
+        section: Option<Accessibility>,
     },
     /// `enum Name: variant [= expr] ...` — 整数値に対応する名前付き定数の列挙型定義。
     ///
@@ -511,6 +511,20 @@ pub fn member_access_mut(stmt: &mut Stmt) -> Option<&mut Accessibility> {
         Stmt::MetaDecorated { target, .. } => member_access_mut(target),
         Stmt::Field { access, .. } | Stmt::FnDef { access, .. } | Stmt::GenDef { access, .. } => Some(access),
         _ => None,
+    }
+}
+
+/// クラス・trait の本体の文 `stmt` を、区切り `access` の中に入れる。
+///
+/// メンバーを足す呼び出し（`Stmt::Expr`）は区切りを持つ場所が無いので、`Stmt::MetaDecorated` の `section` で包む。
+pub fn put_in_section(stmt: &mut Stmt, access: &Accessibility) {
+    if let Some(slot) = member_access_mut(stmt) {
+        slot.clone_from(access);
+    } else if let Stmt::MetaDecorated { section, .. } = stmt {
+        *section = Some(access.clone());
+    } else if matches!(stmt, Stmt::Expr(Expr::Call { .. }, _)) && *access != Accessibility::Public {
+        let target = Box::new(std::mem::replace(stmt, Stmt::Pass));
+        *stmt = Stmt::MetaDecorated { decorators: Vec::new(), spans: Vec::new(), target, section: Some(access.clone()) };
     }
 }
 

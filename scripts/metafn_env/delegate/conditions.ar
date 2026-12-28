@@ -9,8 +9,8 @@ class V<|N: int|>:
     fn all(self) -> list[int]<|N|>:
         return self.x
 
-!delegate("v", ^V<|3|>)
 class Holder:
+    !delegate
     let v: V<|3|>
 
 let h = Holder(V<|3|>([1, 2, 3]))

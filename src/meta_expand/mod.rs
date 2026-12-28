@@ -52,7 +52,7 @@ mod signature;
 pub mod shared_instances;
 
 pub use code::{code_concat, code_lines_as_values, code_method, fill_splices, splice_count, Context};
-pub(crate) use code::canonical_type;
+pub(crate) use code::{canonical_type, exprs_of};
 use apply::{decorator_label, CHECKED};
 use walk::expand_stmts;
 
@@ -298,7 +298,8 @@ struct Expander {
     ///
     /// ⚠ モジュールは**初めて読み込まれるとき**に 1 回だけ展開する（§1.7・2026-09-25 確定）。
     module_cache: std::collections::HashMap<String, std::rc::Rc<modules::ExpandedModule>>,
-    /// 本体を展開しているクラス（本体は空）。メンバーの装飾子が、クラスの値テンプレートを読む。
+    /// 本体を展開しているクラス・trait（本体は書いたまま。展開するメンバーが無ければ空）。メンバーの装飾子が、値テンプレートと
+    /// ほかのメンバー（`.owner`）を読む。
     owner: Option<std::rc::Rc<Stmt>>,
     /// 今の文（クラスか trait）が、展開でメンバーの変わったものだったか。立っていれば、展開した後の形で登録し直す。後ろの `^クラス` が、
     /// 足されたメンバーと、展開の後に作った `__init__` を読めるようにするため（open_bugs.md #4・2026-12-28）。
@@ -496,10 +497,10 @@ impl Expander {
         &mut self,
         callee: Value,
         name: &str,
-        args: Vec<Value>,
+        args: Vec<(Option<String>, Value)>,
     ) -> Result<ShRc<Vec<CodeLine>>, String> {
         let evaled: Vec<(Option<String>, Value, bool)> =
-            args.into_iter().map(|v| (None, v, false)).collect();
+            args.into_iter().map(|(name, v)| (name, v, false)).collect();
         self.last_expanded = Some(name.to_string());
         // ⚠ 配置メタ関数を呼ぶときだけフラグを立てる（[`PLACING_ARMED`] の doc）。
         //   ⚠⚠ **呼んだ後は必ず下ろす。** 入口の手前で失敗すると（引数の数違いなど）フラグが

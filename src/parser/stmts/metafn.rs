@@ -299,7 +299,7 @@ impl Parser {
                 crate::stmt_walk::stmt_kind_of(&target)
             ));
         }
-        Ok(Stmt::MetaDecorated { decorators, spans, target: Box::new(target) })
+        Ok(Stmt::MetaDecorated { decorators, spans, target: Box::new(target), section: None })
     }
 }
 

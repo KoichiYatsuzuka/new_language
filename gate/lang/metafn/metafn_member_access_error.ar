@@ -31,3 +31,23 @@ print(a.secret())       # expect: static PrivateAccessError
 print(a.at_checked(1))  # expect: static PrivateAccessError
 print(a.mp)             # expect: static ProtectedAccessError
 print(a.get_mp())       # expect: static ProtectedAccessError
+
+# 配置メタ関数の呼び出しが足すメンバーも、呼び出しを書いた区切りに入る（open_bugs.md #6・2026-12-29）
+exprconst !fn add_two(name: str) -> None:
+    quote code:
+        fn <! name !>(self) -> int:
+            return 2
+
+trait Base:
+    protected:
+    add_two("inner")
+
+class Sections(Base):
+    add_two("open")
+    private:
+    add_two("hidden")
+
+let s = Sections()
+print(s.open())
+print(s.hidden())       # expect: static PrivateAccessError
+print(s.inner())        # expect: static ProtectedAccessError

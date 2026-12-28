@@ -15,8 +15,8 @@ class Tool:
                 n += v
         return n
 
-!delegate("tool", ^Tool)
 class Box:
+    !delegate
     let tool: Tool
 
 let b = Box(Tool(1))

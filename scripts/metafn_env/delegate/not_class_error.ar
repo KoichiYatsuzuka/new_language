@@ -1,0 +1,6 @@
+# フィールドの型が、このファイルのクラスではない（計画の 6-4）
+from std_lib.class_tools import delegate
+
+class Car:
+    !delegate                            # wants: error "size"
+    let size: int

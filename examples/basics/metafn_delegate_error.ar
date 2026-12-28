@@ -16,7 +16,8 @@ class B:
     fn show(self) -> int:
         return self.y
 
-![delegate("a", ^A), delegate("b", ^B)]
 class Both:
+    !delegate
     let a: A
+    !delegate
     let b: B

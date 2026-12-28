@@ -57,6 +57,8 @@ fn collect(ex: &mut Expander, value: Value, found: &mut Vec<Value>) {
     found.push(value.clone());
     for row in META_MEMBERS.iter().filter(|r| r.of.contains(&kind)) {
         match (row.ty, read(ex, &value, row)) {
+            // `.owner` は元のクラスへ戻る。辿ると終わらないので、値だけ控える
+            (MetaType::Meta(_), Ok(v)) if row.name == "owner" => found.push(v),
             (MetaType::Meta(_), Ok(v)) => collect(ex, v, found),
             (MetaType::ListOf(_), Ok(Value::List(items))) => {
                 for v in items.borrow().iter() {

@@ -3,8 +3,8 @@
 // 縦に並べた装飾子は**順次適用**: 内側（下）から 1 つずつ、前の結果に適用する。1 行の `![a, b]`（装飾子の式がリスト）は**同時適用**: 全部を同じ宣言に
 // 適用し、結果を合わせる（`merge.rs`）。
 
-use super::{merge, render_trail, signature, Context, Expander, Frame, ShRc, Stage, Value, MAX_TRAIL};
-use crate::ast::{member_access_mut, CodeLine, Expr, SeqEntry, Stmt};
+use super::{merge, render_trail, signature, walk, Context, Expander, Frame, ShRc, Stage, Value, MAX_TRAIL};
+use crate::ast::{member_access_mut, Accessibility, put_in_section, CodeLine, Expr, SeqEntry, Stmt};
 use crate::interpreter::value::{meta_method, MetaValue};
 use crate::token::Span;
 
@@ -48,9 +48,7 @@ pub(super) fn apply_decorators(
                 return Err(format!("MetaError: decorator '!{label}' changes the signature: {why}"));
             }
             if let Some(access) = &access {
-                for slot in placed.iter_mut().filter_map(member_access_mut) {
-                    *slot = access.clone();
-                }
+                placed.iter_mut().for_each(|st| put_in_section(st, access));
             }
             current.splice(at..=at, placed);
             Ok(())
@@ -130,6 +128,69 @@ fn declaration_in(placed: &[Stmt], name: Option<&str>) -> Result<usize, String> 
     }
 }
 
+/// 区切り（`private:` など）の中に書いた配置メタ関数の呼び出しを、包み（`Stmt::MetaDecorated` の `section`）から出す。
+pub(super) fn out_of_section(stmt: Stmt) -> (Stmt, Option<Accessibility>) {
+    match stmt {
+        Stmt::MetaDecorated { target, section: Some(access), .. } => (*target, Some(access)),
+        other => (other, None),
+    }
+}
+
+/// 呼び出しが足したメンバーを、呼び出しを書いた区切りに入れる（open_bugs.md #6・2026-12-29）。
+pub(super) fn into_section(placed: &mut [Stmt], section: Option<&Accessibility>) {
+    if let Some(access) = section {
+        placed.iter_mut().for_each(|st| put_in_section(st, access));
+    }
+}
+
+/// クラス・trait の本体 1 つで、メンバーの `!装飾子` が足したメンバーの名前。
+///
+/// メンバーごとの装飾子は、どれも書いたままのクラスに足す（`![a, b]` と同じ）。違うメンバーの装飾子が同じ名前を足せばエラーにする: 黙って通すと、
+/// 引数の型だけで呼び先が分かれる多重定義になる（metafn_env_plan.md D-4・D-13）。
+pub(super) struct AddedMembers {
+    owner: String,
+    /// 名前と、足したもの（`` `!delegate` on 'engine' ``）
+    names: Vec<(String, String)>,
+}
+
+impl AddedMembers {
+    pub(super) fn of(owner: Option<&Stmt>) -> Self {
+        AddedMembers { owner: owner.and_then(MetaValue::name_of).unwrap_or_default(), names: Vec::new() }
+    }
+
+    /// 装飾子付きのメンバー `target` を展開し、足した名前を確かめる。
+    pub(super) fn decorated(
+        &mut self,
+        ex: &mut Expander,
+        decorators: Vec<Expr>,
+        spans: Vec<Span>,
+        target: Stmt,
+        trail: &std::rc::Rc<Vec<Frame>>,
+    ) -> Result<Vec<Stmt>, String> {
+        let member = MetaValue::name_of(&target).unwrap_or_default();
+        let label = decorators.iter().map(|d| format!("`!{}`", decorator_label(d))).collect::<Vec<_>>().join(" / ");
+        // ⚠ 位置は `!` のもの（`Expr::Ident` は `Span` を持たないので AST 側に控えてある・3-9）。
+        let at = spans.first().cloned().unwrap_or_else(Span::unknown);
+        let placed = apply_decorators(ex, decorators, spans, target, Context::TypeBody, trail)?;
+        self.note(&placed, &member, &label).map_err(|e| {
+            e + &render_trail(&walk::push_frame(trail, &format!("{} on {member}", label.replace('`', "")), &at))
+        })?;
+        Ok(placed)
+    }
+
+    /// メンバー `member` の装飾子 `label` が置いた文を控える。
+    fn note(&mut self, placed: &[Stmt], member: &str, label: &str) -> Result<(), String> {
+        let by = format!("{label} on '{member}'");
+        for name in placed.iter().filter_map(declared).filter(|n| n != member) {
+            if let Some((_, other)) = self.names.iter().find(|(n, other)| *n == name && *other != by) {
+                return Err(format!("MetaError: {other} and {by} both add '{name}' to '{}'", self.owner));
+            }
+            self.names.push((name, by.clone()));
+        }
+        Ok(())
+    }
+}
+
 /// 装飾子 1 つを適用した結果。
 enum Outcome {
     /// `quote` した中身。元の宣言と置き換わる
@@ -143,11 +204,16 @@ enum Outcome {
 /// ⚠⚠ 装飾子は**式**（設計書 §1.6「装飾子にはクロージャも書ける」・タスク 4-8）。
 ///   - `!name`          … 名前で登録されたメタ関数
 ///   - `!alias`         … `const` に束縛したメタ関数（3-6 で展開時に評価される）
-///   - `!repeat(3)`     … **装飾子ファクトリ**。`repeat(3)` を評価して返ってきたクロージャを対象に適用する（Python の `@deco(args)` と同じ形）
+///   - `!deco(x=1)`     … `deco` が配置メタ関数なら、対象を 1 つ目の引数に、書いた引数をその後に渡す
+///   - `!repeat(3)`     … **装飾子ファクトリ**（配置メタ関数でないもの）。`repeat(3)` を評価して返ってきたクロージャを対象に適用する（Python の `@deco(args)` と同じ形）
 ///
 ///   ⚠ ファクトリが返したクロージャの中の `quote` は**そのクロージャを抜ける**。ファクトリは既に返っているので、それ以外の意味は取りようがない。
 ///     §1.3 の未決（外側のメタ関数の実行中に呼ばれた補助クロージャの `quote`）とは別の場合。
 fn run(ex: &mut Expander, deco: &Expr, label: &str, target: &Stmt) -> Result<Outcome, String> {
+    let (deco, given) = match deco {
+        Expr::Call { func, args, .. } if walk::placing_call_name(ex, func).is_some() => (&**func, walk::eval_args(ex, args, label)?),
+        _ => (deco, Vec::new()),
+    };
     let callee = match deco {
         Expr::Ident { name: n, .. } if ex.metafns.contains_key(n) => ex.interp.vm_load_name(n),
         // ⚠ 名前が引けないのは「前に宣言されていない」（§1.7）。下で言う。
@@ -185,7 +251,8 @@ fn run(ex: &mut Expander, deco: &Expr, label: &str, target: &Stmt) -> Result<Out
              and variable bindings)"
         )
     })?;
-    ex.call_for_code(callee, label, vec![arg]).map(Outcome::Code)
+    let args = std::iter::once((None, arg)).chain(given).collect();
+    ex.call_for_code(callee, label, args).map(Outcome::Code)
 }
 
 /// 宣言そのものからメタ情報の値を作る（タスク 4-0）。

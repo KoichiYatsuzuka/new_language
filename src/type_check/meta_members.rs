@@ -36,6 +36,9 @@ pub enum Projection {
     HasDefault,
     DeclaredAt,
     Preconditions,
+    Owner,
+    Args,
+    Kwargs,
 }
 
 /// 名前が返す値の型。
@@ -52,6 +55,8 @@ pub enum MetaType {
     /// `Code` か、無ければ `None`（仮引数の `.default`）。
     OptionCode,
     Meta(MetaKind),
+    /// メタ情報か、無ければ `None`（型の値の `.class_info`）。
+    OptionMeta(MetaKind),
     /// `list[str]`
     Names,
     /// `list[int]`
@@ -75,6 +80,7 @@ impl MetaType {
             MetaType::OptionType => InferredType::Union(vec![InferredType::TypeVal, InferredType::None]),
             MetaType::OptionCode => InferredType::Union(vec![InferredType::Code, InferredType::None]),
             MetaType::Meta(kind) => InferredType::Meta(kind),
+            MetaType::OptionMeta(kind) => InferredType::Union(vec![InferredType::Meta(kind), InferredType::None]),
             MetaType::Names => InferredType::ListOf(Box::new(InferredType::Str)),
             MetaType::Ints => InferredType::ListOf(Box::new(InferredType::Int)),
             MetaType::Codes => InferredType::ListOf(Box::new(InferredType::Code)),
@@ -127,6 +133,8 @@ pub const META_MEMBERS: &[MetaMember] = &[
     projection("name", &[Instance, Function, Class, Member, NewType], P::Name, MetaType::Str, "宣言の名前"),
     projection("kind", &[Instance, Function, Class, Member, NewType], P::Kind, MetaType::Str, "種別の名前（`\"meta_class\"` など）"),
     projection("params", &[Function], P::Params, MetaType::ListOf(Param), "仮引数の列"),
+    projection("args", &[Function], P::Args, MetaType::Code, "仮引数をそのまま渡す引数の並び（`a, b, ... = *local::args`・`self` は除く）"),
+    projection("kwargs", &[Function], P::Kwargs, MetaType::Code, "仮引数を名前つきで渡す引数の並び（`a = a, b = b, ... = *local::args`・`self` は除く）"),
     projection("return_type", &[Function], P::ReturnType, MetaType::OptionType, "戻り値の型（注釈が無ければ `None`）"),
     projection("is_static", &[Function], P::IsStatic, MetaType::Bool, "`static fn` か"),
     projection("is_class_method", &[Function], P::IsClassMethod, MetaType::Bool, "`class_method fn` か"),
@@ -148,6 +156,7 @@ pub const META_MEMBERS: &[MetaMember] = &[
     projection("type", &[Instance, Member], P::Type, MetaType::Type, "型"),
     projection("mutable", &[Member], P::Mutable, MetaType::Bool, "`mut` か"),
     projection("has_default", &[Member], P::HasDefault, MetaType::Bool, "既定値を持つか"),
+    projection("owner", &[Member], P::Owner, MetaType::Meta(Class), "フィールドを宣言したクラス・trait（装飾子の中では、書いたままのもの）"),
     projection("declared_at", &[Function, Class, Member, NewType], P::DeclaredAt, MetaType::Meta(Location), "宣言の位置"),
     method("code", &[Function, Class, Member, NewType], &[], MetaType::Code, "宣言の元のコード（本体ごと）"),
     method("has_field", &[Class], &[("name", MetaType::Str)], MetaType::Bool, "その名前のフィールドを持つか"),
@@ -176,6 +185,13 @@ pub const CODE_MEMBERS: &[MetaMember] = &[
     method("indent", &[], &[], MetaType::Code, "全部の行を 1 段深くする"),
     method("dedent", &[], &[], MetaType::Code, "全部の行を 1 段浅くする"),
     method("replace_name", &[], &[("name", MetaType::Str), ("by", MetaType::Code)], MetaType::Code, "名前を 1 行の `Code` に置き換える"),
+];
+
+/// メタ関数の中で、型の値（`f.type` など）が持つ名前。値を作るのは `Interpreter::eval_attr` と `value::meta_instance` の `class_info`。
+pub const TYPE_MEMBERS: &[MetaMember] = &[
+    element("name", &[], MetaType::Str, "型の名前（`\"list[int]\"`）"),
+    element("without_values", &[], MetaType::Type, "値テンプレートを除いた型（`list[int]<|N|>` なら `list[int]`）"),
+    element("class_info", &[], MetaType::OptionMeta(Class), "このファイルのクラス・trait・enum なら、そのメタ情報（ほかの型は `None`）"),
 ];
 
 impl Projection {

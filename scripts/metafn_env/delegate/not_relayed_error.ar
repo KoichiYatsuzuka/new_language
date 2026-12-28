@@ -18,8 +18,8 @@ class Engine(Part):
     fn secret(self) -> int:
         return 3
 
-!delegate("engine", ^Engine)
 class Car:
+    !delegate
     let engine: Engine
 
 let c = Car(Engine(1))
