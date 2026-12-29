@@ -138,9 +138,19 @@ pub use linked::{run as run_linked, LinkedSymbol};
 /// ⚠ `HashMap` にしないこと: 種がプロセスごとに変わり、`args` の並びが走らせるたびに変わっていた。
 type CliArgs = indexmap::IndexMap<String, String>;
 
-/// `args[i]`（`--` で始まる）を利用者の引数として `out` に入れ、次に読む位置を返す。`arrow.exe` と付属 DLL が同じ規則で読む
-/// （full_compile_plan.md 3-3）。
-fn take_user_param(args: &[String], i: usize, out: &mut CliArgs) -> usize {
+/// `args` の全部を利用者の引数として読む。単独で動くプログラムの引数（`arrow.exe` の入口より後と同じ規則・full_compile_plan.md 3-3）。
+fn user_params(args: &[String]) -> Result<CliArgs, String> {
+    let mut out = CliArgs::new();
+    let mut i = 0;
+    while i < args.len() {
+        i = take_user_param(args, i, &mut out)?;
+    }
+    Ok(out)
+}
+
+/// `args[i]`（と、その値）を利用者の引数として `out` に入れ、次に読む位置を返す。`--<名前> [<値>]` の形でなければ、捨てずにエラー
+/// （表示する文。`Error: ` は呼んだ側が付ける）。
+fn take_user_param(args: &[String], i: usize, out: &mut CliArgs) -> Result<usize, String> {
     let arg = args[i].as_str();
     // バイトコード VM モード: `--vm=off|auto|force` または `--vm off` 形式（Phase V・廃止したので `run_program` が警告する）。
     if arg == "--vm" || arg.starts_with("--vm=") {
@@ -149,19 +159,21 @@ fn take_user_param(args: &[String], i: usize, out: &mut CliArgs) -> usize {
             None => (args.get(i + 1).cloned().unwrap_or_default(), i + 2),
         };
         out.insert("__vm__".to_string(), mode);
-        return next;
+        return Ok(next);
     }
     // User-defined parameter: --key [value]
-    let key = arg[2..].to_string();
+    let Some(key) = arg.strip_prefix("--").map(str::to_string) else {
+        return Err(format!("unknown argument '{arg}' (arguments for the program are written as --<name> [<value>])"));
+    };
     // If the next token exists and does not itself look like a flag, treat it as the value.
     match args.get(i + 1).filter(|v| !v.starts_with("--")) {
         Some(val) => {
             out.insert(key, val.clone());
-            i + 2
+            Ok(i + 2)
         }
         None => {
             out.insert(key, "true".to_string());
-            i + 1
+            Ok(i + 1)
         }
     }
 }
@@ -610,13 +622,9 @@ fn run_loaded_on_thread(load: impl FnOnce() -> Result<Entry, String>, args: &[St
     #[cfg(feature = "prof")]
     prof::mark_start();
     diag_out::init();
-    let mut cli_args = CliArgs::new();
-    let mut i = 0;
-    while i < args.len() {
-        // `arrow.exe` は `-` で始まらない引数を入口のファイルと読み、2 つ目からは捨てる。ここに入口は来ないので全部捨てる
-        i = if args[i].starts_with("--") { take_user_param(args, i, &mut cli_args) } else { i + 1 };
-    }
-    let result = load().and_then(|e| run_program(e, cli_args));
+    let result = user_params(args)
+        .map_err(|e| format!("Error: {e}"))
+        .and_then(|cli_args| run_program(load()?, cli_args));
     interpreter::flush_python_stdio();
     match result {
         Ok(()) => 0,
@@ -673,13 +681,19 @@ mod entry_tests {
     /// 利用者の引数はコマンドラインに書いた順に並ぶ（同じキーは値が後のもの・位置が初めのもの。open_bugs.md #123）。
     #[test]
     fn user_params_keep_the_command_line_order() {
-        let args: Vec<String> = ["--zeta", "1", "--flag", "--alpha", "2", "--zeta", "3"].map(String::from).to_vec();
-        let mut out = super::CliArgs::new();
-        let mut i = 0;
-        while i < args.len() {
-            i = super::take_user_param(&args, i, &mut out);
-        }
+        let args = ["--zeta", "1", "--flag", "--alpha", "-2", "--zeta", "3"].map(String::from);
+        let out = super::user_params(&args).unwrap();
         let got: Vec<(&str, &str)> = out.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        assert_eq!(got, [("zeta", "3"), ("flag", "true"), ("alpha", "2")]);
+        assert_eq!(got, [("zeta", "3"), ("flag", "true"), ("alpha", "-2")]);
+    }
+
+    /// `--<名前> [<値>]` の形でないものは、捨てずにエラー（2026-12-28 からの open_bugs.md #7）。
+    #[test]
+    fn user_params_refuse_what_has_no_name() {
+        for (args, unknown) in [(&["-x"][..], "-x"), (&["--n", "1", "2"], "2"), (&["--n", "-1", "-V"], "-V"), (&["a.ar", "--n"], "a.ar")] {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            let e = super::user_params(&args).unwrap_err();
+            assert!(e.starts_with(&format!("unknown argument '{unknown}' ")), "{args:?}: {e}");
+        }
     }
 }

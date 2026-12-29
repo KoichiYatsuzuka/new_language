@@ -1,4 +1,4 @@
-# build_errors.txt — コマンドラインの禁止の形: 主に、ファイルを作るコマンド（full_compile_plan.md 8-9）。scripts/platforms/cli_errors.py が走らせる。
+# build_errors.txt — コマンドラインの禁止の形: ファイルを作るコマンド（full_compile_plan.md 8-9）と、知らない引数。scripts/platforms/cli_errors.py が走らせる。
 #
 # 1 行に 1 つ: <arrow の引数> => <エラーの表示に入る文> [| <文> ..]
 #   どれも、終了コードが 1 で、エラーを標準エラー出力に書き、標準出力には何も書かず、ファイルを 1 つも作らないこと。
@@ -31,3 +31,25 @@
 --version hello.ar => write '--version' alone | arrow <file.ar> --version
 --help --compile => write '--help' alone
 --speed 2 -V => write '-V' alone
+
+# 知らない引数は、捨てずに断る（2026-12-28 からの open_bugs.md #7）。プログラムは走らない
+hello.ar -x => unknown argument '-x' | written as --<name> [<value>] | usage: arrow <file.ar>
+hello.ar -V => unknown argument '-V' | usage: arrow <file.ar>
+hello.ar -o out => unknown argument '-o'
+hello.ar 5 => unknown argument '5' | written as --<name> [<value>]
+hello.ar --xs 1 2 => unknown argument '2'
+hello.ar hello.ar => unknown argument 'hello.ar'
+hello.ar -src hello.ar => unknown argument '-src'
+
+# 渡すプログラムが無い引数（コマンドの書き間違いを含む）。標準入力は読まない
+-x => unknown argument '-x' | goes after its file | usage: arrow <file.ar>
+-x hello.ar => unknown argument '-x' | goes after its file
+- => unknown argument '-'
+--verison => unknown argument '--verison' | goes after its file | see arrow --help
+--standalon hello.ar -o out => unknown argument '--standalon'
+--repl hello.ar => '--repl' takes no program
+hello.ar --repl => '--repl' takes no program
+--repl --speed 2 => '--repl' takes no program
+--repl -x => unknown argument '-x'
+--repl --compile hello.ar => write '--compile' before the other arguments
+-src => -src requires a file path

@@ -7,9 +7,12 @@ use crate::build_id;
 use crate::build_target::Target;
 use std::io::Write;
 
+/// プログラムを走らせる形の書き方。知らない引数のエラーにも出す。
+pub const RUN_USAGE: &str = "arrow <file.ar> [--<name> [<value>] ..]";
+
 /// ファイルを作るコマンドのほかの形: (書き方, 説明)
 const RUN: &[(&str, &str)] = &[
-    ("arrow <file.ar> [--<name> [<value>] ..]", "Run a program. What follows the file is its `args`."),
+    (RUN_USAGE, "Run a program. What follows the file is its `args`."),
     ("arrow", "Run a program read from the standard input."),
     ("arrow --repl", "Start an interactive session."),
     ("arrow --check-assume <file.ar>", "Run a program and test the tag at every `x assume Tag`."),

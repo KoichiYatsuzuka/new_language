@@ -107,6 +107,8 @@ fn runs_the_bundled_entry_alone() {
     assert_eq!(std::fs::read_dir(exe.parent().unwrap()).unwrap().count(), 1, "the output folder has only the exe");
     let r = run(&exe, &["--b", "1", "--a"], &cwd);
     assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (Some(0), "{'b': '1', 'a': 'true'}\n42\n", ""));
+    let r = run(&exe, &["--b", "1", "2"], &cwd);
+    assert!(r.code == Some(1) && r.stdout.is_empty() && r.stderr.starts_with("Error: unknown argument '2' "), "{}", r.stderr);
     let r = run(&exe, &["--fail"], &cwd);
     assert_eq!(r.code, Some(1), "{}", r.stderr);
     assert_eq!(r.stdout, "{'fail': 'true'}\n42\n");
@@ -211,6 +213,8 @@ if \"deep\" in args:
     let exe = out.join("run.exe");
     let r = run(&exe, &["--x", "1"], &cwd);
     assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (Some(0), "42\n{'x': '1'}\n", ""));
+    let r = run(&exe, &["-x"], &cwd);
+    assert!(r.code == Some(1) && r.stdout.is_empty() && r.stderr.starts_with("Error: unknown argument '-x' "), "{}", r.stderr);
     // エラーのファイル名は、リンクしたモジュールのものも入口からの相対
     let r = run(&exe, &["--fail"], &cwd);
     let util = Path::new("..").join("lib").join("util.ar");

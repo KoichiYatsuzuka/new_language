@@ -13,3 +13,6 @@
 hello.ar --version => hello
 hello.ar --help 1 => hello
 -src hello.ar --version => hello
+hello.ar --n -5 --flag => hello
+--speed 2 hello.ar --n 1 => hello
+--check-assume hello.ar => hello

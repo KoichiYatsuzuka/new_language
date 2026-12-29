@@ -88,7 +88,8 @@ fn run(root: &Path, args: &[&str], cwd: &Path) -> Ran {
     Ran { code: out.status.code(), stdout: text(&out.stdout), stderr: text(&out.stderr) }
 }
 
-/// 引数は書いた順に `args` に入り、終了コードは付属 DLL が返したもの（正常 0・エラー 1）。エラーのファイル名は入口からの相対。
+/// 引数は書いた順に `args` に入り（`--<名前> [<値>]` でない引数は、走らせずにエラー）、終了コードは付属 DLL が返したもの
+/// （正常 0・エラー 1）。エラーのファイル名は入口からの相対。
 #[test]
 fn runs_the_entry_of_its_folder() {
     let (root, cwd) = folder("ok", &dll_version());
@@ -99,6 +100,9 @@ fn runs_the_entry_of_its_folder() {
     }
     let r = run(&root, &["--b", "1", "--a"], &cwd);
     assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (Some(0), "{'b': '1', 'a': 'true'}\n42\n", ""));
+    let r = run(&root, &["--b", "1", "-x"], &cwd);
+    assert_eq!((r.code, r.stdout.as_str()), (Some(1), ""), "{}", r.stderr);
+    assert!(r.stderr.starts_with("Error: unknown argument '-x' (arguments for the program are written as --<name> [<value>])"), "{}", r.stderr);
     let r = run(&root, &["--fail"], &cwd);
     assert_eq!(r.code, Some(1), "{}", r.stderr);
     assert_eq!(r.stdout, "{'fail': 'true'}\n42\n");

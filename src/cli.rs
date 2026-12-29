@@ -35,72 +35,83 @@ enum Mode {
     Repl,
 }
 
-/// コマンドライン引数を解析して実行モードを返す。
+/// コマンドライン引数を解析して実行モードを返す。エラーは表示する文字列。
 ///
 /// モードの優先順位:
 /// 1. ファイルを作るコマンド（`--compile <path>` など・`build_args`）→ `Mode::Build`。ほかの引数より前に書く
 /// 2. ファイルより前の `--version`・`--help`（`-V`・`-h`）→ `Mode::Show`。ほかの引数があればエラー。ファイルの後ろに書いたものは利用者の引数
 /// 3. `-src <path>` → `Mode::Run`
-/// 4. `--repl` → `Mode::Repl`
+/// 4. `--repl` → `Mode::Repl`。ファイルや利用者の引数と一緒ならエラー
 /// 5. `-` で始まらない最初の引数 → `Mode::Run`
 /// 6. 引数なし → `Mode::Stdin`
 ///
 /// `Mode::Run` には `--key value` 形式で渡されたユーザー定義パラメータも含まれる。
 /// 値のないフラグ (`--flag`) は値 `"true"` として記録される。
-fn parse_args() -> Mode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+///
+/// どれでもない引数（`-x`・2 つ目のファイル・ファイルの無い `--key`）は、捨てずにエラーにする（2026-12-28 からの open_bugs.md #7）。
+fn parse_args(args: &[String]) -> Result<Mode, String> {
+    let unknown = |why: String| format!("Error: {why}\nusage: {}   (see arrow --help)", about::RUN_USAGE);
+    let no_file = |name: &str| unknown(format!("unknown argument '{name}' (an argument for the program goes after its file)"));
     let mut i = 0;
     let mut file_path: Option<String> = None;
     let mut cli_params = CliArgs::new();
+    // ファイルより前に書いた利用者の引数の 1 つ目。ファイルが無ければ渡す相手が無い（`--standalon a.ar -o out` のような書き間違い）
+    let mut before_file: Option<&str> = None;
+    let mut repl = false;
 
-    while i < args.len() {
-        if let Some(command) = Command::named(&args[i]) {
-            let read = if file_path.is_none() && cli_params.is_empty() {
-                command.read(&args[i + 1..])
-            } else {
-                Err(format!("Error: write '{}' before the other arguments", args[i]))
-            };
-            return Mode::Build(command, read.unwrap_or_else(|e| fail(&e)));
+    while let Some(arg) = args.get(i).map(String::as_str) {
+        if let Some(command) = Command::named(arg) {
+            if file_path.is_some() || !cli_params.is_empty() || repl {
+                return Err(format!("Error: write '{arg}' before the other arguments"));
+            }
+            return Ok(Mode::Build(command, command.read(&args[i + 1..])?));
         }
-        if let Some(text) = about::text_for(&args[i]).filter(|_| file_path.is_none()) {
+        if let Some(text) = about::text_for(arg).filter(|_| file_path.is_none()) {
             if args.len() > 1 {
-                fail(&format!("Error: write '{0}' alone (an argument for the program goes after its file: arrow <file.ar> {0})", args[i]));
+                return Err(format!("Error: write '{arg}' alone (an argument for the program goes after its file: arrow <file.ar> {arg})"));
             }
-            return Mode::Show(text);
+            return Ok(Mode::Show(text));
         }
-        match args[i].as_str() {
-            "-src" => {
-                if let Some(p) = args.get(i + 1) {
-                    file_path = Some(p.clone());
-                    i += 2;
-                    continue;
-                } else {
-                    fail("Error: -src requires a file path");
-                }
+        i = match arg {
+            "-src" if file_path.is_none() => {
+                file_path = Some(args.get(i + 1).ok_or("Error: -src requires a file path")?.clone());
+                i + 2
             }
-            "--repl" => return Mode::Repl,
+            "--repl" => {
+                repl = true;
+                i + 1
+            }
             // `x assume Sorted` の場所で述語を走らせて確かめる（dependent_types_plan.md の D-12。環境変数 `AR_CHECK_ASSUME` と同じ）
-            "--check-assume" => dep_syntax::check_assumes(),
-            arg if arg.starts_with("--") => {
-                i = take_user_param(&args, i, &mut cli_params);
-                continue;
+            "--check-assume" => {
+                dep_syntax::check_assumes();
+                i + 1
             }
-            arg if !arg.starts_with('-') => {
-                // Positional argument → file path (first one wins)
+            _ if file_path.is_none() && !arg.starts_with('-') => {
+                file_path = Some(arg.to_string());
+                i + 1
+            }
+            _ => {
                 if file_path.is_none() {
-                    file_path = Some(arg.to_string());
+                    before_file.get_or_insert(arg);
                 }
-                i += 1;
-                continue;
+                take_user_param(args, i, &mut cli_params).map_err(|e| match (&file_path, before_file) {
+                    (None, Some(name)) => no_file(name),
+                    _ => unknown(e),
+                })?
             }
-            _ => {}
-        }
-        i += 1;
+        };
     }
 
-    match file_path {
-        Some(path) => Mode::Run(path, cli_params),
-        None => Mode::Stdin,
+    if repl {
+        if file_path.is_some() || !cli_params.is_empty() {
+            return Err("Error: '--repl' takes no program and no arguments for one".to_string());
+        }
+        return Ok(Mode::Repl);
+    }
+    match (file_path, before_file) {
+        (Some(path), _) => Ok(Mode::Run(path, cli_params)),
+        (None, Some(name)) => Err(no_file(name)),
+        (None, None) => Ok(Mode::Stdin),
     }
 }
 
@@ -428,7 +439,8 @@ fn interpreter_main() {
     if std::env::var("AR_CHECK_ASSUME").is_ok_and(|v| !v.is_empty() && v != "0") {
         dep_syntax::check_assumes();
     }
-    match parse_args() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match parse_args(&args).unwrap_or_else(|e| fail(&e)) {
         Mode::Run(path, cli_args) => {
             let entry = load_entry(&path, false).unwrap_or_else(|e| {
                 eprintln!("{e}");
