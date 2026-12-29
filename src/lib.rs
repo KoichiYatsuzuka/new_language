@@ -687,7 +687,7 @@ mod entry_tests {
         assert_eq!(got, [("zeta", "3"), ("flag", "true"), ("alpha", "-2")]);
     }
 
-    /// `--<名前> [<値>]` の形でないものは、捨てずにエラー（2026-12-28 からの open_bugs.md #7）。
+    /// `--<名前> [<値>]` の形でないものは、捨てずにエラー（2026-12-28 からの open_bugs.md #25）。
     #[test]
     fn user_params_refuse_what_has_no_name() {
         for (args, unknown) in [(&["-x"][..], "-x"), (&["--n", "1", "2"], "2"), (&["--n", "-1", "-V"], "-V"), (&["a.ar", "--n"], "a.ar")] {

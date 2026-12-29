@@ -48,7 +48,7 @@ enum Mode {
 /// `Mode::Run` には `--key value` 形式で渡されたユーザー定義パラメータも含まれる。
 /// 値のないフラグ (`--flag`) は値 `"true"` として記録される。
 ///
-/// どれでもない引数（`-x`・2 つ目のファイル・ファイルの無い `--key`）は、捨てずにエラーにする（2026-12-28 からの open_bugs.md #7）。
+/// どれでもない引数（`-x`・2 つ目のファイル・ファイルの無い `--key`）は、捨てずにエラーにする（2026-12-28 からの open_bugs.md #25）。
 fn parse_args(args: &[String]) -> Result<Mode, String> {
     let unknown = |why: String| format!("Error: {why}\nusage: {}   (see arrow --help)", about::RUN_USAGE);
     let no_file = |name: &str| unknown(format!("unknown argument '{name}' (an argument for the program goes after its file)"));

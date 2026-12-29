@@ -53,7 +53,7 @@ ARROW_TAGS = {"ar", "tl", "arc", "tlc", "lang"}
 KNOWN_COMPILED = {
     "lang/functions/recursion_limit.ar": "a compiled program has no recursion limit (full_compile_log.md 3-6)",
     "async/async_deep_values.ar": "a compiled program has no recursion limit (full_compile_log.md 3-6)",
-    "ffi/py_int_refcount.ar": "a compiled nested call holds one Python reference less than CPython (open_bugs.md #5, 2026-12-28)",
+    "ffi/py_int_refcount.ar": "a compiled nested call holds one Python reference less than CPython (open_bugs.md #23, 2026-12-28)",
 }
 KNOWN = {(part, test): why for part in ("goal1", "goal2") for test, why in KNOWN_COMPILED.items()}
 # Windows 以外の OS のプログラムだけ（作る所で断る）

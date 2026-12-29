@@ -32,7 +32,7 @@
 --help --compile => write '--help' alone
 --speed 2 -V => write '-V' alone
 
-# 知らない引数は、捨てずに断る（2026-12-28 からの open_bugs.md #7）。プログラムは走らない
+# 知らない引数は、捨てずに断る（2026-12-28 からの open_bugs.md #25）。プログラムは走らない
 hello.ar -x => unknown argument '-x' | written as --<name> [<value>] | usage: arrow <file.ar>
 hello.ar -V => unknown argument '-V' | usage: arrow <file.ar>
 hello.ar -o out => unknown argument '-o'

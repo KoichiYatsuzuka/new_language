@@ -1938,7 +1938,7 @@ CI（`made_programs.yml`・`made-2` のタグ）。Windows x86-64 で作り、�
 | テスト | 原因 | 扱い |
 |---|---|---|
 | `async/async_deep_values.ar` | 深い再帰。コンパイルした関数ではプロセスが終わる | 仕様（2026-12-27 の決定。`recursion_limit` と同じ） |
-| `ffi/py_int_refcount.ar` | 入れ子の関数へ Python のオブジェクトを渡すとき、CPython の参照カウントが 1 少ない。漏れは無い。master だけでも、コンパイルすると起きる | open_bugs.md の #5（2026-12-28 からの番号） |
+| `ffi/py_int_refcount.ar` | 入れ子の関数へ Python のオブジェクトを渡すとき、CPython の参照カウントが 1 少ない。漏れは無い。master だけでも、コンパイルすると起きる | open_bugs.md の #23（2026-12-28 からの番号） |
 
 - `platform_gate.py` は、この 2 件を既知（`KNOWN_COMPILED`）と数える。
 - `gate/ffi/cs_dll_no_bridge_error.ar` は、期待するエラーの文に `.dll` が入っていて Linux で落ちたので、OS によらない文にした。
@@ -1964,7 +1964,7 @@ CI（`made_programs.yml`・`made-2` のタグ）。Windows x86-64 で作り、�
 | macOS AArch64 | 300 / 300 | 1,622 / 1,622 | 14 / 14 | 987 / 991 | 988 / 991 |
 | macOS x86-64 | 300 / 300 | 1,622 / 1,622 | 14 / 14 | 987 / 991 | 988 / 991 |
 
-- 落ちるのは既知のものだけ: `recursion_limit`・`async_deep_values`（深い再帰・仕様）・`py_int_refcount`（open_bugs.md の #5・2026-12-28 からの番号）と、Windows 以外の目標 1 の `modules.ar`。
+- 落ちるのは既知のものだけ: `recursion_limit`・`async_deep_values`（深い再帰・仕様）・`py_int_refcount`（open_bugs.md の #23・2026-12-28 からの番号）と、Windows 以外の目標 1 の `modules.ar`。
 - Linux の `gate/` が 1 件少ないのは、`"os": "linux"` を違う OS として使うテストを飛ばすため。
 - RISC-V 64 は CI に機械が無いので、同じソースをこの PC の仮想マシンで走らせた（`host_clang.py`・制限時間 600 秒）: `.arc` 299 / 299、`gate/` 1,594 / 1,594（C# の 27 件と、上の 1 件を除く）、`cli` 14 / 14。
   目標 1・2 は `--only '^(lang/functions/|lang/classes/|ffi/py|async/)'` の 322 件で、どちらも 319 / 322（落ちるのは上の 3 件）。残りの約 670 件は走らせていない。
