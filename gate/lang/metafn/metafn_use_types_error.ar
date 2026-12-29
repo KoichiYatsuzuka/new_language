@@ -17,10 +17,8 @@ exprconst !fn only_function(m: meta_function) -> None:
 exprconst !fn only_class(m: meta_class) -> None:
     quote m.code()
 
-exprconst fn repeat(times: int):
-    fn deco(m: meta_function) -> None:
-        quote m.code()
-    return deco
+exprconst !fn repeat(m: meta_function, times: int) -> None:
+    quote m.code()
 
 bind("a", "1")                        # expect: static CallArgTypeMismatch
 bind("a")                             # expect: static CallArgCountMismatch

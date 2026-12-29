@@ -4,12 +4,10 @@
 #   - 足したものは全部残る。同じ名前を足せばエラー（metafn_together_error.ar）。
 
 # フィールドを 1 つ足す（引数を取る装飾子）
-exprconst fn with_field(name: str):
-    fn deco(m: meta_class) -> None:
-        let field = code:
-            mut <! name !>: int
-        quote m.code() + field.indent()
-    return deco
+exprconst !fn with_field(m: meta_class, name: str) -> None:
+    let field = code:
+        mut <! name !>: int
+    quote m.code() + field.indent()
 
 # 書いてあるフィールドの名前を、隣に置く
 exprconst !fn with_names(m: meta_class) -> None:

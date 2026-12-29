@@ -7,12 +7,10 @@ trait B:
     fn b(self) -> int:
         return 2
 
-exprconst fn based(name: str):
-    fn deco(m: meta_class) -> None:
-        quote code:
-            class <! m.name !>(<! name !>):
-                let x: int
-    return deco
+exprconst !fn based(m: meta_class, name: str) -> None:
+    quote code:
+        class <! m.name !>(<! name !>):
+            let x: int
 
 ![based("A"), based("B")]
 class P:

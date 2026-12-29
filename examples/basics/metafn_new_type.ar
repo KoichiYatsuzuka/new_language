@@ -3,14 +3,12 @@
 #   - 対象は `meta_new_type`。`.base_type` は元の型（型の値）。
 
 # 元の型の値を受け取り、範囲を確かめてから作る関数 `make_<名前>` を足す
-exprconst fn in_range(low: float, high: float):
-    fn deco(m: meta_new_type) -> None:
-        quote m.code() + code:
-            fn <! "make_" + m.name !>(let v: <! m.base_type !>) -> <! m.name !>:
-                if v < <! low !> or v > <! high !>:
-                    raise ValueError(<! literal(m.name + " is out of range: ") !> + str(v))
-                return <! m.name !>(v)
-    return deco
+exprconst !fn in_range(m: meta_new_type, low: float, high: float) -> None:
+    quote m.code() + code:
+        fn <! "make_" + m.name !>(let v: <! m.base_type !>) -> <! m.name !>:
+            if v < <! low !> or v > <! high !>:
+                raise ValueError(<! literal(m.name + " is out of range: ") !> + str(v))
+            return <! m.name !>(v)
 
 !in_range(0.0, 100.0)
 new_type Percent: float

@@ -3,13 +3,11 @@
 from ...lib.check import check_eq
 import .metafn_body_mods.helpers as gm
 
-exprconst fn constant(name: str, value: int):
-    fn deco(m: meta_class) -> None:
-        let one = code:
-            fn <! name !>(self) -> int:
-                return <! value !>
-        quote m.code() + one.indent()
-    return deco
+exprconst !fn constant(m: meta_class, name: str, value: int) -> None:
+    let one = code:
+        fn <! name !>(self) -> int:
+            return <! value !>
+    quote m.code() + one.indent()
 
 exprconst !fn counted(m: meta_class) -> None:
     let method = code:
@@ -40,24 +38,22 @@ check_eq([s.one(), s.two(), s.method_count()], [1, 2, 3], "one after another")
 check_eq([o.one(), o.two(), o.method_count()], [1, 2, 1], "the order of the list does not matter")
 
 # メンバーを変える・消す・足す
-exprconst fn rebuilt(changed: str, body: Option[int]):
-    fn deco(m: meta_class) -> None:
-        mut out = code:
-            class <! m.name !>:
-        for f in m.fields:
-            out = out + f.code().indent()
-        for g in m.methods:
-            if g.name == "__init__":
-                continue
-            if g.name != changed:
-                out = out + g.code().indent()
-            elif body is not None:
-                let new = code:
-                    fn <! g.name !>(self) -> int:
-                        return <! body !>
-                out = out + new.indent()
-        quote out
-    return deco
+exprconst !fn rebuilt(m: meta_class, changed: str, body: Option[int]) -> None:
+    mut out = code:
+        class <! m.name !>:
+    for f in m.fields:
+        out = out + f.code().indent()
+    for g in m.methods:
+        if g.name == "__init__":
+            continue
+        if g.name != changed:
+            out = out + g.code().indent()
+        elif body is not None:
+            let new = code:
+                fn <! g.name !>(self) -> int:
+                    return <! body !>
+            out = out + new.indent()
+    quote out
 
 ![rebuilt("a", 10), rebuilt("b", 20), rebuilt("c", None), constant("d", 40)]
 class Edited:
@@ -93,26 +89,22 @@ class SameChange:
 check_eq(SameChange(0).a(), 7, "the same change twice")
 
 # 区切り: 足したものも、元のメンバーも、入っていた区切りに残る
-exprconst fn private_field(name: str):
-    fn deco(m: meta_class) -> None:
-        let field = code:
-            private:
-            mut <! name !>: int
-        quote m.code() + field.indent()
-    return deco
+exprconst !fn private_field(m: meta_class, name: str) -> None:
+    let field = code:
+        private:
+        mut <! name !>: int
+    quote m.code() + field.indent()
 
-exprconst fn first_field(name: str):
-    fn deco(m: meta_class) -> None:
-        mut out = code:
-            class <! m.name !>:
-                let <! name !>: int
-        mut first = True
-        for line in m.code():
-            if not first:
-                out = out + line
-            first = False
-        quote out
-    return deco
+exprconst !fn first_field(m: meta_class, name: str) -> None:
+    mut out = code:
+        class <! m.name !>:
+            let <! name !>: int
+    mut first = True
+    for line in m.code():
+        if not first:
+            out = out + line
+        first = False
+    quote out
 
 ![private_field("p"), first_field("f"), private_field("q"), constant("shown", 3)]
 class Sections:
@@ -137,14 +129,12 @@ check_eq([Sections(1, 2, 3, 4, 5).total(), Sections(1, 2, 3, 4, 5).shown()], [15
 # 宣言の前後に置いた文
 mut order: list[str] = []
 
-exprconst fn around(name: str):
-    fn deco(m: Union[meta_class, meta_function]) -> None:
-        let before = code:
-            order.append(<! literal("before " + name) !>)
-        let after = code:
-            order.append(<! literal("after " + name) !>)
-        quote before + m.code() + after
-    return deco
+exprconst !fn around(m: Union[meta_class, meta_function], name: str) -> None:
+    let before = code:
+        order.append(<! literal("before " + name) !>)
+    let after = code:
+        order.append(<! literal("after " + name) !>)
+    quote before + m.code() + after
 
 exprconst !fn logged(m: meta_function) -> None:
     mut body = code:
@@ -196,12 +186,10 @@ class Single:
 check_eq([Single(0).one(), Single(0).method_count()], [1, 2], "a group of one, over a single decorator")
 
 # enum・`!` の付いたメンバー・メンバーへの同時適用・変数の束縛
-exprconst fn variant(name: str):
-    fn deco(m: meta_class) -> None:
-        let one = code:
-            <! name !>
-        quote m.code() + one.indent()
-    return deco
+exprconst !fn variant(m: meta_class, name: str) -> None:
+    let one = code:
+        <! name !>
+    quote m.code() + one.indent()
 
 ![variant("Blue"), variant("Red")]
 enum Color:
@@ -209,12 +197,10 @@ enum Color:
 
 check_eq([Color.Green.value, Color.Blue.value, Color.Red.value], [4, 5, 6], "added variants")
 
-exprconst fn getter(prefix: str):
-    fn deco(m: meta_member) -> None:
-        quote m.code() + code:
-            fn <! prefix + m.name !>(self) -> <! m.type !>:
-                return self.<! m.name !>
-    return deco
+exprconst !fn getter(m: meta_member, prefix: str) -> None:
+    quote m.code() + code:
+        fn <! prefix + m.name !>(self) -> <! m.type !>:
+            return self.<! m.name !>
 
 ![constant("one", 1), constant("two", 2)]
 class Members:

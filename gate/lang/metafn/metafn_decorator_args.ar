@@ -11,13 +11,10 @@ exprconst !fn renamed(m: Union[meta_function, meta_class], name: str) -> None:
     quote m.code() + code:
         let <! name !> = <! literal(m.name + " " + kind) !>
 
-# 装飾子を返す関数（`exprconst fn`）は、今までどおり、引数だけを受けて装飾子を返す
-exprconst fn adder(name: str):
-    fn deco(m: meta_member) -> None:
-        quote m.code() + code:
-            fn <! name !>(self) -> int:
-                return -1
-    return deco
+exprconst !fn adder(m: meta_member, name: str) -> None:
+    quote m.code() + code:
+        fn <! name !>(self) -> int:
+            return -1
 
 const STEP: int = 4
 

@@ -26,11 +26,11 @@ exprconst !fn describe(m: meta_class, prefix: str) -> None:
         let own_name_known = <! own.startswith(prefix) !>
 
 exprconst fn later(f: meta_member) -> Code:
-    # `quote` も値を返して抜ける
-    fn piece(let name: str) -> Code:
-        quote code:
-            let <! name + "_seen" !> = True
     return piece(f.name)
+
+exprconst fn piece(let name: str) -> Code:
+    return code:
+        let <! name + "_seen" !> = True
 
 describe(^Point, "p")
 check_eq([y_seen, own_name_known, p_tag, p_too_tag], [True, True, 1, 1], "placed names")

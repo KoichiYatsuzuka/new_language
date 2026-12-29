@@ -9,8 +9,7 @@
 #   - 最上位に書くと**プログラムがその場で終わった**
 #   どちらも exit 0（実測）。⇒ パース時に弾く。
 #
-# ⚠ メタ関数の中の**入れ子関数**では書ける（装飾子ファクトリが返すクロージャ・タスク 4-8）。
-#   成功例は `metafn.ar` の「引数を取る装飾子」。
+# ⚠ 成功例は `metafn.ar` の「引数を取る装飾子」。
 #
 # 期待されるエラー:
 #   ParseError: `quote` can only be written inside a metafunction (`exprconst fn` /

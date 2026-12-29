@@ -16,13 +16,18 @@ exprconst !fn splice_values(m: meta_function) -> None:
         let d = <! None !>            # expect: static NotSpliceable
         let e = <! m.params !>        # expect: static NotSpliceable
 
-# 入れ子の関数の `quote` は、その関数から `Code` を返す
-exprconst !fn nested(m: meta_class) -> None:
-    fn part() -> int:
-        quote m.code()                # expect: static ReturnTypeMismatch
-    fn fine() -> Code:
-        quote m.code()
-    quote fine()
+# 部品を返す純粋メタ関数
+exprconst fn part(m: meta_class) -> int:
+    return m.code()                   # expect: static ReturnTypeMismatch
+
+exprconst fn fine(m: meta_class) -> Code:
+    return m.code()
+
+exprconst !fn parts(m: meta_class) -> None:
+    quote part(m)                     # expect: static QuoteNotCode
+
+exprconst !fn fine_parts(m: meta_class) -> None:
+    quote fine(m)
 
 # 配置メタ関数は値を返さない
 exprconst !fn placing_value(m: meta_class) -> int:

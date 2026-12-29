@@ -4,12 +4,11 @@
 #
 #   !name        … メタ関数
 #   !alias       … `const` に束縛したメタ関数
-#   !repeat(3)   … 装飾子ファクトリ（`repeat(3)` が返したクロージャを適用する）
+#   !repeat(3)   … 引数を取るメタ関数（対象の後に `3` を渡す）
 #
 # ⚠ 呼べないもの（ここでは `int`）が返ってきたら、**何が返ってきたか**を言う。
-#   ファクトリでないものに括弧を付けてしまうのがよくある形。
 #
-# ⚠ 成功例は `metafn.ar` の「引数を取る装飾子（装飾子ファクトリ）」。
+# ⚠ 成功例は `metafn.ar` の「引数を取る装飾子」。
 #
 # 期待されるエラー:
 #   MetaError: decorator '!answer(...)' did not produce something callable (got 'int');

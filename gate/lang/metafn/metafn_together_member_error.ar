@@ -1,13 +1,11 @@
 # metafn_together_member_error.ar — 同時適用した 2 つの装飾子が、同じメソッドを違う形に変える（metafn_env_plan.md 5-3）
 # expect-file: expand MetaError "`!returning(...)` (item 1) and `!returning(...)` (item 2) change 'get' of 'P' in different ways"
-exprconst fn returning(value: int):
-    fn deco(m: meta_class) -> None:
-        quote code:
-            class <! m.name !>:
-                let x: int
-                fn get(self) -> int:
-                    return <! value !>
-    return deco
+exprconst !fn returning(m: meta_class, value: int) -> None:
+    quote code:
+        class <! m.name !>:
+            let x: int
+            fn get(self) -> int:
+                return <! value !>
 
 ![returning(1), returning(2)]
 class P:
