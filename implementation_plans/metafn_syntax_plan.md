@@ -59,7 +59,7 @@
 | # | 内容 |
 |---|---|
 | ✅ 1-1 | 目標の試験 `scripts/metafn_syntax.ps1`。検体（`scripts/metafn_syntax/`）は、2 節の全部の形、D-2・D-3・D-5・D-7・D-8・D-10 の正しい形と禁止の形、旧構文の案内。「通った数 / 全部」と、旧構文が残る `.ar` の数を出す。始めの値は 6 / 52・291 個（REPL の `.in` を含む） |
-| 1-2 | 挙動の比較の準備。基準の exe（`95ca0b72`）と書き換える前の `gate/` を別の worktree に置き、exit・stdout・診断の段階と種類と行を比べる。同じ exe どうしで差分 0 を確かめる |
+| ✅ 1-2 | 挙動の比較の準備 `scripts/metafn_syntax/compare_base.ps1`。基準の exe（`95ca0b72`）と書き換える前の `gate/` を別の worktree（`../test_base`）に置き、exit・stdout・診断の段階と種類と行を比べる。4 節で変わるテストは `changed.txt` に書く。同じ exe どうしで差分 0（1723 / 1723） |
 
 ### フェーズ 2: 新しい構文を足す
 

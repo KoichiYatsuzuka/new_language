@@ -1,0 +1,2 @@
+# 構文の書き換えで、わざと結果の変わる gate/ のテスト（compare_base.ps1 が読む・metafn_syntax_plan.md の 4 節）
+# 1 行に 1 つ: <gate/ からのパス> <理由>
