@@ -1,0 +1,5 @@
+# import した `reflect` も同じ（D-8）
+from ....gate.lib.check import check_eq
+from word_mods.reflect import give as reflect
+
+check_eq([reflect(1), len([reflect(2)])], [6, 1], "an imported one")

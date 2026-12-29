@@ -1,0 +1,18 @@
+# `@checked` とほかの装飾子
+from ....gate.lib.check import check_eq
+
+meta also(m: meta_function) -> None:
+    quote m.code() + code:
+        let <! m.name + "_seen" !> = <! len(m.conditions) !>
+
+@checked
+@also
+fn half(let n: int) {n % 2 == 0} -> int:
+    return n // 2
+
+@[checked, also]
+fn third(let n: int) {n % 3 == 0} -> int:
+    return n // 3
+
+check_eq([half(4), half_checked(4), half_seen], [2, 2, 1], "stacked")
+check_eq([third(6), third_checked(6), third_seen], [2, 2, 1], "together")

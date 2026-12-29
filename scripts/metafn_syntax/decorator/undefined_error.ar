@@ -1,0 +1,4 @@
+# 無い名前
+@nothing                                    # wants: error "nothing"
+fn f(let x: int) -> int:
+    return x

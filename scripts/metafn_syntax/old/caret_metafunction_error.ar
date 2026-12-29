@@ -1,0 +1,8 @@
+# 旧構文のメタ情報（メタ関数の中）
+class A:
+    let x: int
+
+meta show() -> None:
+    let m = ^A                                  # wants: parse "`reflect(A)`"
+    quote code:
+        let x = 1

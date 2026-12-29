@@ -1,0 +1,4 @@
+# 旧構文の、メンバーの装飾子
+class A:
+    !d.getter                                   # wants: parse "`@d.getter`"
+    let x: int

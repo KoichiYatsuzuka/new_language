@@ -1,0 +1,11 @@
+# `@[..]` でも同じ（D-5）
+fn runtime(let f: function[int]->int) -> function[int]->int:
+    return f
+
+meta keep(m: meta_function) -> None:
+    quote m.code()
+
+@runtime                                    # wants: error "@runtime"
+@[keep, keep]
+fn f(let x: int) -> int:
+    return x

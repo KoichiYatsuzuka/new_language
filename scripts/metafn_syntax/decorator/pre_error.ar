@@ -1,0 +1,7 @@
+# `pre` は装飾子にならない（D-10）
+pre text_of(m: meta_function) -> Code:
+    return m.code()
+
+@text_of                                    # wants: error "`pre`"
+fn f(let x: int) -> int:
+    return x

@@ -1,0 +1,13 @@
+# メタ関数の仮引数・変数の名前にも使える（D-7）
+from ....gate.lib.check import check_eq
+
+class A:
+    let x: int
+
+meta place(meta: meta_class, pre: str) -> None:
+    let reflect = pre + "_name"
+    quote code:
+        let <! reflect !> = <! literal(meta.name) !>
+
+place(reflect(A), "a")
+check_eq(a_name, "A", "names of parameters and variables")

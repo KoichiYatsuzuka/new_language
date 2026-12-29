@@ -1,0 +1,9 @@
+# 値の `return` は `pre` の中だけ（D-3）。値の無い `return` は、何も置かずに抜けたことになり、展開で止まる
+meta with_annotation(m: meta_function) -> None:
+    return m.code()                         # wants: error "None"
+
+meta without_annotation(m: meta_function):
+    return m.code()                         # wants: error "None"
+
+pre value(m: meta_function) -> Code:
+    return m.code()                         # OK

@@ -1,0 +1,3 @@
+# 旧構文の純粋メタ関数
+exprconst fn text_of(m: meta_function) -> Code: # wants: parse "`pre text_of("
+    return m.code()

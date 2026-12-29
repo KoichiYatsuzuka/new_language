@@ -1,0 +1,42 @@
+# クラスと trait のメンバー（計画の 2-3）
+from ....gate.lib.check import check_eq
+
+meta getter(m: meta_member, prefix: str = "get_") -> None:
+    quote m.code() + code:
+        fn <! prefix + m.name !>(self) -> <! m.type !>:
+            return self.<! m.name !>
+
+meta keep(m: Union[meta_member, meta_function]) -> None:
+    quote m.code()
+
+trait Unit:
+    @getter
+    let mp: int
+
+class A(Unit):
+    @getter
+    let id: int
+    private:
+    @getter("read_")
+    @keep
+    mut hp: int
+    @keep
+    gen each(self) -> int:
+        yield self.hp
+    public:
+    @keep
+    fn total(self) -> int:
+        mut n = self.read_hp()
+        for v in self.each():
+            n += v
+        return n
+    @keep
+    static fn zero() -> int:
+        return 0
+    @keep
+    class_method fn make(let cls: type[Self]) -> int:
+        return 7
+
+let v = A(5, 1, 10)
+check_eq([v.get_mp(), v.get_id(), v.total(), A.zero(), A.make()], [5, 1, 20, 0, 7], "members")
+check_eq(hasattr(v, "read_hp"), False, "the section of the member")

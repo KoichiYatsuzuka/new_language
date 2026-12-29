@@ -1,0 +1,11 @@
+# 実行時の装飾子を、メタ関数の装飾子の上には書けない（D-5）
+fn runtime(let f: function[int]->int) -> function[int]->int:
+    return f
+
+meta keep(m: meta_function) -> None:
+    quote m.code()
+
+@runtime                                    # wants: error "@keep"
+@keep
+fn f(let x: int) -> int:
+    return x

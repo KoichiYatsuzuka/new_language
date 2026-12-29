@@ -1,0 +1,5 @@
+# 関数を返すメタ関数（装飾子ファクトリ）は書けない（D-2）
+pre repeat(times: int):
+    fn deco(m: meta_function) -> None:      # wants: parse "metafunction"
+        return None
+    return deco

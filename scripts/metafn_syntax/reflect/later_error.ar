@@ -1,0 +1,9 @@
+# 後で宣言する名前。文面は書いた形で言う
+meta show(m: meta_class) -> None:
+    quote code:
+        let x = 1
+
+show(reflect(Later))                        # wants: error "reflect(Later)"
+
+class Later:
+    let x: int

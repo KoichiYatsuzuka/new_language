@@ -1,0 +1,6 @@
+# モジュールの `pre` でも同じ（D-10）
+import deco_mods.decos as d
+
+@d.text_of                                  # wants: error "`pre`"
+fn f(let x: int) -> int:
+    return x

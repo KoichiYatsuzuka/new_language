@@ -1,0 +1,6 @@
+# 宣言でない文
+meta keep(m: meta_function) -> None:
+    quote m.code()
+
+@keep
+print("x")                                  # wants: parse "decorator"

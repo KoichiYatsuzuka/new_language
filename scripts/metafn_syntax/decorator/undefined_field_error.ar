@@ -1,0 +1,6 @@
+# 変数に付けられるのはメタ関数だけ
+fn runtime(let f: function[int]->int) -> function[int]->int:
+    return f
+
+@runtime                                    # wants: error "@runtime"
+let x: int = 1

@@ -1,0 +1,5 @@
+# 旧構文のメタ情報
+class A:
+    let x: int
+
+show(^A)                                        # wants: parse "`reflect(A)`"

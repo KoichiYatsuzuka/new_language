@@ -1,0 +1,3 @@
+# 旧構文の配置メタ関数
+exprconst !fn keep(m: meta_function) -> None:   # wants: parse "`meta keep("
+    quote m.code()

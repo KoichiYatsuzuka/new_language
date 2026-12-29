@@ -1,0 +1,45 @@
+# 装飾できる宣言の全部（計画の 2-3）
+from ....gate.lib.check import check_eq
+
+meta mark(m: Union[meta_class, meta_new_type, meta_function], name: str) -> None:
+    let kind = m.kind
+    quote m.code() + code:
+        let <! name !> = <! literal(m.name + " " + kind) !>
+
+meta set_to(m: meta_instance, value: int) -> None:
+    quote code:
+        let <! m.name !> = <! value !>
+
+@mark("on_class")
+class A:
+    let x: int
+
+@mark("on_function")
+fn f(let x: int) -> int:
+    return x
+
+@mark("on_gen")
+gen g() -> int:
+    yield 1
+
+@mark("on_enum")
+enum Color:
+    Red
+    Blue
+
+@mark("on_new_type")
+new_type Meter: float
+
+@set_to(1)
+let a: int = 0
+
+@set_to(2)
+mut b: int = 0
+
+@set_to(3)
+const c: int = 0
+
+check_eq([on_class, on_function, on_gen], ["A meta_class", "f meta_function", "g meta_function"], "a class, a function and a generator")
+check_eq([on_enum, on_new_type], ["Color meta_class", "Meter meta_new_type"], "an enum and a new_type")
+check_eq([a, b, c], [1, 2, 3], "variables")
+check_eq([v for v in g()], [1], "the generator still works")

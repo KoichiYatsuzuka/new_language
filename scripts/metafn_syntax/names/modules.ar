@@ -1,0 +1,8 @@
+# モジュールの名前（D-7）
+from ....gate.lib.check import check_eq
+import word_mods.meta as meta
+import word_mods.pre as pre
+from word_mods import reflect
+from word_mods.reflect import give
+
+check_eq([meta.value, pre.give(1), reflect.give(2), give(3)], [5, 6, 7, 8], "modules")

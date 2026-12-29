@@ -1,0 +1,65 @@
+# メタ関数の装飾子を上、実行時の装飾子を下に書く（D-5）。`.code()` は実行時の装飾子の行を残す（計画の 2-5）
+from ....gate.lib.check import check_eq
+from deco_mods.decos import logged
+
+fn add_ten(let f: function[int]->int) -> function[int]->int:
+    fn wrapped(let x: int) -> int:
+        return f(x) + 10
+    return wrapped
+
+fn add(let by: int) -> function[function[int]->int]->function[int]->int:
+    fn deco(let f: function[int]->int) -> function[int]->int:
+        fn wrapped(let x: int) -> int:
+            return f(x) + by
+        return wrapped
+    return deco
+
+meta also(m: meta_function, suffix: str) -> None:
+    quote m.code() + code:
+        fn <! m.name + suffix !>(let x: int) -> int:
+            return <! m.name !>(x) * 2
+
+meta names(m: meta_function, name: str) -> None:
+    let found: list[str] = m.decorators
+    quote m.code() + code:
+        let <! name !> = <! literal(" ".join(found)) !>
+
+@add_ten
+fn plain(let x: int) -> int:
+    return x
+
+@names("runtime_names")
+@also("_twice")
+@also(
+    "_two",
+)
+@add(
+    1,
+)
+@add_ten
+fn f(let x: int) -> int:
+    return x
+
+@[also("_p"), also("_q")]
+@logged
+@add(5)
+fn g(let x: int) -> int:
+    return x
+
+fn same(let c: type[A]) -> type[A]:
+    return c
+
+meta noted(m: meta_class) -> None:
+    quote m.code() + code:
+        let <! m.name + "_fields" !> = <! len(m.fields) !>
+
+@noted
+@same
+class A:
+    let x: int
+
+check_eq(plain(1), 11, "a run-time one alone")
+check_eq([f(1), f_twice(1), f_two(1)], [12, 24, 24], "metafunctions above run-time ones")
+check_eq(runtime_names, "add(...) add_ten", "the names of the run-time ones")
+check_eq([g(1), g_p(1), g_q(1)], [6, 12, 12], "applied together above run-time ones")
+check_eq([A(1).x, A_fields], [1, 1], "a class with both")

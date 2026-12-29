@@ -1,0 +1,27 @@
+# 置いたコードの中の `meta` / `pre` の定義と `reflect`
+from ....gate.lib.check import check_eq
+
+meta define_all() -> None:
+    quote code:
+        pre one() -> int:
+            return 1
+
+        class Placed:
+            let a: int
+            let b: int
+
+        meta fields_of(m: meta_class, name: str) -> None:
+            quote code:
+                let NAME = 0
+
+        fields_of(reflect(Placed), "n")
+
+define_all()
+check_eq(NAME, 0, "a placed metafunction is called")
+
+meta count(m: meta_class) -> None:
+    quote code:
+        let <! m.name + "_count" !> = <! len(m.fields) + one() !>
+
+count(reflect(Placed))
+check_eq(Placed_count, 3, "a placed pure one")

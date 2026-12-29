@@ -1,0 +1,4 @@
+# 旧構文のメタ情報（モジュールを通した名前）
+let p = 1
+
+show(^p.Engine)                                 # wants: parse "`reflect("

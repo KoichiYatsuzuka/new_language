@@ -1,0 +1,6 @@
+# `if` の中でも同じ（D-2）
+meta outer(m: meta_function) -> None:
+    if m.name == "f":
+        gen each() -> int:                  # wants: parse "metafunction"
+            yield 1
+    quote m.code()

@@ -52,13 +52,13 @@
 
 ## 5. タスク
 
-番号順に進める。フェーズ 2 と 3 の間は新旧の構文を両方受け付け、どのコミットでもゲートを緑に保つ。各タスクで `gates_every_time.ps1`・`structure_check.ps1`・`cargo test`・`compare_wasm_frontend.ps1`（wasm を作り直してから）を走らせる。
+番号順に進める。フェーズ 2 と 3 の間は新旧の構文を両方受け付け、どのコミットでもゲートを緑に保つ。各タスクで `gates_every_time.ps1`・`structure_check.ps1`・`cargo test`・`compare_wasm_frontend.ps1`（wasm を作り直してから）を走らせる。✅ は済んだタスク。
 
 ### フェーズ 1: 試験と基準
 
 | # | 内容 |
 |---|---|
-| 1-1 | 目標の試験 `scripts/metafn_syntax.ps1`。検体（`scripts/metafn_syntax/`）は、2 節の全部の形、D-2・D-3・D-5・D-7・D-8・D-10 の正しい形と禁止の形、旧構文の案内。「通った数 / 全部」と、旧構文が残る `.ar` の数を出す |
+| ✅ 1-1 | 目標の試験 `scripts/metafn_syntax.ps1`。検体（`scripts/metafn_syntax/`）は、2 節の全部の形、D-2・D-3・D-5・D-7・D-8・D-10 の正しい形と禁止の形、旧構文の案内。「通った数 / 全部」と、旧構文が残る `.ar` の数を出す。始めの値は 6 / 52・291 個（REPL の `.in` を含む） |
 | 1-2 | 挙動の比較の準備。基準の exe（`95ca0b72`）と書き換える前の `gate/` を別の worktree に置き、exit・stdout・診断の段階と種類と行を比べる。同じ exe どうしで差分 0 を確かめる |
 
 ### フェーズ 2: 新しい構文を足す

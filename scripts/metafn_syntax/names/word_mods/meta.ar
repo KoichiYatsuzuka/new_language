@@ -1,0 +1,4 @@
+let value: int = 5
+
+fn give(let x: int) -> int:
+    return x + value

@@ -1,0 +1,7 @@
+# 後で宣言するメタ関数は、まだ使えない
+@keep                                       # wants: error "before"
+fn f(let x: int) -> int:
+    return x
+
+meta keep(m: meta_function) -> None:
+    quote m.code()

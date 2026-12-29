@@ -1,0 +1,13 @@
+# 自分の `checked` が組み込みより優先する: 実行時の関数でも同じ
+from ....gate.lib.check import check_eq
+
+fn checked(let f: function[int]->int) -> function[int]->int:
+    fn wrapped(let x: int) -> int:
+        return f(x) + 100
+    return wrapped
+
+@checked
+fn f(let x: int) -> int:
+    return x
+
+check_eq(f(1), 101, "the run-time `checked` of this file")
