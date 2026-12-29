@@ -211,6 +211,11 @@ impl DeclHome {
         self.given.contains_key("Self")
     }
 
+    /// 具体化（`^p.Box[Tag]`）の、使う側での綴り。
+    pub(crate) fn self_here(&self) -> Option<&str> {
+        self.given.get("Self").map(String::as_str)
+    }
+
     /// 元のファイルで宣言しているタグ。
     pub(crate) fn tags(&self) -> HashSet<String> {
         let tag = |st: &Stmt| if let Stmt::TagDef { name, .. } = st { Some(name.clone()) } else { None };
@@ -239,7 +244,8 @@ impl DeclHome {
         type_module_name(&self.home.module.module)
     }
 
-    fn through(&self, name: &str) -> String {
+    /// 元のファイルの宣言 `name` を、モジュールを通して指す綴り。
+    pub(crate) fn through(&self, name: &str) -> String {
         format!("{}.{name}", self.home.alias)
     }
 

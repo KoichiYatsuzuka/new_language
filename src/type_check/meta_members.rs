@@ -39,6 +39,7 @@ pub enum Projection {
     Owner,
     Args,
     Kwargs,
+    Ref,
 }
 
 /// 名前が返す値の型。
@@ -131,6 +132,7 @@ const fn method(name: &'static str, of: &'static [MetaKind], params: &'static [(
 /// 全部の名前。同じ名前が種別で違う引き方・型になるものは、行を分ける。
 pub const META_MEMBERS: &[MetaMember] = &[
     projection("name", &[Instance, Function, Class, Member, NewType], P::Name, MetaType::Str, "宣言の名前"),
+    projection("ref", &[Instance, Function, Class, NewType], P::Ref, MetaType::Code, "宣言そのものを指す名前（import したものは、置いた先で同じ名前が見えなくても、別のものでも、元の宣言を指す）"),
     projection("kind", &[Instance, Function, Class, Member, NewType], P::Kind, MetaType::Str, "種別の名前（`\"meta_class\"` など）"),
     projection("params", &[Function], P::Params, MetaType::ListOf(Param), "仮引数の列"),
     projection("args", &[Function], P::Args, MetaType::Code, "仮引数をそのまま渡す引数の並び（`a, b, ... = *local::args`・`self` は除く）"),

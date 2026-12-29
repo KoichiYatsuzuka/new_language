@@ -44,8 +44,8 @@ const PARTS: [&str; 13] = [
     "f(x is ",
 ];
 
-/// 途中までの行の続き。止まった所が、続きが無いために手前まで戻った所（`x is m.`・`f(a=1, b`）でないかを、続けてみて確かめる。
-const TAILS: [&str; 5] = ["", "after", "= after", "after.member", ".member"];
+/// 途中までの行の続き。止まった所が、続きが無いために手前まで戻った所（`x is m.`・`f(a=1, b`・`zeros<|3|>`）でないかを、続けてみて確かめる。
+const TAILS: [&str; 6] = ["", "after", "= after", "after.member", ".member", "(after)"];
 
 /// 確かめる 1 行。
 pub(crate) struct FragmentLine {

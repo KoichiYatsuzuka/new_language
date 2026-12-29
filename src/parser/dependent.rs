@@ -10,6 +10,27 @@ use crate::ast::{CallArg, DepExpr, DepSig, Expr, Stmt, TemplateParam, ValueParam
 use crate::dep_syntax;
 use crate::token::{Span, Token};
 
+/// `^p.V<|3|>` の `.` の位置から、`<|` まで名前と型引数だけが続くか。値を与えられるのは宣言だけなので、`p` がモジュールだと分からない所
+/// （`code:` の行の検査・`parser/fragment.rs`）でも、`p.V` は宣言の名前と読める。
+pub(super) fn values_follow(p: &Parser) -> bool {
+    let mut i = 0;
+    while *p.peek_at(i) == Token::Dot && matches!(p.peek_at(i + 1), Token::Ident(_)) {
+        i += 2;
+    }
+    let mut depth = 0usize;
+    loop {
+        match p.peek_at(i) {
+            Token::LBracket => depth += 1,
+            Token::RBracket if depth > 0 => depth -= 1,
+            Token::ValueOpen if depth == 0 => return true,
+            Token::Newline | Token::Eof => return false,
+            _ if depth == 0 => return false,
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
 /// `^V<|3|>`: メタ情報 `info`（`^V`）に、値テンプレートの値を与える式。値は展開のときに計算し、メタ情報の型と条件に入れる
 /// （`interpreter/value/meta_instance.rs`）。`id`: ノードの番号を振る。
 pub(super) fn given_values(info: Expr, values: Vec<Expr>, span: Span, mut id: impl FnMut() -> u32) -> Expr {

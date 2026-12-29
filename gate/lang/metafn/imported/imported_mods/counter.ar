@@ -1,0 +1,16 @@
+# imported_ref.ar が import する宣言
+mut count: int = 1
+
+fn bump() -> None:
+    count += 1
+
+class Pair[T]:
+    let a: T
+    let b: T
+
+fn ident[T](let x: T) -> T:
+    return x
+
+gen upto(let n: int) -> int:
+    for i in range(n):
+        yield i

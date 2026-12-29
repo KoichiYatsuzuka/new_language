@@ -339,7 +339,7 @@ impl<'a> Flow<'a> {
             self.check_tag_value(&format!("{path}.{attr}"), at);
             let var = st.find(path.split('.').next().unwrap_or_default());
             let module = self.module_member(object, attr);
-            let class = var.is_none().then(|| self.info_named(&path)).flatten();
+            let class = var.is_none().then(|| self.info_in(&path, &self.module)).flatten();
             let methods = class.as_ref().and_then(|c| c.methods.get(attr)).cloned().unwrap_or_default();
             let class = class.map(|c| format!("{}.{attr}", c.name));
             if let Some(q) = module.or(class) {
@@ -378,7 +378,7 @@ impl<'a> Flow<'a> {
         }
         let fns = self.tables.fns.get(&*self.reg.resolve(name)).cloned().unwrap_or_default();
         self.check_tag_value(name, e.anchor_span());
-        let class = if name == "Self" { self.self_class.clone() } else { self.class_named(name) };
+        let class = if name == "Self" { self.self_class.clone() } else { self.class_in(name, &self.module) };
         self.check_value_use(&fns, class.as_ref(), e.anchor_span());
     }
 
@@ -393,8 +393,8 @@ impl<'a> Flow<'a> {
     /// クラスの名前を比べるだけの所（`isinstance(x, C)`・`type(x) == C`）の式。値として渡してはいない。
     pub(super) fn eval_class_operand(&mut self, st: &mut State, e: &Expr) -> ValueId {
         match e {
-            Expr::Ident { name, .. } if st.find(name).is_none() && self.class_named(name).is_some() => {
-                let c = self.class_named(name);
+            Expr::Ident { name, .. } if st.find(name).is_none() && self.class_in(name, &self.module).is_some() => {
+                let c = self.class_in(name, &self.module);
                 self.class_or_unknown(c)
             }
             Expr::Attr { object, attr, .. } if self.module_member(object, attr).is_some_and(|q| self.tables.classes.contains_key(&q)) => {

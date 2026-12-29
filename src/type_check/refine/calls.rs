@@ -271,7 +271,7 @@ impl<'a> Flow<'a> {
                 if let Some(fs) = self.tables.fns.get(&*q) {
                     return Callee::Fns(fs.clone(), None);
                 }
-                match self.class_named(name) {
+                match self.class_in(name, &self.module) {
                     Some(c) => Callee::Class(c),
                     None if is_builtin(name) => Callee::Builtin(name.clone()),
                     None => Callee::Unknown,
@@ -288,7 +288,7 @@ impl<'a> Flow<'a> {
                 if let Some(path) = dotted(object) {
                     // `C.make(..)`・`T.make(..)`（静的メソッド・クラスメソッド）
                     if st.find(path.split('.').next().unwrap_or_default()).is_none() {
-                        if let Some(c) = self.info_named(&path) {
+                        if let Some(c) = self.info_in(&path, &self.module) {
                             return self.class_member(&c, attr);
                         }
                     }

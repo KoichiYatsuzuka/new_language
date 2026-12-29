@@ -13,6 +13,16 @@ exprconst !fn describe(m: meta_class) -> None:
 describe(^Engine)          # Engine: rpm int, key p.Key
 describe(^p.Key)           # Key: num int
 
+# `.name` は文字列 "Engine"。`.ref` は宣言そのものを指すので、このファイルに `Engine` という名前が無くても、別の `Engine` があってもよい
+exprconst !fn maker(m: meta_class) -> None:
+    let name = "make_" + m.name
+    quote code:
+        fn <! name !>(let num: int) -> <! m.ref !>:
+            return <! m.ref !>(num)
+
+maker(^p.Key)
+print(make_Key(3).num)     # 3
+
 # `rev` の既定値 `STEP` と `opens` の型 `Key` は、parts.ar の名前のまま読む（ここで import しなくてよい）
 class Car:
     let name: str

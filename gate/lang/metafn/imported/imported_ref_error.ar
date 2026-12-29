@@ -1,0 +1,11 @@
+# imported_ref_error.ar — `.ref` の禁止の形（metafn_env_plan.md 9-1・D-15・2026-12-29）
+#
+# 対になる正常系: imported_ref.ar
+import .imported_mods.parts as p
+
+# フィールドは、インスタンスが無ければ指せない
+exprconst !fn first(m: meta_class) -> None:
+    quote code:
+        let x = <! m.fields[0].ref !>   # expect: static NoSuchMember "'meta_member' has no member 'ref'"
+
+first(^p.Engine)

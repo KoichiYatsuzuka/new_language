@@ -1,0 +1,24 @@
+# same_name_in_module.ar が import する
+class Vec<|N: int|>:
+    let xs: list[int]<|N|>
+
+class Engine:
+    mut rpm: int
+    let key: int
+    static fn limit(let a: int) -> int:
+        return a
+
+class Only:
+    const K: int = 3
+
+let started = Engine(10, 7)
+
+fn build(let n: int) -> Engine:
+    return Engine(n, 1)
+
+fn limit() -> int:
+    return Engine.limit(7)
+
+fn k() -> int:
+    let row: list[int]<|Only.K|> = [1, 2, 3]
+    return len(row)

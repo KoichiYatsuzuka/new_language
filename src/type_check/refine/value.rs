@@ -839,7 +839,7 @@ impl Flow<'_> {
         self.typed(v, &t);
     }
 
-    /// クラスを名前（型検査の綴り）で引く。
+    /// クラスを名前（型検査の綴り）で引く。⚠ ソースに書いた名前は [`Self::class_in`] で引く（ここでは、入口のファイルの同じ名前のクラスになりうる）。
     /// ⚠ 型レジストリは、取り込んだモジュールと名前がぶつかる入口のファイルの型を `__entry__.Tag` と書くが、この表は `Tag` と書く。
     pub(super) fn class_named(&self, name: &str) -> Option<Rc<ClassInfo>> {
         let name = &*crate::module_path::shown_type(name);

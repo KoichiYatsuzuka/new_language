@@ -34,6 +34,12 @@ fn an_unfinished_line_is_not_an_error() {
         assert!(line(open, false, true).is_some(), "{open}");
         assert_eq!(line(open, true, true), None, "{open}");
     }
+    // `p` がモジュールかは、行だけでは分からない
+    for given in ["use(^p.Vec<|2|>, ^p.Box[int])", "use(^p.sub.Pt[int]<|2|>)", "use(^Vec.fields[0])"] {
+        assert_eq!(line(given, false, true), None, "{given}");
+    }
+    // 差し込みの手前（`zeros<|3|><! args !>`）
+    assert_eq!(line("let x = zeros<|3|>", true, true), None);
 }
 
 /// `gate/` の正常なテストの全部の行を、1 行ずつの断片として読む。

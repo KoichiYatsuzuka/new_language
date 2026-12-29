@@ -17,6 +17,19 @@ look(^Dog, "B")
 check_eq(A, "Dog name,tag tagged/t make/ names/", "a class through its module")
 check_eq(B, A, "a class bound by `from .. import[py]`")
 
+# `.ref` は Python のクラスそのもの（metafn_env_plan.md 9-1）
+class Tag:
+    let other: str
+
+exprconst !fn tagger(m: meta_class) -> None:
+    quote code:
+        fn tag_number(let n: int) -> int:
+            mut t: <! m.ref !> = <! m.ref !>(n)
+            return t.n
+
+tagger(^z.Tag)
+check_eq(tag_number(3), 3, "`.ref` of a Python class")
+
 class Owner:
     !delegate
     mut dog: z.Dog

@@ -1,0 +1,22 @@
+# same_name_in_module.ar — 依存型を使うモジュールの中のクラスの名前は、使う側の同じ名前のクラスを指さない（open_bugs.md #21・2026-12-29）
+#
+# 依存型の検査が、モジュールの中に書いたクラスの名前を、先に入口のファイルのクラスから引いていた。`__init__` の引数の数が違えば正しい
+# コードがエラーになり、同じなら、違うクラスの条件で照らしていた。
+from ...lib.check import check_eq
+from .module_mods import same_name as m
+
+class Engine:
+    mut rpm: int
+    static fn limit(let a: int, let b: int) -> int:
+        return a + b
+    fn __init__(mut self, let n: int) {n < 5} -> None:
+        self.rpm = n * 1000
+
+class Only:
+    const K: str = "entry"
+
+check_eq(m.started.rpm, 10, "a call at the top level of the module")
+check_eq(m.build(20).rpm, 20, "a call in a function of the module")
+check_eq(m.limit(), 7, "a static method through the name")
+check_eq(m.k(), 3, "a constant of the class")
+check_eq((Engine(1).rpm, Engine.limit(1, 2), Only.K), (1000, 3, "entry"), "the classes of this file")

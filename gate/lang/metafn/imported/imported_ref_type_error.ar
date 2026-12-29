@@ -1,0 +1,17 @@
+# imported_ref_type_error.ar — `.ref` の指すクラスは、このファイルの同じ名前のクラスとは別の型（metafn_env_plan.md 9-1・D-15・2026-12-29）
+#
+# 対になる正常系: imported_ref.ar
+import .imported_mods.parts as p
+
+# このファイルの同じ名前のクラス
+class Engine:
+    mut rpm: int
+
+exprconst !fn reads(m: meta_class) -> None:
+    quote code:
+        fn rpm_of(let e: <! m.ref !>) -> int:
+            return e.rpm
+
+reads(^p.Engine)
+print(rpm_of(p.started))
+print(rpm_of(Engine(1)))   # expect: static CallArgTypeMismatch "p.Engine"

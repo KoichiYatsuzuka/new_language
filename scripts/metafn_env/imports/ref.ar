@@ -1,0 +1,51 @@
+# `.ref` は宣言そのものを指す: 使う側に同じ名前の別の宣言があっても、名前が見えなくても、元のもの（metafn_env_plan.md 9-1・D-15）
+from ....gate.lib.check import check_eq
+import .part_mods.parts as p
+from .part_mods.parts import Level as Lv
+
+# 同じ名前の、このファイルのクラスと関数
+class Engine:
+    mut rpm: int
+    fn __init__(mut self, let n: int) -> None:
+        self.rpm = n * 1000
+
+fn boost(let e: Engine) -> int:
+    return -1
+
+exprconst !fn power_of(m: meta_class, name: str) -> None:
+    quote code:
+        fn <! name !>(let x: Any) -> int:
+            if x is <! m.ref !>:
+                return x.rpm
+            return -1
+
+power_of(^p.Engine, "theirs")
+power_of(^Engine, "ours")
+let e = p.Engine(3, p.new_key(1))
+check_eq([theirs(e), ours(e)], [3, -1], "the imported class, not the class of this file")
+check_eq([theirs(Engine(3)), ours(Engine(3))], [-1, 3000], "a class of this file")
+
+exprconst !fn call(f: meta_function, name: str) -> None:
+    quote code:
+        fn <! name !>(let e: p.Engine) -> int:
+            return <! f.ref !>(e, 4)
+
+call(^p.boost, "boosted")
+check_eq(boosted(e), 7, "a function")
+
+exprconst !fn use(m: meta_class, box: meta_class, vec: meta_class, level: meta_class, unit: meta_new_type, started: meta_instance) -> None:
+    let get = [f for f in box.methods if f.name == "get"][0]
+    quote code:
+        let boxed: <! box.ref !> = <! box.ref !>(8)
+        const GOT = <! get.ref !>(boxed)
+        let row: <! vec.ref !> = <! vec.ref !>([1.0, 2.0])
+        let high = <! level.ref !>.High
+        let far = <! unit.ref !>(1.5)
+        let begun = <! started.ref !>.rpm
+
+use(^p.Engine, ^p.Box[int], ^p.Vec<|2|>, ^p.Level, ^p.Meters, ^p.started)
+check_eq((boxed.item, GOT), (8, 8), "a template instance and its method")
+check_eq(row.xs, [1.0, 2.0], "a value template")
+check_eq(high == Lv.High, True, "an enum")
+check_eq(far, p.Meters(1.5), "a new_type")
+check_eq(begun, 1, "a variable")

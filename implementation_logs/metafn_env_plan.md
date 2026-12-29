@@ -1,7 +1,7 @@
-# メタ関数の作成環境を充実させる計画
+# メタ関数の作成環境を充実させる計画（2026-12-29 に全部済み）
 
-- 起票: 2026-12-28（利用者の指示）。ブランチは `meta_func_support`。仕様の正本は [14_metafunctions.md](../docs/grammar/14_metafunctions.md)、前の設計は [comptime_metafn_design.md](../implementation_logs/comptime_metafn_design.md)。
-- 「#N」は 2026-12-28 からの [open_bugs.md](open_bugs.md) の番号。「修飾子」は、文法の文書の「装飾子」（`!名前`）と同じもの。
+- 起票: 2026-12-28（利用者の指示）。ブランチは `meta_func_support`。仕様の正本は [14_metafunctions.md](../docs/grammar/14_metafunctions.md)、前の設計は [comptime_metafn_design.md](comptime_metafn_design.md)。
+- 「#N」は 2026-12-28 からの [open_bugs.md](../implementation_plans/open_bugs.md) の番号。「修飾子」は、文法の文書の「装飾子」（`!名前`）と同じもの。
 
 ## 1. 目標（利用者 2026-12-28）
 
@@ -28,7 +28,7 @@
 | 6 | `<!` と `!>` が対として色付き・対応表示される | **済み** |
 | `delegate` | 記録の 6-4 の表の形が、同じファイルのクラスでも import したクラスでも全部動く。リリースした `arrow.exe` で、どのフォルダからでも import できる | **済み** |
 
-進み具合は `./scripts/metafn_env.ps1`（1-1）の「通った数 / 全部」で測る。基準（2026-12-28）は **5 / 114**、フェーズ 8 の後は **141 / 141**（途中で検体を 27 件足した）。
+進み具合は `./scripts/metafn_env.ps1`（1-1）の「通った数 / 全部」で測る。基準（2026-12-28）は **5 / 114**、フェーズ 9 の後は **143 / 143**（途中で検体を 29 件足した）。
 
 ## 3. 決めたこと
 
@@ -41,15 +41,16 @@
 - D-10・D-11: `std_lib` は `arrow.exe` の隣と VSIX の中に置く。D-12: `f(... = *xs)` と `.args` / `.kwargs`。
 - D-13: `!delegate` はフィールドに付ける。特殊メソッドは `special=True` のときだけ。
 - D-14: import したクラスも、同じファイルのクラスと分け隔てなく扱う（読むだけで、元の定義は変えない）。
+- D-15: 宣言そのものを指す射影 `.ref` を足す。`.name` は文字列のまま。
 
 ## 4. タスク
 
 番号順に進める。各タスクは、ステージしてから `gate_worktree.ps1`（別の作業ツリーでゲートを通す）を裏で走らせ、待つ間に次のタスクを進める。通ったらコミットする。禁止を足したら `_error` のテストも書く。
 
-### フェーズ 1〜8: **済み**（記録は [metafn_env_log.md](../implementation_logs/metafn_env_log.md)）
+### フェーズ 1〜9: **済み**（記録は [metafn_env_log.md](metafn_env_log.md)）
 
-試験と土台の不具合・型システム・差し込みと対象・値テンプレート・同時適用と順次適用・`std_lib` の読み込みと `!delegate`・VS Code 拡張・import した宣言（D-14）。
+試験と土台の不具合・型システム・差し込みと対象・値テンプレート・同時適用と順次適用・`std_lib` の読み込みと `!delegate`・VS Code 拡張・import した宣言（D-14）・宣言そのものを指す `.ref`（D-15）。
 
 ## 5. 未決事項
 
-- Q-3（2026-12-29）: 宣言そのものを指す射影（たとえば `.ref`）を足すか。`.name` は宣言に書いた名前の文字列なので、`^p.Engine` の `<! m.name !>` は、使う側に `Engine` という名前が無ければ見つからない。型は `.type` などで元の宣言を指せるが、`^` で引いたクラスや関数そのものを、置いたコードで指す書き方は無い。
+なし（Q-3 は D-15 で決まった）。

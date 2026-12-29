@@ -316,6 +316,7 @@ print(Point_info)     # 2
 | 射影 | 使える種別 | 値 |
 |---|---|---|
 | `.name` | すべて | 名前（`str`） |
+| `.ref` | `meta_class` / `meta_function` / `meta_new_type` / `meta_instance` | 宣言そのものを指す `Code`（下） |
 | `.kind` | すべて | 種別の名前（`"meta_class"` など） |
 | `.params` | `meta_function` | 仮引数の列（`meta_param`）。各要素は `.name` / `.type` / `.mutable` / `.has_default` / `.default` / `.variadic` |
 | `.args` / `.kwargs` | `meta_function` | 仮引数で受けたものを、そのまま渡す引数の並び（`Code`・下） |
@@ -338,6 +339,26 @@ print(Point_info)     # 2
 | `.mutable` / `.has_default` | `meta_member` | `bool` |
 | `.owner` | `meta_member` | フィールドを宣言したクラス・trait（`meta_class`） |
 | `.declared_at` | `meta_class` / `meta_function` / `meta_member` / `meta_new_type` | 宣言の位置（`meta_location`・`.file` / `.line` / `.col`） |
+
+**`.ref`** は、`^` で引いた**宣言そのもの**を指します。`.name` は書いた名前の文字列で、差し込むと、置いた所で改めてその名前を探します。
+`.ref` は、import した宣言なら必ず元のモジュールのものを指します（[5.5](#55-import-した宣言)）。
+
+```ar
+import parts as p                 # parts.ar に class Engine と fn boost がある
+
+exprconst !fn maker(m: meta_class, f: meta_function) -> None:
+    quote code:
+        fn make(let n: int) -> <! m.ref !>:       # 型の注釈にも
+            return <! m.ref !>(<! f.ref !>(n))    # 呼び出しにも書ける
+
+maker(^p.Engine, ^p.boost)        # このファイルに Engine という名前は要らない
+```
+
+- 置いたコードから宣言を使うとき（呼ぶ・型に書く・`is` で調べる）は `.ref`、新しい名前を作る・表示するときは `.name` を使います。
+- 同じファイルの宣言では、名前を差し込むのと同じです。具体化（`^Box[int]`・`^Vec<|2|>`）なら `Box[int]`・`Vec<|2|>`、`^Box` なら `Box`
+  （後に `[int]` を書く）。メソッドは `クラス.メソッド` で、受け手を最初の引数に渡します（`<! f.ref !>(obj, 1)`）。
+- 変数は、読むだけでなく元の変数そのものを指します（`mut` の変数なら、呼ぶたびに今の値）。
+- クラスのフィールドは持ちません（静的なエラー）。インスタンスと `.name` で `obj.<! f.name !>` と書きます。
 
 **`.args`** / **`.kwargs`** は、同じ仮引数の関数を呼ぶときの引数の並びです。`self` / `cls` は入らず、引数が無ければ空になります。
 `fn f(self, let a: int, let b: int, let ...: int)` なら次の形です（可変長が無ければ `...` の部分は無い）。
@@ -499,7 +520,8 @@ describe(^p.Engine)        # モジュールを通した名前（`^p.sub.Engine`
 - **差し込んだ型・既定値・条件・`.code()` の中の名前は、宣言を書いたファイルの名前のまま**です。使う側が import していない型や `const` を
   使っていてもよく、使う側に同じ名前の別の宣言があっても取り違えません。
 - **`.name` は、宣言に書いた名前の文字列**です。`<! m.name !>` と差し込むと、普通の識別子として**使う側のファイル**で読まれます。
-  `^p.Engine` の `.name` は `"Engine"` なので、使う側に `Engine` という名前が無ければエラーになります。
+  `^p.Engine` の `.name` は `"Engine"` なので、使う側に `Engine` という名前が無ければエラーになり、別の `Engine` があればそちらを
+  指します。import した宣言を置いたコードで使うときは **`.ref`** を差し込みます（[5.1](#51-射影属性)）。
 - `^p.Engine.fields` は、`p.Engine` のメタ情報の `.fields` です。モジュールが宣言も再エクスポートもしていない名前は `MetaError`。
 - **外部言語のクラス**（`import[py]` / `import[cs-proc]` など）にも使えます。見えるのはスタブ（型の宣言）にあるものです。
   既定値の式は Arrow の側では分からないので、`.default` を差し込むと `MetaError` です（既定値のあるメソッドを `!delegate` で中継するときも）。

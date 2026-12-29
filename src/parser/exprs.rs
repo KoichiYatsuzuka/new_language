@@ -562,7 +562,7 @@ impl Parser {
         }
         let mut target = self.parse_primary()?;
         // `^p.Engine.fields` — `p` が `import` したモジュールなら、`p.Engine` のメタ情報の `fields`（metafn_env_plan.md D-14）
-        while *self.current() == Token::Dot && target.dotted_path().is_some_and(|p| self.meta_modules.is_module(&p)) {
+        while *self.current() == Token::Dot && target.dotted_path().is_some_and(|p| self.meta_modules.is_module(&p) || super::dependent::values_follow(self)) {
             target = self.parse_attr_suffix(target)?;
         }
         // `^Box[int]` — テンプレート実体化は**対象側**に含める。

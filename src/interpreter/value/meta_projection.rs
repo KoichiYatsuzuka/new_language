@@ -33,6 +33,7 @@ use super::objects::NamespaceData;
 pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>, p: Projection, interp: &mut crate::interpreter::Interpreter) -> Result<Value, String> {
     match p {
         Projection::Name => Ok(Value::str(m.name.as_str())),
+        Projection::Ref => Ok(text_code(m, &reference(m)?)),
         Projection::Kind => Ok(Value::str(m.kind.name())),
 
         Projection::Params => Ok(list(params_of(m)?.iter().enumerate().map(|(i, p)| param_record(m, i, p)).collect::<Result<_, _>>()?)),
@@ -680,14 +681,50 @@ fn tokens_code(m: &MetaValue, tokens: Vec<crate::token::Token>) -> Value {
 
 /// 式 `e` を書いた 1 行の `Code`（要るときは括弧で包む）。書けない形は `None`。
 fn expr_code(m: &MetaValue, e: &Expr) -> Result<Option<Value>, String> {
-    use crate::token::Token;
     let e = match &m.home {
         Some(home) => std::borrow::Cow::Owned(home.expr_here(e, &own_names(m))?),
         None => std::borrow::Cow::Borrowed(e),
     };
-    let Some(text) = crate::dep_syntax::enclosed(&e) else { return Ok(None) };
-    let tokens = crate::lexer::Lexer::new(&text, "<condition>").tokenize().into_iter().map(|t| t.token);
-    Ok(Some(tokens_code(m, tokens.filter(|t| !matches!(t, Token::Newline | Token::Eof)).collect())))
+    Ok(crate::dep_syntax::enclosed(&e).map(|text| text_code(m, &text)))
+}
+
+/// 1 行のソース `text` の `Code`。
+fn text_code(m: &MetaValue, text: &str) -> Value {
+    use crate::token::Token;
+    let tokens = crate::lexer::Lexer::new(text, "<code>").tokenize().into_iter().map(|t| t.token);
+    tokens_code(m, tokens.filter(|t| !matches!(t, Token::Newline | Token::Eof)).collect())
+}
+
+/// 宣言 `m` そのものを指す、使う側のファイルでの綴り（`Engine`・`p.Engine`・`Box[int]`・メソッドなら `Engine.rev`・metafn_env_plan.md D-15）。
+///
+/// ⚠ `m.name` は書いた名前の文字列で、置いた先で引き直される（使う側に同じ名前の別のクラスがあれば、そちらを指す）。
+fn reference(m: &MetaValue) -> Result<String, String> {
+    match m.owner.as_deref() {
+        // フィールドは、インスタンスが無ければ指せない
+        _ if m.kind == MetaKind::Member => Err(wrong_kind(m, "a class, function, new_type or variable")),
+        // 具体化したクラス（`^p.Box[int]`）の型引数は、`Self` の綴りが持つ
+        Some(owner @ (Stmt::ClassDef { .. } | Stmt::TraitDef { .. })) => {
+            let class = m.home.as_ref().and_then(|h| h.self_here()).map(str::to_string);
+            let class = class.map_or_else(|| MetaValue::name_of(owner).map(|name| spelled_here(m, &name, false)), Some);
+            Ok(format!("{}.{}", class.unwrap_or_default(), m.name))
+        }
+        _ => {
+            // 型引数と値（`Box[int]`・`V<|3|>`）は、使う側で書いたもの
+            let (name, given) = m.name.split_at(m.name.find(['[', '<']).unwrap_or(m.name.len()));
+            // `from p import count` の `count` は、取り込んだときの値。書き換えられる変数は、モジュールを通して読む
+            let changes = matches!(&*m.decl, Stmt::Mut(..)) || (m.kind == MetaKind::Instance && m.home.as_ref().is_some_and(|h| h.is_foreign()));
+            Ok(spelled_here(m, name, changes) + given)
+        }
+    }
+}
+
+/// `m` を書いたファイルの宣言 `name` を指す綴り。`through`: 使う側が名前を取り込んでいても、モジュールを通す。
+fn spelled_here(m: &MetaValue, name: &str, through: bool) -> String {
+    match &m.home {
+        Some(home) if through => home.through(name),
+        Some(home) => home.spelled(name),
+        None => name.to_string(),
+    }
 }
 
 /// 呼ぶ側が示す条件 1 つの記録。
