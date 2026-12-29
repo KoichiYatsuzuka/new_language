@@ -126,9 +126,9 @@ function diagnostics(goal, name, src, part) {
 }
 
 const CLASS = 'class Pt:\n    let x: int\n    fn area(self) -> int:\n        return self.x\n';
-const DECO = 'exprconst !fn deco(m: meta_class) -> None:\n';
-const FUNC = 'exprconst !fn fdeco(m: meta_function) -> None:\n';
-const MAKE = 'exprconst !fn make(name: str, n: int) -> None:\n    quote code:\n        let <! name !> = <! n !>\n';
+const DECO = 'meta deco(m: meta_class) -> None:\n';
+const FUNC = 'meta fdeco(m: meta_function) -> None:\n';
+const MAKE = 'meta make(name: str, n: int) -> None:\n    quote code:\n        let <! name !> = <! n !>\n';
 
 // ── 目標 1: 書きながら解析できる（どれも呼んでいないメタ関数）───────────────────────────────
 diagnostics(1, 'type error in a body that is never called', DECO + '    let n: int = "abc"@@\n    quote m.code()\n', "'n'");
@@ -136,13 +136,13 @@ diagnostics(1, 'undefined name in a body', DECO + '    let n = nowhere@@\n    qu
 diagnostics(1, 'unknown projection', DECO + '    let n = m.no_such@@\n    quote m.code()\n', 'no_such');
 diagnostics(1, 'broken `code:` fragment', DECO + '    quote code:\n        let = 3@@\n', '');
 diagnostics(1, 'unclosed bracket in `code:`', DECO + '    quote code:\n        foo(1@@\nprint("next")\n', '(');
-diagnostics(1, 'wrong target of a decorator', FUNC + '    quote m.code()\n!fdeco@@\n' + CLASS, 'meta_function');
-diagnostics(1, 'a correct metafunction has no diagnostics', DECO + '    let n: int = len(m.fields)\n    quote m.code()\n!deco\n' + CLASS, null);
+diagnostics(1, 'wrong target of a decorator', FUNC + '    quote m.code()\n@fdeco@@\n' + CLASS, 'meta_function');
+diagnostics(1, 'a correct metafunction has no diagnostics', DECO + '    let n: int = len(m.fields)\n    quote m.code()\n@deco\n' + CLASS, null);
 hover(1, 'inferred type of a local (`str`)', DECO + '    let na@@me2 = m.name\n    quote m.code()\n', 'str');
 hover(1, 'inferred type of a local (`int`)', DECO + '    let co@@unt = len(m.fields)\n    quote m.code()\n', 'int');
 hover(1, 'type of a loop variable', DECO + '    for @@f in m.fields:\n        print(f.name)\n    quote m.code()\n', 'meta_member');
 hover(1, 'types stay when the expansion fails',
-    DECO + '    let co@@unt = len(m.fields)\n    compile_error("stop")\n    quote m.code()\n!deco\n' + CLASS, 'int');
+    DECO + '    let co@@unt = len(m.fields)\n    compile_error("stop")\n    quote m.code()\n@deco\n' + CLASS, 'int');
 hover(1, 'types stay while another line is being typed', DECO + '    let co@@unt = len(m.fields)\n    let y = \n    quote m.code()\n', 'int');
 
 // ── 目標 5: 補完・ホバー・引数の表示 ────────────────────────────────────────────────────────
@@ -171,8 +171,8 @@ hover(5, 'keyword `exprconst`', 'expr@@const !fn deco(m: meta_class) -> None:\n 
 hover(5, '`gensym`', DECO + '    let n = gen@@sym("a")\n    quote m.code()\n', 'gensym', '-> str');
 hover(5, '`compile_error`', DECO + '    compile_@@error("a")\n    quote m.code()\n', 'compile_error', 'str');
 hover(5, 'a projection', DECO + '    let n = m.fie@@lds\n    quote m.code()\n', 'fields', 'meta_member');
-hover(5, 'signature of a metafunction', MAKE + 'ma@@ke("a", 1)\n', 'exprconst !fn make', 'name: str', 'n: int');
-hover(5, 'a decorator at its use', DECO + '    quote m.code()\n!de@@co\n' + CLASS, 'exprconst !fn deco', 'meta_class');
+hover(5, 'signature of a metafunction', MAKE + 'ma@@ke("a", 1)\n', 'meta make', 'name: str', 'n: int');
+hover(5, 'a decorator at its use', DECO + '    quote m.code()\n@de@@co\n' + CLASS, 'meta deco', 'meta_class');
 signature(5, 'call of a metafunction', MAKE + 'make("a", @@)\n', 'name: str', 'n: int');
 signature(5, '`gensym(`', DECO + '    let n = gensym(@@)\n    quote m.code()\n', 'gensym', 'str');
 signature(5, '`m.has_field(`', DECO + '    let n = m.has_field(@@)\n    quote m.code()\n', 'has_field', 'str');
@@ -185,8 +185,8 @@ folder = path.join(__dirname, 'stdlib');
 diagnostics('lib', 'no `arrow`: `std_lib` is not found', USE_LIB.replace('delegate\n', 'delegate@@\n'), 'std_lib');
 setHostArrowDir(arrowDir);
 invalidateModules();
-diagnostics('lib', 'a decorator of `std_lib`', USE_LIB + 'class Car:\n    !delegate\n    let engine: Engine\nlet n: int = Car(Engine(1)).speed()\n', null);
-hover('lib', 'the signature of `delegate`', USE_LIB + 'class Car:\n    !dele@@gate\n    let engine: Engine\n', 'delegate', 'meta_member');
+diagnostics('lib', 'a decorator of `std_lib`', USE_LIB + 'class Car:\n    @delegate\n    let engine: Engine\nlet n: int = Car(Engine(1)).speed()\n', null);
+hover('lib', 'the signature of `delegate`', USE_LIB + 'class Car:\n    @dele@@gate\n    let engine: Engine\n', 'delegate', 'meta_member');
 completion('lib', 'an imported decorator after `!`', USE_LIB + 'class Car:\n    !@@\n    let engine: Engine\n', '+delegate +checked -Engine');
 completion('lib', 'an imported metafunction is not offered after `^`', USE_LIB + 'deco(^@@)\n', '+Engine -delegate');
 
@@ -195,7 +195,7 @@ folder = path.join(__dirname, 'imports');
 const PARTS = 'from .part_mods.parts import Engine\nimport .part_mods.parts as p\n';
 completion('imports', 'an imported class and a module after `^`', PARTS + 'let k = 1\nprint(^@@)\n', '+Engine +p +k -print -let');
 completion('imports', 'the names of a module after `^p.`', PARTS + 'print(^p.@@)\n', '+Engine +Level +Meters');
-diagnostics('imports', '`!delegate` of an imported class', 'from std_lib.class_tools import delegate\n' + PARTS + 'class Car:\n    !delegate\n    mut engine: p.Engine\nmut c = Car(Engine(1, p.Key(1)))\nc.rev()\nlet s: str = c.level()@@\n', "'s'");
+diagnostics('imports', '`@delegate` of an imported class', 'from std_lib.class_tools import delegate\n' + PARTS + 'class Car:\n    @delegate\n    mut engine: p.Engine\nmut c = Car(Engine(1, p.Key(1)))\nc.rev()\nlet s: str = c.level()@@\n', "'s'");
 hover('imports', 'an imported class after `^`', PARTS + 'let k = 1\nprint(^Eng@@ine)\n', 'Engine');
 folder = null;
 

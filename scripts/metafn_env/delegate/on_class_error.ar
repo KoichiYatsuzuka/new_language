@@ -1,4 +1,4 @@
-# `!delegate` はフィールドに付ける。クラスには付けられない（計画の D-13）
+# `@delegate` はフィールドに付ける。クラスには付けられない（計画の D-13）
 from std_lib.class_tools import delegate
 
 class Engine:
@@ -6,6 +6,6 @@ class Engine:
     fn speed(self) -> int:
         return self.rpm
 
-!delegate                                # wants: error "delegate"
+@delegate                                # wants: error "delegate"
 class Car:
     let engine: Engine

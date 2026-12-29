@@ -4,10 +4,10 @@
 #   `quote` places a `Code`, but this is 'str'
 #   `<! !>` cannot splice 'list[meta_member]'
 
-exprconst !fn quote_text(m: meta_class) -> None:
+meta quote_text(m: meta_class) -> None:
     quote m.name                       # ⚠ 置くのは `Code`。名前の文字列は置けない
 
-exprconst !fn splice_list(m: meta_class) -> None:
+meta splice_list(m: meta_class) -> None:
     quote code:
         let fields = <! m.fields !>    # ⚠ 列は差し込めない。1 つずつ `<! f.name !>` と書く
 

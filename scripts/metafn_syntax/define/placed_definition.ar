@@ -23,9 +23,8 @@ meta define_all() -> None:
 define_all()
 check_eq(Placed1(3, 4).b, 4, "a placed metafunction is called")
 
-meta count(m: meta_class) -> None:
-    quote code:
-        let <! m.name + "_count" !> = <! len(m.fields) + one() !>
+@again
+class Later:
+    let c: int
 
-count(reflect(Placed))
-check_eq(Placed_count, 3, "a placed pure one")
+check_eq(Later1(5).c, 5, "a placed metafunction decorates a later class")

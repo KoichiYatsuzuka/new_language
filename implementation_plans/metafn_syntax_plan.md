@@ -77,7 +77,7 @@
 |---|---|
 | ✅ 3-1 | 入れ子の関数 32 か所を無くす。引数つき装飾子の本体 22 か所は引数を足したメタ関数に、補助の関数 10 か所は最上位の純粋メタ関数にする（旧構文のままで書ける）。入れ子そのもののテストは禁止の形に変える |
 | ✅ 3-2 | 書き換えのスクリプト `scripts/metafn_syntax/convert.py`（字句単位。文字列の中は触らない）で、`std_lib` と `gate/`（`gate/repl/` の `.in` を含む）を書き換える |
-| 3-3 | `examples/` と `scripts/` の検体を書き換え、`check_examples.ps1` と `metafn_env.ps1` を通す |
+| ✅ 3-3 | `examples/` と `scripts/` の検体を書き換え、`check_examples.ps1` と `metafn_env.ps1` を通す |
 
 ### フェーズ 4: 旧構文を外す
 

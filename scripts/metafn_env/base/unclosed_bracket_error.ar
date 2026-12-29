@@ -1,5 +1,5 @@
 # `code:` の中で閉じ忘れた括弧は、開いた括弧の行のエラー（open_bugs.md #5・2026-12-28・計画の 1-2）
-exprconst !fn never_called(m: meta_class) -> None:
+meta never_called(m: meta_class) -> None:
     quote code:
         foo(1                         # wants: parse "("
 

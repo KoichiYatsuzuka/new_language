@@ -15,7 +15,7 @@
 #   MetaError: repeat() needs a positive count (raised by metafunction 'repeat')
 
 # 条件を満たすときは普通に置く。
-exprconst !fn repeat(times: int) -> None:
+meta repeat(times: int) -> None:
     if times <= 0:
         compile_error("repeat() needs a positive count")
     quote code:

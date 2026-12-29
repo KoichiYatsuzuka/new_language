@@ -2,7 +2,7 @@
 from ....gate.lib.check import check_eq
 from std_lib.class_tools import default_constructor
 
-!default_constructor
+@default_constructor
 class P:
     let x: int
     mut y: str

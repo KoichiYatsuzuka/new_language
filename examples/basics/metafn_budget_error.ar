@@ -12,7 +12,7 @@
 #   MetaError: expansion did not finish within 100000 steps — a metafunction is probably
 #              placing a call to itself (the last metafunction expanded was 'forever')
 
-exprconst !fn forever() -> None:
+meta forever() -> None:
     quote code:
         forever()
 

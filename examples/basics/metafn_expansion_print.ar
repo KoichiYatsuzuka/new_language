@@ -12,7 +12,7 @@
 #
 # ⚠ 成功例の本体は `metafn.ar`。ここは出力先だけを見るための例題。
 
-exprconst !fn trace_and_place() -> None:
+meta trace_and_place() -> None:
     # ⚠ これは**展開中**に出る。stderr へ。
     print("[expanding] building the greeting")
     quote code:

@@ -13,7 +13,7 @@ class Engine:
 
 class Car:
     let name: str
-    !delegate
+    @delegate
     mut engine: Engine
     fn label(self) -> str:
         return self.name

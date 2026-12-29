@@ -1,6 +1,6 @@
 # metafn_code_source_error.ar — 合成された宣言には元のコードが無い（タスク 4-7）。
 #
-# `^x.code()` は宣言の**元のコード**を `Code` として返す（§1.5）。元のコードがあるのは
+# `reflect(x).code()` は宣言の**元のコード**を `Code` として返す（§1.5）。元のコードがあるのは
 # **ソースに書かれた宣言**だけ。フィールドから組み立てられる自動 `__init__` や、
 # 他言語のスタブには元のコードが無い。
 #
@@ -18,7 +18,7 @@ class Point:
     mut x: int
     mut y: int
 
-exprconst !fn keep_init(m: meta_class) -> None:
+meta keep_init(m: meta_class) -> None:
     quote m.methods[0].code()
 
-keep_init(^Point)
+keep_init(reflect(Point))

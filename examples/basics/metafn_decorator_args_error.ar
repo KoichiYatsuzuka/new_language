@@ -2,11 +2,11 @@
 #
 # 期待されるエラー（型検査）:
 #   argument 1 of 'getter' expects 'str' but got 'int'
-exprconst !fn getter(m: meta_member, prefix: str = "get_") -> None:
+meta getter(m: meta_member, prefix: str = "get_") -> None:
     quote m.code() + code:
         fn <! prefix + m.name !>(self) -> <! m.type !>:
             return self.<! m.name !>
 
 class Point:
-    !getter(1)
+    @getter(1)
     let x: int

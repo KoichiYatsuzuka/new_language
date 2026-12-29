@@ -1,7 +1,7 @@
 # metafn_args.ar — 受けた引数をそのまま渡す `.args` / `.kwargs`
 #
 # `.args` は `a, b, ... = *local::args`、`.kwargs` は `a = a, b = b, ... = *local::args` の形の `Code`。
-exprconst !fn traced(m: meta_function) -> None:
+meta traced(m: meta_function) -> None:
     quote code:
         fn <! "traced_" + m.name !>(let width: int, let height: int) -> int:
             print("call", <! literal(m.name) !>, <! m.args !>)
@@ -10,5 +10,5 @@ exprconst !fn traced(m: meta_function) -> None:
 fn area(let width: int, let height: int) -> int:
     return width * height
 
-traced(^area)
+traced(reflect(area))
 print(traced_area(3, 4))      # call area 3 4 と 12

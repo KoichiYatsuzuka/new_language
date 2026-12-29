@@ -1,12 +1,12 @@
 # 関数への同時適用（D-4・計画の 5-3）: 元の関数は 1 つだけ置かれ、足した関数が全部残る
 from ....gate.lib.check import check_eq
 
-exprconst !fn also(m: meta_function, suffix: str, factor: int) -> None:
+meta also(m: meta_function, suffix: str, factor: int) -> None:
     quote m.code() + code:
         fn <! m.name + suffix !>(let x: int) -> int:
             return <! m.name !>(x) * <! factor !>
 
-![also("_twice", 2), also("_thrice", 3)]
+@[also("_twice", 2), also("_thrice", 3)]
 fn inc(let x: int) -> int:
     return x + 1
 

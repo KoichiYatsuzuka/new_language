@@ -10,7 +10,7 @@ class V<|N: int|>:
         return self.x
 
 class Holder:
-    !delegate
+    @delegate
     let v: V<|3|>
 
 let h = Holder(V<|3|>([1, 2, 3]))

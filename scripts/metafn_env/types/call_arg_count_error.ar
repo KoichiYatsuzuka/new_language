@@ -1,5 +1,5 @@
 # 実引数の数（計画の 2-4）
-exprconst !fn make(name: str, n: int) -> None:
+meta make(name: str, n: int) -> None:
     quote code:
         let <! name !> = <! n !>
 

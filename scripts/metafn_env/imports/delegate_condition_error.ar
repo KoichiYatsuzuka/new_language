@@ -3,7 +3,7 @@ from std_lib.class_tools import delegate
 from .part_mods.parts import Engine
 
 class Car:
-    !delegate
+    @delegate
     mut engine: Engine
 
 fn go(mut c: Car, let n: int) -> int:

@@ -6,7 +6,7 @@
 # 期待されるエラー:
 #   ParseError: `(` in this `code:` block is never closed
 
-exprconst !fn greet(name: str) -> None:
+meta greet(name: str) -> None:
     quote code:
         print("hello", <! name !>    # ⛔ `)` が無い
 

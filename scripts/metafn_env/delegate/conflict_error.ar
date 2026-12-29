@@ -12,7 +12,7 @@ class B:
         return self.y
 
 class Both:
-    !delegate
+    @delegate
     let a: A
-    !delegate                            # wants: error "show"
+    @delegate                            # wants: error "show"
     let b: B

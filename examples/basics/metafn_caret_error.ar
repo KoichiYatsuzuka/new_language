@@ -1,24 +1,20 @@
-# metafn_caret_error.ar — メタ情報演算子 `^` を書ける位置（タスク 1-3 / 設計書 §1.5）。
+# metafn_caret_error.ar — メタ情報を引く `reflect(..)` を書ける位置（タスク 1-3 / 設計書 §1.5）。
 #
-# `^対象` は対象のメタ情報（`meta_instance` / `meta_function` / `meta_class` /
-# `meta_member`）を返す**展開時**の演算子。実行時には意味を持たない。
+# `reflect(対象)` は対象のメタ情報（`meta_instance` / `meta_function` / `meta_class` /
+# `meta_member`）を返す**展開時**の組み込み。実行時には意味を持たない。
 # ⇒ 書けるのは **メタ関数の中**か、**呼び出しの実引数の中**だけ。
 #
-# ⚠ 中置の `^`（ビット XOR）は従来どおり。前置か中置かは位置で区別される。
-#   `print(6 ^ 3)` は 5 を出す。
+# ⚠ ファイルが自分で `reflect` を宣言していれば、メタ関数の外では利用者のものを呼ぶ。
 #
-# ⚠ 成功例は `metafn.ar` の「メタ情報演算子 ^」（メタ関数の実引数・メタ関数の中の `^`）。
-# ⚠ 呼び先がメタ関数かはパース時に分からないので、`print(^T)` のように**普通の関数の
+# ⚠ 成功例は `metafn.ar` の「メタ情報 reflect(..)」（メタ関数の実引数・メタ関数の中の `reflect(..)`）。
+# ⚠ 呼び先がメタ関数かはパース時に分からないので、`print(reflect(T))` のように**普通の関数の
 #   実引数**に書くとパースは通る。そのときは実行時に「展開時にしか評価できない」と
 #   言って止まる（`metafn_caret_runtime_error.ar`）。
 #
 # 期待されるエラー:
-#   ParseError: `^` (the meta-info operator) can only be written inside a metafunction
-#               or as an argument to one
+#   ParseError: `reflect(..)` can only be written inside a metafunction or as an argument to one
 
 let x = 1
-print(6 ^ 3)                # 5 — 中置はビット XOR のまま
-
-let meta = ^x               # ← ここが不正（メタ関数の外、かつ実引数でもない）
+let meta = reflect(x)       # ← ここが不正（メタ関数の外、かつ実引数でもない）
 
 print("unreachable")

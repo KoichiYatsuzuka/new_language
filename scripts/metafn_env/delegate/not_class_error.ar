@@ -2,5 +2,5 @@
 from std_lib.class_tools import delegate
 
 class Car:
-    !delegate                            # wants: error "size"
+    @delegate                            # wants: error "size"
     let size: int

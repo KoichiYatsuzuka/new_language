@@ -12,28 +12,28 @@ class Engine:
 fn boost(let e: Engine) -> int:
     return -1
 
-exprconst !fn power_of(m: meta_class, name: str) -> None:
+meta power_of(m: meta_class, name: str) -> None:
     quote code:
         fn <! name !>(let x: Any) -> int:
             if x is <! m.ref !>:
                 return x.rpm
             return -1
 
-power_of(^p.Engine, "theirs")
-power_of(^Engine, "ours")
+power_of(reflect(p.Engine), "theirs")
+power_of(reflect(Engine), "ours")
 let e = p.Engine(3, p.new_key(1))
 check_eq([theirs(e), ours(e)], [3, -1], "the imported class, not the class of this file")
 check_eq([theirs(Engine(3)), ours(Engine(3))], [-1, 3000], "a class of this file")
 
-exprconst !fn call(f: meta_function, name: str) -> None:
+meta call(f: meta_function, name: str) -> None:
     quote code:
         fn <! name !>(let e: p.Engine) -> int:
             return <! f.ref !>(e, 4)
 
-call(^p.boost, "boosted")
+call(reflect(p.boost), "boosted")
 check_eq(boosted(e), 7, "a function")
 
-exprconst !fn use(m: meta_class, box: meta_class, vec: meta_class, level: meta_class, unit: meta_new_type, started: meta_instance) -> None:
+meta use(m: meta_class, box: meta_class, vec: meta_class, level: meta_class, unit: meta_new_type, started: meta_instance) -> None:
     let get = [f for f in box.methods if f.name == "get"][0]
     quote code:
         let boxed: <! box.ref !> = <! box.ref !>(8)
@@ -43,7 +43,7 @@ exprconst !fn use(m: meta_class, box: meta_class, vec: meta_class, level: meta_c
         let far = <! unit.ref !>(1.5)
         let begun = <! started.ref !>.rpm
 
-use(^p.Engine, ^p.Box[int], ^p.Vec<|2|>, ^p.Level, ^p.Meters, ^p.started)
+use(reflect(p.Engine), reflect(p.Box[int]), reflect(p.Vec<|2|>), reflect(p.Level), reflect(p.Meters), reflect(p.started))
 check_eq((boxed.item, GOT), (8, 8), "a template instance and its method")
 check_eq(row.xs, [1.0, 2.0], "a value template")
 check_eq(high == Lv.High, True, "an enum")

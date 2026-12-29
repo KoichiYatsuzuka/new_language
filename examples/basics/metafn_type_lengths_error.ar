@@ -1,7 +1,7 @@
 # metafn_type_lengths_error.ar — 長さ `N` を読む型を、`N` の無い所へ差し込む。
 #
 # 期待されるエラー: MetaError: a type spliced here reads 'N', which the declaration it was taken from declares, but ...
-exprconst !fn count_first(m: meta_class) -> None:
+meta count_first(m: meta_class) -> None:
     quote code:
         fn count(let x: <! m.fields[0].type !>) -> int:
             return len(x)
@@ -10,4 +10,4 @@ class Samples<|N: int|>:
     let xs: list[float]<|N|>
 
 # 直し方: 置く関数に `N` を宣言する（`fn count<|N: int|>(..)`）
-count_first(^Samples)
+count_first(reflect(Samples))

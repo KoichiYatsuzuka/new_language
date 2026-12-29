@@ -4,13 +4,13 @@
 #   this line of `code:` cannot become valid code: expected identifier, got `=`
 #   this line of `code:` cannot become valid code: unexpected token: `=`
 
-exprconst !fn broken(m: meta_member) -> None:
+meta broken(m: meta_member) -> None:
     quote m.code() + code:
         let = 3                        # ⚠ 名前が無い
         mut <! m.name !> = = 3         # ⚠ 差し込みの後ろの誤りも見つかる
 
 # 途中までの行は誤りではない。続きをつないで置く
-exprconst !fn fine(m: meta_function) -> None:
+meta fine(m: meta_function) -> None:
     let head = code:
         fn <! m.name + "_twice" !>(let n: int) -> int:
     let body = code:

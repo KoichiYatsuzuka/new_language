@@ -5,7 +5,7 @@
 #   - 全部の種別が持つ情報（`.name` / `.kind` / `.code()`）はそのまま読める。
 #   - 片方だけが持つ情報は、`m.kind` を確かめてから読む。
 
-exprconst !fn count_parts(m: Union[meta_class, meta_function]) -> None:
+meta count_parts(m: Union[meta_class, meta_function]) -> None:
     mut count = 0
     if m.kind == "meta_class":
         count = len(m.fields)       # ここでは meta_class
@@ -15,12 +15,12 @@ exprconst !fn count_parts(m: Union[meta_class, meta_function]) -> None:
     quote m.code() + code:
         let <! n !> = <! count !>
 
-!count_parts
+@count_parts
 class Point:
     let x: int
     let y: int
 
-!count_parts
+@count_parts
 fn area(let w: int, let h: int, let scale: int) -> int:
     return w * h * scale
 

@@ -2,18 +2,18 @@
 #
 # 期待されるエラー:
 #   argument 1 of 'bind' expects 'int' but got 'str'
-#   decorator '!only_class' takes 'meta_class', but 'f' is 'meta_function'
+#   decorator '@only_class' takes 'meta_class', but 'f' is 'meta_function'
 
-exprconst !fn bind(name: str, value: int) -> None:
+meta bind(name: str, value: int) -> None:
     quote code:
         let <! name !> = <! value !>
 
-exprconst !fn only_class(m: meta_class) -> None:
+meta only_class(m: meta_class) -> None:
     quote m.code()
 
 bind("a", "1")          # ⚠ `value` は `int`
 
-!only_class             # ⚠ クラスの装飾子を関数に付けている
+@only_class             # ⚠ クラスの装飾子を関数に付けている
 fn f() -> int:
     return 1
 

@@ -1,12 +1,12 @@
-# new_type に `!` を付け、元の型を読む（D-8・計画の 3-3）。種別と射影の名前（`meta_new_type` / `.base_type`）は仮
+# new_type に `@` を付け、元の型を読む（D-8・計画の 3-3）。種別と射影の名前（`meta_new_type` / `.base_type`）は仮
 from ....gate.lib.check import check_eq
 
-exprconst !fn with_maker(m: meta_new_type) -> None:
+meta with_maker(m: meta_new_type) -> None:
     quote m.code() + code:
         fn <! "make_" + m.name !>(let v: <! m.base_type !>) -> <! m.name !>:
             return <! m.name !>(v)
 
-!with_maker
+@with_maker
 new_type Meter: float
 
 let m = make_Meter(2.5)

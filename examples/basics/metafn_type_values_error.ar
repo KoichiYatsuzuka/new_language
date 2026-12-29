@@ -7,7 +7,7 @@
 # Expected error (MetaError):
 #   TypeError: the type arguments of `list[...]` must be types, got 'int'
 
-exprconst !fn bad_list() -> None:
+meta bad_list() -> None:
     let t = list[3]
     quote code:
         let xs: <! t !> = []

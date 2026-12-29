@@ -17,6 +17,6 @@
 
 greet()
 
-exprconst !fn greet() -> None:
+meta greet() -> None:
     quote code:
         print("hello")

@@ -13,7 +13,7 @@ class Source:
         return "str"
 
 class Holder:
-    !delegate
+    @delegate
     let source: Source
 
 let h = Holder(Source(3))

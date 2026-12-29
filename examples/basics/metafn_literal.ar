@@ -4,7 +4,7 @@
 #   - `<! literal(s) !>` … `str` は**文字列リテラル**になる。引用符や改行を含んでいても、同じ文字列になる。
 
 # フィールドの名前つきで表示する `__repr__` を足す
-exprconst !fn auto_repr(m: meta_class) -> None:
+meta auto_repr(m: meta_class) -> None:
     mut body = code:
         mut out = <! literal(m.name + "(") !>
     mut sep = ""
@@ -18,7 +18,7 @@ exprconst !fn auto_repr(m: meta_class) -> None:
         return out + ")"
     quote m.code() + (head + (body + last).indent()).indent()
 
-!auto_repr
+@auto_repr
 class Point:
     let x: int
     let y: int
@@ -27,7 +27,7 @@ class Point:
 print(repr(Point(1, 2, "origin")))      # Point(x=1, y=2, label='origin')
 
 # 渡した文面を持つ関数を作る
-exprconst !fn message(name: str, text: str) -> None:
+meta message(name: str, text: str) -> None:
     quote code:
         fn <! name !>() -> str:
             return <! literal(text) !>

@@ -11,7 +11,7 @@
 #              metafunctions can only be defined at the top level of a file
 
 fn outer() -> None:
-    exprconst !fn make_greeting() -> None:
+    meta make_greeting() -> None:
         quote code:
             print("hello")
     print("outer")

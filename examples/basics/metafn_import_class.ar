@@ -1,32 +1,32 @@
-# metafn_import_class.ar — import したクラスに `^` と `!delegate` を使う（docs/grammar/14_metafunctions.md 5.5）
+# metafn_import_class.ar — import したクラスに `reflect(..)` と `@delegate` を使う（docs/grammar/14_metafunctions.md 5.5）
 #
 # 同じファイルに書いたクラスと同じに使える。読むだけで、import 元のクラスは変わらない。
 import .metafn_modules.parts as p
 from .metafn_modules.parts import Engine
 from std_lib.class_tools import delegate
 
-exprconst !fn describe(m: meta_class) -> None:
+meta describe(m: meta_class) -> None:
     let text = m.name + ": " + ", ".join([f.name + " " + f.type.name for f in m.fields])
     quote code:
         print(<! literal(text) !>)
 
-describe(^Engine)          # Engine: rpm int, key p.Key
-describe(^p.Key)           # Key: num int
+describe(reflect(Engine))          # Engine: rpm int, key p.Key
+describe(reflect(p.Key))           # Key: num int
 
 # `.name` は文字列 "Engine"。`.ref` は宣言そのものを指すので、このファイルに `Engine` という名前が無くても、別の `Engine` があってもよい
-exprconst !fn maker(m: meta_class) -> None:
+meta maker(m: meta_class) -> None:
     let name = "make_" + m.name
     quote code:
         fn <! name !>(let num: int) -> <! m.ref !>:
             return <! m.ref !>(num)
 
-maker(^p.Key)
+maker(reflect(p.Key))
 print(make_Key(3).num)     # 3
 
 # `rev` の既定値 `STEP` と `opens` の型 `Key` は、parts.ar の名前のまま読む（ここで import しなくてよい）
 class Car:
     let name: str
-    !delegate
+    @delegate
     mut engine: Engine
 
 mut c = Car("ann", Engine(0, p.Key(7)))

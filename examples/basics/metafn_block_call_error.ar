@@ -17,7 +17,7 @@
 #              time, branch on a `const` inside a metafunction)
 #     at ...metafn_block_call_error.ar:27:18
 
-exprconst !fn setup_logging() -> None:
+meta setup_logging() -> None:
     quote code:
         print("logging on")
 

@@ -3,7 +3,7 @@
 #   - `.value_params` は仮引数の列（`meta_value_param`）。要素は `.name` と `.type` を持つ。
 
 # 値テンプレートの値を並べて返すメソッド `shape` を足す
-exprconst !fn with_shape(m: meta_class) -> None:
+meta with_shape(m: meta_class) -> None:
     mut items = code:
     mut first = True
     for p in m.value_params:
@@ -21,7 +21,7 @@ exprconst !fn with_shape(m: meta_class) -> None:
             return [<! items !>]
     quote m.code() + method.indent()
 
-!with_shape
+@with_shape
 class Grid<|W: int, H: int|>:
     let cells: list[int]
 

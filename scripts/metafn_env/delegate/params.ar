@@ -16,7 +16,7 @@ class Tool:
         return n
 
 class Box:
-    !delegate
+    @delegate
     let tool: Tool
 
 let b = Box(Tool(1))

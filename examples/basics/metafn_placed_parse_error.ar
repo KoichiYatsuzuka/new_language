@@ -12,7 +12,7 @@
 #              (at ...metafn_placed_parse_error.ar:18:9, inside the `code:` block)
 #     while expanding 'broken' at ...metafn_placed_parse_error.ar:20:7
 
-exprconst !fn broken() -> None:
+meta broken() -> None:
     quote code:
         if True:
         print(1)
