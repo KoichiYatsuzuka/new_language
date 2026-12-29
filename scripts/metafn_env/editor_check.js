@@ -6,7 +6,7 @@
 //   CASE<TAB><目標の番号><TAB>ok|NG<TAB><名前><TAB><外れた理由>
 // を出し、最後の行は `DONE <件数>`（途中で落ちたときに「全部走った」と読まないため）。
 //
-// 文書の中の `@@` がカーソル。`|` は値テンプレートの `<|` と重なるので使わない。
+// 文書の中の `@@` がカーソル（`@@@` なら、装飾子の `@` の後）。`|` は値テンプレートの `<|` と重なるので使わない。
 'use strict';
 const Module = require('module');
 const fs = require('fs');
@@ -60,8 +60,8 @@ function at(src) {
     const lines = src.split('\n');
     const li = lines.findIndex(l => l.includes('@@'));
     if (li < 0) throw new Error('no @@ in the case');
-    const col = lines[li].indexOf('@@');
-    lines[li] = lines[li].replace('@@', '');
+    const col = lines[li].lastIndexOf('@@');
+    lines[li] = lines[li].slice(0, col) + lines[li].slice(col + 2);
     return { doc: new Doc(lines.join('\n')), pos: new vscode.Position(li, col) };
 }
 
@@ -129,6 +129,8 @@ const CLASS = 'class Pt:\n    let x: int\n    fn area(self) -> int:\n        ret
 const DECO = 'meta deco(m: meta_class) -> None:\n';
 const FUNC = 'meta fdeco(m: meta_function) -> None:\n';
 const MAKE = 'meta make(name: str, n: int) -> None:\n    quote code:\n        let <! name !> = <! n !>\n';
+const PURE = 'pre text_of(m: meta_class) -> Code:\n    return m.code()\n';
+const RUNTIME = 'fn logged(f: function) -> function:\n    return f\n';
 
 // ── 目標 1: 書きながら解析できる（どれも呼んでいないメタ関数）───────────────────────────────
 diagnostics(1, 'type error in a body that is never called', DECO + '    let n: int = "abc"@@\n    quote m.code()\n', "'n'");
@@ -151,23 +153,36 @@ completion(5, 'projections of a function', FUNC + '    let a = m.@@\n    quote m
 completion(5, 'projections of a field', DECO + '    for f in m.fields:\n        print(f.@@)\n    quote m.code()\n', '+name +type +mutable +access -params');
 completion(5, 'attributes of a parameter', FUNC + '    for p in m.params:\n        print(p.@@)\n    quote m.code()\n', '+name +type +mutable +has_default +variadic -fields');
 completion(5, 'methods of `Code`', DECO + '    let c = m.code()\n    quote c.@@\n', '+indent +dedent -append');
-completion(5, 'statement start inside a metafunction', DECO + '    @@\n    quote m.code()\n', '+quote +let +compile_error');
-completion(5, 'expression inside a metafunction', DECO + '    let a = @@\n    quote m.code()\n', '+code +gensym +literal +m');
+completion(5, 'statement start inside a metafunction', DECO + '    @@\n    quote m.code()\n', '+quote +let +compile_error -meta -pre');
+completion(5, 'expression inside a metafunction', DECO + '    let a = @@\n    quote m.code()\n', '+code +reflect +gensym +literal +m -meta');
 completion(5, 'inside `<! !>`', DECO + '    let size = 1\n    quote code:\n        let a = <! @@ !>\n', '+size +m +literal');
-completion(5, 'statement start outside a metafunction', 'let x = 1\n@@\n', '+exprconst +let -quote -gensym -compile_error');
-completion(5, 'expression outside a metafunction', 'let x = 1\nlet y = @@\n', '+x -code -gensym');
-completion(5, 'decorators after `!`', MAKE + DECO + '    quote m.code()\n' + CLASS + '!@@\nclass Q:\n    let y: int\n', '+deco +checked -Pt -let');
-completion(5, 'declarations after `^`', MAKE + DECO + '    quote m.code()\n' + CLASS + 'deco(^@@)\n', '+Pt -make -let');
+completion(5, 'statement start outside a metafunction', 'let x = 1\n@@\n', '+meta +pre +let -reflect -exprconst -quote -gensym -compile_error');
+completion(5, 'statement start in a block outside a metafunction', 'fn f() -> None:\n    @@\n    pass\n', '+let -meta -pre -quote');
+completion(5, 'expression outside a metafunction', 'let x = 1\nlet y = @@\n', '+x -reflect -code -gensym -meta');
+completion(5, 'an argument of a call outside a metafunction', DECO + '    quote m.code()\n' + CLASS + 'deco(@@)\n', '+reflect +Pt -code -gensym');
+completion(5, 'decorators after `@`', MAKE + PURE + RUNTIME + DECO + '    quote m.code()\n' + CLASS + '@@@\nclass Q:\n    let y: int\n', '+deco +checked +logged -text_of -print -Pt -let');
+completion(5, 'decorators of a member', RUNTIME + DECO + '    quote m.code()\nclass Q:\n    @@@\n    let y: int\n', '+deco +checked -logged -let');
+completion(5, 'declarations after `reflect(`', MAKE + DECO + '    quote m.code()\n' + CLASS + 'deco(reflect(@@))\n', '+Pt -make -let');
+completion(5, 'members of `reflect(..)`', DECO + '    quote m.code()\n' + CLASS + 'print(reflect(Pt).@@)\n', '+fields +name -area');
+completion(5, 'members of `reflect(..)` of a function', DECO + '    quote m.code()\nfn half(x: float) -> float:\n    return x\nprint(reflect(half).@@)\n', '+params +name -fields');
+completion(5, 'members of a call that is not `reflect(..)`', CLASS + 'fn make() -> Pt:\n    return Pt(1, 2)\nprint(make().@@)\n', '-fields -print');
+hover(5, 'a member of `reflect(..)`', DECO + '    quote m.code()\n' + CLASS + 'print(reflect(Pt).fi@@elds)\n', 'fields');
+completion(5, 'the own `reflect` of the file', 'fn reflect(x: int) -> int:\n    return x\nlet k = 1\nprint(reflect(@@))\n', '+k +print');
 completion(5, 'members of a type value', DECO + '    let t = m.fields[0].type\n    let n = t.@@\n    quote m.code()\n', '+name +without_values +class_info -fields');
 completion(5, 'members of a type value (through a projection)', DECO + '    for f in m.fields:\n        print(f.type.@@)\n    quote m.code()\n', '+name +class_info');
 completion(5, 'members of a type value outside a metafunction', 'let t = int\nlet n = t.@@\n', '-class_info -without_values');
-completion(5, 'decorators inside `![ ]`', MAKE + DECO + '    quote m.code()\n' + CLASS + '![make("a", 1), @@]\nclass Q:\n    let y: int\n', '+deco +checked -Pt -let');
-completion(5, 'an operand after a binary `^`', 'let x = 1\nlet y = x ^ @@\n', '+x +int');
-completion(5, 'a line after the metafunction', DECO + '    quote m.code()\n\n@@\nlet x = 1\n', '+exprconst +let -quote -gensym');
+completion(5, 'decorators inside `@[ ]`', MAKE + RUNTIME + DECO + '    quote m.code()\n' + CLASS + '@[make("a", 1), @@]\nclass Q:\n    let y: int\n', '+deco +checked -logged -Pt -let');
+completion(5, 'an operand after `^`', 'let x = 1\nlet y = x ^ @@\n', '+x +int');
+completion(5, 'a line after the metafunction', DECO + '    quote m.code()\n\n@@\nlet x = 1\n', '+meta +let -quote -gensym');
 completion(5, 'a new line inside the metafunction', DECO + '    let a = 1\n    @@\nlet x = 1\n', '+quote +gensym +a');
 hover(5, 'keyword `quote`', DECO + '    quo@@te m.code()\n', 'quote', 'Code');
 hover(5, 'keyword `code`', DECO + '    quote co@@de:\n        pass\n', 'code', 'Code');
-hover(5, 'keyword `exprconst`', 'expr@@const !fn deco(m: meta_class) -> None:\n    quote m.code()\n', 'exprconst');
+hover(5, '`meta` of a definition', 'me@@ta deco(m: meta_class) -> None:\n    quote m.code()\n', 'meta', 'quote');
+hover(5, '`pre` of a definition', 'p@@re two() -> int:\n    return 2\n', 'pre', 'return');
+hover(5, '`reflect`', DECO + '    quote m.code()\n' + CLASS + 'deco(refl@@ect(Pt))\n', 'reflect(宣言)');
+hover(5, 'a variable named `meta`', 'let meta = 1\nprint(me@@ta)\n', 'meta: int');
+hover(5, 'the own `reflect` of the file', 'fn reflect(x: int) -> int:\n    return x\nprint(refl@@ect(1))\n', 'fn reflect(let x: int) -> int');
+hover(5, 'a class inside `reflect(..)`', DECO + '    quote m.code()\n' + CLASS + 'deco(reflect(P@@t))\n', 'class Pt');
 hover(5, '`gensym`', DECO + '    let n = gen@@sym("a")\n    quote m.code()\n', 'gensym', '-> str');
 hover(5, '`compile_error`', DECO + '    compile_@@error("a")\n    quote m.code()\n', 'compile_error', 'str');
 hover(5, 'a projection', DECO + '    let n = m.fie@@lds\n    quote m.code()\n', 'fields', 'meta_member');
@@ -187,16 +202,18 @@ setHostArrowDir(arrowDir);
 invalidateModules();
 diagnostics('lib', 'a decorator of `std_lib`', USE_LIB + 'class Car:\n    @delegate\n    let engine: Engine\nlet n: int = Car(Engine(1)).speed()\n', null);
 hover('lib', 'the signature of `delegate`', USE_LIB + 'class Car:\n    @dele@@gate\n    let engine: Engine\n', 'delegate', 'meta_member');
-completion('lib', 'an imported decorator after `!`', USE_LIB + 'class Car:\n    !@@\n    let engine: Engine\n', '+delegate +checked -Engine');
-completion('lib', 'an imported metafunction is not offered after `^`', USE_LIB + 'deco(^@@)\n', '+Engine -delegate');
+completion('lib', 'an imported decorator after `@`', USE_LIB + 'class Car:\n    @@@\n    let engine: Engine\n', '+delegate +checked -Engine');
+completion('lib', 'an imported metafunction is not offered after `reflect(`', USE_LIB + 'deco(reflect(@@))\n', '+Engine -delegate');
 
 // ── import した宣言（D-14）────────────────────────────────────────────────────────────────────
 folder = path.join(__dirname, 'imports');
 const PARTS = 'from .part_mods.parts import Engine\nimport .part_mods.parts as p\n';
-completion('imports', 'an imported class and a module after `^`', PARTS + 'let k = 1\nprint(^@@)\n', '+Engine +p +k -print -let');
-completion('imports', 'the names of a module after `^p.`', PARTS + 'print(^p.@@)\n', '+Engine +Level +Meters');
+completion('imports', 'an imported class and a module after `reflect(`', PARTS + 'let k = 1\nprint(reflect(@@))\n', '+Engine +p +k -print -let');
+completion('imports', 'the names of a module after `reflect(p.`', PARTS + 'print(reflect(p.@@))\n', '+Engine +Level +Meters');
 diagnostics('imports', '`@delegate` of an imported class', 'from std_lib.class_tools import delegate\n' + PARTS + 'class Car:\n    @delegate\n    mut engine: p.Engine\nmut c = Car(Engine(1, p.Key(1)))\nc.rev()\nlet s: str = c.level()@@\n', "'s'");
-hover('imports', 'an imported class after `^`', PARTS + 'let k = 1\nprint(^Eng@@ine)\n', 'Engine');
+hover('imports', 'an imported class inside `reflect(..)`', PARTS + 'let k = 1\nprint(reflect(Eng@@ine))\n', 'Engine');
+completion('imports', 'members of `reflect(p.Engine)`', PARTS + 'print(reflect(p.Engine).@@)\n', '+fields +name -rev');
+completion('imports', 'members of `reflect(p.Meters)`', PARTS + 'print(reflect(p.Meters).@@)\n', '+name -fields');
 folder = null;
 
 // ── 目標 6: `<! !>` の括弧 ─────────────────────────────────────────────────────────────────

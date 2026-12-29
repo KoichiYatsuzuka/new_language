@@ -46,6 +46,8 @@ mod types;
 pub(crate) use types::canonical_type_text;
 mod exprs;
 mod reflect;
+#[cfg(feature = "editor")]
+pub(crate) use {reflect::words_of_syntax, stmts::end_of_def};
 mod old_meta;
 mod subscript_call;
 mod dependent;

@@ -91,7 +91,7 @@
 
 | # | 内容 |
 |---|---|
-| 5-1 | VS Code 拡張: 色分け（`arrow.tmLanguage.json`・予約語でない語の扱い）、`@` と `reflect(` の後の補完、ホバー、引数の表示。VSIX を作り直す |
+| ✅ 5-1 | VS Code 拡張: 構文の語としての `meta` / `pre` / `reflect` だけを予約語の色にし、`@`・`@[`・`reflect(`・`reflect(X).` の後の補完とホバーを新しい構文に合わせる。`exprconst` を字句と `arrow.tmLanguage.json` から外す。VSIX を作り直す |
 | 5-2 | 文書: `14_metafunctions.md` の全体、`15_dependent_types.md` の `@checked`、`docs/` のほかの該当箇所、`.claude/rules/language-differences.md`、スキル、`CLAUDE.md` |
 | 5-3 | 3 節の完了条件を全部確かめ、この計画書を `implementation_logs/` へ移す |
 

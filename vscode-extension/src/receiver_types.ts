@@ -8,6 +8,45 @@ import {
     tokenRange, useIndexOf,
 } from './analysis_store';
 
+/** `reflect(X)` のメタ情報の型。`X` の宣言の種類で決まる（`src/meta_expand/body_check.rs` が型検査へ渡す種別と同じ対応）。 */
+const META_TYPE_OF: { [kind: string]: string | undefined } = {
+    class: 'meta_class', trait: 'meta_class', enum: 'meta_class', new_type: 'meta_new_type',
+    function: 'meta_function', generator: 'meta_function', variable: 'meta_instance',
+};
+
+/** 添字 `k` のトークンが、組み込みの `reflect` か（利用者が宣言した `reflect` は識別子のまま来る）。 */
+export function isBuiltinReflect(analysis: Analysis, document: vscode.TextDocument, k: number): boolean {
+    const t = analysis.tokens[k];
+    return t?.kind === 'keyword' && document.getText(tokenRange(t)) === 'reflect';
+}
+
+/**
+ * 組み込みの `reflect(X)` の閉じ括弧（トークン `close`）から、メタ情報の型を引く。ほかの呼び出しと、`X` の宣言が分からないものは null。
+ *
+ * 型検査器の型（`exprTypes`）が無い所で使う: メタ関数の外の `reflect(..)` は、型検査の前に展開されて消える。
+ */
+function metaInfoType(analysis: Analysis, document: vscode.TextDocument, close: number, depth: number): string | null {
+    const textOf = (k: number) => analysis.tokens[k] ? document.getText(tokenRange(analysis.tokens[k])) : '';
+    let open = close - 1;
+    for (let inner = 0; open >= 0; open--) {
+        const text = analysis.tokens[open].kind === 'op' ? textOf(open) : '';
+        if (text === ')') inner++;
+        else if (text === '(' && inner-- === 0) break;
+    }
+    if (open < 0 || !isBuiltinReflect(analysis, document, open - 1)) return null;
+    let last = open + 1;
+    while (textOf(last + 1) === '.') last += 2;
+    const target = analysis.tokens[last];
+    if (target?.kind !== 'ident') return null;
+    if (last === open + 1) {
+        const kind = lookup(analysis, textOf(last), target.line, { line: target.line, col: target.col })?.kind;
+        return META_TYPE_OF[kind ?? ''] ?? null;
+    }
+    const owner = depth < 32 ? typeOfExprEndingAt(analysis, document, last - 2, depth + 1) : null;
+    const kind = owner ? membersOf(analysis, owner).find(m => m.name === textOf(last))?.kind : undefined;
+    return META_TYPE_OF[kind ?? ''] ?? null;
+}
+
 export function isAfterDot(analysis: Analysis, document: vscode.TextDocument, idx: number): boolean {
     const before = analysis.tokens[idx - 1];
     return !!before && before.kind === 'op' && document.getText(tokenRange(before)) === '.';
@@ -102,7 +141,7 @@ export function shownOwner(owner: string): string {
  * - 識別子 1 つ（`x.`）: 型名そのもの → 宣言の注釈 → 束縛した型 → 推論型（従来どおり）
  * - `a.b.`: `a` の型のメンバ `b` の型（モジュールのサブモジュールは `pkg.util`・フィールドは注釈）。
  *   引けなければ型検査器が `a.b` に付けた型
- * - `f().` / `x[0].`: 型検査器が式に付けた型
+ * - `f().` / `x[0].`: 型検査器が式に付けた型。組み込みの `reflect(X).` は `X` のメタ情報の型
  *
  * ⚠ 以前は `.` の直前の識別子 1 つだけを名前で引いていたので、`a.b.` は `b` という名前の**別のもの**の型を
  *   拾いえた（VSIX_update_plan.md 5-5）。
@@ -136,6 +175,7 @@ function typeOfExprEndingAt(analysis: Analysis, document: vscode.TextDocument, i
         const narrowed = sym ? narrowedTypeAt(analysis, document, t, sym) : undefined;
         return known(narrowed) ?? known(sym?.typeAnn) ?? known(sym?.inferred) ?? inferred();
     }
-    if (t.kind === 'op' && (text === ')' || text === ']')) return inferred();
+    if (t.kind === 'op' && text === ')') return metaInfoType(analysis, document, idx, depth) ?? inferred();
+    if (t.kind === 'op' && text === ']') return inferred();
     return null;
 }

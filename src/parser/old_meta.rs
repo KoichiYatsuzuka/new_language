@@ -8,10 +8,10 @@
 use super::Parser;
 use crate::token::Token;
 
-/// 今の文が、旧い書き方の定義（`exprconst`）か装飾子（`!名前`）ならエラーにする。
+/// 今の文が、旧い書き方の定義（`exprconst fn` / `exprconst !fn`）か装飾子（`!名前`）ならエラーにする。
 pub(super) fn reject_old_stmt(p: &Parser) -> Result<(), String> {
     match p.current() {
-        Token::ExprConst => Err(old_definition(p)),
+        word if word.is_name("exprconst") && matches!(token(p, 1), Token::Fn | Token::Bang) => Err(old_definition(p)),
         Token::Bang => old_decorator(p).map_or(Ok(()), Err),
         _ => Ok(()),
     }

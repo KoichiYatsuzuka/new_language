@@ -37,3 +37,5 @@ mod definitions;
 mod metafn;
 mod decorators;
 pub(crate) use {decorators::parse_decorated, metafn::meta_def_at};
+#[cfg(feature = "editor")]
+pub(crate) use metafn::end_of_def;

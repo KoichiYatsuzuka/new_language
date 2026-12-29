@@ -3,8 +3,51 @@
  * receiver_types.ts — `.` の前の式（レシーバ）の型を、型検査器が付けた型と宣言表から引く。
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.shownOwner = exports.narrowedTypeAt = exports.exprTypeOfToken = exports.receiverTypeAt = exports.memberAfterDot = exports.isAfterDot = void 0;
+exports.shownOwner = exports.narrowedTypeAt = exports.exprTypeOfToken = exports.receiverTypeAt = exports.memberAfterDot = exports.isAfterDot = exports.isBuiltinReflect = void 0;
 const analysis_store_1 = require("./analysis_store");
+/** `reflect(X)` のメタ情報の型。`X` の宣言の種類で決まる（`src/meta_expand/body_check.rs` が型検査へ渡す種別と同じ対応）。 */
+const META_TYPE_OF = {
+    class: 'meta_class', trait: 'meta_class', enum: 'meta_class', new_type: 'meta_new_type',
+    function: 'meta_function', generator: 'meta_function', variable: 'meta_instance',
+};
+/** 添字 `k` のトークンが、組み込みの `reflect` か（利用者が宣言した `reflect` は識別子のまま来る）。 */
+function isBuiltinReflect(analysis, document, k) {
+    const t = analysis.tokens[k];
+    return (t === null || t === void 0 ? void 0 : t.kind) === 'keyword' && document.getText((0, analysis_store_1.tokenRange)(t)) === 'reflect';
+}
+exports.isBuiltinReflect = isBuiltinReflect;
+/**
+ * 組み込みの `reflect(X)` の閉じ括弧（トークン `close`）から、メタ情報の型を引く。ほかの呼び出しと、`X` の宣言が分からないものは null。
+ *
+ * 型検査器の型（`exprTypes`）が無い所で使う: メタ関数の外の `reflect(..)` は、型検査の前に展開されて消える。
+ */
+function metaInfoType(analysis, document, close, depth) {
+    var _a, _b, _c, _d;
+    const textOf = (k) => analysis.tokens[k] ? document.getText((0, analysis_store_1.tokenRange)(analysis.tokens[k])) : '';
+    let open = close - 1;
+    for (let inner = 0; open >= 0; open--) {
+        const text = analysis.tokens[open].kind === 'op' ? textOf(open) : '';
+        if (text === ')')
+            inner++;
+        else if (text === '(' && inner-- === 0)
+            break;
+    }
+    if (open < 0 || !isBuiltinReflect(analysis, document, open - 1))
+        return null;
+    let last = open + 1;
+    while (textOf(last + 1) === '.')
+        last += 2;
+    const target = analysis.tokens[last];
+    if ((target === null || target === void 0 ? void 0 : target.kind) !== 'ident')
+        return null;
+    if (last === open + 1) {
+        const kind = (_a = (0, analysis_store_1.lookup)(analysis, textOf(last), target.line, { line: target.line, col: target.col })) === null || _a === void 0 ? void 0 : _a.kind;
+        return (_b = META_TYPE_OF[kind !== null && kind !== void 0 ? kind : '']) !== null && _b !== void 0 ? _b : null;
+    }
+    const owner = depth < 32 ? typeOfExprEndingAt(analysis, document, last - 2, depth + 1) : null;
+    const kind = owner ? (_c = (0, analysis_store_1.membersOf)(analysis, owner).find(m => m.name === textOf(last))) === null || _c === void 0 ? void 0 : _c.kind : undefined;
+    return (_d = META_TYPE_OF[kind !== null && kind !== void 0 ? kind : '']) !== null && _d !== void 0 ? _d : null;
+}
 function isAfterDot(analysis, document, idx) {
     const before = analysis.tokens[idx - 1];
     return !!before && before.kind === 'op' && document.getText((0, analysis_store_1.tokenRange)(before)) === '.';
@@ -103,13 +146,13 @@ exports.shownOwner = shownOwner;
  * - 識別子 1 つ（`x.`）: 型名そのもの → 宣言の注釈 → 束縛した型 → 推論型（従来どおり）
  * - `a.b.`: `a` の型のメンバ `b` の型（モジュールのサブモジュールは `pkg.util`・フィールドは注釈）。
  *   引けなければ型検査器が `a.b` に付けた型
- * - `f().` / `x[0].`: 型検査器が式に付けた型
+ * - `f().` / `x[0].`: 型検査器が式に付けた型。組み込みの `reflect(X).` は `X` のメタ情報の型
  *
  * ⚠ 以前は `.` の直前の識別子 1 つだけを名前で引いていたので、`a.b.` は `b` という名前の**別のもの**の型を
  *   拾いえた（VSIX_update_plan.md 5-5）。
  */
 function typeOfExprEndingAt(analysis, document, idx, depth) {
-    var _a, _b, _c;
+    var _a, _b, _c, _d;
     const t = analysis.tokens[idx];
     if (!t)
         return null;
@@ -141,7 +184,9 @@ function typeOfExprEndingAt(analysis, document, idx, depth) {
         const narrowed = sym ? narrowedTypeAt(analysis, document, t, sym) : undefined;
         return (_c = (_b = (_a = known(narrowed)) !== null && _a !== void 0 ? _a : known(sym === null || sym === void 0 ? void 0 : sym.typeAnn)) !== null && _b !== void 0 ? _b : known(sym === null || sym === void 0 ? void 0 : sym.inferred)) !== null && _c !== void 0 ? _c : inferred();
     }
-    if (t.kind === 'op' && (text === ')' || text === ']'))
+    if (t.kind === 'op' && text === ')')
+        return (_d = metaInfoType(analysis, document, idx, depth)) !== null && _d !== void 0 ? _d : inferred();
+    if (t.kind === 'op' && text === ']')
         return inferred();
     return null;
 }

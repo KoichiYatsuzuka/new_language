@@ -1,26 +1,27 @@
 // analyze/tables.rs — 構文解析器の宣言表と型検査器の記録を、拡張へ渡す表（JSON）にする。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
 use super::members::def_json;
 use super::{pos_json, Utf16Cols};
-use crate::lexer::editor_tokens::EditorTokenSpan;
+use crate::lexer::editor_tokens::{EditorTokenKind, EditorTokenSpan};
 use crate::parser::editor_index::EditorIndex;
 use crate::type_check::annotations::AstAnnotations;
 use crate::token::{Spanned, Token};
 use crate::type_check::NameUse;
 
-/// トークンの範囲（コメントを含む）。
-pub(super) fn tokens_json(cols: &Utf16Cols, token_spans: &[EditorTokenSpan]) -> Vec<Value> {
+/// トークンの範囲（コメントを含む）。構文の語として書いた `meta` / `pre` / `reflect`（添字 `meta_words`）は、予約語（`keyword`）にする。
+pub(super) fn tokens_json(cols: &Utf16Cols, token_spans: &[EditorTokenSpan], tokens: &[Spanned], meta_words: &[usize]) -> Vec<Value> {
+    let words: HashSet<(usize, usize)> = meta_words.iter().map(|&at| (tokens[at].span.line, tokens[at].span.col)).collect();
     token_spans
         .iter()
         .map(|t| {
             let (sl, sc) = cols.to_vscode(t.start.0, t.start.1);
             let (el, ec) = cols.to_vscode(t.end.0, t.end.1);
             json!({
-                "kind": t.kind.as_str(),
+                "kind": if words.contains(&t.start) { EditorTokenKind::Keyword.as_str() } else { t.kind.as_str() },
                 "line": sl, "col": sc,
                 "endLine": el, "endCol": ec,
             })
@@ -35,16 +36,7 @@ pub(super) fn tokens_json(cols: &Utf16Cols, token_spans: &[EditorTokenSpan]) -> 
 pub(super) fn meta_fns_json(cols: &Utf16Cols, tokens: &[Spanned]) -> Vec<Value> {
     let mut out = Vec::new();
     for (i, head) in tokens.iter().enumerate().filter(|(i, _)| crate::parser::meta_def_at(tokens, *i)) {
-        let mut depth = 0usize;
-        let mut rest = tokens[i..].iter().skip_while(|s| s.token != Token::Newline).skip(1);
-        let next = rest.find(|s| {
-            match s.token {
-                Token::Indent => depth += 1,
-                Token::Dedent => depth = depth.saturating_sub(1),
-                _ => {}
-            }
-            depth == 0 && !matches!(s.token, Token::Indent | Token::Dedent | Token::Newline)
-        });
+        let next = tokens.get(crate::parser::end_of_def(tokens, i));
         // 本体の終わりがファイルの終わりなら、終わりの行は無い（`-1`）
         let end = next.filter(|s| s.token != Token::Eof).map_or(-1, |s| s.span.line as i64 - 2);
         out.push(json!({ "start": pos_json(cols, head.span.line, head.span.col), "endLine": end }));
@@ -72,8 +64,8 @@ pub(super) fn symbols_json(cols: &Utf16Cols, index: &EditorIndex, bound: &HashMa
                 "typeAnn": d.type_ann,
                 "inferred": inferred,
                 "signature": d.signature,
-                // メタ関数（装飾子に書ける）。パーサはメタ関数のシグネチャだけをこの語で始める
-                "metafn": d.signature.as_deref().is_some_and(|s| ["meta ", "pre "].iter().any(|w| s.starts_with(w))),
+                // メタ関数の種類（装飾子に書けるのは `meta` だけ）。パーサはメタ関数のシグネチャだけをこの語で始める
+                "metafn": d.signature.as_deref().and_then(|s| s.split(' ').next()).filter(|w| matches!(*w, "meta" | "pre")),
                 "doc": d.doc,
                 "access": d.access,
                 "container": d.container,

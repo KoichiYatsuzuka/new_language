@@ -36,6 +36,22 @@ pub(crate) fn meta_def_at(tokens: &[Spanned], at: usize) -> bool {
         && matches!(token(at + 2), Some(Token::LParen | Token::LBracket | Token::ValueOpen))
 }
 
+/// `tokens[at]` から始まる定義の、本体の次の文の添字（拡張の解析器が使う）。
+#[cfg(feature = "editor")]
+pub(crate) fn end_of_def(tokens: &[Spanned], at: usize) -> usize {
+    let body = tokens[at..].iter().position(|t| t.token == Token::Newline).map_or(tokens.len(), |n| at + n + 1);
+    let mut depth = 0usize;
+    let outside = |i: &usize| {
+        match tokens[*i].token {
+            Token::Indent => depth += 1,
+            Token::Dedent => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        depth == 0 && !matches!(tokens[*i].token, Token::Indent | Token::Dedent | Token::Newline)
+    };
+    (body..tokens.len()).find(outside).unwrap_or(tokens.len())
+}
+
 /// 今の文が、メタ関数の中に書いた関数の定義ならエラーにする（metafn_syntax_plan.md D-2）。
 ///
 /// `code:` の中の `fn` は置くコードで、文としては読まないのでここへ来ない。

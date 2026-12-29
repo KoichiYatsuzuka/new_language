@@ -108,6 +108,26 @@ pub(super) fn own_ranges(tokens: &[Spanned]) -> Vec<Range<usize>> {
     out
 }
 
+/// 予約語ではないが構文の語として書いてある名前（`meta` / `pre` の定義と、組み込みの `reflect(..)`）の添字。拡張が予約語と同じに扱う。
+#[cfg(feature = "editor")]
+pub(crate) fn words_of_syntax(tokens: &[Spanned]) -> Vec<usize> {
+    let own = own_ranges(tokens);
+    let mut out = Vec::new();
+    let mut meta_end = 0; // いちばん最近のメタ関数の終わり
+    for at in 0..tokens.len() {
+        if meta_def_at(tokens, at) {
+            meta_end = super::end_of_def(tokens, at);
+            out.push(at);
+        } else if tokens[at].token.is_name(REFLECT) && tokens.get(at + 1).is_some_and(|t| t.token == Token::LParen) {
+            let is_member = at > 0 && matches!(tokens[at - 1].token, Token::Dot | Token::Fn | Token::Gen);
+            if !is_member && (at < meta_end || !own.iter().any(|r| r.contains(&at))) {
+                out.push(at);
+            }
+        }
+    }
+    out
+}
+
 /// 束縛した名前の見える範囲を作るブロック。
 enum Scope {
     Module,

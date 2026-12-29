@@ -82,7 +82,7 @@ let builtinMethodTables = {};
 exports.preludeKeywords = [];
 /** メタ関数の中だけで見える組み込みの関数（`gensym` / `compile_error` / `literal`）。wasm から受け取る（metafn_env_plan.md 7-2）。 */
 exports.metaPrelude = [];
-/** `!` の後に書ける組み込みの装飾子（`checked`）。 */
+/** `@` の後に書ける組み込みの装飾子（`checked`）。 */
 exports.builtinDecorators = [];
 /** 拡張の activate から 1 度だけ呼ぶ。失敗しても致命的ではない（組み込みが出ないだけ）。 */
 function loadPrelude() {
@@ -231,7 +231,7 @@ function scopeChainAt(analysis, line) {
 /**
  * 位置がメタ関数の定義の中か。
  *
- * 範囲の後ろの空行は、`exprconst` より右にカーソルがあるときだけ中とみなす（字下げして続きを書いている）。`character` を省けば行だけを見る。
+ * 範囲の後ろの空行は、`meta` / `pre` より右にカーソルがあるときだけ中とみなす（字下げして続きを書いている）。`character` を省けば行だけを見る。
  */
 function inMetaFn(analysis, line, character = Number.MAX_SAFE_INTEGER) {
     var _a;

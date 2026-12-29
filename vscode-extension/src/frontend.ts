@@ -213,14 +213,17 @@ export function builtinTypes(): BuiltinType[] {
 }
 
 /** 補完に出す予約語 1 つ（`crates/arrow-frontend/src/analyze.rs` の `keywords_json`・open_bugs.md #86）。 */
+/** 語を出す所: メタ関数の中（`quote`）・その外の、呼び出しの実引数の中（`reflect`）・最上位の文の先頭（`meta` / `pre`）。 */
+export type KeywordPlace = 'inside' | 'argument' | 'top';
+
 export interface Keyword {
     name: string;
     /** 文の先頭に来る（`let` / `if` / `return` …） */
     stmt: boolean;
     /** 文の途中（式の中・仮引数・`for` の対象・`from m import`）に来る（`True` / `and` / `mut` …） */
     expr: boolean;
-    /** メタ関数の中だけで使う（`code` / `quote`）。古い wasm には無い */
-    meta?: boolean;
+    /** 出す所（[`KeywordPlace`]）。どこでも出す語と、古い wasm では無い */
+    places?: KeywordPlace[] | null;
     /** 説明（ホバーに出す）。無い語は null */
     doc?: string | null;
 }
@@ -246,7 +249,7 @@ export function keywords(): Keyword[] {
 export interface MetaBuiltins {
     /** `gensym` / `compile_error` / `literal` の宣言（組み込み関数の本文と同じように解析する） */
     source: string;
-    /** `!` の後に書ける組み込みの装飾子（`checked`） */
+    /** `@` の後に書ける組み込みの装飾子（`checked`） */
     decorators: { name: string; doc: string }[];
 }
 

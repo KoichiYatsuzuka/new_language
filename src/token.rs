@@ -305,14 +305,12 @@ pub enum Token {
     // ⚠ いずれも**現在の Arrow では到達不能な並び**なので、予約しても既存コードを壊さない
     //   （`!` 単独は従来 `Unknown('!')` でどこでもパースエラーだった）。
     //   設計は implementation_logs/comptime_metafn_design.md §1.9。
-    /// `!` 単独。メタ関数の旧い書き方を見分けて、新しい書き方を示すためだけに読む（`parser/old_meta.rs`）。
-    /// ⚠ 判定順は `=`（`!=`）→ `>`（`!>`）→ この `Bang`。
-    /// `exprconst` — メタ関数の宣言（`exprconst fn` / `exprconst !fn`）。
-    ExprConst,
     /// `code` — `code:` ブロックの導入語。中身は**行指向で保持しパースしない**。
     Code,
     /// `quote` — `Code` を AST に変換して呼び出し位置へ配置する文。
     Quote,
+    /// `!` 単独。メタ関数の旧い書き方を見分けて、新しい書き方を示すためだけに読む（`parser/old_meta.rs`）。
+    /// ⚠ 判定順は `=`（`!=`）→ `>`（`!>`）→ この `Bang`。
     Bang,        // !
     /// `<!` — スプライスの開始。
     SpliceOpen,  // <!
@@ -488,7 +486,6 @@ impl Token {
             Token::Protocol => Some("protocol"),
             Token::Lambda => Some("lambda"),
             Token::Template => Some("template"),
-            Token::ExprConst => Some("exprconst"),
             Token::Code => Some("code"),
             Token::Quote => Some("quote"),
             Token::Import => Some("import"),
@@ -546,7 +543,6 @@ impl std::fmt::Display for Token {
             Token::EqEq => write!(f, "=="),
             Token::EqEqEq => write!(f, "==="),
             Token::NotEq => write!(f, "!="),
-            Token::ExprConst => write!(f, "exprconst"),
             Token::Code => write!(f, "code"),
             Token::Quote => write!(f, "quote"),
             Token::Bang => write!(f, "!"),

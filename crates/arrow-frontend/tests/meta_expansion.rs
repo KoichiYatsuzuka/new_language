@@ -186,8 +186,8 @@ fn a_metafunction_shows_its_signature() {
     let v = types("meta make(name: str) -> None:\n    quote code:\n        pass\npre frag() -> Code:\n    return code:\n        pass\n").1;
     let decls = v["symbols"].as_array().expect("symbols").clone();
     let of = |name: &str| decls.iter().find(|d| d["name"] == name).expect("declared").clone();
-    assert_eq!((&of("make")["signature"], &of("make")["metafn"]), (&json!("meta make(let name: str) -> None"), &json!(true)));
-    assert_eq!((&of("frag")["signature"], &of("frag")["metafn"]), (&json!("pre frag() -> Code"), &json!(true)));
+    assert_eq!((&of("make")["signature"], &of("make")["metafn"]), (&json!("meta make(let name: str) -> None"), &json!("meta")));
+    assert_eq!((&of("frag")["signature"], &of("frag")["metafn"]), (&json!("pre frag() -> Code"), &json!("pre")));
 }
 
 /// メタ関数の範囲（`metaFns`・7-2）は字句から取るので、構文のエラーがあっても出る。終わりは次の文の手前の行。
@@ -209,13 +209,40 @@ fn meta_fn_ranges_come_from_the_tokens() {
     assert_eq!(ranges("meta a(m: meta_class) -> None:\n    quote m.code()\n\npre b() -> int:\n    return 1\nmeta(1)\n"), [(0, 0, 2), (3, 0, 4)]);
 }
 
+/// `meta` / `pre` / `reflect` は、構文の語として書いた所だけ予約語のトークンになる（metafn_syntax_plan.md 5-1）。
+#[test]
+fn soft_words_are_keyword_tokens_only_in_their_role() {
+    let keywords = |src: &str| {
+        let out: serde_json::Value = serde_json::from_str(&arrow_frontend::analyze::analyze_json(src, "t.ar")).unwrap();
+        let of = |t: &serde_json::Value| (t["line"].as_i64().unwrap() + 1, t["col"].as_i64().unwrap());
+        let word = |t: &&serde_json::Value| {
+            let (line, col) = of(t);
+            let text = &src.lines().nth(line as usize - 1).unwrap_or("")[col as usize..];
+            t["kind"] == "keyword" && ["meta", "pre", "reflect"].iter().any(|w| text.starts_with(w))
+        };
+        out["tokens"].as_array().unwrap().iter().filter(word).map(|t| of(t)).collect::<Vec<_>>()
+    };
+    let def = "meta a(m: meta_class) -> None:\n    let n = reflect(m).name\n    quote m.code()\n";
+    assert_eq!(keywords(def), [(1, 0), (2, 12)]);
+    assert_eq!(keywords("class C:\n    let x: int\npre n(m: meta_class) -> int:\n    return 1\nlet k = n(reflect(C))\n"), [(3, 0), (5, 10)]);
+    // 変数・メンバーの名前、利用者の `reflect`（メタ関数の中では、いつも組み込み）
+    assert!(keywords("let meta = 1\nlet pre = meta\nprint(meta, pre)\n").is_empty());
+    assert!(keywords("class C:\n    fn reflect(self) -> int:\n        return 1\nprint(C().reflect())\n").is_empty());
+    assert_eq!(keywords(&format!("fn reflect(x: int) -> int:\n    return x\n{def}print(reflect(1))\n")), [(3, 0), (4, 12)]);
+    // 構文のエラーがあっても決まる
+    assert_eq!(keywords("meta a(m: meta_class) -> None:\n    let n = reflect(\n"), [(1, 0), (2, 12)]);
+}
+
 /// 予約語の説明と、メタ関数の中だけの組み込み（7-2・7-3）。
 #[test]
 fn meta_builtins_and_keywords() {
     let keywords: serde_json::Value = serde_json::from_str(&arrow_frontend::analyze::keywords_json()).unwrap();
     let of = |w: &str| keywords.as_array().unwrap().iter().find(|k| k["name"] == w).unwrap().clone();
-    assert_eq!([of("quote")["meta"].clone(), of("code")["meta"].clone(), of("exprconst")["meta"].clone(), of("let")["meta"].clone()], [true, true, false, false]);
-    assert!(of("exprconst")["doc"].is_string() && of("let")["doc"].is_null());
+    let places = |w: &str| of(w)["places"].clone();
+    assert_eq!([places("quote"), places("code"), places("let")], [json!(["inside"]), json!(["inside"]), json!(null)]);
+    assert_eq!([places("meta"), places("pre"), places("reflect")], [json!(["top"]), json!(["top"]), json!(["inside", "argument"])]);
+    assert!(["meta", "pre", "reflect", "quote"].iter().all(|w| of(w)["doc"].is_string()) && of("let")["doc"].is_null());
+    assert!(!keywords.as_array().unwrap().iter().any(|k| k["name"] == "exprconst"));
     let meta: serde_json::Value = serde_json::from_str(&arrow_frontend::analyze::meta_builtins_json()).unwrap();
     let read: serde_json::Value = serde_json::from_str(&arrow_frontend::analyze::analyze_json(meta["source"].as_str().unwrap(), "m.ar")).unwrap();
     let top = |s: &&serde_json::Value| s["kind"] == "function";
