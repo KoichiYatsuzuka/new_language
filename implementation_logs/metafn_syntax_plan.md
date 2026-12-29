@@ -1,7 +1,8 @@
 # メタ関数の構文を Python に近い見た目へ変える計画
 
+- **済み（2026-12-30）**。残りは 6 節の公開の仕方だけ。
 - 起票: 2026-12-30（利用者の指示）。ブランチは `metafn_syntax`（`95ca0b72`・1.1.0 から分けた）。
-- 今の構文の文書は [14_metafunctions.md](../docs/grammar/14_metafunctions.md)、設計の記録は [comptime_metafn_design.md](../implementation_logs/comptime_metafn_design.md) と [metafn_env_plan.md](../implementation_logs/metafn_env_plan.md)。
+- 構文の文書は [14_metafunctions.md](../docs/grammar/14_metafunctions.md)、設計の記録は [comptime_metafn_design.md](comptime_metafn_design.md) と [metafn_env_plan.md](metafn_env_plan.md)。
 
 ## 1. 目標（利用者 2026-12-30）
 
@@ -23,13 +24,13 @@
 
 ## 3. 完了条件
 
-| 項目 | 条件 |
-|---|---|
-| 新しい構文 | 目標の試験 `scripts/metafn_syntax.ps1` の検体が全部通る |
-| 旧構文 | `.ar`（今は 290 個が使う）・文書・拡張に残っていない。例外は旧構文のエラーを確かめるテストだけ |
-| 案内 | 旧構文のどの形も、新しい書き方を示す構文エラーになる |
-| 挙動 | 書き換える前の `gate/` を基準の exe で、書き換えた `gate/` を新しい exe で走らせ、exit と stdout が同じ。診断は段階・種類・行が同じ（文面は新しい語に変わる）。4 節で変えると決めたテストは一覧にする |
-| 拡張 | 色分け・補完・ホバー・引数の表示が新しい構文で働き、`metafn_env.ps1` の通った数が書き換える前と同じ |
+| 項目 | 条件 | 確かめた結果（2026-12-30） |
+|---|---|---|
+| 新しい構文 | 目標の試験 `scripts/metafn_syntax.ps1` の検体が全部通る | 52 / 52 |
+| 旧構文 | `.ar`（今は 290 個が使う）・文書・拡張に残っていない。例外は旧構文のエラーを確かめるテストだけ | 旧構文で書いた `.ar` は、旧構文のエラーを確かめるもののほかに無い。文書に残るのも、旧構文のエラーの説明（`14_metafunctions.md` の 2 か所と parser-internals スキル）と過去の記録だけ。拡張には無い |
+| 案内 | 旧構文のどの形も、新しい書き方を示す構文エラーになる | `gate/lang/metafn/metafn_old_*_error.ar` と `scripts/metafn_syntax/old/` が全部通る |
+| 挙動 | 書き換える前の `gate/` を基準の exe で、書き換えた `gate/` を新しい exe で走らせ、exit と stdout が同じ。診断は段階・種類・行が同じ（文面は新しい語に変わる）。4 節で変えると決めたテストは一覧にする | 1715 / 1715 が同じ。わざと変えた 8 件は `scripts/metafn_syntax/changed.txt`（改名 4・コメントの行数で行がずれたもの 3・`^^` のテストの削除 1） |
+| 拡張 | 色分け・補完・ホバー・引数の表示が新しい構文で働き、`metafn_env.ps1` の通った数が書き換える前と同じ | `metafn_env.ps1` は 159 / 159（前からの 144 件と、足した 15 件）。`stress.js` は落ちた例題も取りこぼしも 0、`compare_tm_grammar.ps1` は食い違い 0 |
 
 ## 4. 決定
 
@@ -93,7 +94,7 @@
 |---|---|
 | ✅ 5-1 | VS Code 拡張: 構文の語としての `meta` / `pre` / `reflect` だけを予約語の色にし、`@`・`@[`・`reflect(`・`reflect(X).` の後の補完とホバーを新しい構文に合わせる。`exprconst` を字句と `arrow.tmLanguage.json` から外す。VSIX を作り直す |
 | ✅ 5-2 | 文書: `14_metafunctions.md` の全体、`15_dependent_types.md` の `@checked`、`docs/` のほかの該当箇所、`.claude/rules/language-differences.md`、スキル。名前に `caret` の残るテストと例題を `metafn_reflect_*` に改名する |
-| 5-3 | 3 節の完了条件を全部確かめ、この計画書を `implementation_logs/` へ移す |
+| ✅ 5-3 | 3 節の完了条件を全部確かめ、この計画書を `implementation_logs/` へ移す |
 
 ## 6. 未決事項
 
