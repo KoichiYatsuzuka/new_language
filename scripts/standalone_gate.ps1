@@ -549,7 +549,9 @@ function Test-SgSource($e) {
     $needles = @()
     foreach ($m in $mods) {
         $p = Join-Path $gateRoot ($prefix + $m)
-        if (-not (Test-Path -LiteralPath $p)) { return @("the source of $m is not in gate/") }
+        # 付属の標準ライブラリは、入口のフォルダの `std_lib` として並ぶが、ソースは arrow の隣（リポジトリの直下）にある
+        if (-not (Test-Path -LiteralPath $p) -and $m -match '(?:^|\\)(std_lib\\.+)$') { $p = Join-Path $repo $Matches[1] }
+        if (-not (Test-Path -LiteralPath $p)) { return @("the source of $m is neither in gate/ nor in std_lib/") }
         $needles += @(Get-SgNeedles $p)
     }
     $needles = @($needles | Select-Object -Unique)

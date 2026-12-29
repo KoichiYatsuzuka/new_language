@@ -621,6 +621,13 @@ def drop_source_lines(lines):
     return out
 
 
+def module_source(prefix, module):
+    """ビルドの表示のモジュールのソース。付属の標準ライブラリは入口のフォルダの `std_lib` として並ぶが、ソースは arrow の隣（リポジトリの直下）にある"""
+    path = os.path.join(GATE, prefix + module)
+    library = re.search(r"(?:^|/)(std_lib/.+)$", module)
+    return os.path.join(REPO, library.group(1)) if library and not os.path.isfile(path) else path
+
+
 def source_lines(path):
     """元のソースが残っていないかを探すための行（短い行と、文字列の中の行は見ない）"""
     found, in_string = set(), False
@@ -721,7 +728,7 @@ class Program:
             self.why.append(f"SOURCE: cannot read the modules of the build output ({entry})")
             mods, entry = [], self.rel
         prefix = self.rel[: len(self.rel) - len(entry)]
-        needles = set().union(*[source_lines(os.path.join(GATE, prefix + m)) for m in mods]) if mods else set()
+        needles = set().union(*[source_lines(module_source(prefix, m)) for m in mods]) if mods else set()
         for f in files:
             data = open(f, "rb").read()
             if self.n == 2 or f.endswith((".arc", ".image")):
