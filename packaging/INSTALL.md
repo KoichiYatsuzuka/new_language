@@ -36,6 +36,7 @@ English follows the Japanese part.
 code --install-extension <フォルダ>/arrow-{version}.vsix
 ```
 
+新しく開いたターミナルで `arrow --version` が `arrow {version}` で始まる 1 行を表示すれば、PATH は通っています（使い方は `arrow --help`）。
 これで、ターミナルの `arrow hello.ar` と、`.ar` を開いたときの色付け・型の表示・エラーの表示、Ctrl+Enter で選んだ部分を走らせる対話画面が使えます。
 
 ## 使う機能ごとに要るもの
@@ -88,6 +89,7 @@ The files `arrow-{version}-target-…` are only for building programs for anothe
 code --install-extension <folder>/arrow-{version}.vsix
 ```
 
+In a new terminal, `arrow --version` shows a line that begins with `arrow {version}` when PATH is right (`arrow --help` lists what arrow can do).
 Now `arrow hello.ar` works in a terminal, and VS Code colours `.ar` files, shows types and errors, and runs the selection in a REPL with Ctrl+Enter.
 
 ## What else some features need

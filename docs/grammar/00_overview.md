@@ -97,6 +97,8 @@ arrow --compile-cs <file.dll>          # .NET の DLL から .ars スタブを�
 arrow --gen-cs-exports <managed.dll> [-o <file.cs>]   # cs-dll の export（C#）を作る
 arrow <file.ar> --key value --flag     # スクリプトに引数を渡す
 arrow --check-assume <file.ar>         # `x assume タグ` のたびに、タグの関数を呼んで確かめる（15_dependent_types.md の 4.3）
+arrow --version                        # 版・この機械の OS と CPU・ビルドの識別子を表示する（-V でも同じ）
+arrow --help                           # 使い方を表示する（-h でも同じ）
 ```
 
 - `--key value` で渡した値は、スクリプトの中で大域変数 **`args`**（`dict[str, str]`）として読めます
@@ -104,5 +106,7 @@ arrow --check-assume <file.ar>         # `x assume タグ` のたびに、タグ
   `args` の並びはコマンドラインに書いた順です（同じキーを 2 度書くと、値は後のもの、位置は初めのもの）。
   引数が無ければ空の dict です。`args` は実行したファイル（エントリ）の大域の変数で、import したモジュールの中からは
   読めません。大域の変数なので、同じ名前の変数は宣言できません（`VariableRedeclaration`。仮引数の名前には使えます）。
+- `--version`・`--help`（`-V`・`-h`）は、それだけで書きます。ファイルより前でほかの引数と一緒に書くとエラーです。ファイルの後ろに書いた
+  `--version`・`--help` は、スクリプトの引数になります（`arrow <file.ar> --version 2` なら `args["version"]` が `"2"`）。
 - `--vm=...` は廃止しました（実行は VM だけ）。渡すと警告を出して無視します。
 - 開発中は `cargo run -- <file.ar>` などで同じオプションを使います。

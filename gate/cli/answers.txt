@@ -1,0 +1,15 @@
+# answers.txt — 答えを表示して終わる `arrow` の引数。scripts/platforms/cli_errors.py が走らせる。
+#
+# 1 行に 1 つ: <arrow の引数> => <表示に入る文> [| <文> ..]
+#   どれも、終了コードが 0 で、標準出力に書き、標準エラー出力には何も書かず、ファイルを 1 つも作らないこと。
+# 走らせる所: build_errors.txt と同じ（`arrow` だけを写した空のフォルダに `hello.ar` がある）。標準入力は空。
+
+--version => arrow | , build
+-V => arrow | , build
+--help => arrow <file.ar> | arrow --repl | arrow --compile <file.ar> | arrow --standalone <entry.ar> | arrow --standalone-exe | arrow --bundle | arrow --compile-cs | linux-riscv64
+-h => arrow <file.ar> | arrow --version
+
+# ファイルの後ろに書いたものは、プログラムの引数
+hello.ar --version => hello
+hello.ar --help 1 => hello
+-src hello.ar --version => hello

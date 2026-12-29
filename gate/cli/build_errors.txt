@@ -1,4 +1,4 @@
-# build_errors.txt — ファイルを作るコマンドの禁止の形（full_compile_plan.md 8-9）。scripts/platforms/cli_errors.py が走らせる。
+# build_errors.txt — コマンドラインの禁止の形: 主に、ファイルを作るコマンド（full_compile_plan.md 8-9）。scripts/platforms/cli_errors.py が走らせる。
 #
 # 1 行に 1 つ: <arrow の引数> => <エラーの表示に入る文> [| <文> ..]
 #   どれも、終了コードが 1 で、エラーを標準エラー出力に書き、標準出力には何も書かず、ファイルを 1 つも作らないこと。
@@ -26,3 +26,8 @@
 --standalone hello.ar -o out --fast => unknown option '--fast' | usage:
 --standalone hello.ar --target {other} => '-o <output folder>' is missing | usage:
 --compile-cs hello.dll --target {other} => '--target' does not work with this command | usage: arrow --compile-cs <file.dll>
+
+# 表示だけの指定（answers.txt）は、ほかの引数と書けない
+--version hello.ar => write '--version' alone | arrow <file.ar> --version
+--help --compile => write '--help' alone
+--speed 2 -V => write '-V' alone

@@ -2,6 +2,7 @@
 //!
 //! feature `vm` のときだけ入る。単独で動くプログラムの中身（`crates/arrow-core`・full_compile_plan.md 6-3）は、ビルドのときに作った写しを
 //! 走らせる（`run_program`）ので、ここを使わない。
+mod about;
 mod build_args;
 
 use crate::build_target::Target;
@@ -26,6 +27,8 @@ enum Mode {
     Run(String, CliArgs),
     /// ファイルを作るモード（`--compile`・`--standalone` など・[`build`]）。
     Build(&'static Command, BuildArgs),
+    /// 表示だけのモード（`--version`・`--help`・[`about`]）。中身は表示する文。
+    Show(String),
     /// 標準入力モード: stdin からソースを読み込んで実行する。
     Stdin,
     /// REPL モード: stdin からブロックを受け取り、インタープリタを維持しながら実行する。
@@ -36,10 +39,11 @@ enum Mode {
 ///
 /// モードの優先順位:
 /// 1. ファイルを作るコマンド（`--compile <path>` など・`build_args`）→ `Mode::Build`。ほかの引数より前に書く
-/// 2. `-src <path>` → `Mode::Run`
-/// 3. `--repl` → `Mode::Repl`
-/// 4. `-` で始まらない最初の引数 → `Mode::Run`
-/// 5. 引数なし → `Mode::Stdin`
+/// 2. ファイルより前の `--version`・`--help`（`-V`・`-h`）→ `Mode::Show`。ほかの引数があればエラー。ファイルの後ろに書いたものは利用者の引数
+/// 3. `-src <path>` → `Mode::Run`
+/// 4. `--repl` → `Mode::Repl`
+/// 5. `-` で始まらない最初の引数 → `Mode::Run`
+/// 6. 引数なし → `Mode::Stdin`
 ///
 /// `Mode::Run` には `--key value` 形式で渡されたユーザー定義パラメータも含まれる。
 /// 値のないフラグ (`--flag`) は値 `"true"` として記録される。
@@ -57,6 +61,12 @@ fn parse_args() -> Mode {
                 Err(format!("Error: write '{}' before the other arguments", args[i]))
             };
             return Mode::Build(command, read.unwrap_or_else(|e| fail(&e)));
+        }
+        if let Some(text) = about::text_for(&args[i]).filter(|_| file_path.is_none()) {
+            if args.len() > 1 {
+                fail(&format!("Error: write '{0}' alone (an argument for the program goes after its file: arrow <file.ar> {0})", args[i]));
+            }
+            return Mode::Show(text);
         }
         match args[i].as_str() {
             "-src" => {
@@ -460,6 +470,8 @@ fn interpreter_main() {
         }
 
         Mode::Build(command, args) => build(command, &args).unwrap_or_else(|e| fail(&e)),
+
+        Mode::Show(text) => about::show(&text),
 
         Mode::Repl => {
             repl::run_repl();

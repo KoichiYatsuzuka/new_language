@@ -22,7 +22,7 @@
 | `bench/` | ベンチ（合否だけを見る。速さは `ab_bench` / `speed_modes` が測る） |
 | `repl/` | 対話 REPL の入力と期待する出力 |
 | `debugger/` | デバッガのコマンド列と期待する出力 |
-| `cli/` | ファイルを作るコマンド（`--compile`・`--standalone` など）が断る引数と、足りない部品のエラー。`build_errors.txt` の 1 行が 1 つのテスト（形はその先頭）で、`scripts/platforms/cli_errors.py` が走らせる（「毎回」のゲートと `platform_gate.py`・full_compile_plan.md 8-9） |
+| `cli/` | ファイルを作るコマンド（`--compile`・`--standalone` など）が断る引数と、足りない部品のエラー。`build_errors.txt` の 1 行が 1 つのテスト（形はその先頭。`--version`・`--help` のように答えを表示して終わる形は `answers.txt`）で、`scripts/platforms/cli_errors.py` が走らせる（「毎回」のゲートと `platform_gate.py`・full_compile_plan.md 8-9） |
 
 - テストは 1 ファイル 1 主題。名前は `<主題>.ar`（正常系）と `<主題>_error.ar`（禁止の形・3 節）、
   `<主題>_warning.ar`（警告だけを期待し、最後まで走る正常系・3.4 節）。

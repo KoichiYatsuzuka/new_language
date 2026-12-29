@@ -7,6 +7,8 @@ use crate::build_target::Target;
 /// コマンドの形。
 pub struct Command {
     pub flag: &'static str,
+    /// 何をするか（`arrow --help` に出す）
+    pub what: &'static str,
     /// 入力の説明（使い方に出す）
     input: &'static str,
     out: Out,
@@ -22,13 +24,49 @@ enum Out {
 }
 
 /// ファイルを作るコマンドの全部。
-const COMMANDS: &[Command] = &[
-    Command { flag: "--compile", input: "<file.ar>", out: Out::Beside, target: true },
-    Command { flag: "--standalone", input: "<entry.ar>", out: Out::Needed("<output folder>"), target: true },
-    Command { flag: "--standalone-exe", input: "<entry.ar>", out: Out::Needed("<output folder>"), target: true },
-    Command { flag: "--bundle", input: "<folder made by --standalone>", out: Out::Needed("<program.exe>"), target: true },
-    Command { flag: "--gen-cs-exports", input: "<managed.dll>", out: Out::Optional("<file.cs>"), target: false },
-    Command { flag: "--compile-cs", input: "<file.dll>", out: Out::Beside, target: false },
+pub const COMMANDS: &[Command] = &[
+    Command {
+        flag: "--compile",
+        what: "Compile a module to machine code: <file>.arc, and its type stub <file>.ars.",
+        input: "<file.ar>",
+        out: Out::Beside,
+        target: true,
+    },
+    Command {
+        flag: "--standalone",
+        what: "Build a program that runs without arrow, as a folder.",
+        input: "<entry.ar>",
+        out: Out::Needed("<output folder>"),
+        target: true,
+    },
+    Command {
+        flag: "--standalone-exe",
+        what: "Build a program that runs without arrow, as one file.",
+        input: "<entry.ar>",
+        out: Out::Needed("<output folder>"),
+        target: true,
+    },
+    Command {
+        flag: "--bundle",
+        what: "Pack a folder made by --standalone into one file.",
+        input: "<folder made by --standalone>",
+        out: Out::Needed("<program.exe>"),
+        target: true,
+    },
+    Command {
+        flag: "--gen-cs-exports",
+        what: "Write the C# functions through which import[cs-dll] calls a .NET DLL.",
+        input: "<managed.dll>",
+        out: Out::Optional("<file.cs>"),
+        target: false,
+    },
+    Command {
+        flag: "--compile-cs",
+        what: "Write the type stub <file>.ars of a .NET DLL.",
+        input: "<file.dll>",
+        out: Out::Beside,
+        target: false,
+    },
 ];
 
 /// 読み取った引数。
@@ -52,7 +90,7 @@ impl Command {
         self.parse(args).map_err(|e| format!("Error: {}: {e}\nusage: {}", self.flag, self.usage()))
     }
 
-    fn usage(&self) -> String {
+    pub fn usage(&self) -> String {
         let out = match self.out {
             Out::Needed(what) => format!(" -o {what}"),
             Out::Optional(what) => format!(" [-o {what}]"),
