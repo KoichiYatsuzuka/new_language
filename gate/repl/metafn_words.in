@@ -1,0 +1,30 @@
+# metafn_words.in — 対話 REPL: `meta` / `pre` / `reflect(..)`（metafn_syntax_plan.md 2-1・2-2）。前のブロックで `reflect` という名前を
+# 束縛すると、その後のブロックでも、メタ関数の外では利用者のものになる（D-8）。
+##REPL_EXEC##
+class A:
+    let x: int
+    let y: int
+pre doubled(n: int) -> Code:
+    return code:
+        print(<! n * 2 !>)
+##REPL_EXEC##
+meta count(m: meta_class) -> None:
+    quote doubled(len(m.fields))
+##REPL_EXEC##
+count(reflect(A))
+##REPL_EXEC##
+fn reflect(let x: int) -> int:
+    return -x
+##REPL_EXEC##
+print(reflect(3))
+##REPL_EXEC##
+let a = reflect(4)
+a
+##REPL_EXEC##
+meta shown() -> None:
+    let n = len(reflect(A).fields)
+    quote code:
+        print(<! n !> + reflect(1))
+##REPL_EXEC##
+shown()
+##REPL_EXEC##

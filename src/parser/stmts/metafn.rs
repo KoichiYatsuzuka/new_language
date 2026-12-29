@@ -33,7 +33,7 @@ pub(crate) fn meta_def_at(tokens: &[Spanned], at: usize) -> bool {
     let token = |i: usize| tokens.get(i).map(|t| &t.token);
     let starts = at == 0 || matches!(token(at - 1), Some(Token::Newline | Token::Indent | Token::Dedent));
     starts
-        && matches!(token(at), Some(Token::Ident(word)) if word == "meta" || word == "pre")
+        && token(at).is_some_and(|t| t.is_name("meta") || t.is_name("pre"))
         && matches!(token(at + 1), Some(Token::Ident(_)))
         && matches!(token(at + 2), Some(Token::LParen | Token::LBracket | Token::ValueOpen))
 }

@@ -395,10 +395,9 @@ impl Parser {
     /// - `::` → トレイトアクセス（`Expr::TraitAccess`）
     /// - `[` → `parse_bracket_suffix()` に委譲（template or subscript）
     fn parse_call(&mut self) -> Result<Expr, String> {
-        // `^対象` は `.` より強く束縛する（設計書 §1.5）。⇒ primary の位置で受け、
-        // 後置チェーン（`.射影` / `(...)`）はそのまま上に積む。
-        let mut expr = if *self.current() == Token::Caret {
-            self.parse_meta_info()?
+        // 宣言のメタ情報 `reflect(対象)`・`^対象`。後ろの `.射影` などは、ほかの式と同じく下で積む
+        let mut expr = if super::reflect::at_meta_info(self) {
+            super::reflect::parse_meta_info(self)?
         } else {
             self.parse_primary()?
         };
@@ -525,64 +524,8 @@ impl Parser {
         Ok(expr)
     }
 
-    /// `^対象` — メタ情報演算子（設計書 §1.5 / タスク 1-3）。`^` の位置で呼ぶ。
-    ///
-    /// ## 束縛の強さ
-    ///
-    /// **`.` より強い。** `^T.fields` は `(^T).fields`（メタ情報への射影）であって
-    /// `^(T.fields)` ではない。設計書 参考B の射影一覧（`^f.params` / `^T.methods` /
-    /// `^x.declared_at` …）がすべてこの形で書かれている。
-    ///
-    /// ⇒ 対象に取り込むのは **primary と `[...]` まで**。`^Box[int].fields` を
-    /// 「`Box[int]` のメタ情報の `fields`」と読ませるために `[...]` は対象側に含める。
-    /// `.射影` と `(...)` は呼び出し元の後置チェーンがメタ情報オブジェクトに積む。
-    ///
-    /// ## 書ける位置
-    ///
-    /// メタ関数の中か、呼び出しの実引数の中だけ（§1.5）。
-    /// ⚠ 本来の規則は「**メタ関数**呼び出しの実引数位置」だが、呼び先がメタ関数かは
-    /// パース時には分からない。⇒ **正しいコードを決して弾かない**側に倒して緩く受け、
-    /// 呼び先の検査は展開器（Phase 2）に任せる。
-    fn parse_meta_info(&mut self) -> Result<Expr, String> {
-        if self.metafn_depth == 0 && self.call_arg_depth == 0 {
-            return Err(
-                "`^` (the meta-info operator) can only be written inside a metafunction \
-                 or as an argument to one"
-                    .to_string(),
-            );
-        }
-        self.advance(); // `^` を消費
-        // ⚠ `^^` は D10 で廃止。素通しすると `^(^x)` として通ってしまうので明示的に弾く。
-        if *self.current() == Token::Caret {
-            return Err(
-                "`^^` was removed; write `^` once and follow it with a projection \
-                 (for example `^T.fields`)"
-                    .to_string(),
-            );
-        }
-        let mut target = self.parse_primary()?;
-        // `^p.Engine.fields` — `p` が `import` したモジュールなら、`p.Engine` のメタ情報の `fields`（metafn_env_plan.md D-14）
-        while *self.current() == Token::Dot && target.dotted_path().is_some_and(|p| self.meta_modules.is_module(&p) || super::dependent::values_follow(self)) {
-            target = self.parse_attr_suffix(target)?;
-        }
-        // `^Box[int]` — テンプレート実体化は**対象側**に含める。
-        // ⚠⚠ `^` の対象は**宣言**なので、`[...]` は常に**型引数**として読む（タスク 2-8）。
-        //   `parse_bracket_suffix` は「`]` の直後に `(` があるか」で型引数と添字を振り分けるので、
-        //   呼び出しの付かない `^Box[str]` が添字（`Box` の `str` 番目）になっていた（実測）。
-        while *self.current() == Token::LBracket {
-            target = self.parse_type_arg_suffix(target)?;
-        }
-        let info = Expr::MetaInfo(Box::new(target));
-        if *self.current() != Token::ValueOpen {
-            return Ok(info);
-        }
-        let span = self.current_span();
-        let values = self.parse_value_args()?;
-        Ok(super::dependent::given_values(info, values, span, || self.next_node_id()))
-    }
-
     /// `expr.名前`。`.` の位置で呼ぶ。
-    fn parse_attr_suffix(&mut self, object: Expr) -> Result<Expr, String> {
+    pub(super) fn parse_attr_suffix(&mut self, object: Expr) -> Result<Expr, String> {
         let span = self.current_span();
         self.advance();
         let attr_span = self.current_span();
@@ -590,8 +533,11 @@ impl Parser {
         Ok(Expr::Attr { object: Box::new(object), attr, span, attr_span, cache: Default::default(), node_id: self.next_node_id() })
     }
 
-    /// `expr[型, ...]` を**必ず** `Expr::TemplateInstantiate` として読む（`^Box[int]` 用・タスク 2-8）。
-    fn parse_type_arg_suffix(&mut self, expr: Expr) -> Result<Expr, String> {
+    /// `expr[型, ...]` を**必ず** `Expr::TemplateInstantiate` として読む。
+    ///
+    /// ⚠ `reflect(Box[str])` の対象にも使う。`parse_bracket_suffix` は `]` の直後の `(` で型引数と添字を振り分けるので、添字
+    /// （`Box` の `str` 番目）になる。
+    pub(super) fn parse_type_arg_suffix(&mut self, expr: Expr) -> Result<Expr, String> {
         let type_args = self.parse_type_args()?;
         Ok(Expr::TemplateInstantiate { base: Box::new(expr), type_args })
     }
@@ -826,7 +772,7 @@ impl Parser {
     ///
     /// # エラー
     /// 未対応トークンが現れた場合、または `Self` をクラス外で使用した場合
-    fn parse_primary(&mut self) -> Result<Expr, String> {
+    pub(super) fn parse_primary(&mut self) -> Result<Expr, String> {
         match self.current().clone() {
             Token::Int(n) => {
                 self.advance();

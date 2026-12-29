@@ -1,0 +1,26 @@
+# metafn_reflect_own.ar — `reflect` は予約語ではない（metafn_syntax_plan.md D-8）。
+#
+# ファイルが自分で `reflect` を宣言すると、メタ関数の外では自分のものを呼び、中では組み込みになる。
+from ...lib.check import check_eq
+
+fn reflect(let x: int) -> int:
+    return -x
+
+class A:
+    let x: int
+    let y: int
+
+meta count(name: str) -> None:
+    let n = len(reflect(A).fields)
+    quote code:
+        let <! name !> = <! n !> + reflect(1)
+
+count("n")
+let direct = reflect(3)
+check_eq([direct, reflect(4), n], [-3, -4, 1], "calls outside metafunctions")
+check_eq([f"{reflect(5)}", str(reflect(6))], ["-5", "-6"], "in an f-string and an argument")
+
+fn inside(let x: int) -> int:
+    return reflect(x) * 2
+
+check_eq(inside(2), -4, "in a function")

@@ -313,6 +313,93 @@ fn double_caret_is_rejected() {
     assert!(err.contains("`^^` was removed"), "実際のエラー: {err}");
 }
 
+/// `let` の初期化子に書いた式を、メタ関数の中で読む。
+fn in_metafunction(init: &str) -> crate::ast::Expr {
+    use crate::ast::Stmt;
+    let stmts = parse(&format!("meta f(t: meta_class):\n    let a = {init}\n"));
+    let Stmt::MetaFnDef { body, .. } = &stmts[0] else { panic!("MetaFnDef を期待") };
+    let Stmt::Let(_, _, init, _) = &body[0] else { panic!("Let を期待") };
+    init.clone()
+}
+
+/// `reflect(..)` は、対応する `^` の式と同じ構文木になる（metafn_syntax_plan.md D-11）。
+#[test]
+fn reflect_is_read_like_the_caret() {
+    use crate::ast::Expr;
+    // 式の番号と位置は比べない
+    let shape = |e: &Expr| {
+        let text = format!("{e:?}");
+        let mut out = String::new();
+        let mut words = text.split_inclusive([',', ' ', '{', '}', '(', ')']).filter(|w| !w.chars().next().is_some_and(|c| c.is_ascii_digit()));
+        words.by_ref().for_each(|w| out.push_str(w));
+        out
+    };
+    for (new, old) in [("reflect(t)", "^t"), ("reflect(t).fields", "^t.fields"), ("reflect(Box[int]).fields", "^Box[int].fields"), ("reflect(V<|3|>)", "^V<|3|>")] {
+        assert_eq!(shape(&in_metafunction(new)), shape(&in_metafunction(old)), "{new}");
+    }
+    // 名前を辿るのは括弧の中だけ
+    let Expr::Attr { object, attr, .. } = in_metafunction("reflect(p.Engine).fields") else { panic!("射影が外側にあること") };
+    let Expr::MetaInfo(target) = *object else { panic!("`reflect` がその内側にあること") };
+    assert_eq!((target.dotted_path().as_deref(), attr.as_str()), (Some("p.Engine"), "fields"));
+}
+
+/// `reflect(..)` が取るのは宣言の名前 1 つ。
+#[test]
+fn reflect_takes_one_declaration() {
+    for given in ["", "1 + 2", "a + b", "a()", "\"a\"", "a, b", "m=a", "*a", "a.b[int].c"] {
+        let err = parse_fails(&format!("g(reflect({given}))\n"));
+        assert!(err.contains("`reflect(..)` takes one declaration"), "reflect({given}): {err}");
+    }
+    let err = parse_fails("let m = reflect(a)\n");
+    assert!(err.contains("can only be written inside a metafunction"), "{err}");
+}
+
+/// 文の列の中に、組み込みの `reflect(..)` があるか。
+fn uses_builtin_reflect(src: &str) -> bool {
+    format!("{:?}", parse(src)).contains("MetaInfo")
+}
+
+/// `reflect` を自分で束縛したファイルでは、メタ関数の外の `reflect(..)` は利用者のもの（metafn_syntax_plan.md D-8）。
+#[test]
+fn a_file_that_binds_reflect_calls_its_own() {
+    for own in [
+        "fn reflect(let x: int) -> int:\n    return x\n",
+        "@deco\nfn reflect(let x: int) -> int:\n    return x\n",
+        "class reflect:\n    let x: int\n",
+        "meta reflect(m: meta_class):\n    pass\n",
+        "const reflect = abs\n",
+        "let a, let reflect = pair\n",
+        "for reflect in [abs]:\n    pass\n",
+        "if True:\n    let reflect = abs\n",
+    ] {
+        assert!(!uses_builtin_reflect(&format!("{own}g(reflect(a))\n")), "{own}");
+        assert!(!uses_builtin_reflect(&format!("g(reflect(a))\n{own}")), "後の束縛でも同じ: {own}");
+        assert!(uses_builtin_reflect(&format!("{own}meta f():\n    let m = reflect(a)\n")), "メタ関数の中は組み込み: {own}");
+    }
+}
+
+/// 名前を束縛しない使い方と、ほかの関数・クラスの中の束縛は、組み込みの `reflect(..)` を隠さない。
+#[test]
+fn other_uses_of_the_name_do_not_hide_reflect() {
+    for other in [
+        "fn h(let reflect: int) -> int:\n    return reflect\n",
+        "fn h(mut reflect: int) -> int:\n    return reflect\n",
+        "fn h() -> int:\n    let reflect = 1\n    return reflect\n",
+        "class C:\n    let reflect: int\n    fn reflect(self) -> int:\n        return 1\n",
+        "meta h(reflect: str):\n    pass\n",
+        "k(reflect=1)\n",
+        "o.reflect(a)\n",
+    ] {
+        assert!(uses_builtin_reflect(&format!("{other}g(reflect(a))\n")), "{other}");
+    }
+    // 関数の仮引数とローカル変数は、その関数の中だけ
+    for (def, body) in [("fn h(let reflect: function) -> int:", ""), ("fn h() -> int:", "    let reflect = abs\n")] {
+        let inside = format!("{def}\n{body}    if True:\n        g(reflect(a))\n    return 1\n");
+        assert!(!uses_builtin_reflect(&inside), "{def}");
+        assert!(uses_builtin_reflect(&format!("{inside}fn after():\n    g(reflect(a))\n")), "{def}");
+    }
+}
+
 /// `!装飾子` は対象の宣言を**包む**（設計書 §1.6 / タスク 1-4）。
 /// ⚠ `@` の `decorators` スロットとは別物。あちらは実行時クロージャ装飾子で据え置き。
 #[test]

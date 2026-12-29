@@ -1,0 +1,86 @@
+# metafn_reflect.ar — 宣言のメタ情報を作る `reflect(..)`（metafn_syntax_plan.md 2-2）。
+#
+# 対象は宣言の名前で、`[..]` は型引数、`<|..|>` は値。書けるのはメタ関数の中と、呼び出しの実引数の中。
+from ...lib.check import check_eq
+import metafn_reflect_mods.parts as p
+from metafn_reflect_mods.parts import Engine, Box as Crate
+
+class A:
+    let x: int
+    let y: int
+
+class Box[T]:
+    let item: T
+
+class V<|N: int|>:
+    let xs: list[float]<|N|>
+
+fn f(let x: int) -> int:
+    return x
+
+let value: int = 3
+
+meta names(m: Union[meta_class, meta_function, meta_instance], name: str) -> None:
+    quote code:
+        let <! name !> = <! literal(m.name + " " + m.kind) !>
+
+names(reflect(A), "of_class")
+names(reflect(f), "of_function")
+names(reflect(value), "of_value")
+names(m=reflect(A), name="named")
+names(reflect(
+    A
+), "on_lines")
+check_eq([of_class, of_function, of_value], ["A meta_class", "f meta_function", "value meta_instance"], "a class, a function and a variable")
+check_eq([named, on_lines], ["A meta_class", "A meta_class"], "a named argument, and over several lines")
+
+meta item_type(m: meta_class, name: str) -> None:
+    let found: type = m.fields[0].type
+    quote code:
+        let <! name !> = <! literal(found.name) !>
+
+item_type(reflect(Box[int]), "of_instance")
+item_type(reflect(p.Box[str]), "of_imported_instance")
+item_type(reflect(Crate[float]), "of_alias_instance")
+item_type(reflect(V<|3|>), "of_values")
+check_eq([of_instance, of_imported_instance, of_alias_instance], ["int", "str", "float"], "template instances")
+check_eq(of_values, "list[float]<|3|>", "given values")
+
+# モジュールを通した名前と、続く `.fields`。メタ関数の中では、引数の中でなくてもよい
+meta imported(name: str) -> None:
+    let m = reflect(p.Engine)
+    let n = len(reflect(p.Engine).fields) + len(reflect(Engine).fields)
+    let shown = f"{reflect(A).name}{n}"
+    quote code:
+        let <! name !> = <! literal(m.name + shown) !>
+
+imported("of_module")
+check_eq(of_module, "EngineA4", "through a module, inside a metafunction and an f-string")
+
+p.count(reflect(p.Engine), "engine_fields")
+check_eq(engine_fields, 2, "an argument of a metafunction of the module")
+
+meta show(n: int, name: str) -> None:
+    quote code:
+        let <! name !> = <! n !>
+
+show(len(reflect(A).fields), "projected")
+check_eq(projected, 2, "a projection in an argument")
+
+# 置いたコードの中の呼び出しにも書ける
+meta place_call(name: str) -> None:
+    quote code:
+        names(reflect(A), <! literal(name) !>)
+
+place_call("placed")
+check_eq(placed, "A meta_class", "in placed code")
+
+# メンバーと変数には、今までどおり使える名前
+class Mirror:
+    let depth: int
+
+    fn reflect(self, let x: int) -> int:
+        return self.depth + x
+
+let mirror = Mirror(10)
+check_eq(mirror.reflect(1), 11, "a method")

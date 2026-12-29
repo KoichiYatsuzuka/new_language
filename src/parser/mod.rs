@@ -45,6 +45,7 @@ mod types;
 // 型の文字列を型注釈と同じ綴りに揃える（展開時の型の値・D23 / タスク 4-2）。
 pub(crate) use types::canonical_type_text;
 mod exprs;
+mod reflect;
 mod subscript_call;
 mod dependent;
 pub(crate) mod fragment;
@@ -125,6 +126,8 @@ pub struct Parser {
     imported_traits: crate::trait_home::ImportedTraits,
     /// このファイルで変数として束縛する名前（`x[..](..)` を添字の呼び出しと読むか・open_bugs.md #84・`subscript_call.rs`）。
     known_variables: HashSet<String>,
+    /// `reflect` が利用者の名前である範囲（`tokens` の番号・`parser/reflect.rs`）。
+    own_reflect: Vec<std::ops::Range<usize>>,
     /// 変数としても、関数・クラスなどとしても束縛する名前。
     ambiguous_names: HashSet<String>,
     /// クラス・trait・`enum` などの名前（`C`・import した `m.C`）。メンバーの `C.reg[k]()` は添字の呼び出し（open_bugs.md #149）。
@@ -254,6 +257,7 @@ impl Parser {
         let template_methods = Self::scan_template_methods(&tokens);
         let (known_variables, ambiguous_names) = Self::scan_variable_names(&tokens);
         let known_classes = Self::scan_class_names(&tokens);
+        let own_reflect = reflect::own_ranges(&tokens);
         let tokens_rc = std::sync::Arc::new(tokens);
         Self {
             tokens: std::sync::Arc::clone(&tokens_rc),
@@ -273,6 +277,7 @@ impl Parser {
             imported_templates: Default::default(),
             imported_traits: Default::default(),
             known_variables,
+            own_reflect,
             ambiguous_names,
             known_classes,
             meta_modules: Default::default(),
@@ -395,9 +400,11 @@ impl Parser {
     ///
     /// 処理系が内部で読む Arrow のコード（デバッガの式）は型検査を通らず、実行するプログラムの注釈表で
     /// コンパイルされる。番号が 1 からだと、プログラムの先頭の式の注釈（型・「不変の経路」のフラグなど）を取り違える。
+    /// 展開も通らないので、`reflect` は利用者の名前と読む。
     /// ⚠ パースを始める前に呼ぶこと。
     pub(crate) fn use_detached_node_ids(&mut self) {
         self.node_counter.set(1 << 31);
+        self.set_own_reflect();
     }
 
     /// パース中に集めた trait の宣言情報（タスク 2-4）。
@@ -418,6 +425,11 @@ impl Parser {
     /// 展開器が置いたコードから見えるモジュールの名前を渡す。パースを始める前に呼ぶ。
     pub(crate) fn set_meta_modules(&mut self, names: crate::module_names::ModuleNames) {
         self.meta_modules = names;
+    }
+
+    /// `reflect` を、メタ関数の外のどこでも利用者の名前と読む。パースを始める前に呼ぶ。
+    pub(crate) fn set_own_reflect(&mut self) {
+        self.own_reflect = vec![0..usize::MAX];
     }
 
     /// 展開器が置いたコードから見えるテンプレートと、テンプレートのメソッドの名前を渡す。パースを始める前に呼ぶ。

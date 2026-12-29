@@ -1,0 +1,6 @@
+# metafn_reflect_own_imported.ar — 別の名前で import した `reflect`（metafn_reflect_own_local.ar からも読む）。
+from ...lib.check import check_eq
+from metafn_reflect_mods.parts import give as reflect
+
+let results = [reflect(1), len([reflect(2)])]
+check_eq(results, [6, 1], "an imported one")

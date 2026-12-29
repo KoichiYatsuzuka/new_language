@@ -405,7 +405,15 @@ pub enum Token {
     Eof,
 }
 
+/// 宣言のメタ情報を作る組み込みの名前。予約語ではなく、メタ関数の外では利用者も使える（`parser/reflect.rs`）。
+pub(crate) const REFLECT: &str = "reflect";
+
 impl Token {
+    /// 名前 `name` のトークンか。
+    pub(crate) fn is_name(&self, name: &str) -> bool {
+        matches!(self, Token::Ident(n) if n == name)
+    }
+
     /// キーワードトークンの正規文字列表現を返す。キーワードでない場合は `None`。
     ///
     /// `Display` トレイトと `Lexer::lex_word` の両方から参照される

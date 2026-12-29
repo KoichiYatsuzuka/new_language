@@ -59,7 +59,7 @@ use walk::expand_stmts;
 use crate::ast::{CodeLine, CodePiece, Stmt};
 use crate::interpreter::{value::ShRc, Interpreter, Value};
 use crate::parser::{Parser, TraitInfo};
-use crate::token::{Span, Token};
+use crate::token::{Span, Token, REFLECT};
 
 /// 展開器が最初に読み込む前口上（設計書 タスク 3-1）。
 ///
@@ -374,13 +374,14 @@ impl Expander {
     /// 置き先の文脈に合わせて `Code` を文へ戻す（採番は本体と共有）。
     fn place(&self, code: &[CodeLine], ctx: Context) -> Result<Vec<Stmt>, String> {
         let mut names = code.iter().flat_map(|l| &l.pieces).filter_map(|p| if let CodePiece::Token(t) = p { Some(&t.token) } else { None });
-        let has_caret = names.clone().any(|t| *t == Token::Caret);
+        let has_info = names.clone().any(|t| *t == Token::Caret || t.is_name(REFLECT));
         let handle = self.interp.meta_prefix_handle();
         let before = handle.borrow();
         let mut modules = crate::module_names::ModuleNames::default();
-        if has_caret {
+        if has_info {
             before.iter().for_each(|st| modules.note(st));
         }
+        let own_reflect = has_info && (self.interp.meta_file().names.contains(REFLECT) || self.runtime_names.contains(REFLECT));
         // `import` した宣言のメタ情報から来た型と `Code` は、元のモジュールを隠れた別名を通して読む（metafn_env_plan.md D-14）
         let mut imports = self.home_imports.borrow_mut();
         while let Some(alias) = names.by_ref().find_map(|t| if let Token::Ident(n) = t { Some(n).filter(|n| crate::module_path::is_home_alias(n)) } else { None }) {
@@ -397,6 +398,7 @@ impl Expander {
             templates: templates.spellings(),
             methods: &self.mono.method_names,
             modules,
+            own_reflect,
             owner: self.owner.as_deref().filter(|_| ctx == Context::TypeBody),
         };
         code::code_to_stmts(code, ctx, Some(std::rc::Rc::clone(&self.node_counter)), Some(visible))

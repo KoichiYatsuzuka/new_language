@@ -274,7 +274,7 @@ impl Parser {
         }
     }
 
-    /// REPL の前のブロックの文が宣言・`import` したテンプレートとクラスの名前を足す（このブロックのトークンには無い）。
+    /// REPL の前のブロックの文が宣言・`import` したテンプレートとクラス、利用者の `reflect` を足す（このブロックのトークンには無い）。
     #[allow(dead_code)] // エディタ用 wasm は REPL を持たない
     pub fn add_known_templates(&mut self, previous: &[Stmt]) {
         crate::nested_templates::note_method_names(previous, &mut self.template_methods);
@@ -287,6 +287,9 @@ impl Parser {
             }
             each_declared_name(st, &mut |n, origin, _| {
                 use DeclOrigin::*;
+                if n == crate::token::REFLECT {
+                    self.set_own_reflect();
+                }
                 match origin {
                     Class | Trait | Protocol | Enum | NewType => {
                         self.known_classes.insert(n.to_string());
