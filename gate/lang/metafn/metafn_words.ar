@@ -1,0 +1,89 @@
+# metafn_words.ar — メタ関数の定義の語 `meta` / `pre` は予約語ではない（metafn_syntax_plan.md D-7）。
+#
+# 文の先頭で「名前と `(`」が続くときだけ定義と読み、変数・仮引数・フィールド・関数の名前には今までどおり使える。
+from ...lib.check import check_eq
+
+pre name_of(m: meta_function, suffix: str = "_twice") -> str:
+    return m.name + suffix
+
+pre body_of(m: meta_function) -> Code:
+    return code:
+        fn <! name_of(m) !>(let x: int) -> int:
+            return <! m.name !>(x) * 2
+
+fn inc(let x: int) -> int:
+    return x + 1
+
+# `code:` の中の `fn` は置くコードで、入れ子の関数ではない
+meta twice(m: meta_function) -> None:
+    quote body_of(m)
+
+twice(^inc)
+check_eq(inc_twice(1), 4, "a pure one gives the code, a placing one places it")
+
+# 戻り値の注釈は省ける。`pre` は文として呼んで、返った値を捨ててもよい（D-6）
+meta constant(name: str, value: int):
+    name_of(^inc)
+    let c = code:
+        let <! name !> = <! value !>
+    if value == 0:
+        quote c
+    quote c + code:
+        let <! name + "_big" !> = <! value * 2 !>
+
+constant("three", 3)
+constant("zero", 0)
+check_eq([three, three_big, zero], [3, 6, 0], "without a return annotation")
+
+# メタ関数の仮引数・変数の名前にも使える
+meta place(meta: str, let pre: int) -> None:
+    let word = meta + "_name"
+    quote code:
+        let <! word !> = <! pre !>
+
+place("a", 5)
+check_eq(a_name, 5, "names of parameters")
+
+# 置いたコードの中の定義
+pre numbered(m: meta_function, n: int) -> Code:
+    let name = code:
+        <! m.name + str(n) !>
+    return m.code().replace_name(m.name, name)
+
+meta define_all() -> None:
+    quote code:
+        pre one() -> int:
+            return 1
+
+        meta again(m: meta_function) -> None:
+            quote numbered(m, one())
+
+define_all()
+again(^inc)
+check_eq(inc1(1), 2, "placed definitions")
+
+# ここから、ただの名前
+fn meta(let x: int) -> int:
+    return x + 1
+
+fn use(let pre: int, let meta: int = 0) -> int:
+    return pre * 10 + meta
+
+class Holder:
+    let meta: int
+    mut pre: int
+
+    fn sum(self) -> int:
+        return self.meta + self.pre
+
+let pre = 3
+meta(1)
+check_eq([meta(1), pre], [2, 3], "a function and a variable")
+check_eq([use(1), use(pre=2, meta=3)], [10, 23], "parameters")
+
+mut h = Holder(1, 2)
+h.pre = 5
+check_eq([h.sum(), h.meta], [6, 1], "fields")
+
+let fs = [meta]
+check_eq(fs[0](4), 5, "an element of a list")

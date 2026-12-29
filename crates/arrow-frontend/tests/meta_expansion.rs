@@ -13,7 +13,7 @@
 //!    走らない。** `cd crates/arrow-frontend && cargo test` で実行すること。
 
 use arrow_frontend::analyze::analyze_json;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 fn diagnostics(source: &str) -> Vec<(String, String, Value)> {
     let raw = analyze_json(source, "test.ar");
@@ -164,6 +164,11 @@ fn a_metafunction_shows_its_signature() {
     assert_eq!(of("make")["signature"], "exprconst !fn make(let name: str, let n: int) -> None");
     assert_eq!(of("make")["bases"], serde_json::json!(["name", "n"]));
     assert_eq!(of("frag")["signature"], "exprconst fn frag() -> Code");
+    let v = types("meta make(name: str) -> None:\n    quote code:\n        pass\npre frag() -> Code:\n    return code:\n        pass\n").1;
+    let decls = v["symbols"].as_array().expect("symbols").clone();
+    let of = |name: &str| decls.iter().find(|d| d["name"] == name).expect("declared").clone();
+    assert_eq!((&of("make")["signature"], &of("make")["metafn"]), (&json!("meta make(let name: str) -> None"), &json!(true)));
+    assert_eq!((&of("frag")["signature"], &of("frag")["metafn"]), (&json!("pre frag() -> Code"), &json!(true)));
 }
 
 /// メタ関数の範囲（`metaFns`・7-2）は字句から取るので、構文のエラーがあっても出る。終わりは次の文の手前の行。
@@ -182,6 +187,7 @@ fn meta_fn_ranges_come_from_the_tokens() {
     assert_eq!(ranges("exprconst !fn a(m: meta_class) -> None:\n    let y =\nlet x = 1\n"), [(0, 0, 1)]);
     assert_eq!(ranges("exprconst !fn a(m: meta_class"), [(0, 0, -1)]);
     assert!(ranges("let exprconst_like = 1\n").is_empty());
+    assert_eq!(ranges("meta a(m: meta_class) -> None:\n    quote m.code()\n\npre b() -> int:\n    return 1\nmeta(1)\n"), [(0, 0, 2), (3, 0, 4)]);
 }
 
 /// 予約語の説明と、メタ関数の中だけの組み込み（7-2・7-3）。

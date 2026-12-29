@@ -245,9 +245,11 @@ fn root_name(e: &Expr) -> &str {
 
 /// メタ関数の定義 `def` を、名前 `name`・本体 `body` の普通の関数に写す（展開器もこの形で走らせる）。メタ関数でなければ `None`。
 ///
+/// 配置メタ関数の戻り値は、注釈を省いても `None`（値の `return` は静的なエラー・metafn_syntax_plan.md D-3）。
+///
 /// ⚠ 元のソース範囲は持たない。
 pub(super) fn as_fn(def: &Stmt, name: &str, body: Vec<Stmt>) -> Option<Stmt> {
-    let Stmt::MetaFnDef { params, return_type, .. } = def else { return None };
+    let Stmt::MetaFnDef { params, return_type, is_placing, .. } = def else { return None };
     Some(Stmt::FnDef {
         dep: None,
         src: None,
@@ -256,7 +258,7 @@ pub(super) fn as_fn(def: &Stmt, name: &str, body: Vec<Stmt>) -> Option<Stmt> {
         params: params.clone(),
         body,
         decorators: Vec::new(),
-        return_type: return_type.clone(),
+        return_type: return_type.clone().or_else(|| is_placing.then(|| "None".to_string())),
         is_static: false,
         is_class_method: false,
         is_abstract: false,

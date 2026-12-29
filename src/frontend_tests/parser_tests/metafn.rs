@@ -20,6 +20,57 @@ fn metafn_def_distinguishes_pure_and_placing() {
     assert_eq!(flags, vec![("pure".to_string(), false), ("place".to_string(), true)]);
 }
 
+/// `meta f(..)` が配置メタ関数、`pre f(..)` が純粋メタ関数の定義になること（metafn_syntax_plan.md 2-1）。
+#[test]
+fn meta_and_pre_define_metafunctions() {
+    use crate::ast::Stmt;
+    let stmts = parse("meta place(m: meta_class, n: int = 1) -> None:\n    quote m.code()\npre pure() -> int:\n    return 1\nfn f() -> None:\n    meta inner():\n        pass\n");
+    let Stmt::MetaFnDef { name, params, is_placing: true, .. } = &stmts[0] else { panic!("配置メタ関数を期待") };
+    assert_eq!((name.as_str(), params.len()), ("place", 2));
+    assert!(matches!(&stmts[1], Stmt::MetaFnDef { name, is_placing: false, .. } if name == "pure"));
+    // 関数の中の定義は、構文としては読む（展開器が止める）
+    assert!(matches!(&stmts[2], Stmt::FnDef { body, .. } if matches!(body[0], Stmt::MetaFnDef { .. })));
+}
+
+/// `meta` / `pre` は予約語ではない（metafn_syntax_plan.md D-7）。
+#[test]
+fn meta_and_pre_are_ordinary_names_elsewhere() {
+    use crate::ast::Stmt;
+    let src = "fn meta(let pre: int) -> int:\n    return pre\nlet pre = meta(1)\nmeta(pre)\nmut m = [meta]\nm[0](pre)\npre.x = 1\nclass C:\n    let meta: int\n    fn pre(self) -> int:\n        return self.meta\n";
+    assert!(parse(src).iter().all(|s| !matches!(s, Stmt::MetaFnDef { .. })));
+    // 名前の後に `(` の無い並びは、今までどおり誤り
+    assert!(parse_fails("meta f\n").contains("newline"));
+}
+
+/// メタ関数の中では関数を定義できない（metafn_syntax_plan.md D-2）。`code:` の中と、クラスのメソッドは関係ない。
+#[test]
+fn a_function_inside_a_metafunction_is_rejected() {
+    for def in ["fn g() -> int:", "gen g() -> int:", "pre g() -> int:", "meta g() -> None:", "exprconst fn g() -> int:", "@deco\n    fn g() -> int:"] {
+        for word in ["meta", "pre"] {
+            let err = parse_fails(&format!("{word} f() -> None:\n    {def}\n        return 1\n"));
+            assert!(err.contains("cannot be defined inside a metafunction"), "{word} / {def}: {err}");
+        }
+    }
+    parse("meta f() -> None:\n    quote code:\n        fn g() -> int:\n            return 1\nfn after() -> int:\n    fn inner() -> int:\n        return 1\n    return inner()\n");
+}
+
+/// `quote` は `meta` の中だけに書ける（metafn_syntax_plan.md D-3）。
+#[test]
+fn quote_is_only_for_meta() {
+    let err = parse_fails("pre f() -> Code:\n    if True:\n        quote code:\n            pass\n");
+    assert!(err.contains("`quote` can only be written in `meta`"), "{err}");
+    parse("meta f():\n    if True:\n        quote code:\n            pass\n");
+}
+
+/// 仮引数は変数として読む（`xs[0](1)` は添字の呼び出しで、型引数の並びではない）。
+#[test]
+fn parameters_of_the_new_words_are_variables() {
+    let call = |word: &str| format!("{word} f(xs: list[Any], i: int):\n    let a = xs[i](1)\n");
+    for word in ["meta", "pre"] {
+        assert!(!format!("{:?}", parse(&call(word))).contains("TemplateInstantiate"), "{word}");
+    }
+}
+
 /// ⚠ `code:` の中身は**パースされない**。本体の無い `if` のような未完の断片が書けることが要件。
 /// 行とインデント段数だけが取れていればよい。
 #[test]

@@ -1,0 +1,5 @@
+# 関数を返すメタ関数（装飾子ファクトリ）は書けない（metafn_syntax_plan.md D-2）。引数を取る装飾子は、対象の後に引数を並べる。
+pre repeat(times: int):
+    fn deco(m: meta_function) -> None:   # expect: parse - "a function cannot be defined inside a metafunction"
+        return None
+    return deco

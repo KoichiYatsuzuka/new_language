@@ -12,5 +12,5 @@ fn logged(let f: function[int]->int) -> function[int]->int:
     return f
 
 @also
-fn local(let x: int) -> int:
+fn here(let x: int) -> int:
     return x

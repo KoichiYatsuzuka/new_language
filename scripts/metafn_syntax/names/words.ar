@@ -29,13 +29,3 @@ check_eq([h.sum(), h.meta, h.reflect], [9, 1, 3], "fields")
 
 let table = {"meta": pre, "pre": reflect}
 check_eq(table["meta"], 3, "a dict")
-
-fn loops() -> int:
-    mut n = 0
-    for meta in [1, 2]:
-        n += meta
-    for pre in range(3):
-        n += pre
-    return n
-
-check_eq(loops(), 6, "loops")

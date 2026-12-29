@@ -1,0 +1,4 @@
+# `quote` は `meta` の中だけに書ける（metafn_syntax_plan.md D-3）
+pre body() -> Code:
+    quote code:   # expect: parse - "`quote` can only be written in `meta`"
+        let x = 1

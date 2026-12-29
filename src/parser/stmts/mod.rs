@@ -33,5 +33,6 @@ mod control_flow;
 mod assignment;
 mod functions;
 mod definitions;
-// メタ関数（`exprconst fn` / `!fn` / `code:` / `quote`）の解析。
+// メタ関数（`meta` / `pre` / `code:` / `quote`）の解析。
 mod metafn;
+pub(crate) use metafn::meta_def_at;

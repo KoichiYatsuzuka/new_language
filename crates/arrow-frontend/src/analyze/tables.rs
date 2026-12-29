@@ -34,11 +34,9 @@ pub(super) fn tokens_json(cols: &Utf16Cols, token_spans: &[EditorTokenSpan]) -> 
 /// 構文のエラーがあっても出せるように、AST ではなく字句から取る。終わりは、次の文の手前まで（後ろの空行を含む）。
 pub(super) fn meta_fns_json(cols: &Utf16Cols, tokens: &[Spanned]) -> Vec<Value> {
     let is = |i: usize, t: Token| tokens.get(i).is_some_and(|s| s.token == t);
+    let old = |i: usize| is(i, Token::ExprConst) && (is(i + 1, Token::Fn) || is(i + 1, Token::Bang) && is(i + 2, Token::Fn));
     let mut out = Vec::new();
-    for (i, head) in tokens.iter().enumerate().filter(|(_, s)| s.token == Token::ExprConst) {
-        if !(is(i + 1, Token::Fn) || is(i + 1, Token::Bang) && is(i + 2, Token::Fn)) {
-            continue;
-        }
+    for (i, head) in tokens.iter().enumerate().filter(|(i, _)| old(*i) || crate::parser::meta_def_at(tokens, *i)) {
         let mut depth = 0usize;
         let mut rest = tokens[i..].iter().skip_while(|s| s.token != Token::Newline).skip(1);
         let next = rest.find(|s| {
@@ -76,8 +74,8 @@ pub(super) fn symbols_json(cols: &Utf16Cols, index: &EditorIndex, bound: &HashMa
                 "typeAnn": d.type_ann,
                 "inferred": inferred,
                 "signature": d.signature,
-                // メタ関数（`!` の後に書ける・`^` は付けられない）。パーサはメタ関数のシグネチャだけを `exprconst` で始める
-                "metafn": d.signature.as_deref().is_some_and(|s| s.starts_with("exprconst ")),
+                // メタ関数（装飾子に書ける）。パーサはメタ関数のシグネチャだけをこの語で始める
+                "metafn": d.signature.as_deref().is_some_and(|s| ["meta ", "pre ", "exprconst "].iter().any(|w| s.starts_with(w))),
                 "doc": d.doc,
                 "access": d.access,
                 "container": d.container,

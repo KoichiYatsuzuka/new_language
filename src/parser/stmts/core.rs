@@ -241,6 +241,7 @@ impl Parser {
     /// `@装飾子` の行と、それに続く `fn` / `class` を読む。
     fn parse_decorated_def(&mut self) -> Result<Stmt, String> {
         let decorators = self.parse_decorators()?;
+        super::metafn::reject_nested_fn(self)?;
         match self.current().clone() {
             Token::Fn => self.parse_fn_def_decorated(decorators),
             Token::Class if self.block_depth > 0 && self.metafn_depth == 0 => Err(self.nested_definition_error()),
@@ -271,6 +272,7 @@ impl Parser {
     }
 
     fn parse_stmt_inner(&mut self) -> Result<Stmt, String> {
+        super::metafn::reject_nested_fn(self)?;
         match self.current().clone() {
             // `let 変数名 [: 型] = 式` — イミュータブル変数宣言
             // `let x, mut y, _ = expr` — タプルアンパック宣言
@@ -446,6 +448,7 @@ impl Parser {
                 self.note_imported_names(&st);
                 Ok(st)
             }
+            Token::Ident(_) if super::meta_def_at(&self.tokens, self.pos) => self.parse_meta_fn_def(),
             Token::Ident(_) if self.at_tag_def() => self.parse_tag_def(),
             Token::Ident(_) => self.parse_ident_stmt(),
             Token::SelfType => self.parse_self_type_stmt(),

@@ -25,7 +25,10 @@ fn an_unfinished_line_is_not_an_error() {
     ] {
         assert_eq!(line(part, false, false), None, "{part}");
     }
-    for header in ["if x:", "elif x:", "else:", "except ValueError as e:", "finally:", "case 1:", "is int:", "public:", "class C(Unknown):", "@deco", "!deco"] {
+    for header in [
+        "if x:", "elif x:", "else:", "except ValueError as e:", "finally:", "case 1:", "is int:", "public:", "class C(Unknown):", "@deco", "!deco",
+        "meta f(m: meta_class) -> None:", "pre f():", "quote c", "code:",
+    ] {
         assert_eq!(line(header, false, true), None, "{header}");
     }
     // 行のまま置くなら、行の終わりで終わっていなければならない

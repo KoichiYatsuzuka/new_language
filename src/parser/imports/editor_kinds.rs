@@ -124,7 +124,9 @@ fn describe(st: &Stmt, origin: DeclOrigin, name: &str, depth: usize) -> Option<I
             let (keyword, params, dep, ret, body) = match st {
                 Stmt::FnDef { params, dep, return_type, body, .. } => ("fn", params, dep.as_deref(), return_type, Some(body)),
                 Stmt::GenDef { params, yield_type, body, .. } => ("gen", params, None, yield_type, Some(body)),
-                Stmt::MetaFnDef { params, return_type, .. } => ("exprconst fn", params, None, return_type, None),
+                Stmt::MetaFnDef { params, return_type, is_placing, .. } => {
+                    (if *is_placing { "meta" } else { "pre" }, params, None, return_type, None)
+                }
                 // 関数を束縛する文はこの 3 つだけ（`decl_names`）。それ以外は種類だけ写す。
                 _ => return Some(v),
             };

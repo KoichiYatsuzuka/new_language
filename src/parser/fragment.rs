@@ -16,7 +16,7 @@ const LINES: [&str; 12] = [
     "fn f():\n    for i in x:\n        ",
     "class C:\n    fn m(self):\n        for i in x:\n            ",
     "protocol P:\n    fn m(self) -> int:\n        ",
-    "exprconst !fn f():\n    ",
+    "meta f():\n    ",
     "",
     "class C:\n    ",
     "trait T:\n    ",

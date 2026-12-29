@@ -65,7 +65,7 @@
 
 | # | 内容 |
 |---|---|
-| 2-1 | `meta f(..)` / `pre f(..)` の定義（`parser/stmts/metafn.rs`・`core.rs`）。D-2・D-3 のエラーは新しい語の定義にだけ掛ける。仮引数の名前を集める走査（`scan_variable_names`）と `code:` の行の検査（`parser/fragment.rs`）も新しい語を読む |
+| ✅ 2-1 | `meta f(..)` / `pre f(..)` の定義（`parser/stmts/metafn.rs`・`core.rs`）。D-2・D-3 のエラーは新しい語の定義にだけ掛ける。仮引数の名前を集める走査（`scan_variable_names`）と `code:` の行の検査（`parser/fragment.rs`）も新しい語を読む |
 | 2-2 | `reflect(..)`。`^` と同じ読み方（`[int]` は型引数・`<\|3\|>`・モジュールを通した名前）を共有する。置いたコードの中の `reflect` も見る（`meta_expand/mod.rs` の `place`） |
 | 2-3 | `@` を、クラスのメンバー・変数の束縛・`enum`・`new_type`・`gen` の前にも書けるようにする。`@[a, b]` を読む |
 | 2-4 | 展開器で `@` をメタ関数と実行時の装飾子に振り分ける（D-5・D-9・D-10）。`@checked` だけのファイルも展開に入れる（`mentions_meta`）。同じファイルの `checked` という `meta` を優先する |

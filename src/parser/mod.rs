@@ -32,6 +32,7 @@ pub(crate) struct AliasEntry {
 }
 
 mod stmts;
+pub(crate) use stmts::meta_def_at;
 // import の解析とモジュールの読み込み（パース時に import 先を探して読み、`Stmt::Import::body` に持たせる）。
 // ⚠ VS Code 拡張（`editor`・wasm）も**同じもの**を使う（editor_import_resolution_plan.md 3-2）。違うのは
 //   ファイルの読み方（`crate::import_fs`）と、実行時のためだけの処理（`rs` の `cargo build`・`.arc` の DLL の
@@ -90,6 +91,9 @@ pub struct Parser {
     /// メタ関数の本体に入ると増える。`^`（メタ情報演算子）が書ける文脈の片方
     /// （設計書 §1.5 / タスク 1-3）。
     pub(crate) metafn_depth: usize,
+    /// `meta` / `pre` で書いたメタ関数の本体の中なら、`meta`（真）か `pre`（偽）か。関数の定義は書けず、`quote` は `meta` にだけ書ける
+    /// （metafn_syntax_plan.md D-2・D-3）。
+    metafn_placing: Option<bool>,
     /// 入れ子のブロック（関数・`if` / `for` などの本体・クラス本体）の深さ（フェーズ10 10-16）。
     /// 0 のときだけ `class` / `trait` / `protocol` / `new_type` / `import` を書ける。
     pub(crate) block_depth: usize,
@@ -259,6 +263,7 @@ impl Parser {
             class_or_trait_depth: 0,
             self_value: false,
             metafn_depth: 0,
+            metafn_placing: None,
             block_depth: 0,
             call_arg_depth: 0,
             known_new_types: HashSet::new(),

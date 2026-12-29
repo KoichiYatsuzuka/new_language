@@ -83,8 +83,8 @@ impl Parser {
                         j += 1;
                     }
                 }
-                // `fn name[..](params)`: 名前は変数でない。`(` の直下の `名前:` / `名前,` / `名前)` は仮引数
-                Token::Fn | Token::Gen => {
+                // `fn name[..](params)`・`meta name(params)`: 名前は変数でない。`(` の直下の `名前:` / `名前,` / `名前)` は仮引数
+                word if matches!(word, Token::Fn | Token::Gen) || super::meta_def_at(tokens, i) => {
                     if let Some(Token::Ident(n)) = tok(i + 1) {
                         not_vars.insert(n.clone());
                     }
