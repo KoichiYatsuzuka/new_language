@@ -1,4 +1,4 @@
-# import したクラスのフィールドに `!delegate`: 既定値・条件・型・`gen` は元の宣言のとおり（metafn_env_plan.md D-14・2026-12-29）
+# import したクラスのフィールドに `@delegate`: 既定値・条件・型・`gen` は元の宣言のとおり（metafn_env_plan.md D-14・2026-12-29）
 from ....lib.check import check_eq
 from std_lib.class_tools import delegate
 from .imported_mods.parts import Engine, new_key
@@ -6,11 +6,11 @@ import .imported_mods.parts as p
 
 class Car:
     let name: str
-    !delegate
+    @delegate
     mut engine: Engine
 
 class Boat:
-    !delegate
+    @delegate
     mut engine: p.Engine
 
 mut c = Car("ann", Engine(1, new_key(7)))

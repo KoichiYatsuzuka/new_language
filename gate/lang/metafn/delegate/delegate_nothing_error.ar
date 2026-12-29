@@ -6,5 +6,5 @@ class Point:
     let x: int
 
 class Holder:
-    !delegate
+    @delegate
     let p: Point

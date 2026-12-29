@@ -1,32 +1,32 @@
 # metafn.ar — メタ関数と値テンプレート・前提条件（dependent_types_plan.md 2 節の後半）
 #
-# `^` の `.type` が値テンプレートを残すこと: metafn_type_lengths.ar。`code:` の中には `<| |>` をそのまま書け、中へ値を差し込める。
+# `reflect(..)` の `.type` が値テンプレートを残すこと: metafn_type_lengths.ar。`code:` の中には `<| |>` をそのまま書け、中へ値を差し込める。
 # 仮引数を読む `.value_params`: metafn_value_params.ar
 # 禁止の形: metafn_error.ar / metafn_value_error.ar / metafn_condition_error.ar
 from ...lib.check import check_eq
 
-exprconst !fn keep_as_is(m: Union[meta_function, meta_class]) -> None:
+meta keep_as_is(m: Union[meta_function, meta_class]) -> None:
     quote m.code()
 
-exprconst !fn length_of_first(m: meta_class) -> None:
+meta length_of_first(m: meta_class) -> None:
     let t = m.fields[0].type
     let name = m.name + "_length"
     quote code:
         fn <! name !><|N: int|>(let x: <! t !>) -> int:
             return len(x)
 
-exprconst !fn zeros_named(name: str, n: int) -> None:
+meta zeros_named(name: str, n: int) -> None:
     quote code:
         let <! name !> = zeros<|<! n !>|>()
 
 fn zeros<|N: int|>() {N >= 0} -> list[int]<|N|>:
     return [0 for i in range(N)]
 
-!keep_as_is
+@keep_as_is
 fn last<|N: int|>(let xs: list[int]<|N|>) {N > 0} -> int:
     return xs[N - 1]
 
-!keep_as_is
+@keep_as_is
 class V<|N: int|>:
     let x: list[int]<|N|>
 
@@ -37,7 +37,7 @@ check_eq(last([1, 2]), 2, "a decorated function")
 check_eq(V([1, 2]).at(1), 2, "a decorated class")
 
 # `.type` は `list[int]<|N|>`: 置いた関数の `N` を読む
-length_of_first(^V)
+length_of_first(reflect(V))
 check_eq(V_length([1, 2, 3, 4]), 4, "a field type in a function with its own N")
 
 zeros_named("seven", 7)

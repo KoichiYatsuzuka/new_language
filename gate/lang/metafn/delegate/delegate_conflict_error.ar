@@ -13,7 +13,7 @@ class B:
         return self.y
 
 class Both:
-    !delegate
+    @delegate
     let a: A
-    !delegate
+    @delegate
     let b: B

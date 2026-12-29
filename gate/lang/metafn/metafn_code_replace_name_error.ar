@@ -1,5 +1,5 @@
 # metafn_code_replace_name_error.ar — `.replace_name` の誤った引数（metafn_env_plan.md 6-4・2026-12-29）
-exprconst !fn wrong() -> None:
+meta wrong() -> None:
     let c = code:
         a + 1
     let d = c.replace_name("a", "b")          # expect: static CallArgTypeMismatch

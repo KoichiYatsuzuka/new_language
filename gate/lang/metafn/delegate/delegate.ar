@@ -1,4 +1,4 @@
-# delegate.ar — `std_lib.class_tools` の フィールドに付ける `!delegate`: フィールドの持つメソッドを自分のメソッドとして足す
+# delegate.ar — `std_lib.class_tools` の フィールドに付ける `@delegate`: フィールドの持つメソッドを自分のメソッドとして足す
 # （metafn_env_plan.md 6-4・2026-12-29）
 #
 # 仮引数の写し: delegate_params.ar ／ テンプレートと条件: delegate_conditions.ar ／ 禁止の形: delegate_*_error.ar
@@ -31,7 +31,7 @@ class Engine(Loud):
 
 class Car:
     let name: str
-    !delegate
+    @delegate
     mut engine: Engine
     fn label(self) -> str:
         return self.name
@@ -47,17 +47,17 @@ check_eq([x for x in c.own_gen()], [2], "the class's own generator stays")
 check_eq([c.show(1), c.show("a")], ["int", "str"], "overloads")
 check_eq(c.shout(), "loud", "a method that the field's class inherits from a trait")
 
-exprconst !fn has(name: str, m: meta_class) -> None:
+meta has(name: str, m: meta_class) -> None:
     quote code:
         let <! name !> = [<! m.has_method("rev") !>, <! m.has_method("speed") !>, <! m.has_method("__len__") !>]
 
 # 特殊メソッドは、`special=True` のときだけ中継する
 class Tank:
-    !delegate(special=True)
+    @delegate(special=True)
     mut engine: Engine
 
-has("of_car", ^Car)
-has("of_tank", ^Tank)
+has("of_car", reflect(Car))
+has("of_tank", reflect(Tank))
 check_eq([of_car, of_tank], [[True, True, False], [True, True, True]], "special methods")
 check_eq(len(Tank(Engine(4))), 4, "a special method")
 
@@ -67,7 +67,7 @@ class Hidden:
         self.rev(1)
         return self.speed()
     private:
-    !delegate
+    @delegate
     mut engine: Engine
 
 mut h = Hidden(Engine(2))
@@ -75,10 +75,10 @@ check_eq(h.run(), 3, "a private field")
 
 # `let` のフィールドでは、`mut self` のメソッドを中継しない（呼べないため）
 class Fixed:
-    !delegate
+    @delegate
     let engine: Engine
 
-has("of_fixed", ^Fixed)
+has("of_fixed", reflect(Fixed))
 check_eq(of_fixed, [False, True, False], "`mut self` methods of a `let` field")
 
 # 2 つの中継を並べる
@@ -88,9 +88,9 @@ class Radio:
         return self.station
 
 class Truck:
-    !delegate
+    @delegate
     mut engine: Engine
-    !delegate
+    @delegate
     let radio: Radio
 
 mut t = Truck(Engine(1), Radio("fm"))
@@ -103,11 +103,11 @@ trait Drive:
         ...
 
 class Bus(Drive):
-    !delegate
+    @delegate
     mut engine: Engine
 
 trait Powered:
-    !delegate
+    @delegate
     mut engine: Engine
 
 class Boat(Powered):

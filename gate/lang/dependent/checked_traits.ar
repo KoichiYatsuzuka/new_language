@@ -1,14 +1,14 @@
-# checked_traits.ar — trait のメソッドに付けた `!checked`（本体の無いメソッドにも付けられ、実装の側を呼ぶ）
+# checked_traits.ar — trait のメソッドに付けた `@checked`（本体の無いメソッドにも付けられ、実装の側を呼ぶ）
 from ...lib.check import check_eq
 
 trait Vector<|N: int|>:
-    !checked
+    @checked
     fn at(let self, let i: int) {0 <= i and i < self.N} -> int:
         ...
-    !checked
+    @checked
     fn first(let self, let k: int) {k >= 0 and self.N > k} -> int:
         return self.at(0) + k
-    !checked
+    @checked
     fn same(let self, let xs: list[int]<|N|>) -> int:
         return len(xs)
 
@@ -16,29 +16,29 @@ class V3(Vector<|3|>):
     let xs: list[int]
     fn at(let self, let i: int) {0 <= i and i < self.N} -> int:
         return self.xs[i]
-    !checked
+    @checked
     fn mine(let self, let ys: list[int]<|self.N|>) -> int:
         return ys[2]
 
 class Vn<|N: int|>(Vector<|N|>):
     let xs: list[int]<|N|>
-    !checked
+    @checked
     fn at(let self, let i: int) {0 <= i and i < self.N} -> int:
         return self.xs[i] * 10
 
-!checked
+@checked
 fn get(let v: Vector, let i: int) {0 <= i and i < v.N} -> int:
     return v.at(i)
 
-!checked
+@checked
 fn both(let v: Vector<|3|>) -> int:
     return v.at(2)
 
-# 実装するクラスは `!checked` を付けなくてよい・条件に値テンプレートが無い trait
+# 実装するクラスは `@checked` を付けなくてよい・条件に値テンプレートが無い trait
 trait Plain:
     fn at(let self, let i: int) {0 <= i} -> int:
         ...
-    !checked
+    @checked
     fn jump(let self, let k: int) {k >= 0} -> int:
         return self.at(k) + 1
 

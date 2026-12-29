@@ -1,16 +1,16 @@
 # metafn_together_same_name_error.ar — 同時適用した 2 つの装飾子が、クラスに同じ名前を足す（metafn_env_plan.md 5-3）
 # expect-file: expand MetaError "`!one` and `!two` both add 'clash' to 'P'"
-exprconst !fn one(m: meta_class) -> None:
+meta one(m: meta_class) -> None:
     let add = code:
         fn clash(self) -> int:
             return 1
     quote m.code() + add.indent()
 
-exprconst !fn two(m: meta_class) -> None:
+meta two(m: meta_class) -> None:
     let add = code:
         let clash: int
     quote m.code() + add.indent()
 
-![one, two]
+@[one, two]
 class P:
     let x: int

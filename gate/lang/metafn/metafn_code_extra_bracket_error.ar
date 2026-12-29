@@ -1,5 +1,5 @@
 # `code:` の中の、開き括弧の無い閉じ括弧（open_bugs.md #5・2026-12-28）
 # 括弧は 1 つの `code:` の中で閉じるので、ほかの断片とつないでも正しくならない。
-exprconst !fn never_called(m: meta_class) -> None:
+meta never_called(m: meta_class) -> None:
     quote code:
         foo(1))   # expect: parse - "`)` has no matching `(` in this `code:` block"

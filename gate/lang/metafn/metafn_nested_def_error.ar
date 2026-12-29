@@ -14,7 +14,7 @@
 # expect-file: expand MetaError "MetaError: metafunction 'make_greeting' is defined inside fu"
 
 fn outer() -> None:
-    exprconst !fn make_greeting() -> None:
+    meta make_greeting() -> None:
         quote code:
             print("hello")
     print("outer")

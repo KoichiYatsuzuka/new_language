@@ -21,11 +21,11 @@ fn last<|N: int|>(let xs: list[int]<|N|>) {N > 0} -> int:
 fn named(let self_: int, let base: int) -> int:
     return self_ - base
 
-exprconst !fn read_all() -> None:
-    let row = (^Row).methods[0].preconditions
-    let sized = (^V).methods[0].preconditions
-    let fixed = (^V<|3|>).methods[0].preconditions
-    let of_last = (^last).preconditions
+meta read_all() -> None:
+    let row = reflect(Row).methods[0].preconditions
+    let sized = reflect(V).methods[0].preconditions
+    let fixed = reflect(V<|3|>).methods[0].preconditions
+    let of_last = reflect(last).preconditions
     # 属性の名前（`.base`）と、名前つき引数の名前（`base=`）は変えない
     let line = code:
         named(base, base=base) + r.base
@@ -48,7 +48,7 @@ exprconst !fn read_all() -> None:
             return <! of_last[0] !>
         fn replaced(let r: Row) -> int:
             return <! line.replace_name("base", ten) !>
-        let counts = [<! len(row) !>, <! len((^plain).preconditions) !>]
+        let counts = [<! len(row) !>, <! len(reflect(plain).preconditions) !>]
         let untouched = <! one.replace_name("base", ten) !>
 
 read_all()

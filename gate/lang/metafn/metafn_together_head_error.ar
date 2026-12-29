@@ -7,11 +7,11 @@ trait B:
     fn b(self) -> int:
         return 2
 
-exprconst !fn based(m: meta_class, name: str) -> None:
+meta based(m: meta_class, name: str) -> None:
     quote code:
         class <! m.name !>(<! name !>):
             let x: int
 
-![based("A"), based("B")]
+@[based("A"), based("B")]
 class P:
     let x: int

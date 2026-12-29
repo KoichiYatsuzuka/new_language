@@ -1,13 +1,13 @@
 # metafn_projection_error.ar — 種別と噛み合わない射影はエラー（設計書 D12 / タスク 4-1 / 3-9）。
 #
-# `^` の射影は対象の種別ごとに決まっている（§1.5 / 参考B）:
+# `reflect(..)` の射影は対象の種別ごとに決まっている（§1.5 / 参考B）:
 #
 #   関数       … .params / .return_type / .is_static / .decorators …
 #   クラス     … .fields / .methods / .bases / .template_params / .has_field() …
 #   フィールド … .type / .mutable / .has_default
 #   共通       … .name / .kind / .declared_at / .code()
 #
-# ⚠⚠ **空のリストを返さない。** `^関数.fields` が `[]` を返すと「フィールドが 0 個」と
+# ⚠⚠ **空のリストを返さない。** `reflect(関数).fields` が `[]` を返すと「フィールドが 0 個」と
 #   読めてしまい、取り違えが黙って通る。⇒ エラーにして、何を書いたら合うのかまで言う。
 # ⚠ **どの射影が**合わなかったかも言う。メタ関数の中に射影が幾つもあると、
 #   どれが間違いか分からないため（3-9）。
@@ -22,9 +22,9 @@
 fn helper(x: int) -> int:
     return x
 
-exprconst !fn first_field(m: meta_function) -> None:
+meta first_field(m: meta_function) -> None:
     let n = m.fields[0].name   # expect: static NoSuchMember
     quote code:
         let <! n !> = 1
 
-first_field(^helper)
+first_field(reflect(helper))

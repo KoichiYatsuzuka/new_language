@@ -1,10 +1,10 @@
 # metafn_together_target_error.ar — 同時適用の装飾子の、対象の種別が合わない（metafn_env_plan.md 5-3）
-exprconst !fn for_class(m: meta_class) -> None:
+meta for_class(m: meta_class) -> None:
     quote m.code()
 
-exprconst !fn for_function(m: meta_function) -> None:
+meta for_function(m: meta_function) -> None:
     quote m.code()
 
-![for_function, for_class]   # expect: static MetaDecoratorTarget
+@[for_function, for_class]   # expect: static MetaDecoratorTarget
 fn f() -> int:
     return 1

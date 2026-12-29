@@ -20,7 +20,7 @@
 
 let runtime_v = 5
 
-exprconst !fn choose() -> None:
+meta choose() -> None:
     # ⚠ ここが不正。`runtime_v` は実行時の変数。
     if runtime_v > 3:  # expect: static RuntimeNameInMetafunction
         quote code:

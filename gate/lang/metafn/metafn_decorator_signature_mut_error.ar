@@ -1,14 +1,14 @@
-# metafn_decorator_signature_mut_error.ar — `!装飾子` で、`let` の仮引数を `mut` に変えるのは、展開時のエラー（open_bugs.md の #72・利用者の決定 2026-12-26）
+# metafn_decorator_signature_mut_error.ar — `@装飾子` で、`let` の仮引数を `mut` に変えるのは、展開時のエラー（open_bugs.md の #72・利用者の決定 2026-12-26）
 #
 # 対になる正常系: metafn_decorator_signature.ar
 # expect-file: expand MetaError "MetaError: decorator '!as_text' changes the signature: it replaces `fn count(let xs: list[int]) -> int` with `fn count(mut xs: list[int]) -> int`"
 
-exprconst !fn as_text(m: meta_function) -> None:
+meta as_text(m: meta_function) -> None:
     quote code:
         fn <! m.name !>(mut xs: list[int]) -> int:
             xs.append(1)
             return len(xs)
 
-!as_text
+@as_text
 fn count(let xs: list[int]) -> int:
     return len(xs)

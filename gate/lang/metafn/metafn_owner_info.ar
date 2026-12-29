@@ -24,7 +24,7 @@ class V<|N: int|>:
     fn at(self, let i: int) {0 <= i and i < N} -> int:
         return self.xs[i]
 
-exprconst fn described(t: meta_member, is_enum: bool = False) -> str:
+pre described(t: meta_member, is_enum: bool = False) -> str:
     let info = t.type.class_info
     if info is None:
         return t.name + ": none"
@@ -38,7 +38,7 @@ exprconst fn described(t: meta_member, is_enum: bool = False) -> str:
             out += "->" + rt.name
     return out
 
-exprconst !fn show(m: meta_member, is_enum: bool = False) -> None:
+meta show(m: meta_member, is_enum: bool = False) -> None:
     let owner = m.owner
     # メンバーの装飾子の中の `.owner` は、書いたままのクラス（ほかの装飾子が足すものは入らない）
     let text = owner.name + "." + described(m, is_enum) + " | " + "+".join([f.name for f in owner.fields]) + " | " + "+".join([f.name for f in owner.methods])
@@ -47,19 +47,19 @@ exprconst !fn show(m: meta_member, is_enum: bool = False) -> None:
             return <! literal(text) !>
 
 class Whole<|M: int|>:
-    !show
+    @show
     let part: Part
-    !show
+    @show
     let box: Box[int]
-    !show
+    @show
     let v: V<|3|>
-    !show
+    @show
     let count: int
     fn own(self) -> int:
         return self.count
 
 trait Holder:
-    !show(is_enum=True)
+    @show(is_enum=True)
     let mode: Mode
     fn hold(self) -> int:
         return 1
@@ -78,7 +78,7 @@ check_eq(w.about_count(), "Whole.count: none | part+box+v+count | own", "a built
 check_eq(Held(Mode.Fast, Tag("t", 1)).about_mode(), "Holder.mode: Mode Fast+Slow | mode | hold", "an enum field of a trait")
 
 # 値テンプレートは、書いたままの式で入る（`V<|M|>` の条件は `M` を使う）
-exprconst !fn conditions(m: meta_member) -> None:
+meta conditions(m: meta_member) -> None:
     let info = m.type.class_info
     if info is None:
         compile_error("no class")
@@ -88,12 +88,12 @@ exprconst !fn conditions(m: meta_member) -> None:
             return self.<! m.name !>.at(i)
 
 class Uses<|M: int|>:
-    !conditions
+    @conditions
     let v: V<|M|>
 
 check_eq(Uses<|2|>(V<|2|>([1, 2])).at(1), 2, "the values of the type")
 
-# `^クラス` から読んだフィールドも同じ。前に宣言していないクラスは `None`。import した型は、このファイルの型と同じに読める（D-14）
+# `reflect(クラス)` から読んだフィールドも同じ。前に宣言していないクラスは `None`。import した型は、このファイルの型と同じに読める（D-14）
 class Later:
     let a: Next
     let b: Imported
@@ -102,10 +102,10 @@ class Later:
 class Next:
     let x: int
 
-exprconst !fn of_fields(m: meta_class) -> None:
+meta of_fields(m: meta_class) -> None:
     let texts = [described(f, f.name == "b") + " in " + f.owner.name for f in m.fields]
     quote code:
         let found = <! literal(" / ".join(texts)) !>
 
-of_fields(^Later)
-check_eq(found, "a: Next in Later / b: Shade Dark+Light in Later / c: Part size->int in Later", "fields of `^`")
+of_fields(reflect(Later))
+check_eq(found, "a: Next in Later / b: Shade Dark+Light in Later / c: Part size->int in Later", "fields of `reflect(..)`")

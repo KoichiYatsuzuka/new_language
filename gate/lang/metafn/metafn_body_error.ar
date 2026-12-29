@@ -2,66 +2,66 @@
 # 以前は本体を検査せず、呼んで初めて（多くは分かりにくい `MetaError` で）止まった。
 mut counter = 0
 
-exprconst !fn var_type(m: meta_class) -> None:
+meta var_type(m: meta_class) -> None:
     let x: int = "abc"                    # expect: static VarTypeMismatch
     quote m.code()
 
-exprconst !fn projection_type(m: meta_class) -> None:
+meta projection_type(m: meta_class) -> None:
     let q: str = m.fields                 # expect: static VarTypeMismatch
     quote m.code()
 
-exprconst !fn undefined(m: meta_class) -> None:
+meta undefined(m: meta_class) -> None:
     let y = undefined_name + 1            # expect: static UndefinedName
     quote m.code()
 
-exprconst !fn runtime_value(m: meta_class) -> None:
+meta runtime_value(m: meta_class) -> None:
     let c = counter                       # expect: static RuntimeNameInMetafunction
     quote m.code()
 
-exprconst !fn no_projection(m: meta_class) -> None:
+meta no_projection(m: meta_class) -> None:
     let z = m.no_such                     # expect: static NoSuchMember
     quote m.code()
 
-exprconst !fn wrong_kind(m: meta_function) -> None:
+meta wrong_kind(m: meta_function) -> None:
     let z = m.fields                      # expect: static NoSuchMember
     quote m.code()
 
-exprconst !fn element(m: meta_class) -> None:
+meta element(m: meta_class) -> None:
     for f in m.fields:
         print(f.nope)                     # expect: static NoSuchMember
     quote m.code()
 
-exprconst !fn param_element(m: meta_function) -> None:
+meta param_element(m: meta_function) -> None:
     for p in m.params:
         print(p.nope)                     # expect: static NoSuchMember
     quote m.code()
 
-exprconst !fn method_arg(m: meta_class) -> None:
+meta method_arg(m: meta_class) -> None:
     print(m.has_field(3))                 # expect: static CallArgTypeMismatch
     quote m.code()
 
-exprconst !fn code_method(m: meta_class) -> None:
+meta code_method(m: meta_class) -> None:
     quote m.code().indnt()                # expect: static NoSuchMember
 
-exprconst !fn code_operand(m: meta_class) -> None:
+meta code_operand(m: meta_class) -> None:
     quote m.code() + 1                    # expect: static IncompatibleBinOp
 
-exprconst fn pure(n: int) -> Code:
+pre pure(n: int) -> Code:
     return n                              # expect: static ReturnTypeMismatch
 
-exprconst !fn wrong_call(m: meta_class) -> None:
+meta wrong_call(m: meta_class) -> None:
     let c = pure("a")                     # expect: static CallArgTypeMismatch
     quote m.code()
 
 # 仮引数の型は必須（2-5）。引数を取る装飾子の、対象の仮引数も
-exprconst !fn untyped(m) -> None:         # expect: static MissingParamTypeAnn
+meta untyped(m) -> None:         # expect: static MissingParamTypeAnn
     quote m.code()
 
-exprconst !fn untyped_target(m, times: int) -> None:   # expect: static MissingParamTypeAnn
+meta untyped_target(m, times: int) -> None:   # expect: static MissingParamTypeAnn
     quote m.code()
 
 # 複数の種別を受けるなら、全部の種別が持つ名前だけ読める
-exprconst !fn either(m: Union[meta_class, meta_function]) -> None:
+meta either(m: Union[meta_class, meta_function]) -> None:
     print(m.fields)                       # expect: static MetaMemberNotInAll
     if m.kind == "meta_class":
         print(m.params)                   # expect: static NoSuchMember
@@ -69,12 +69,12 @@ exprconst !fn either(m: Union[meta_class, meta_function]) -> None:
         print(m.fields)                   # expect: static NoSuchMember
     quote m.code()
 
-exprconst !fn sized(m: meta_class) -> None:
+meta sized(m: meta_class) -> None:
     print(len(m))                         # expect: static NotSized
     print(len(m.code()))                  # expect: static NotSized
     quote m.code()
 
-exprconst !fn fine(m: meta_class) -> None:
+meta fine(m: meta_class) -> None:
     let n: int = len(m.fields)
     let first: str = m.fields[0].name
     let t = list[m.fields[0].type]

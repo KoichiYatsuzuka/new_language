@@ -1,7 +1,7 @@
 # 仮引数をそのまま渡す引数の並び `.args` / `.kwargs`（metafn_env_plan.md 6-3・D-12・2026-12-29）
 from ...lib.check import check_eq
 
-exprconst !fn relays(m: meta_function) -> None:
+meta relays(m: meta_function) -> None:
     quote code:
         fn <! m.name + "_by_order" !>(let a: int, mut b: list[int], let c: int = 3, let ...: int) -> int:
             return <! m.name !>(<! m.args !>)
@@ -15,7 +15,7 @@ fn total(let a: int, mut b: list[int], let c: int = 3, let ...: int) -> int:
         n += sum(local::args)
     return n
 
-relays(^total)
+relays(reflect(total))
 mut xs: list[int] = []
 check_eq([total_by_order(1, xs), total_by_order(2, xs, 5, ... = 1, 2)], [130, 253], "in order")
 check_eq([total_by_name(3, xs), total_by_name(4, xs, 5, ... = 1, 2)], [330, 453], "by name")
@@ -37,7 +37,7 @@ class Tool:
         for i in range(to):
             yield i + self.n
 
-exprconst !fn wrapper(m: meta_class) -> None:
+meta wrapper(m: meta_class) -> None:
     mut body = code:
         let tool: Tool
     for one in m.methods:
@@ -58,12 +58,12 @@ exprconst !fn wrapper(m: meta_class) -> None:
         class Wrapped:
     quote head + body.indent()
 
-exprconst !fn call_empty(f: meta_function) -> None:
+meta call_empty(f: meta_function) -> None:
     quote code:
         check_eq(<! f.name !>(<! f.args !>) + <! f.name !>(<! f.kwargs !>), 10, "no arguments")
 
-call_empty(^five)
-wrapper(^Tool)
+call_empty(reflect(five))
+wrapper(reflect(Tool))
 
 let w = Wrapped(Tool(10))
 check_eq([w.add(1), w.make(2), w.twice(3)], [[11, 11], [2, 2], [6, 6]], "methods")

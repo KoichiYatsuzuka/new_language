@@ -63,7 +63,7 @@ except ValueError as e:
     refused = True
 check(refused, "getattr must test the tag")
 
-# ── `!checked`
+# ── `@checked`
 fn message(let k: int, let xs: list[int]) -> str:
     try:
         return str(v.tail_sum_checked(xs, k)) + str(v.first_key_checked(xs))

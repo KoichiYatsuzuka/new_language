@@ -1,26 +1,26 @@
-# `private:` / `protected:` のメンバーに `!装飾子` を付けても、外から読めない。装飾子が足したメンバーも同じ
+# `private:` / `protected:` のメンバーに `@装飾子` を付けても、外から読めない。装飾子が足したメンバーも同じ
 # （open_bugs.md #3・2026-12-28。例外を設けないのは利用者の決定）。以前は全部 public になった。
-exprconst !fn getter(m: meta_member) -> None:
+meta getter(m: meta_member) -> None:
     quote m.code() + code:
         fn <! "get_" + m.name !>(self) -> <! m.type !>:
             return self.<! m.name !>
 
-exprconst !fn keep(m: meta_function) -> None:
+meta keep(m: meta_function) -> None:
     quote m.code()
 
 trait Unit:
     protected:
-    !getter
+    @getter
     let mp: int
 
 class A(Unit):
     private:
-    !getter
+    @getter
     mut hp: int
-    !keep
+    @keep
     fn secret(self) -> int:
         return self.hp
-    !checked
+    @checked
     fn at(self, let i: int) {0 <= i} -> int:
         return i
 
@@ -33,7 +33,7 @@ print(a.mp)             # expect: static ProtectedAccessError
 print(a.get_mp())       # expect: static ProtectedAccessError
 
 # 配置メタ関数の呼び出しが足すメンバーも、呼び出しを書いた区切りに入る（open_bugs.md #6・2026-12-29）
-exprconst !fn add_two(name: str) -> None:
+meta add_two(name: str) -> None:
     quote code:
         fn <! name !>(self) -> int:
             return 2

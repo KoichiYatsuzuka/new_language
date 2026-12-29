@@ -1,7 +1,7 @@
 # imported_ref.ar — メタ情報の `.ref` は、宣言そのものを指す（metafn_env_plan.md 9-1・D-15・2026-12-29）
 #
 # `.name` は書いた名前の文字列なので、差し込むと使う側のファイルで引き直される。`.ref` は、使う側に同じ名前の別の宣言があっても、名前を
-# import していなくても、`^` で引いた宣言を指す。
+# import していなくても、`reflect(..)` で引いた宣言を指す。
 from .....gate.lib.check import check_eq
 import .imported_mods.parts as p
 from .imported_mods.parts import Level as Lv
@@ -15,28 +15,28 @@ class Engine:
 fn boost(let e: Engine) -> int:
     return -1
 
-exprconst !fn power_of(m: meta_class, name: str) -> None:
+meta power_of(m: meta_class, name: str) -> None:
     quote code:
         fn <! name !>(let x: Any) -> int:
             if x is <! m.ref !>:
                 return x.rpm
             return -1
 
-power_of(^p.Engine, "theirs")
-power_of(^Engine, "ours")
+power_of(reflect(p.Engine), "theirs")
+power_of(reflect(Engine), "ours")
 let e = p.Engine(3, p.new_key(1))
 check_eq([theirs(e), ours(e)], [3, -1], "the imported class, not the class of this file")
 check_eq([theirs(Engine(3)), ours(Engine(3))], [-1, 3000], "a class of this file")
 
-exprconst !fn call(f: meta_function, name: str) -> None:
+meta call(f: meta_function, name: str) -> None:
     quote code:
         fn <! name !>(let e: p.Engine) -> int:
             return <! f.ref !>(e, 4)
 
-call(^p.boost, "boosted")
+call(reflect(p.boost), "boosted")
 check_eq(boosted(e), 7, "a function")
 
-exprconst !fn use(m: meta_class, box: meta_class, vec: meta_class, level: meta_class, unit: meta_new_type, started: meta_instance) -> None:
+meta use(m: meta_class, box: meta_class, vec: meta_class, level: meta_class, unit: meta_new_type, started: meta_instance) -> None:
     let get = [f for f in box.methods if f.name == "get"][0]
     quote code:
         let boxed: <! box.ref !> = <! box.ref !>(8)
@@ -46,7 +46,7 @@ exprconst !fn use(m: meta_class, box: meta_class, vec: meta_class, level: meta_c
         let far = <! unit.ref !>(1.5)
         let begun = <! started.ref !>.rpm
 
-use(^p.Engine, ^p.Box[int], ^p.Vec<|2|>, ^p.Level, ^p.Meters, ^p.started)
+use(reflect(p.Engine), reflect(p.Box[int]), reflect(p.Vec<|2|>), reflect(p.Level), reflect(p.Meters), reflect(p.started))
 check_eq((boxed.item, GOT), (8, 8), "a template instance and its method")
 check_eq(row.xs, [1.0, 2.0], "a value template")
 check_eq(high == Lv.High, True, "an enum")
@@ -56,37 +56,37 @@ check_eq(begun, 1, "a variable")
 # `from` で取り込んだ名前からも、別名でも同じ。書き換えられる変数は、取り込んだときの値ではなく、モジュールの変数そのもの
 from .imported_mods.counter import count, bump, Pair as Two
 
-exprconst !fn watch(n: meta_instance, t: meta_class, f: meta_function) -> None:
+meta watch(n: meta_instance, t: meta_class, f: meta_function) -> None:
     quote code:
         <! f.ref !>()
         let seen = <! n.ref !>
         let two = <! t.ref !>[int](1, 2)
 
 bump()
-watch(^count, ^Two, ^bump)
+watch(reflect(count), reflect(Two), reflect(bump))
 check_eq((seen, count), (3, 1), "the variable of the module")
 check_eq(two.b, 2, "a template through its alias")
 
-# 置いたコードの中で、別の配置メタ関数に `^モジュール.名前<|値|>` を渡す（以前は、行の構文の検査がエラーにした）
-exprconst !fn zero_row(v: meta_class) -> None:
+# 置いたコードの中で、別の配置メタ関数に `reflect(モジュール.名前<|値|>)` を渡す（以前は、行の構文の検査がエラーにした）
+meta zero_row(v: meta_class) -> None:
     quote code:
         let zeros: <! v.ref !> = <! v.ref !>([0.0, 0.0])
 
-exprconst !fn outer() -> None:
+meta outer() -> None:
     quote code:
-        zero_row(^p.Vec<|2|>)
+        zero_row(reflect(p.Vec<|2|>))
 
 outer()
-check_eq(zeros.xs, [0.0, 0.0], "`^p.Vec<|2|>` in a placed line")
+check_eq(zeros.xs, [0.0, 0.0], "`reflect(p.Vec<|2|>)` in a placed line")
 
 # テンプレートの関数は、型引数を後に書く。`gen` も同じ
-exprconst !fn more(i: meta_function, g: meta_function) -> None:
+meta more(i: meta_function, g: meta_function) -> None:
     quote code:
         let same = <! i.ref !>[int](5)
         let steps = list(<! g.ref !>(3))
 
 from .imported_mods import counter as c
-more(^c.ident, ^c.upto)
+more(reflect(c.ident), reflect(c.upto))
 check_eq((same, steps), (5, [0, 1, 2]), "a template function and a generator")
 
 # 同じファイルの宣言では、名前を差し込むのと同じ。メソッドは `クラス.メソッド`
@@ -97,12 +97,12 @@ class Local:
     fn plus(self, let k: int) -> int:
         return self.n + k
 
-exprconst !fn relay(m: meta_class) -> None:
+meta relay(m: meta_class) -> None:
     let of = m.methods[0]
     let plus = m.methods[1]
     quote code:
         let made: <! m.ref !> = <! of.ref !>(4)
         let sum_of = <! plus.ref !>(made, 3)
 
-relay(^Local)
+relay(reflect(Local))
 check_eq(sum_of, 7, "methods of a class of this file")

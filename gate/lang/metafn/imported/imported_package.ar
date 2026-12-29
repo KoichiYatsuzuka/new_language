@@ -1,22 +1,22 @@
-# パッケージの中の宣言に `^pkg.deep.Deep` と `!delegate`（metafn_env_plan.md D-14・2026-12-29）
+# パッケージの中の宣言に `reflect(pkg.deep.Deep)` と `@delegate`（metafn_env_plan.md D-14・2026-12-29）
 from ....lib.check import check_eq
 from std_lib.class_tools import delegate
 import .imported_mods.pkg as pkg
 import .imported_mods.pkg.deep as deep
 from .imported_mods import keys
 
-exprconst !fn put_fields(m: meta_class, label: str) -> None:
+meta put_fields(m: meta_class, label: str) -> None:
     quote code:
         const <! label !> = <! literal(m.name + ":" + ",".join([f.name for f in m.fields])) !>
 
-put_fields(^pkg.Top, "A")
-put_fields(^pkg.deep.Deep, "B")
-put_fields(^deep.Deep, "C")
-put_fields(^keys.Key, "D")
+put_fields(reflect(pkg.Top), "A")
+put_fields(reflect(pkg.deep.Deep), "B")
+put_fields(reflect(deep.Deep), "C")
+put_fields(reflect(keys.Key), "D")
 check_eq([A, B, C, D], ["Top:t", "Deep:key", "Deep:key", "Key:num"], "names through a package")
 
 class Uses:
-    !delegate
+    @delegate
     let d: pkg.deep.Deep
 
 check_eq(Uses(deep.Deep(keys.Key(6))).num(), 6, "a field whose type is named through a package")

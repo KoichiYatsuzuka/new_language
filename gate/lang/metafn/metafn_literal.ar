@@ -2,7 +2,7 @@
 from ...lib.check import check_eq
 from .metafn_body_mods.helpers import text_of
 
-exprconst !fn bind(name: str, value: str) -> None:
+meta bind(name: str, value: str) -> None:
     quote code:
         let <! name !> = <! literal(value) !>
 
@@ -29,14 +29,14 @@ check_eq(japanese, "日本語", "non-ASCII")
 # `literal` の値は 1 行の `Code`。変数に置く・組み合わせる・`const` を渡す
 const PREFIX = "log: "
 
-exprconst fn joined(parts: list[str]) -> Code:
+pre joined(parts: list[str]) -> Code:
     mut out = literal(PREFIX)
     for p in parts:
         out = code:
             <! out !> + <! literal(p) !>
     return out
 
-exprconst !fn message(name: str, parts: list[str]) -> None:
+meta message(name: str, parts: list[str]) -> None:
     let text: Code = joined(parts)
     quote code:
         fn <! name !>(let tail: str = <! literal("!") !>) -> str:
@@ -51,7 +51,7 @@ text_of("from_module", "x y")
 check_eq(from_module, "[x y]", "a metafunction of a module")
 
 # フィールド名つきの表示
-exprconst !fn auto_repr(m: meta_class) -> None:
+meta auto_repr(m: meta_class) -> None:
     mut body = code:
         mut out = <! literal(m.name + "(") !>
     mut sep = ""
@@ -65,7 +65,7 @@ exprconst !fn auto_repr(m: meta_class) -> None:
         return out + ")"
     quote m.code() + (head + (body + last).indent()).indent()
 
-!auto_repr
+@auto_repr
 class P:
     let x: int
     let y: str

@@ -2,7 +2,7 @@
 # expect-file: expand MetaError "`^p.Motor` names nothing that has meta information"
 import .imported_mods.parts as p
 
-exprconst !fn look(m: meta_class) -> None:
+meta look(m: meta_class) -> None:
     quote m.code()
 
-look(^p.Motor)
+look(reflect(p.Motor))

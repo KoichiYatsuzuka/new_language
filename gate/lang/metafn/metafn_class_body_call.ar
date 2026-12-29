@@ -8,11 +8,11 @@
 
 from ...lib.check import check_eq
 
-exprconst !fn add_id_field() -> None:
+meta add_id_field() -> None:
     quote code:
         mut id: int
 
-exprconst !fn add_greeting(times: int) -> None:
+meta add_greeting(times: int) -> None:
     quote code:
         fn greet(let self) -> str:
             return "hi " * <! times !> + self.name

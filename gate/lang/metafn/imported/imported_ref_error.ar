@@ -4,8 +4,8 @@
 import .imported_mods.parts as p
 
 # フィールドは、インスタンスが無ければ指せない
-exprconst !fn first(m: meta_class) -> None:
+meta first(m: meta_class) -> None:
     quote code:
         let x = <! m.fields[0].ref !>   # expect: static NoSuchMember "'meta_member' has no member 'ref'"
 
-first(^p.Engine)
+first(reflect(p.Engine))

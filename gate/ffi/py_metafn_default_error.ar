@@ -1,8 +1,8 @@
-# Python の既定値の式は、Arrow の側では分からない。中継（`!delegate`）は、黙って別の値にせずエラーにする（metafn_env_plan.md 8-5・2026-12-29）
+# Python の既定値の式は、Arrow の側では分からない。中継（`@delegate`）は、黙って別の値にせずエラーにする（metafn_env_plan.md 8-5・2026-12-29）
 # expect-file: expand MetaError "bark"
 from std_lib.class_tools import delegate
 import[py] .test_modules.py_metafn_zoo as z
 
 class Owner:
-    !delegate
+    @delegate
     mut dog: z.Loud

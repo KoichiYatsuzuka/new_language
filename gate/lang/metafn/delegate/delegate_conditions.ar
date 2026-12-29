@@ -23,7 +23,7 @@ class Row:
         return i - self.base
 
 class Holder:
-    !delegate
+    @delegate
     let row: Row
 
 let h = Holder(Row(3))
@@ -43,7 +43,7 @@ class V<|N: int|>:
         return self.x
 
 class Three:
-    !delegate
+    @delegate
     let v: V<|3|>
 
 let three = Three(V<|3|>([1, 2, 3]))

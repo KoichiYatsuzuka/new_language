@@ -1,7 +1,7 @@
 # `metafn_enum.ar` が使うモジュール
 const START = 3
 
-exprconst !fn with_names(m: meta_class) -> None:
+meta with_names(m: meta_class) -> None:
     mut names = code:
     mut first = True
     for n in m.variants:
@@ -15,7 +15,7 @@ exprconst !fn with_names(m: meta_class) -> None:
         fn <! m.name + "_names" !>() -> list[str]:
             return [<! names !>]
 
-!with_names
+@with_names
 enum Shade:
     Dark = START
     Light

@@ -3,9 +3,9 @@
 class V<|N: int|>:
     let x: list[int]<|N|>
 
-exprconst !fn same_field(m: meta_class) -> None:
+meta same_field(m: meta_class) -> None:
     quote code:
         let copied: <! m.fields[0].type !>
 
 class Plain:
-    same_field(^V)
+    same_field(reflect(V))

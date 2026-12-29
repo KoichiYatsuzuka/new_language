@@ -1,19 +1,19 @@
-# checked_modules.ar — `!checked` とモジュール: 取り込んだ `<名前>_checked` を呼ぶ・取り込んだタグとクラスを条件に使う
+# checked_modules.ar — `@checked` とモジュール: 取り込んだ `<名前>_checked` を呼ぶ・取り込んだタグとクラスを条件に使う
 from ...lib.check import check_eq
 from .module_mods import checks as c
 from .module_mods.checks import first_checked, Bag
 from .module_mods import tags as m
 from .module_mods.tags import Pos, is_pos
 
-!checked
+@checked
 fn square(let n: Intersection[int, Pos]) -> int:
     return m.root(n) * m.root(n)
 
-!checked
+@checked
 fn square_too(let n: Intersection[int, m.Pos]) -> int:
     return m.root(n)
 
-!checked
+@checked
 fn pair(let b: Bag<|2|>, let d: c.Bag<|2|>) -> int:
     return b.at(1) + d.at(0)
 

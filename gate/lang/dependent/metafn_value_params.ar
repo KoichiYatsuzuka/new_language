@@ -1,7 +1,7 @@
 # 値テンプレートの仮引数を読む `.value_params`（metafn_env_plan.md 4-1・D-5）
 from ...lib.check import check_eq
 
-exprconst !fn describe(m: Union[meta_class, meta_function]) -> None:
+meta describe(m: Union[meta_class, meta_function]) -> None:
     mut text = ""
     for p in m.value_params:
         text += p.name + ": " + p.type.name + ";"
@@ -30,12 +30,12 @@ fn zeros<|N: int|>() {N >= 0} -> list[int]<|N|>:
 gen numbers() -> int:
     yield 1
 
-describe(^Grid)
-describe(^Named)
-describe(^Plain)
-describe(^Mode)
-describe(^zeros)
-describe(^numbers)
+describe(reflect(Grid))
+describe(reflect(Named))
+describe(reflect(Plain))
+describe(reflect(Mode))
+describe(reflect(zeros))
+describe(reflect(numbers))
 check_eq(Grid_values, "W: int;H: int;", "a class")
 check_eq(Named_values, "name: str;", "a trait")
 check_eq(Plain_values, "", "a class without them")
@@ -43,18 +43,18 @@ check_eq(Mode_values, "", "an enum")
 check_eq(zeros_values, "N: int;", "a function")
 check_eq(numbers_values, "", "a generator")
 
-exprconst fn joined(ps: list[meta_value_param]) -> str:
+pre joined(ps: list[meta_value_param]) -> str:
     return ", ".join([p.name for p in ps])
 
-exprconst !fn method_values(m: meta_class) -> None:
+meta method_values(m: meta_class) -> None:
     quote code:
         let <! m.name + "_at_values" !> = <! literal(joined(m.methods[0].value_params)) !>
 
-method_values(^Grid)
+method_values(reflect(Grid))
 check_eq(Grid_at_values, "K", "a method")
 
 # 仮引数を写して、同じ値テンプレートを持つ関数を作る
-exprconst !fn twin(m: meta_function) -> None:
+meta twin(m: meta_function) -> None:
     mut values = code:
     mut first = True
     for p in m.value_params:
@@ -70,7 +70,7 @@ exprconst !fn twin(m: meta_function) -> None:
         fn <! m.name + "_size" !><|<! values !>|>(let a: list[int]<|<! m.value_params[0].name !>|>, let b: list[int]<|<! m.value_params[1].name !>|>) -> int:
             return <! m.value_params[0].name !> * <! m.value_params[1].name !>
 
-!twin
+@twin
 fn cross<|N: int, M: int|>(let a: list[int]<|N|>, let b: list[int]<|M|>) -> int:
     return N + M
 

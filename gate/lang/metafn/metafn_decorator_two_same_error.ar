@@ -1,14 +1,14 @@
 # metafn_decorator_two_same_error.ar — 内側が同じ名前の宣言を 2 つ置いた。外側をどちらに適用するかが決まらない（metafn_env_plan.md 5-2）
 # expect-file: expand MetaError "decorator '!keep' cannot be applied — the inner decorator placed 2 declarations of 'f', and a decorator takes one"
-exprconst !fn overloaded(m: meta_function) -> None:
+meta overloaded(m: meta_function) -> None:
     quote m.code() + code:
         fn <! m.name !>(let x: str) -> str:
             return x
 
-exprconst !fn keep(m: meta_function) -> None:
+meta keep(m: meta_function) -> None:
     quote m.code()
 
-!keep
-!overloaded
+@keep
+@overloaded
 fn f(let x: int) -> int:
     return x

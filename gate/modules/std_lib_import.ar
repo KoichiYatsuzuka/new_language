@@ -5,12 +5,12 @@ import std_lib.class_tools as ct
 import std_lib_import_mods.user as user
 from ..lib.check import check_eq
 
-!default_constructor
+@default_constructor
 class P:
     let x: int
     mut y: str
 
-!ct.default_constructor
+@ct.default_constructor
 class Q:
     let x: int
 

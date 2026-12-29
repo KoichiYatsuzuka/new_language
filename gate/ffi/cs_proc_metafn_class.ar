@@ -1,17 +1,17 @@
-# C# のスタブのクラスにも、Arrow のクラスと同じに `^` と `!delegate` を使う（metafn_env_plan.md 8-5・2026-12-29）
+# C# のスタブのクラスにも、Arrow のクラスと同じに `reflect(..)` と `@delegate` を使う（metafn_env_plan.md 8-5・2026-12-29）
 from ..lib.check import check_eq
 from std_lib.class_tools import delegate
 import[cs-proc] cs_probe as cp
 
-exprconst !fn look(m: meta_class) -> None:
+meta look(m: meta_class) -> None:
     quote code:
         const FOUND = <! literal(m.name + " " + str("get_name" in [f.name for f in m.methods])) !>
 
-look(^cp.Person)
+look(reflect(cp.Person))
 check_eq(FOUND, "Person True", "a class of a C# stub")
 
 class Badge:
-    !delegate
+    @delegate
     let person: cp.Person
 
 let b = Badge(cp.Probe.make_person("bob"))

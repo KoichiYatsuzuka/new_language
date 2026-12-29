@@ -1,6 +1,6 @@
 # metafn_type_captured_error.ar — 最上位に別の `N` があっても、それを黙って読まない（metafn_env_plan.md 4-2）
 # expect-file: expand MetaError "a type spliced here reads 'N', which the declaration it was taken from declares"
-exprconst !fn declare_first(m: meta_class) -> None:
+meta declare_first(m: meta_class) -> None:
     quote code:
         let N: int = 3
         let first: <! m.fields[0].type !> = [1, 2, 3]
@@ -8,4 +8,4 @@ exprconst !fn declare_first(m: meta_class) -> None:
 class V<|N: int|>:
     let x: list[int]<|N|>
 
-declare_first(^V)
+declare_first(reflect(V))

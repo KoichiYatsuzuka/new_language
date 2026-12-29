@@ -19,7 +19,7 @@
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: while expanding 'bind': `<! !>` spliced the str"
 
-exprconst !fn bind(name: str) -> None:
+meta bind(name: str) -> None:
     quote code:
         let <! name !> = 1
 

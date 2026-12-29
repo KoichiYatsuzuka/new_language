@@ -1,14 +1,14 @@
-# checked_static_error.ar — `!checked` が足した関数にも、残した型と元の関数の条件は静的に照らす（正常系は checked.ar）
+# checked_static_error.ar — `@checked` が足した関数にも、残した型と元の関数の条件は静的に照らす（正常系は checked.ar）
 
-!checked
+@checked
 fn mean<|N: int|>(let xs: list[float]<|N|>) {N > 0} -> float:
     return sum(xs) / float(N)
 
-!checked
+@checked
 fn zeros<|N: int|>() {N >= 0} -> list[int]<|N|>:
     return [0 for i in range(N)]
 
-!checked
+@checked
 fn add<|N: int|>(let a: list[int]<|N|>, let b: list[int]<|N|>) -> list[int]<|N|>:
     return [a[i] + b[i] for i in range(N)]
 

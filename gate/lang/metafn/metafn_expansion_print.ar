@@ -15,7 +15,7 @@
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 
-exprconst !fn trace_and_place() -> None:
+meta trace_and_place() -> None:
     # ⚠ これは**展開中**に出る。stderr へ。
     print("[expanding] building the greeting")
     quote code:

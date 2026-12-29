@@ -73,7 +73,7 @@ fn dynamic(let name: str, let xs: list[int]) -> int:
 fn root(let x: float) {x >= 0.0} -> float:
     return x ** 0.5
 
-!checked
+@checked
 fn labelled(let c: Column<|"age"|>, let mode: str) {mode == "r" or mode == "w"} -> str:
     return mode + str(len(c.xs))
 

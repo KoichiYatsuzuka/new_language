@@ -1,5 +1,5 @@
 # `.args` / `.kwargs` / `.owner` / `.class_info` を持たないもの（metafn_env_plan.md 6-3・D-13・2026-12-29）
-exprconst !fn wrong(m: meta_class, f: meta_function) -> None:
+meta wrong(m: meta_class, f: meta_function) -> None:
     let a = m.args                        # expect: static NoSuchMember "args"
     let b = f.owner                       # expect: static NoSuchMember "owner"
     let c = m.fields[0].class_info        # expect: static NoSuchMember "class_info"

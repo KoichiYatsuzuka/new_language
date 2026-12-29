@@ -23,7 +23,7 @@
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: placing metafunction 'log_call' cannot be called"
 
-exprconst !fn log_call() -> None:
+meta log_call() -> None:
     quote code:
         print("called")
 

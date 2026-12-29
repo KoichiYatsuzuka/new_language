@@ -1,6 +1,6 @@
 # metafn_code_replace_lines_error.ar — 名前の代わりに置けるのは 1 行の `Code` だけ（metafn_env_plan.md 6-4・2026-12-29）
 # expect-file: expand MetaError "needs a one-line `Code`"
-exprconst !fn two_lines() -> None:
+meta two_lines() -> None:
     let c = code:
         let x = a
     let by = code:

@@ -1,4 +1,4 @@
-# Python のクラスの `copy` は、Python のメソッドを呼ぶ（open_bugs.md #15・2026-12-29）。`!delegate` は中継しない
+# Python のクラスの `copy` は、Python のメソッドを呼ぶ（open_bugs.md #15・2026-12-29）。`@delegate` は中継しない
 from ..lib.check import check_eq
 from std_lib.class_tools import delegate
 import[py] .test_modules.py_copy_method as z
@@ -20,7 +20,7 @@ check_eq(n_of(d), 4, "through a protocol")
 
 # `copy` は中継せず、`w.copy()` は Wrap の複製を作る
 class Wrap:
-    !delegate
+    @delegate
     mut doc: z.Doc
     mut k: int
 

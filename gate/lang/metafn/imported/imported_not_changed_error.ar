@@ -1,12 +1,12 @@
-# import した宣言は読むだけ: `^Engine` を渡しても、元のクラスは変わらない（metafn_env_plan.md D-14・2026-12-29）
+# import した宣言は読むだけ: `reflect(Engine)` を渡しても、元のクラスは変わらない（metafn_env_plan.md D-14・2026-12-29）
 from .imported_mods.parts import Engine, new_key
 
-exprconst !fn add(m: meta_class) -> None:
+meta add(m: meta_class) -> None:
     quote code:
         class Added:
             let x: int
 
-add(^Engine)
+add(reflect(Engine))
 
 fn use(let e: Engine) -> int:
     return e.x  # expect: static NoSuchMember "no member"

@@ -5,7 +5,7 @@
 #
 # ⚠ **`if` の枝の中の `quote` の後に、その `if` より後ろの文が続くのは正常**:
 #
-#     exprconst !fn pick(n: int) -> None:
+#     meta pick(n: int) -> None:
 #         if n > 0:
 #             quote code:
 #                 print("positive")
@@ -22,7 +22,7 @@
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_after_quote_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
-exprconst !fn greet() -> None:
+meta greet() -> None:
     quote code:
         print("hello")
     print("this line never runs")

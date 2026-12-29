@@ -1,13 +1,13 @@
 # metafn_together_function_error.ar — 同時適用した 2 つの装飾子が、関数を違う形に変える（metafn_env_plan.md 5-3）
 # expect-file: expand MetaError "`!returning(...)` and `!dropped` change 'f' in different ways"
-exprconst !fn returning(m: meta_function, value: int) -> None:
+meta returning(m: meta_function, value: int) -> None:
     quote code:
         fn <! m.name !>() -> int:
             return <! value !>
 
-exprconst !fn dropped(m: meta_function) -> None:
+meta dropped(m: meta_function) -> None:
     quote code:
 
-![returning(2), dropped]
+@[returning(2), dropped]
 fn f() -> int:
     return 1

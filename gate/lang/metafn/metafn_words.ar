@@ -18,12 +18,12 @@ fn inc(let x: int) -> int:
 meta twice(m: meta_function) -> None:
     quote body_of(m)
 
-twice(^inc)
+twice(reflect(inc))
 check_eq(inc_twice(1), 4, "a pure one gives the code, a placing one places it")
 
 # 戻り値の注釈は省ける。`pre` は文として呼んで、返った値を捨ててもよい（D-6）
 meta constant(name: str, value: int):
-    name_of(^inc)
+    name_of(reflect(inc))
     let c = code:
         let <! name !> = <! value !>
     if value == 0:
@@ -59,7 +59,7 @@ meta define_all() -> None:
             quote numbered(m, one())
 
 define_all()
-again(^inc)
+again(reflect(inc))
 check_eq(inc1(1), 2, "placed definitions")
 
 # ここから、ただの名前

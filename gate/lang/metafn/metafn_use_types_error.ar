@@ -7,48 +7,48 @@ mut counter = 1
 class P:
     let x: int
 
-exprconst !fn bind(name: str, value: int) -> None:
+meta bind(name: str, value: int) -> None:
     quote code:
         let <! name !> = <! value !>
 
-exprconst !fn only_function(m: meta_function) -> None:
+meta only_function(m: meta_function) -> None:
     quote code:
 
-exprconst !fn only_class(m: meta_class) -> None:
+meta only_class(m: meta_class) -> None:
     quote m.code()
 
-exprconst !fn repeat(m: meta_function, times: int) -> None:
+meta repeat(m: meta_function, times: int) -> None:
     quote m.code()
 
 bind("a", "1")                        # expect: static CallArgTypeMismatch
 bind("a")                             # expect: static CallArgCountMismatch
 bind("a", counter)                    # expect: static RuntimeNameInMetafunction
-only_function(^P)                     # expect: static CallArgTypeMismatch
+only_function(reflect(P))                     # expect: static CallArgTypeMismatch
 helpers.place_flag(1)                 # expect: static CallArgTypeMismatch
 
-!only_class                           # expect: static MetaDecoratorTarget
+@only_class                           # expect: static MetaDecoratorTarget
 fn f() -> int:
     return 1
 
-!only_function                        # expect: static MetaDecoratorTarget
+@only_function                        # expect: static MetaDecoratorTarget
 class Q:
     let x: int
 
-!bind                                 # expect: static MetaDecoratorArity
+@bind                                 # expect: static MetaDecoratorArity
 let v = 1
 
-!repeat("2")                          # expect: static CallArgTypeMismatch
+@repeat("2")                          # expect: static CallArgTypeMismatch
 fn g() -> int:
     return 1
 
-!helpers.mark_as                      # expect: static MetaDecoratorTarget
+@helpers.mark_as                      # expect: static MetaDecoratorTarget
 class R:
     let x: int
 
 class S:
-    !only_class                       # expect: static MetaDecoratorTarget
+    @only_class                       # expect: static MetaDecoratorTarget
     let n: int
-    !only_class                       # expect: static MetaDecoratorTarget
+    @only_class                       # expect: static MetaDecoratorTarget
     fn m(self) -> int:
         return 1
-    only_function(^P)                 # expect: static CallArgTypeMismatch
+    only_function(reflect(P))                 # expect: static CallArgTypeMismatch

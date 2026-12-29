@@ -52,7 +52,7 @@ mut d = Both[str, int]({"a": 1}, [], 0)
 check_eq([d.swap({"b": 2}), d.log, d.boxed().v], [{"a": 1}, [{"a": 1}], {"b": 2}], "T is a container")
 
 # 本体に置くメタ関数の呼び出しがあるクラス（クラスの仕上げは展開の後）
-exprconst !fn add_tag() -> None:
+meta add_tag() -> None:
     quote code:
         mut tag: str
 

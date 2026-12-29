@@ -50,6 +50,6 @@ class Mat<|R: int, C: int|>:
     fn times(let self, let v: list[float]<|C|>) -> list[float]<|R|>:
         return mat_vec(self.rows, v)
 
-!checked
+@checked
 fn trace_of<|N: int|>(let a: list[list[float]<|N|>]<|N|>) -> float:
     return sum([a[i][i] for i in range(N)])

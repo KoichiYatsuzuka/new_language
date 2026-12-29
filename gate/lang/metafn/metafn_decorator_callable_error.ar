@@ -1,26 +1,24 @@
-# metafn_decorator_callable_error.ar — 装飾子は呼べるものでなければならない（タスク 4-8）。
+# metafn_decorator_callable_error.ar — 宣言に付けられるメタ関数は、コードを置く `meta` だけ（タスク 4-8・metafn_syntax_plan.md D-10）。
 #
-# `!式` の式は展開時に評価され、返ってきた**呼べる値**が対象に適用される（§1.6）:
+#   @name        … `meta` のメタ関数
+#   @alias       … `const` に束縛した `meta` のメタ関数
+#   @repeat(3)   … 引数を取る `meta` のメタ関数（対象の後に `3` を渡す）
 #
-#   !name        … メタ関数
-#   !alias       … `const` に束縛したメタ関数
-#   !repeat(3)   … 引数を取るメタ関数（対象の後に `3` を渡す）
-#
-# ⚠ 呼べないもの（ここでは `int`）が返ってきたら、**何が返ってきたか**を言う。
+# ⚠ `pre` の返す値（ここでは `int`）は、宣言に適用できない。
 #
 # ⚠ 成功例は `metafn.ar` の「引数を取る装飾子」。
 #
 # 期待されるエラー:
-#   MetaError: decorator '!answer(...)' did not produce something callable (got 'int');
-#              a decorator must be a metafunction, or an expression that returns one
-#     while expanding '!answer(...)' at ...metafn_decorator_callable_error.ar:22:1
+#   MetaError: `@answer(...)` cannot be used as a decorator — 'answer' is a `pre` metafunction,
+#              which only returns a value; define it with `meta` and place the code with `quote`
+#     at ...metafn_decorator_callable_error.ar:23:1
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_decorator_callable_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: expand MetaError "MetaError: decorator '!answer(...)' did not produce somethin"
+# expect-file: expand MetaError "`@answer(...)` cannot be used as a decorator — 'answer' is a `pre` metafunction"
 
-exprconst fn answer() -> int:
+pre answer() -> int:
     return 42
 
-!answer()
+@answer()
 fn f() -> int:
     return 1

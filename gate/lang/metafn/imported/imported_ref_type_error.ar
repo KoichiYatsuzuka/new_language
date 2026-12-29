@@ -7,11 +7,11 @@ import .imported_mods.parts as p
 class Engine:
     mut rpm: int
 
-exprconst !fn reads(m: meta_class) -> None:
+meta reads(m: meta_class) -> None:
     quote code:
         fn rpm_of(let e: <! m.ref !>) -> int:
             return e.rpm
 
-reads(^p.Engine)
+reads(reflect(p.Engine))
 print(rpm_of(p.started))
 print(rpm_of(Engine(1)))   # expect: static CallArgTypeMismatch "p.Engine"

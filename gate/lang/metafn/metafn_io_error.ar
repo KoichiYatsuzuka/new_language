@@ -22,7 +22,7 @@
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: while expanding 'read_config': `open` cannot be c"
 
-exprconst !fn read_config() -> None:
+meta read_config() -> None:
     # ⚠ ここが不正。設定ファイルを展開時に読みたくなるが、それは I/O。
     let f = open("config.txt", FileOpenMode.read)
     quote code:
