@@ -25,8 +25,11 @@ print(get_answer())           # 42
 | `code:` | コードの断片（`Code` 型の値）を作るブロック | [2](#2-code-型と-code-ブロック) |
 | `quote 式` | `Code` を呼んだ位置へ置き、関数を抜ける | [3](#3-quote) |
 | `<! 式 !>` | 展開時の値を `code:` の中へ差し込む（スプライス） | [4](#4-スプライス--) |
-| `^対象` | 宣言のメタ情報（`meta_class` など） | [5](#5-メタ情報演算子-) |
-| `!装飾子` | メタ関数を宣言に適用する | [7](#7-装飾子-装飾子名) |
+| `^対象` | 宣言のメタ情報（`meta_class` など）。import した宣言にも使える | [5](#5-メタ情報演算子-) |
+| `!装飾子` / `!装飾子(引数)` | メタ関数を宣言に適用する | [7](#7-装飾子-装飾子名) |
+| `![a, b]` | 2 つ以上の装飾子を、同じ宣言に同時に適用する | [7.4](#74-2-つ以上の装飾子順次適用と同時適用) |
+
+すぐに使える装飾子として、`std_lib.class_tools` に `!delegate` と `!default_constructor` があります（[7.5](#75-付属の装飾子std_libclass_tools)）。
 
 ---
 
@@ -57,7 +60,7 @@ exprconst !fn 名前(仮引数...) -> None:   # 配置メタ関数。`quote` で
 | | 純粋（`exprconst fn`） | 配置（`exprconst !fn`） |
 |---|---|---|
 | 結果 | `Code` を `return` する | `quote` で呼び出し位置へ置く |
-| 戻り値の型 | `Code`（補助の関数は別の型でもよい。装飾子ファクトリはクロージャ・[7.3](#73-引数を取る装飾子装飾子ファクトリ)） | 常に `None`（値を返さないことの表明） |
+| 戻り値の型 | `Code`（補助の関数は別の型でもよい。装飾子ファクトリはクロージャ・[7.3](#73-引数を取る装飾子)） | 常に `None`（値を返さないことの表明） |
 | `return` | 使う | 使えない |
 | 通常のコードから呼ぶ | **不可**（`Code` を持ち出せない） | **可**（最上位の文としてだけ） |
 | メタ関数から呼ぶ | 可 | **不可**（置き先が無い） |
@@ -311,7 +314,7 @@ print(Point_info)     # 2
 
 ### 5.1 射影（属性）
 
-種別と噛み合わない射影は **`MetaError`** です（空のリストを返して「0 個」と読めるようにはしない）。
+種別と噛み合わない射影は**静的なエラー**です（空のリストを返して「0 個」と読めるようにはしない）。
 
 | 射影 | 使える種別 | 値 |
 |---|---|---|
@@ -381,7 +384,8 @@ print(traced_area(3, 4))      # call 3 4 / 12
 ```
 
 仮引数の **`.default`** は、既定値の式を書いたままの 1 行の `Code` で返します（既定値が無ければ `None`）。`None` でないことを確かめてから
-差し込みます。中の名前は、`.code()` と同じく置いた先で読みます。
+差し込みます。中の名前の読み方は `.code()` と同じです: 同じファイルの宣言なら置いた先で読み、import した宣言なら宣言を書いたファイルの
+名前を指します（[5.5](#55-import-した宣言)）。
 
 ```ar
 exprconst fn same_params(m: meta_function) -> Code:      # `fn f(let a: int, let b: int = 10)` から let a: int, let b: int = 10,
@@ -573,7 +577,7 @@ print(xs, maybe)      # [1, 2] None
 コードで置き換えます**。
 
 - 対象は**第一引数**として渡ります。値は `^対象` と同じメタ情報です。第一引数の型に合わない種別の宣言に付けると静的なエラーです。
-  ほかの仮引数があるなら、既定値が要ります（値を渡すときは [7.3](#73-引数を取る装飾子装飾子ファクトリ)）。
+  ほかの仮引数があるなら、既定値が要ります（値を渡すときは [7.3](#73-引数を取る装飾子)）。
 - 付けられる対象は **クラス・`enum`・`new_type`・関数・クラスのフィールド・変数の束縛**です（それ以外は `ParseError`）。
 - 装飾子に使えるのは配置メタ関数（`exprconst !fn`）、またはメタ関数が返したクロージャです
   （宣言されていない名前・呼べないものは `MetaError`）。
@@ -953,6 +957,8 @@ default_of(^Pair[str, int])
   ```
 
 - モジュールのメタ関数は、**そのモジュールの名前**（`const` や他のメタ関数）を読みます（呼んだ側に同じ名前があっても）。
+- 別のモジュールの**宣言**（クラス・関数など）も、メタ関数に渡せます（`gm.describe(^p.Engine)`・[5.5](#55-import-した宣言)）。置いたコードで
+  その宣言を使うときは `.ref` を差し込みます。
 - メタ関数を使うモジュールは**最上位で** import します（`import` 自体が最上位にしか書けない・
   [10_imports.md](10_imports.md)）。
 
@@ -967,7 +973,9 @@ default_of(^Pair[str, int])
 | `^` を後ろの宣言に当てる | expand | `metafn_caret_forward_error.ar` |
 | メタ情報を持たない宣言への `^` | expand | `metafn_caret_kind_error.ar` |
 | `^^` | parse | `metafn_double_caret_error.ar` |
-| 種別と合わない射影 | static | `metafn_projection_error.ar` |
+| 種別と合わない射影 | static | `metafn_projection_error.ar`・`metafn_args_error.ar`・`metafn_new_type_error.ar` |
+| フィールドの `.ref` | static | `imported/imported_ref_error.ar` |
+| 実行時に決まる値を持つ enum の `.variant_values` | expand | `metafn_enum_value_error.ar` |
 | 型を推論できない束縛の `.type` | expand | `metafn_infer_type_error.ar` |
 | 合成された宣言の `.code()` | expand | `metafn_code_source_error.ar` |
 | メタ関数の外の `code:` | parse | `metafn_code_escape_error.ar` |
@@ -983,6 +991,8 @@ default_of(^Pair[str, int])
 | `code:` の外の `<!` | parse | `metafn_splice_error.ar` |
 | 識別子でない `str` のスプライス | expand | `metafn_splice_name_error.ar` |
 | `str` でない値の `literal` | static | `metafn_literal_error.ar` |
+| 差し込んだ文字列リテラルの型が、置いた所と合わない | static | `metafn_literal_type_error.ar` |
+| 2 行以上の `Code` のスプライス | expand | `metafn_splice_lines_error.ar` |
 | 型の構築子に型でない引数 | expand | `metafn_type_values_error.ar` |
 | `^V<\|..\|>` の値の数・型が宣言と違う、値テンプレートが無い | expand | `gate/lang/dependent/metafn_instance_count_error.ar`・`metafn_instance_type_error.ar`・`metafn_instance_plain_error.ar` |
 | 型の長さが読む `N` が、置いた所に無い | expand | `gate/lang/dependent/metafn_type_lengths_error.ar`・`metafn_type_captured_error.ar`・`metafn_type_owner_error.ar` |
@@ -995,14 +1005,14 @@ default_of(^Pair[str, int])
 | メタ関数の中の配置メタ関数の呼び出し | expand | `metafn_nested_placing_error.ar` |
 | メタ関数の本体の型の誤り（[1](#1-メタ関数の-2-種類)） | static | `metafn_body_error.ar`・`metafn_body_module_error.ar` |
 | `Code` でない値の `quote`・差し込めない値の `<! !>` | static | `metafn_quote_splice_error.ar` |
-| 呼び出しの実引数・装飾子を付けた宣言が、メタ関数の仮引数に合わない | static | `metafn_use_types_error.ar` |
+| 呼び出しの実引数・装飾子を付けた宣言が、メタ関数の仮引数に合わない | static | `metafn_use_types_error.ar`・`metafn_together_target_error.ar` |
 | 置いたコードの中の呼び出しの実引数が合わない | expand | `metafn_placed_use_error.ar` |
 | 実行時の値を読む | static | `metafn_runtime_value_error.ar` |
 | 展開時の I/O | expand | `metafn_io_error.ar` |
 | 宣言に付けられない `!装飾子` | parse | `metafn_decorator_error.ar` |
 | 宣言されていない装飾子 | expand | `metafn_decorator_member_error.ar` |
 | 呼べないものを装飾子に使う | expand | `metafn_decorator_callable_error.ar` |
-| 重ねた装飾子の内側が、元と同じ名前の宣言を 1 つに保たなかった | expand | `metafn_decorator_stack_error.ar` |
+| 重ねた装飾子の内側が、元と同じ名前の宣言を 1 つに保たなかった | expand | `metafn_decorator_stack_error.ar`・`metafn_decorator_nothing_error.ar`・`metafn_decorator_two_same_error.ar` |
 | 同時適用 `![a, b]` の空・入れ子 | parse | `metafn_together_empty_error.ar`・`metafn_together_nested_error.ar` |
 | 同時適用の装飾子が、同じ名前を足す | expand | `metafn_together_same_name_error.ar`・`metafn_together_same_statement_error.ar`・`metafn_together_checked_error.ar` |
 | 同時適用の装飾子が、同じものを違う形に変える | expand | `metafn_together_member_error.ar`・`metafn_together_function_error.ar`・`metafn_together_head_error.ar`・`metafn_together_binding_error.ar` |
@@ -1012,19 +1022,30 @@ default_of(^Pair[str, int])
 | 違うメンバーに付けた装飾子が、同じ名前を足す | expand | `delegate/delegate_conflict_error.ar` |
 | `!delegate` をクラスに付ける | static | `delegate/delegate_on_class_error.ar` |
 | `!delegate` のフィールドの型がクラスでない・足すメソッドが無い | expand | `delegate/delegate_not_class_error.ar`・`delegate_nothing_error.ar` |
+| `!delegate` が中継しないメソッド（`static fn`・private など）を呼ぶ | static | `delegate/delegate_not_relayed_error.ar` |
+| 中継したメソッドの前提条件が、呼ぶ所で成り立たない・示せない | static | `delegate/delegate_conditions_error.ar`・`imported/imported_delegate_condition_error.ar` |
+| 既定値の式が分からない、外部言語のメソッドを `!delegate` で中継する | expand | `gate/ffi/py_metafn_default_error.ar` |
+| モジュールに無い名前への `^p.X` | expand | `imported/imported_missing_error.ar` |
+| import した宣言の型・`.ref` の指すクラスに、使う側の同じ名前の別のクラスを渡す | static | `imported/imported_names_error.ar`・`imported/imported_ref_type_error.ar` |
+| import した宣言の型引数の制約（`h.Named`）を、使う側の同じ名前の trait で満たそうとする | expand | `imported/imported_constraint_error.ar` |
+| import したクラスを `^` で渡しただけで、元のクラスにメンバーが足されたとみなす | static | `imported/imported_not_changed_error.ar` |
 | `private:` / `protected:` の中の装飾子・配置メタ関数が足したメンバーを、外から読む | static | `metafn_member_access_error.ar` |
 | 装飾子が関数のシグネチャを変えた | expand | `metafn_decorator_signature_error.ar` |
 | `compile_error` | expand | `metafn_compile_error.ar` |
 | 展開が終わらない（文の数） | expand | `metafn_budget_error.ar` |
 | メタ関数が終わらない（命令数） | expand | `metafn_endless_error.ar` |
 
-正常系のテストは `metafn.ar`（全体）・`metafn_body.ar`（本体の型検査）・`metafn_use_types.ar`（使う側の型検査）・`metafn_type_values.ar`・`metafn_template.ar`・`metafn_decorator_order.ar`（順次適用）・`metafn_together.ar`（同時適用）・`metafn_expansion_print.ar` と
-`gate/modules/metafn_module.ar`。利用者向けの例題は `examples/basics/metafn*.ar`。
+正常系のテストは `metafn.ar`（全体）・`metafn_body.ar`（本体の型検査）・`metafn_use_types.ar`（使う側の型検査）・`metafn_type_values.ar`・`metafn_template.ar`・`metafn_decorator_order.ar`（順次適用）・`metafn_together.ar`（同時適用）・`metafn_expansion_print.ar`・
+`metafn_args.ar`（`.args` / `.kwargs`）・`metafn_param_default.ar`（`.default`）・`metafn_literal.ar`・`metafn_enum.ar`・`metafn_new_type.ar`・
+`metafn_owner_info.ar`（`.owner` / `.class_info`）・`metafn_decorator_args.ar`・`delegate/`（`!delegate`）・`imported/`（import した宣言。`.ref` は
+`imported_ref.ar`）と、`gate/modules/metafn_module.ar`・`gate/ffi/py_metafn_class.ar`・`gate/ffi/cs_proc_metafn_class.ar`（外部言語のクラス）。
+利用者向けの例題は `examples/basics/metafn*.ar`。
 
 ---
 
 ## 関連
 
-- 設計と決定の記録: [implementation_logs/comptime_metafn_design.md](../../implementation_logs/comptime_metafn_design.md)
+- 設計と決定の記録: [implementation_logs/comptime_metafn_design.md](../../implementation_logs/comptime_metafn_design.md)・
+  [implementation_logs/metafn_env_log.md](../../implementation_logs/metafn_env_log.md)（同時適用・`.args`・`!delegate`・import した宣言・`.ref`）
 - 展開の仕組み: [impl_info/pipeline.md](../impl_info/pipeline.md)（展開の段階）・`src/meta_expand/`
 - 実行時の装飾子 `@`: [05_functions.md](05_functions.md) の「デコレータ」
