@@ -1,6 +1,9 @@
 # 構文の書き換えで、わざと結果の変わる gate/ のテスト（compare_base.ps1 が読む・metafn_syntax_plan.md の 4 節）
 # 1 行に 1 つ: <gate/ からのパス> <理由>
-lang/metafn/metafn_caret_error.ar 先頭のコメントの行数が変わり、エラーの行がずれた（段階と種類は同じ）
+lang/metafn/metafn_caret_error.ar metafn_reflect_error.ar に改名した（5-2）。改名の前の結果は、コメントの行数が変わってエラーの行がずれただけ
+lang/metafn/metafn_caret_forward_error.ar metafn_reflect_forward_error.ar に改名した（5-2）。改名の前の結果は同じ
+lang/metafn/metafn_caret_kind_error.ar metafn_reflect_kind_error.ar に改名した（5-2）。改名の前の結果は同じ
+lang/metafn/metafn_caret_runtime_error.ar metafn_reflect_runtime_error.ar に改名した（5-2）。改名の前の結果は同じ
 lang/metafn/metafn_decorator_callable_error.ar 先頭のコメントの行数が変わり、エラーの行がずれた（段階と種類は同じ）
 lang/metafn/metafn_decorator_error.ar 先頭のコメントの行数が変わり、エラーの行がずれた（段階と種類は同じ）
 lang/metafn/metafn_quote_outside_error.ar 先頭のコメントの行数が変わり、エラーの行がずれた（段階と種類は同じ）

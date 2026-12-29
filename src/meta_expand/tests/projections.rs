@@ -56,7 +56,7 @@ fn a_const_that_needs_run_time_values_is_not_available_while_expanding() {
 
 /// `reflect(名前)` が**自分より前の宣言**からメタ情報を作ること（設計書 §1.5 / タスク 4-0）。
 #[test]
-fn caret_builds_meta_info_from_an_earlier_declaration() {
+fn reflect_builds_meta_info_from_an_earlier_declaration() {
     let out = expand(concat!(
         "class Point:\n",
         "    mut x: int\n",
@@ -249,7 +249,7 @@ fn a_projection_that_does_not_fit_the_kind_is_an_error() {
 /// ⚠ 展開は前方のみ（§1.7）。**後ろの宣言には `reflect(..)` を当てられない**。
 /// ⚠ 「まだ宣言されていない」と「メタ情報を取れない種類」を言い分ける。
 #[test]
-fn caret_on_a_later_declaration_says_it_is_not_visible_yet() {
+fn reflect_on_a_later_declaration_says_it_is_not_visible_yet() {
     let err = expand(concat!(
         "meta d(m) -> None:\n",
         "    quote code:\n",

@@ -1,6 +1,6 @@
 // stmts/metafn.rs — メタ関数（コンパイル時展開）の構文解析。
 //
-// 設計は implementation_logs/comptime_metafn_design.md §1、語の選び方は implementation_plans/metafn_syntax_plan.md。
+// 設計は implementation_logs/comptime_metafn_design.md §1、語の選び方は implementation_logs/metafn_syntax_plan.md。
 //
 //   pre  名前(仮引数...) -> 型:     … 純粋メタ関数（`return` で値を返す。`Code` のほかの型でもよい）
 //   meta 名前(仮引数...) -> None:   … 配置メタ関数（`quote` で配置する）

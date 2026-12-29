@@ -35,8 +35,8 @@ Arrow の言語仕様を調べるときの入口です。前半で言語の特�
 - **型をつくる手段**: `new_type`（同じ構造で別の名前の型）、`enum`、`Self`、`Intersection`、
   キャスト `=>` と `__cast__`。
 - **`int` は 64 ビットで、桁あふれは `OverflowError`** になります（黙って折り返さない）。
-- **メタ関数**（`exprconst fn` / `exprconst !fn`）が、実行前にコードを生成して差し込みます。`!装飾子` も
-  メタ関数です。実行時のデコレータ `@` とは別物です。
+- **メタ関数**（`meta` / `pre`）が、実行前にコードを生成して差し込みます。`@名前` に配置メタ関数を書くと、宣言を実行前に
+  書き換える装飾子になります（普通の関数なら実行時のデコレータ）。
 - **例外**は CPython 3.12 と同じ階層です。利用者の例外クラスは `Error` trait を実装します。
 - **他言語のライブラリを呼べる。** `import[py]`（CPython で実行）、`import[cpp-dll]` / `import[cpp-lib]`（C / C++）、
   `import[rs]`（Rust の crate）、`import[cs-dll]` / `import[cs-proc]`（.NET）、`import[js-proc]`（Node.js）。
@@ -71,7 +71,7 @@ Rust / Python との対照表は [language_comparison.md](language_comparison.md
 | [11_special_features.md](grammar/11_special_features.md) | 非同期タスク（`AsyncManager` と `<-`・何を写し何を共有するか・結果とエラーの読み方・外部言語とスレッドに縛られる値）、デバッガ（`break_point` のコマンドと `dbg::` 変数）、数式の文字列（`m"..."` / `$...$`）、trait 修飾アクセス `::`、Python にあって Arrow の構文に無いもの（`assert` / `@` / `:=`）。`block_return` などほかの文書にある機能への案内 |
 | [12_events.md](grammar/12_events.md) | `Signal[T]` の作り方、購読と解除（`on` / `once` / `off`・`async` のハンドラ・ハンドラにできるもの）、発火（`emit` / `emit_async`）と属性、`EventLoop`（`run` / `post` と 1 回の流れ）、外部からの発火（`external_id`・C# のブリッジ）、型の検査が無いこと |
 | [13_builtins.md](grammar/13_builtins.md) | Arrow の組み込み関数（`print`・`open` とファイルのメソッド・文字列の `repr` と長さ）、型の値（`bytes` など）、Python 互換の組み込み（`format` の書式・組み込みの名前を値として使う）、対応していない組み込み |
-| [14_metafunctions.md](grammar/14_metafunctions.md) | メタ関数（純粋・配置）、`code:` と `Code`、`quote`、スプライス `<! !>`、メタ情報 `^` と射影、型の値、`!装飾子`、展開の順序と使える組み込み、`gensym` / `compile_error`、テンプレートの展開時の具体化、モジュール、エラーの一覧 |
+| [14_metafunctions.md](grammar/14_metafunctions.md) | メタ関数（純粋・配置）、`code:` と `Code`、`quote`、スプライス `<! !>`、メタ情報 `reflect(..)` と射影、型の値、`@装飾子`、展開の順序と使える組み込み、`gensym` / `compile_error`、テンプレートの展開時の具体化、モジュール、エラーの一覧 |
 | [15_dependent_types.md](grammar/15_dependent_types.md) | 制限付き依存型: 値テンプレート `<\|N\|>`、前提条件 `{ }`、タグ `tag` / `assume`、照らし合わせの規則、実行時に確かめる場所、書けない場所、書き方の例、エラーの直し方、構文のまとめ |
 
 ### docs/ のほかのファイル

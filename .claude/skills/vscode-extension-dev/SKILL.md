@@ -170,13 +170,16 @@ renders as `let`, a writable one as `mut`, and `mut self` keeps its `mut`. This 
   `stmt` (no token before the cursor on this logical line) or `expr`. A token that *starts* at the cursor does not
   contain it (`let x: |# note` still completes); a comment or an unterminated string that *ends* at it does
   (`insideCommentOrString`). Checked by `completion_check.js` (below).
-  ⚠ **Metafunctions** (metafn_env_plan.md 7-2 / 7-3). `keywords_json` also marks `meta` (`code` / `quote`: offered only inside a
-  metafunction) and gives a `doc` (shown on hover). `metaFns` in the analysis JSON holds the line range of every metafunction; it is
-  read from the tokens, so it exists while the file has a syntax error (`inMetaFn`). `ar_meta_builtins` hands over the declarations of
-  `gensym` / `compile_error` / `literal` (`body_check::PRELUDE_SIGNATURES`) and the built-in decorators (`!checked`) →
-  `metaPrelude` / `builtinDecorators`. The members of meta information and `Code` are in `members` (from `meta_members.rs`), those of
-  a type value under the key `<type>`, used only inside a metafunction. `completionContext` has two more kinds: `decorator`
-  (after `!` at the start of a statement, or inside `![a, `) and `meta_info` (after a prefix `^`).
+  ⚠ **Metafunctions** (metafn_env_plan.md 7-2 / 7-3, metafn_syntax_plan.md 5-1). The words are in `META_WORDS` (`analyze.rs`), each with a
+  `doc` (shown on hover) and the `places` where it is offered: `code` / `quote` inside a metafunction, `reflect` there and in the arguments
+  of a call, `meta` / `pre` at the start of a top-level statement. `meta` / `pre` / `reflect` are not lexer keywords: `tokens_json` gives them
+  the kind `keyword` only where they are syntax (`parser::words_of_syntax`), so a variable named `meta` stays an identifier. `metaFns` in the
+  analysis JSON holds the line range of every metafunction; it is read from the tokens, so it exists while the file has a syntax error
+  (`inMetaFn`). `ar_meta_builtins` hands over the declarations of `gensym` / `compile_error` / `literal`
+  (`body_check::PRELUDE_SIGNATURES`) and the built-in decorators (`@checked`) → `metaPrelude` / `builtinDecorators`. The members of meta
+  information and `Code` are in `members` (from `meta_members.rs`), those of a type value under the key `<type>`, used only inside a
+  metafunction. `completionContext` has three more kinds: `decorator` (after `@` before a `fn` or a class: `meta` functions and ordinary
+  functions), `meta_decorator` (after `@` in a class body or inside `@[a, `: only `meta`) and `meta_info` (after `reflect(`).
   Checked by `./scripts/metafn_env.ps1` (`scripts/metafn_env/editor_check.js`).
   ⚠ **Methods of built-in values** (`s.` / `xs.` / `d.` / `r.is_OK` …) come from the type checker's signature table
   `src/type_check/builtin_method_sigs.rs` (the same rows give the checker its return types; open_bugs.md #66):

@@ -65,7 +65,7 @@ fn a_union_of_kinds_is_narrowed_by_its_kind() {
 }
 
 #[test]
-fn splices_and_the_kind_of_a_caret_target_are_checked() {
+fn splices_and_the_kind_of_a_reflect_target_are_checked() {
     let src = concat!(
         "class A:\n",
         "    let x: int\n",

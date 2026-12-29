@@ -289,7 +289,7 @@ fn a_runtime_name_error_on_a_removed_metafn_gets_a_note() {
 /// ⚠⚠ 宣言は**あるが**メタ情報を持たない種類に `reflect(..)` を当てたら、**そう言う**（タスク 3-9）。
 /// 以前は対象の種類だけを宣言表に入れていたので「前に何も宣言されていない」と誤報した（実測）。
 #[test]
-fn caret_on_a_metafn_says_what_it_is() {
+fn reflect_on_a_metafn_says_what_it_is() {
     let err = expand(concat!(
         "meta greet() -> None:\n",
         "    quote code:\n",
@@ -310,7 +310,7 @@ fn caret_on_a_metafn_says_what_it_is() {
 /// `print(reflect(T))` は位置制限（1-3）を通る（呼び先がメタ関数かはパース時に分からない）ので、
 /// 展開器が評価しないまま実行時に来る。以前は「前に何も宣言されていない」と誤報した（実測）。
 #[test]
-fn caret_evaluated_at_run_time_says_so() {
+fn reflect_evaluated_at_run_time_says_so() {
     let interp = Interpreter::new();
     let err = interp.meta_lookup_error("Marker");
     assert!(
@@ -497,7 +497,7 @@ fn a_decorator_inside_a_function_is_rejected() {
 
 /// ⚠ 通常コードの `reflect(..)` は展開時に止める（以前は実行時に 3-9 の文面で落ちた）。
 #[test]
-fn caret_in_ordinary_code_is_rejected_while_expanding() {
+fn reflect_in_ordinary_code_is_rejected_while_expanding() {
     let err = expand(concat!(
         "meta greet() -> None:\n",
         "    quote code:\n",

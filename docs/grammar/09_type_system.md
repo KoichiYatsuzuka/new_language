@@ -427,7 +427,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 ```
 構文解析（import 先も読む）
     ↓
-展開（メタ関数・!装飾子・テンプレートの具体化）
+展開（メタ関数とその装飾子・テンプレートの具体化）
     ↓
 型検査 ← 展開した後のプログラム全体を見る。import したモジュールのエラーも、そのモジュールの位置で一緒に出す
     ↓
@@ -576,7 +576,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `ArrowCollectionInPython` | `py_list` などの要素に Arrow の list などを書いた |
 | `ArrowCollectionToPython` | Arrow の list / dict / set をキャストせずに Python へ渡した |
 | `CodeEscapesMetafunction` | `Code` の値をメタ関数の外へ持ち出した |
-| `UnexpandedMemberDecorator` | クラス本体のメンバーに `!装飾子` が展開されずに残った |
+| `UnexpandedMemberDecorator` | クラス本体のメンバーに `@装飾子` が展開されずに残った |
 
 ### 警告
 
@@ -606,7 +606,7 @@ let y = x * 1.5      # float
 ```
 
 - 推論できない値（`Any` から来たものなど）は、検査を保守的に行います（エラーにしない側に倒す）。
-- メタ関数の `^x.type` も、この推論の結果を使います（[14_metafunctions.md](14_metafunctions.md)）。
+- メタ関数の `reflect(x).type` も、この推論の結果を使います（[14_metafunctions.md](14_metafunctions.md)）。
 
 ### 前方参照
 

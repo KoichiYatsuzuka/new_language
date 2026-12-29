@@ -19,7 +19,7 @@ dot([1.0, 2.0], [3.0])               # 静的エラー: 長さが 2 と 1
 | `fn f(..) {条件} -> T:` | 前提条件（呼ぶ側が示す） | [3](#3-前提条件--) |
 | `tag Sorted by is_sorted` | タグ（関数で確かめる性質） | [4](#4-タグ) |
 | `x assume Sorted` | 確かめずに、性質があるものとして扱う | [4.3](#43-assume) |
-| `!checked` | 条件を実行時に確かめる版の関数を足す | [5.1](#51-checked) |
+| `@checked` | 条件を実行時に確かめる版の関数を足す | [5.1](#51-checked) |
 
 使い方の例は [7](#7-よくある書き方)、エラーの直し方は [8](#8-エラーの一覧と直し方)、構文の一覧は [9](#9-構文のまとめ) にあります。
 
@@ -465,12 +465,12 @@ fn sort(let xs: list[int]) -> Intersection[list[int], Sorted]:
 
 普通の添字 `xs[i]` は、`<| |>` を書いても、これまでどおり実行時に範囲を確かめます。
 
-### 5.1 `!checked`
+### 5.1 `@checked`
 
-関数の前に `!checked` と書くと、条件を実行時に確かめてから呼ぶ関数 `<名前>_checked` が足されます。元の関数は変わりません。
+関数の前に `@checked` と書くと、条件を実行時に確かめてから呼ぶ関数 `<名前>_checked` が足されます。元の関数は変わりません。
 
 ```ar
-!checked
+@checked
 fn mean<|N: int|>(let xs: list[float]<|N|>) {N > 0} -> float:
     return sum(xs) / float(N)
 
@@ -506,8 +506,8 @@ fn report(let xs: list[float]) -> float:
   trait の既定のメソッドの本体は trait の所で照らします（型引数を取る trait では、実装するクラスごとに照らします）。
 - 長さを書いた `mut` の仮引数に、呼んでいる間にほかの所から変わりうる変数を渡すことはできません。
 - `async` のタスクと呼び出し元が同じ `mut` の値を同時に書き換える形（データ競合）は、照らし合わせの対象外です。
-- メタ関数の中の `^x.type` / `.return_type` は、`<| |>` もタグも残した型です。差し込んだ先でその名前（`N`）が見えなければ、展開時のエラーです
-  （[14_metafunctions.md](14_metafunctions.md)）。`^V<|3|>` は `N` に `3` を与えたメタ情報です。
+- メタ関数の中の `reflect(x).type` / `.return_type` は、`<| |>` もタグも残した型です。差し込んだ先でその名前（`N`）が見えなければ、展開時のエラーです
+  （[14_metafunctions.md](14_metafunctions.md)）。`reflect(V<|3|>)` は `N` に `3` を与えたメタ情報です。
 
 ---
 
@@ -636,10 +636,10 @@ print(b.peek(), b.take(), b.take())   # 4 4 -1
 
 ### 7.6 実行時のエラーにする
 
-入力の値のように、合わないことが普通に起こる所では、`!checked` の版を呼びます。
+入力の値のように、合わないことが普通に起こる所では、`@checked` の版を呼びます。
 
 ```ar
-!checked
+@checked
 fn nth(let xs: list[int], let i: int) {0 <= i and i < len(xs)} -> int:
     return xs[i]
 
@@ -660,7 +660,7 @@ print(ask([1, 2, 3], "7"))           # `nth` requires `i < len(xs)`
 | 種類 | 文面の例 | 直し方 |
 |---|---|---|
 | `ConditionFalse` | ``condition not satisfied: `mean` requires `N > 0`, but here `N` is 0`` | 必ず合わない呼び出しです。渡す値か条件を直す |
-| `ConditionUnproven` | ``cannot prove the condition: `mean` requires `N > 0`, and here `N` is len(p) (check it with `if` first)`` | 呼ぶ前に `if` で確かめる。呼ぶ側の関数にも同じ条件を書く。`!checked` の版を呼ぶ |
+| `ConditionUnproven` | ``cannot prove the condition: `mean` requires `N > 0`, and here `N` is len(p) (check it with `if` first)`` | 呼ぶ前に `if` で確かめる。呼ぶ側の関数にも同じ条件を書く。`@checked` の版を呼ぶ |
 | `ConditionUnproven`（受け手の型が不明） | ``.. the type of the value is not known; annotate it`` | 受け手の変数や仮引数に型を書く |
 | `CallArgTypeMismatch` | `argument 0 of 'search' expects 'Intersection[list[int], Sorted]' but got 'list[int]'` | タグの関数で確かめるか、`assume` を付ける |
 | `ValueArgUndetermined` | ``cannot determine the value template 'N' of 'zeros' from the arguments; write it explicitly: `zeros<\|..\|>(..)` `` | 呼ぶ所に `<\|3\|>` と書く。メソッドでは `int` の普通の仮引数にする。書いた `__init__` では `self.N = ..` を 1 回書く |
@@ -668,7 +668,7 @@ print(ask([1, 2, 3], "7"))           # `nth` requires `i < len(xs)`
 | `UnsupportedCondition` | ``'small(n)' cannot be used in a precondition or a value template: the result of `small` is not decided by its arguments alone: it reads `limit`, which may change`` | 文面の理由を見て、答えが引数だけで決まる関数にする（変わる値は引数で渡す）。`<\| \|>` の中の呼び出しは、`let` に入れて名前を書く |
 | `MisplacedValueArgs` | ``value templates `<\|..\|>` cannot be written on 'Vector': it takes 1 value template(s), got 0`` | その場所には書けない（[6](#6-書けない場所)）。trait を実装するクラスの基底には値を書く（[3.2](#32-trait)） |
 | `MisplacedTag` | ``the tag 'Sorted' cannot be used here: write the type it belongs to: `Intersection[.., Sorted]` `` | `Intersection[元の型, タグ]` と書く。`mut` の束縛なら `let` にする |
-| `ConditionLost` | `'mean' has value templates, tags or a precondition, so it cannot be used as a value ..; call it directly` | 直接呼ぶ。値として要るなら、`!checked` の版か、条件の無い関数で包んで渡す |
+| `ConditionLost` | `'mean' has value templates, tags or a precondition, so it cannot be used as a value ..; call it directly` | 直接呼ぶ。値として要るなら、`@checked` の版か、条件の無い関数で包んで渡す |
 
 構文のエラー（`ParseError`）になるもの:
 

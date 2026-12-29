@@ -109,10 +109,16 @@ The built-in `Error` trait is pre-registered in `Parser::new()` so user classes 
 | `trait` | `Stmt::TraitDef` |
 | `enum` | `Stmt::EnumDef` |
 | `new_type` | `Stmt::NewTypeDef` |
-| `@` | decorator list → `FnDef` or `ClassDef` |
+| `@` | `stmts/decorators.rs`: before a `fn` / `class` the decorators go into the definition's `decorators` and the expander sorts out which are metafunctions (`meta_expand/split.rs`); before anything else, and up to the last `@[a, b]` line, they become `Stmt::MetaDecorated` |
+| `meta f(` / `pre f(` | `Stmt::MetaFnDef` (`stmts/metafn.rs`; the words are identifiers, `meta_def_at` looks at the tokens after them) |
+| `quote` | `Stmt::Quote` (only inside `meta`) |
+| `exprconst fn`, `!name` | the metafunction syntax used until 2026-12-30: an error that shows the new form (`old_meta.rs`; a prefix `^` too) |
 | `import / from` | `Stmt::Import / FromImport` (module loaded immediately) |
 | `Ident` | `parse_ident_stmt()` — assignment, compound-assign, async-assign, or expression statement |
 | other | `Stmt::Expr(parse_expr())` |
+
+`reflect(X)` is read in `parse_primary` (`reflect.rs`) as `Expr::MetaInfo`: always inside a metafunction, elsewhere only where the file does not
+bind the name `reflect` itself (`own_ranges`).
 
 ### Identifier statement disambiguation (`parse_ident_stmt`)
 

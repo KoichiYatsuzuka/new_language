@@ -8,7 +8,7 @@
 | 読み込み | `.arc` なら埋め込みのソースを取り出す（`partial_compiler::load_tlc`） | `lib.rs` |
 | 字句解析 | BOM を飛ばし改行を LF にそろえ、`Vec<Spanned>` にする | `src/lexer/`（[lexer.md](lexer.md)） |
 | 構文解析 | 再帰下降で `Vec<Stmt>` を作る。import 先もここで読んで `Stmt::Import.body` に埋め込む。エラーは最初の 1 件で止まる | `src/parser/`（[imports.md](imports.md)） |
-| 展開 | メタ関数・`!装飾子`・テンプレートの具体化を処理し、普通の AST にする。ノードの番号は構文解析と同じカウンタで振る | `src/meta_expand/`（具体化は `monomorph.rs`） |
+| 展開 | メタ関数とその装飾子・テンプレートの具体化を処理し、普通の AST にする。`fn` と `class` の `@` は、名前の指すものを見て、メタ関数の装飾子と実行時のものに分ける（`split.rs`）。ノードの番号は構文解析と同じカウンタで振る | `src/meta_expand/`（具体化は `monomorph.rs`） |
 | 型検査と名前の解決 | `interpreter::resolver::resolve_and_annotate` が型検査（`TypeChecker::check_program`）→ 名前の解決（`resolve_program`）の順に走らせる。型検査はエラー・警告と注釈（`AstAnnotations`）を返す。結果の型が `float` / `complex` の `sum` は、このとき名前を `sum[float]` / `sum[complex]` に書き直す（`src/builtin_instances.rs`） | `src/type_check/`・`src/interpreter/resolver.rs` |
 | 実行 | 最上位の文を `Interpreter::exec` に順に渡す | `src/interpreter/`・`src/vm/` |
 

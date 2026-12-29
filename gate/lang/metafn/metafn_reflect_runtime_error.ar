@@ -1,4 +1,4 @@
-# metafn_caret_runtime_error.ar — 通常コードに `reflect(..)` は書けない（タスク 1-3 / 3-9 / 2-11）。
+# metafn_reflect_runtime_error.ar — 通常コードに `reflect(..)` は書けない（タスク 1-3 / 3-9 / 2-11）。
 #
 # `reflect(..)` は**展開中にしか評価できない**。書けるのは「メタ関数の中」か「メタ関数呼び出しの
 # 実引数の中」だけ。ただしパース時には**呼び先がメタ関数かどうかが分からない**ので、
@@ -15,7 +15,7 @@
 #   MetaError: `reflect(Marker)` is written at the top level in ordinary code — `reflect(..)` can only be
 #              evaluated while the program is being expanded: inside a metafunction, or as
 #              an argument to a metafunction call
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_caret_runtime_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_reflect_runtime_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: `reflect(Marker)` is written at the top level in ordinary"
 
