@@ -285,6 +285,7 @@ trait Named:
 - 型引数を持つ trait（`trait Holder[T]:`）は `class IntBox(Holder[int]):` のように型引数を書いて継ぎます。フィールドも既定の実装も
   `T` を `int` に置き換えて入ります。型引数の個数が違えば `ParseError` です。
 - 本体が `...` のメソッドは trait にだけ書けます（クラスに書くと `VirtualMethodInClass`）。
+- `copy` という名前のメソッドは、trait にもクラスにも書けません（`CopyMethodDeclared`・[02_variables.md](02_variables.md) の「`copy()` メソッド」）。
 - trait のフィールドは、実装するクラスのフィールドになります（自動の `__init__` の引数にも、trait のフィールドが先に並ぶ）。
   クラスが trait のフィールドを同じ名前で宣言し直すことはできません（`ParseError`）。
 - trait の `const` / `static mut` は**trait ごとに 1 つ**で、実装するクラスの全部が同じものを使います（`static mut` はどこで書いても

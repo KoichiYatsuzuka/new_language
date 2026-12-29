@@ -34,6 +34,15 @@ pub enum DefinitionError {
         class_name: String,
         method_name: String,
     },
+    /// クラスか trait に `copy` という名前のメソッドを書いた（open_bugs.md #15・2026-12-29・利用者の決定）。
+    ///
+    /// ⚠ どのインスタンスも組み込みの `copy()` を持ち、`x.copy()` はそれを呼ぶ。以前は宣言が通り、書いたメソッドは黙って呼ばれなかった。
+    /// 写し方を変えるのは `__copy__`。
+    CopyMethodDeclared {
+        /// `"class"` か `"trait"`。
+        kind: &'static str,
+        type_name: String,
+    },
     /// クラスのフィールドが**値として自分自身のクラス**を持っている。
     ///
     /// ⚠ 無限階層構造になるので禁止する（C の `struct S { S s; }` が禁止なのと同じ）。
@@ -115,6 +124,7 @@ impl DefinitionError {
             Self::FieldDefaultNotAllowed { .. } => "FieldDefaultNotAllowed",
             Self::ProtocolConformanceFailed { .. } => "ProtocolConformanceFailed",
             Self::VirtualMethodInClass { .. } => "VirtualMethodInClass",
+            Self::CopyMethodDeclared { .. } => "CopyMethodDeclared",
             Self::SelfReferentialField { .. } => "SelfReferentialField",
             Self::FieldsNotInitialized { .. } => "FieldsNotInitialized",
             Self::FieldReadBeforeAssigned { .. } => "FieldReadBeforeAssigned",
@@ -145,6 +155,10 @@ impl DefinitionError {
             Self::ProtocolConformanceFailed { type_name, protocol_name, reason } => format!(
                 "type {} does not satisfy protocol {}: {}",
                 hl_q(type_name), hl_q(protocol_name), reason
+            ),
+            Self::CopyMethodDeclared { kind, type_name } => format!(
+                "{kind} {} cannot declare a method named {}: every instance already has the built-in {}; define {} to change how it copies, or give the method another name",
+                hl_q(type_name), hl_q("copy"), hl_bt("copy()"), hl_bt("fn __copy__(self)")
             ),
             Self::SelfReferentialField { class_name, field_name } => format!(
                 "field {} of class {} cannot hold {} by value (the structure would be infinitely nested); wrap it — {} or {} — so the nesting can terminate",

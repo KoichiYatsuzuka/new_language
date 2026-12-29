@@ -9,6 +9,8 @@ use {
     },
 };
 
+use super::class_methods::has_value_member;
+
 impl Interpreter {
     /// 評価済み引数で **インスタンスメソッド** を呼び出す（VM の `CallMethod` 用）。
     /// `eval_method_call` の `Value::Instance` アームと同一のディスパッチ
@@ -37,7 +39,9 @@ impl Interpreter {
                 ))
             }
         };
-        if method_name == "copy" {
+        // ⚠ `copy` という名前のメソッドはクラスに書けない（`CopyMethodDeclared`）。フィールドには書けるので、`x.copy()` は型検査と同じく
+        //   その値を呼ぶ（open_bugs.md #15。以前は黙って組み込みの複製になった）
+        if method_name == "copy" && !has_value_member(inst_rc.borrow().class(), method_name) {
             if !evaled.is_empty() {
                 return Err(format!(
                     "TypeError: {}.copy() takes no arguments",
@@ -110,10 +114,7 @@ impl Interpreter {
             // 属性に入れた呼べる値（`self.f(x)`・Python の `self.callback(x)`・python_builtins_plan.md のタスク 1-11）。
             // CPython と同じく**属性を読んで、その値を呼ぶ**（読みはアクセス制御も含めて `get_attr_val`）。
             // ⚠ 以前は `has no method 'f'` だった（メソッドの表しか見ていなかった）。
-            if class.field_index.contains_key(method_name)
-                || class.class_vars.contains_key(method_name)
-                || class.static_vars.contains_key(method_name)
-            {
+            if has_value_member(&class, method_name) {
                 let callee = self.get_attr_val(obj.clone(), method_name, None)?;
                 return self.call_value_evaled(callee, evaled, method_name, call_span, 0);
             }

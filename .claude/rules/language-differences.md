@@ -55,6 +55,8 @@
   defines itself still work.
 - **An operator, `for` or built-in on a class without the method it calls is a static error** (open_bugs.md #184 / #193): `a + 1` without `__add__` /
   `__radd__`, `abs(a)` without `__abs__` (`MissingOperatorMethod`), `a[0]`, `a(1)`. ⚠ Iteration needs `__iter__`: unlike CPython, a class with only `__getitem__` cannot be iterated.
+- **A class or trait cannot declare a method named `copy`** (open_bugs.md #15, decided 2026-12-29): every instance has the built-in `copy()`,
+  so it is a static `CopyMethodDeclared`; define `__copy__` to change how it copies. A field that holds a function may be named `copy` and is called.
 - **A trait's default implementation uses only members the trait declares** (open_bugs.md #97, decided 2026-12-26): `self.width` where the
   trait declares no `width` is a static `NoSuchMember`, whatever the implementing classes have. Declare it in the trait, or narrow (`if self is Square:`).
 - **A class may inherit a trait of another module** (open_bugs.md #38, decided 2026-12-26): `from m.tm import Named` / `class D(Named)` or

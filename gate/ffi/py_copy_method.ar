@@ -1,0 +1,31 @@
+# Python のクラスの `copy` は、Python のメソッドを呼ぶ（open_bugs.md #15・2026-12-29）。`!delegate` は中継しない
+from ..lib.check import check_eq
+from std_lib.class_tools import delegate
+import[py] .test_modules.py_copy_method as z
+
+mut d = z.Doc(1)
+check_eq(d.copy(5).n, 6, "a Python method with an argument")
+
+protocol Copies:
+    fn copy(self, let by: int) -> Any:
+        ...
+
+fn n_of(mut c: Copies) -> int:
+    mut r = c.copy(3)
+    if r is z.Doc:
+        return r.number()
+    return -1
+
+check_eq(n_of(d), 4, "through a protocol")
+
+# `copy` は中継せず、`w.copy()` は Wrap の複製を作る
+class Wrap:
+    !delegate
+    mut doc: z.Doc
+    mut k: int
+
+mut w = Wrap(z.Doc(4), 1)
+check_eq(w.number(), 4, "a relayed method")
+mut w2 = w.copy()
+w2.k = 2
+check_eq((w.k, w2.k), (1, 2), "the built-in copy of the class")

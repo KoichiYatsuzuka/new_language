@@ -3,6 +3,30 @@
 use super::*;
 use crate::ast::TemplateParam;
 
+/// クラス `class_name` の本体に書いた、仮想メソッド（`...` の本体）のエラー。
+fn virtual_methods<'a>(class_name: &'a str, body: &'a [Stmt]) -> impl Iterator<Item = StaticTypeError> + 'a {
+    body.iter().filter_map(move |st| {
+        let Stmt::FnDef { name, is_abstract: true, .. } = st else { return None };
+        let kind = DefinitionError::VirtualMethodInClass { class_name: class_name.to_string(), method_name: name.to_string() };
+        Some(StaticTypeError { kind: TypeErrorKind::Definition(kind), span: None })
+    })
+}
+
+/// クラス・trait の本体に書いた、`copy` という名前のメソッドのエラー（open_bugs.md #15）。`x.copy()` はどのインスタンスでも組み込みの複製なので、
+/// 書いても呼ばれない。
+/// ⚠ 外部言語のスタブのクラスは対象にしない（値が Arrow のインスタンスではなく、`d.copy(..)` は向こう側のメソッドを呼ぶ）。
+/// protocol も同じ理由で書ける（満たすのは外部言語のクラスだけ）。
+fn copy_methods<'a>(kind: &'static str, type_name: &'a str, body: &'a [Stmt]) -> impl Iterator<Item = StaticTypeError> + 'a {
+    let at = |st: &'a Stmt| st.position().map(|p| (p.line, p.col, &p.file));
+    let named = |st: &Stmt, test: fn(&str) -> bool| matches!(st, Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } if test(name));
+    // trait から継いだ写しは、trait の宣言で知らせてある（`T::copy` の写しが同じ位置を持つ・`with_trait_body_dedup`）
+    let inherited: Vec<_> = body.iter().filter(|st| named(st, |n| n.ends_with("::copy"))).filter_map(at).collect();
+    body.iter().filter(move |st| named(st, |n| n == "copy") && !at(st).is_some_and(|p| inherited.contains(&p))).map(move |st| StaticTypeError {
+        kind: TypeErrorKind::Definition(DefinitionError::CopyMethodDeclared { kind, type_name: type_name.to_string() }),
+        span: st.position().cloned(),
+    })
+}
+
 impl TypeChecker {
     /// 型の名前を、その型の値（`C(..)` と呼べる名前）として宣言する。
     pub(super) fn declare_type_name(&mut self, name: &str) {
@@ -28,17 +52,7 @@ impl TypeChecker {
         // ⚠⚠ 外部言語のスタブクラスは `...` 本体を正当に使う（本体が向こう側にある）
         //    ので、**Arrow ソースのクラスだけ**を対象にする（#27-a）。
         if self.registry.arrow_class_names().contains(name) {
-            for st in body {
-                if let Stmt::FnDef { name: mname, is_abstract: true, .. } = st {
-                    self.report_error(StaticTypeError {
-                        kind: TypeErrorKind::Definition(DefinitionError::VirtualMethodInClass {
-                            class_name: name.to_string(),
-                            method_name: mname.to_string(),
-                        }),
-                        span: None,
-                    });
-                }
-            }
+            virtual_methods(name, body).chain(copy_methods("class", name, body)).for_each(|e| self.report_error(e));
         }
         // ⚠ 値としての**直接の自己参照フィールド**を禁止する（D37 / タスク 0-6）。
         //   `let next: Node` は無限階層構造になる（C の `struct S { S s; }` と同じ）。
@@ -109,6 +123,7 @@ impl TypeChecker {
         // 実装するクラスが無ければ 1 回も出なかった・open_bugs.md #33）
         let prev_class = self.state.enter_class(name.to_string());
         self.state.in_trait_body = true;
+        copy_methods("trait", name, body).for_each(|e| self.report_error(e));
         self.check_stmts(body);
         self.state.in_trait_body = false;
         self.state.exit_class(prev_class);

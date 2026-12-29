@@ -1,0 +1,78 @@
+# copy_method_error.ar — `copy` という名前のメソッドは、クラスと trait に書けない（open_bugs.md #15・2026-12-29）
+#
+# どのインスタンスも組み込みの `copy()` を持ち、`x.copy()` はそれを呼ぶ。以前は宣言が通り、書いたメソッドは黙って呼ばれなかった。
+# 写し方を変えるのは `__copy__`（copy_named_members.ar）。
+
+class Plain:
+    mut n: int
+
+    fn copy(self) -> Plain:   # expect: static CopyMethodDeclared "class 'Plain' cannot declare a method named 'copy'"
+        return Plain(self.n + 100)
+
+# 引数のあるもの・`static fn`・`class_method fn`・`gen`・`private:` の中でも同じ
+class WithArg:
+    mut n: int
+
+    fn copy(self, let by: int) -> WithArg:   # expect: static CopyMethodDeclared "define `fn __copy__(self)` to change how it copies"
+        return WithArg(self.n + by)
+
+class Static:
+    mut n: int
+
+    static fn copy(let n: int) -> Static:   # expect: static CopyMethodDeclared
+        return Static(n)
+
+class OfClass:
+    mut n: int
+
+    class_method fn copy(cls: type[Self], let n: int) -> int:   # expect: static CopyMethodDeclared
+        return n
+
+class Gen:
+    mut n: int
+
+    gen copy(self) -> int:   # expect: static CopyMethodDeclared
+        yield self.n
+
+class Private:
+    mut n: int
+
+    private:
+    fn copy(self) -> int:   # expect: static CopyMethodDeclared
+        return self.n
+
+class Box[T]:
+    mut v: T
+
+    fn copy(self) -> T:   # expect: static CopyMethodDeclared
+        return self.v
+
+# trait は宣言した所だけに出る（継ぐクラスには出ない）
+trait Copyable:
+    fn copy(self) -> int:   # expect: static CopyMethodDeclared "trait 'Copyable' cannot declare a method named 'copy'"
+        return 1
+
+class Uses(Copyable):
+    mut n: int
+
+# 上書きは、書いた所にも出る
+trait Virtual:
+    fn copy(self) -> int:   # expect: static CopyMethodDeclared "trait 'Virtual'"
+        ...
+
+class Overrides(Virtual):
+    mut n: int
+
+    fn copy(self) -> int:   # expect: static CopyMethodDeclared "class 'Overrides'"
+        return 2
+
+# メタ関数が足すメソッドも同じ
+exprconst !fn add_copy(m: meta_class) -> None:
+    let added = code:
+        fn copy(self) -> int:   # expect: static CopyMethodDeclared "class 'Made'"
+            return 1
+    quote m.code() + added.indent()
+
+!add_copy
+class Made:
+    mut n: int

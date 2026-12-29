@@ -1,0 +1,62 @@
+# copy_named_members.ar — `copy` という名前の、メソッドでないもの（open_bugs.md #15・2026-12-29）
+#
+# 対になる禁止の形: copy_method_error.ar
+#
+# - 関数を持つフィールド `copy` があれば、`c.copy()` はその関数を呼ぶ。以前は型検査だけがフィールドを見て、実行は黙って組み込みの
+#   複製を作った（結果の型が静的な型と違った）。
+# - クラスの外の関数と protocol のメソッドは `copy` という名前でよい。
+from ...lib.check import check_eq
+
+fn seven() -> int:
+    return 7
+
+fn double(let x: int) -> int:
+    return x * 2
+
+class Holder:
+    let copy: function[]->int
+    let n: int
+
+let h = Holder(seven, 3)
+check_eq(h.copy(), 7, "the function in the field")
+
+class Doubler:
+    let copy: function[let int]->int
+
+    fn twice(self, let x: int) -> int:
+        return self.copy(self.copy(x))
+
+check_eq(Doubler(double).copy(4), 8, "with an argument")
+check_eq(Doubler(double).twice(4), 16, "through self")
+
+trait Has:
+    let copy: function[]->int
+
+class FromTrait(Has):
+    let n: int
+
+check_eq(FromTrait(seven, 1).copy(), 7, "a field of a trait")
+
+# 値のフィールドは読める
+class Options:
+    let copy: bool
+
+check_eq(Options(True).copy, True, "a plain field")
+
+# クラスの外の関数
+fn copy(let x: int) -> int:
+    return x + 1
+
+check_eq(copy(1), 2, "a function")
+
+# 写し方を変えるのは `__copy__`
+class Tagged:
+    mut tag: int
+
+    fn __copy__(self) -> Tagged:
+        mut c = Tagged(self.tag + 1)
+        return c
+
+mut t = Tagged(1)
+check_eq(t.copy().tag, 2, "__copy__")
+check_eq(t.tag, 1, "the original")

@@ -1,0 +1,16 @@
+# copy_method_error.ar — `copy` という名前のメソッドはクラスに書けない
+#
+# どのインスタンスも組み込みの copy() を持っているため。写し方を変えるときは `__copy__` を書く（copy_method.ar）。
+#
+#   Expected error (StaticTypeError):
+#     class 'Point' cannot declare a method named 'copy': every instance already has the built-in `copy()`;
+#     define `fn __copy__(self)` to change how it copies, or give the method another name
+
+class Point:
+    mut x: int
+
+    fn copy(self) -> Point:
+        return Point(self.x)
+
+mut p = Point(1)
+print(p.copy().x)

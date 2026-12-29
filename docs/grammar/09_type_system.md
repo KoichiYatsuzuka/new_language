@@ -527,6 +527,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `FieldsNotInitialized` | `__init__` に、フィールドへ代入しないまま終わる経路がある（[07_classes_traits.md](07_classes_traits.md) の「自分で書く `__init__`」） |
 | `FieldReadBeforeAssigned` | `__init__` の中で、代入が済んでいないフィールドを `self.f` で読んだ |
 | `SelfReferentialField` | フィールドが値として自分のクラスを持つ（`Option[C]` / `list[C]` は書ける） |
+| `CopyMethodDeclared` | クラスか trait に `copy` という名前のメソッドを書いた（組み込みの `copy()` がある。写し方を変えるのは `__copy__`） |
 | `VirtualMethodInClass` | クラスに本体が `...` のメソッドを書いた（trait だけの機能） |
 | `TraitConformanceFailed` | 実装する trait のフィールドの型・メソッドのシグネチャと合わない |
 | `ProtocolConformanceFailed` | protocol を満たさない値を protocol の型へ渡した |

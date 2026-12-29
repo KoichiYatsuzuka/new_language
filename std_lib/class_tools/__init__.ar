@@ -202,6 +202,7 @@ exprconst fn _relay(m: meta_function, field: str, is_gen: bool) -> Code:
 # - 中継しないもの: `__init__`・`private:` / `protected:` のメソッド・`static fn`・`class_method fn`・クラスに同じ名前のメソッドがあるもの
 #   （クラスのものが残る）。フィールドが `let` なら、`mut self` のメソッドも中継しない（呼べないため）。
 # - `__str__` / `__eq__` / `__len__` などの特殊メソッドは、`!delegate(special=True)` と書いたときだけ中継する。
+# - `copy` も中継しない（Python のクラスなどが持つ）。`c.copy()` はどのクラスでも、クラス自身の複製を作る組み込みのメソッド。
 # - 2 つのフィールドに付けてよい。同じ名前を足せばエラーになる（クラスに同じ名前のメソッドを書けば、それが残る）。
 # - フィールドの型は、前に宣言したか import したクラス・trait。import したクラスの型・既定値・条件の中の名前は、元のファイルのものを指す
 #   （このファイルが import していなくてよい）。元のクラスの宣言は変わらない。
@@ -229,7 +230,8 @@ exprconst !fn delegate(m: meta_member, special: bool = False) -> None:
     quote m.code() + added
 
 # 名前 `name` のメソッドを中継するか。特殊メソッド（`__str__` など）は `special` のときだけで、`__init__` はどちらでもしない。
+# `copy` はどのインスタンスも持つ組み込みのメソッドで、クラスに書けない。
 exprconst fn _relayed_name(name: str, special: bool) -> bool:
     if name.startswith("__") and name.endswith("__"):
         return special and name != "__init__"
-    return True
+    return name != "copy"

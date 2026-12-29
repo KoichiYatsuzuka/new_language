@@ -241,14 +241,14 @@ fn test_self_type_in_return_annotation() {
     let src = concat!(
         "class Box:\n",
         "    mut value: int\n",
-        "    fn copy(self) -> Self:\n",
+        "    fn twin(self) -> Self:\n",
         "        return Self(self.value)\n",
         "let b = Box(42)\n",
-        "let c = b.copy()\n",
+        "let c = b.twin()\n",
         "let r = c.value\n",
     );
     if let Value::Int(n) = run_get(src, "r") {
-        assert_eq!(n, 42, "Self() copy should preserve value");
+        assert_eq!(n, 42, "Self() should preserve value");
     } else {
         panic!("expected int 42");
     }

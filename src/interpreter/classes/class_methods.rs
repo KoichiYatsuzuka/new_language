@@ -13,6 +13,11 @@ use {
     crate::interpreter::{ClassValue, FnValue, Interpreter, OverloadSet, PtRef, Value},
 };
 
+/// `name` が、値を持つメンバー（フィールド・`const`・`static mut`）か。`x.name(..)` は、その値を読んで呼ぶ形になる。
+pub(super) fn has_value_member(cls: &ClassValue, name: &str) -> bool {
+    cls.field_index.contains_key(name) || cls.class_vars.contains_key(name) || cls.static_vars.contains_key(name)
+}
+
 impl Interpreter {
     /// クラスから読んだふつうのメソッド（`C.m`）の値: 束縛しない関数（多重定義なら全部の組）。
     pub(crate) fn unbound_methods(overloads: &[Rc<FnValue>]) -> Value {

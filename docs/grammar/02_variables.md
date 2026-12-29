@@ -310,6 +310,10 @@ print(n2.name)           # hello_copy
 
 - `__copy__` が呼ばれるのは、`copy()` と、`mut` の値を `let` の仮引数へ渡すとき（下の節）です。`let` / `mut` の束縛
   （`let n3 = n1` / `mut n4 = n1`）と `freeze` は `__copy__` を呼ばず、既定のディープコピーを使います。
+- **`copy` という名前のメソッドは、クラスと trait に書けません**（静的なエラー `CopyMethodDeclared`・open_bugs.md の #15・
+  `examples/basics/copy_method_error.ar`）。`x.copy()` はどのインスタンスでも組み込みの `copy()` なので、書いても呼ばれないためです。
+  `static fn` / `class_method fn` / `gen` も同じです。フィールド・クラスの外の関数・protocol のメソッドの名前には使えます
+  （関数を持つフィールド `copy` があれば、`x.copy()` はその関数を呼びます）。
 - `__copy__` の中で新しいインスタンスを作るときは `mut` で受けてください（`let` で受けると不変のインスタンスになります）。
 - `let self` のメソッド（レシーバが不変）を `mut` のレシーバで呼ぶときのコピーも既定のディープコピーで、`__copy__` は呼びません
   （`__copy__` の中から `self` のメソッドを呼んでも無限に再帰しないため）。
