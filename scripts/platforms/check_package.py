@@ -1,7 +1,7 @@
 # %%
 """check_package.py — 配る圧縮ファイル（`cross_build.py --package`）が、「展開して PATH に足す」だけで使えるかを確かめる。
 
-    python scripts/platforms/check_package.py <arrow-<版>-<OS>-<CPU>.zip | .tar.gz> [--target-parts <arrow-<版>-target-<相手>.tar.gz>] [--require py,js,clang]
+    python scripts/platforms/check_package.py <arrow-<版>-<OS>-<CPU>.zip | .tar.gz> [--target-parts <arrow-<版>-target-<相手>.tar.gz> ..] [--require py,js,clang]
 
 空白と日本語を含む一時フォルダに展開し、リポジトリの外のスクリプトを走らせる。VSIX は Node.js で、解析器と、PATH の `arrow` を探す所を動かして見る。
 Python 3.12・Node.js・clang が無い機械では、それを使う確かめを飛ばす（`--require` に書いたものは、無ければ失敗）。
@@ -138,6 +138,9 @@ class Package:
 
     def run_and_repl(self):
         cwd = self.project("run", {"hello.ar": HELLO, "helper.ar": HELPER})
+        r = self.run(["arrow", "--version"], cwd, stdin="")
+        want = f"arrow {self.version} ({self.name.split('-', 2)[2]}, build "
+        self.note("arrow --version", None if r.returncode == 0 and r.stdout.startswith(want) else f"exit {r.returncode}: {r.stdout!r}, wanted {want!r}")
         self.expect("run a script", self.run(["arrow", "hello.ar"], cwd), "6")
         block = "let x = 20\n##REPL_EXEC##\nimport helper\nprint(helper.twice(x + 1))\n##REPL_EXEC##\n"
         r = self.run(["arrow", "--repl"], cwd, stdin=block)
@@ -229,7 +232,7 @@ class Package:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("archive")
-    ap.add_argument("--target-parts", default="", help="相手向けの部品の圧縮ファイル（`--target` の確かめ）")
+    ap.add_argument("--target-parts", nargs="*", default=[], help="相手向けの部品の圧縮ファイル（`--target` の確かめ）")
     ap.add_argument("--require", default="", help="無ければ失敗にする道具（py,js,clang）")
     a = ap.parse_args()
     required = [t for t in a.require.split(",") if t]
@@ -245,8 +248,8 @@ def main():
                 p.note(tool, "not found on this machine")
             else:
                 p.skipped.append(tool)
-        if a.target_parts:
-            p.attempt(p.build_for, os.path.abspath(a.target_parts))
+        for parts in a.target_parts:
+            p.attempt(p.build_for, os.path.abspath(parts))
     if p.skipped:
         print(f"  skipped: {', '.join(p.skipped)}")
     summary = f"CHECK-PACKAGE ({p.name}): {len(p.passed)}/{len(p.passed) + len(p.failed)}"

@@ -116,7 +116,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (677 files, 254219 lines)
+src/  (678 files, 254324 lines)
   alloc.rs (112)
   ar_config.rs (326)
   arc_format.rs (376)
@@ -127,7 +127,7 @@ src/  (677 files, 254219 lines)
   builtin_names.rs (212)
   bundle.rs (171)
   cb_count.rs (123)
-  cli.rs (597)
+  cli.rs (609)
   decl_names.rs (246)
   default_fns.rs (259)
   dep_syntax.rs (279)
@@ -187,7 +187,8 @@ src/  (677 files, 254219 lines)
   builtin_names/
     tests.rs (31)
   cli/
-    build_args.rs (135)
+    about.rs (56)
+    build_args.rs (173)
   cpp_header/
     config.rs (385)
     mod.rs (19)
@@ -559,7 +560,7 @@ src/  (677 files, 254219 lines)
     imports/
       ar_modules.rs (419)
       cpp.rs (402)
-      cs_js_modules.rs (259)
+      cs_js_modules.rs (258)
       dispatch.rs (414)
       editor_kinds.rs (254)
       mod.rs (84)
@@ -1024,7 +1025,7 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   prof_dist.ps1 (180)
   prof_stacks.ps1 (200)
   py_boundary_bench.ps1 (70)
-  release.ps1 (319)
+  release.ps1 (328)
   release_smoke.ps1 (97)
   repl_session.ps1 (77)
   run_extension_debug.ps1 (92)
@@ -1065,7 +1066,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
   IMPORT_RESOLUTION_PLAN.md (103)
-  known_bugs.md (476)
+  known_bugs.md (477)
   KNOWN_BUGS_LOG.md (285)
   known_problems.md (12)
   layout_plan.md (52)
@@ -1097,7 +1098,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
 
 (repo root)
   ar_config.json (38)
-  CLAUDE.md (250)
+  CLAUDE.md (251)
   README.md (406)
 ```
 _Generated 2026-12-29 by generate-codebase-map.ps1_

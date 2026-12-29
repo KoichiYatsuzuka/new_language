@@ -28,7 +28,7 @@ description: Use when the user asks to raise Arrow's version (e.g. "v0.4.1 に�
 | 2 | リリースビルド | `cargo build --release -p arrow -p arrow-runtime -p arrow-launcher -p arrow-standalone`（`arrow.exe` と、`--standalone` が写す付属 DLL `arrow_runtime.dll`・起動用 exe `arrow_launcher.exe`（full_compile_plan.md 3-6）と、`--standalone-exe` がリンクする静的ライブラリ `arrow_standalone_rt.lib`（6-7・約 53 MB）、`--bundle` が元にする `arrow_standalone.exe`（4-1））と `make-vsix.ps1`（tsc・wasm の再ビルド込み・`arrow-<版>.vsix`）。C のコンパイルの指定（環境変数 `CFLAGS_x86_64_pc_windows_msvc`・`CXXFLAGS_..`）を足して走らせる: 配る静的ライブラリが、下の `lib/` に無い VC++ の関数を呼ばないようにするため（full_compile_plan.md D-30）。どちらも時間制限つき（`-TimeoutSec`・既定 1 時間・超えたらプロセスの木ごと kill） |
 | 3 | コミット | 版上げ・新しい VSIX・`out/` の追跡済み JS を今のブランチにコミット（古い VSIX は `git rm`）。**push しない** |
 | 4 | タグ | そのコミットに注釈つきタグ（`git tag -a <Tag> -m "Arrow <版>"`） |
-| 5 | 退避と配置 | 配布先の `arrow.exe`・`arrow-<前の版>.vsix`・`ar_config.json`（と、あれば `arrow_runtime.dll`・`arrow_launcher.exe`・`arrow_standalone_rt.lib`・`arrow_standalone.exe`）を `old/v<前の版>/` へ**移動**し、新しい exe・付属 DLL・起動用 exe・`arrow_standalone_rt.lib`・`arrow_standalone.exe`・VSIX・配布用の `ar_config.json` を置く。付属 DLL と起動用 exe は `arrow.exe` と同じビルドのものでないと `--standalone` が断る（版を照らす。静的ライブラリは違うビルドのものならリンクできない）ので、必ず一緒に置く。`bridge/js_bridge.cjs` が変わっていればそれも差し替える（古いものは `old/v<前の版>/bridge/`）。`lib/`（`start.o`・`windows.lib`）を `scripts/platforms/windows_parts.py` で作る: これがあると、利用者は Visual Studio と Windows SDK を入れずに、clang と lld だけでプログラムを作れる（D-30。古いものは `old/v<前の版>/lib/`）。`third_party/` に、exe に入っている Rust のクレート・Rust の標準ライブラリ・typeshed のライセンスを書く（`scripts/platforms/target_parts.py`・full_compile_plan.md 8-3。`--standalone` などで作ったプログラムを配る人も添える） |
+| 5 | 退避と配置 | 配布先の `arrow.exe`・`arrow-<前の版>.vsix`・`ar_config.json`（と、あれば `arrow_runtime.dll`・`arrow_launcher.exe`・`arrow_standalone_rt.lib`・`arrow_standalone.exe`・`targets/`・`INSTALL.md`）を `old/v<前の版>/` へ**移動**し、新しい exe・付属 DLL・起動用 exe・`arrow_standalone_rt.lib`・`arrow_standalone.exe`・VSIX・配布用の `ar_config.json` を置く。付属 DLL と起動用 exe は `arrow.exe` と同じビルドのものでないと `--standalone` が断る（版を照らす。静的ライブラリは違うビルドのものならリンクできない）ので、必ず一緒に置く。`bridge/js_bridge.cjs` が変わっていればそれも差し替える（古いものは `old/v<前の版>/bridge/`）。`lib/`（`start.o`・`windows.lib`）を `scripts/platforms/windows_parts.py` で作る: これがあると、利用者は Visual Studio と Windows SDK を入れずに、clang と lld だけでプログラムを作れる（D-30。古いものは `old/v<前の版>/lib/`）。`third_party/` に、exe に入っている Rust のクレート・Rust の標準ライブラリ・typeshed のライセンスを書く（`scripts/platforms/target_parts.py`・full_compile_plan.md 8-3。`--standalone` などで作ったプログラムを配る人も添える） |
 | 6 | 動作確認 | `scripts/release_smoke.ps1 -ArrowDir <DeployDir>`: 配布先の exe で 1 行のスクリプトを実行し（`3` が出るか）、同じスクリプトを `--standalone` で一時フォルダにビルドして、PATH を System32 だけにして出来た `<名前>.exe` を走らせる（`3` が出るか）。付属 DLL・起動用 exe が無い・別のビルドのものなら落ちる。`--standalone-exe` で 1 つの exe にもし、そのフォルダに exe だけがあり `3` が出るかを見る（`arrow_standalone_rt.lib` が無い・別のビルドなら落ちる・full_compile_plan.md 6-7）。フォルダを `--bundle` で 1 つの exe にもして、`3` が出るかを見る（`arrow_standalone.exe`・4-1）。単独でも走らせられる（既定は `target/release`） |
 | 7 | タグの push | `git push <Remote> refs/tags/<Tag>:refs/tags/<Tag>`。**タグだけで、ブランチは push しない**。リモートに同じコミットのタグがもうあれば飛ばす。違うコミットのタグがあれば上書きせずに止まる。最後の段なので、ビルドや配置が失敗したときはタグが公開されない。`-NoPushTag` で飛ばせる |
 
@@ -46,6 +46,21 @@ description: Use when the user asks to raise Arrow's version (e.g. "v0.4.1 に�
 - ⚠ **この PC で作った圧縮ファイルは公開しない**: 実行ファイルの中に、作った人のフォルダの名前（利用者の名前）が残る。VSIX もワークフローがタグのソースから
   作る（`make-vsix.ps1`）。⚠ 以前はリポジトリの VSIX（前に版を上げたときのもの）をそのまま入れていて、そのあとの拡張の修正が入っていなかった。リポジトリの VSIX も
   公開されるので、`make-vsix.ps1` はフォルダの名前を消して作る（`--remap-path-prefix`）。
+
+## 公開した版を配布先に置く（リリースの最後）
+
+`release.ps1` が配布先に置くのは、この PC で作った Windows x86-64 のものだけで、`--target` の部品（`targets/`）は入らない。Releases への公開が終わったら、
+配布先を公開した版に入れ替える（2026-12-29・利用者の決定）:
+
+```powershell
+python -X utf8 scripts/release_published.py 1.0.2 --deploy ..\Arrow   # --downloads <フォルダ>: もう取ってある圧縮ファイルを使う
+```
+
+- Windows x86-64 の圧縮ファイルと、7 つの相手の部品を取り、`SHA256SUMS.txt` と照らし、配布先に触る前に `check_package.py` で確かめる（7 つの相手への `--target` を含む）。
+- `release.ps1` が置いた同じ版は `old/v<版>-local/` へ移す（違う版なら `old/v<版>/`）。途中で失敗したら元に戻す。`ar_config.json` は今のものを残し、ひな形にだけある節を足す。
+- 最後に `release_smoke.ps1` で、置いた場所で動くかを見る。最後の行は `RELEASE-PUBLISHED: ok`。
+- ⚠ 置けるのは 1.0.2 以降の版: 確かめが `arrow --version` を見る（1.0.1 までの `arrow` には無いので、確かめで止まり、配布先は変わらない）。
+- `release.ps1` を走らせていない PC でも、配布先に前の版があれば使える。
 
 ## Linux・Windows AArch64・macOS 向け（この PC で作るとき）
 
@@ -104,4 +119,4 @@ python scripts/platforms/cross_build.py linux-x86_64 linux-aarch64 linux-riscv64
 - 動作確認の結果（`RELEASE-SMOKE: ok`）。
 - `ar_config.json` に足した節（スクリプトの表示）。
 - タグを push したこと（`git ls-remote --tags origin <Tag>`）と、ブランチは push していないこと。
-- GitHub Releases に 14 個の圧縮ファイルが公開されたこと（1 つを取って `check_package.py` で確かめる）。
+- GitHub Releases に 14 個の圧縮ファイルが公開されたことと、配布先を公開した版に入れ替えたこと（`RELEASE-PUBLISHED: ok`）。

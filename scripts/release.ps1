@@ -13,6 +13,7 @@
 #   4. tag      an annotated tag on that commit
 #   5. deploy   move <DeployDir>\{arrow.exe, arrow-<prev>.vsix, ar_config.json} (and arrow_runtime.dll /
 #               arrow_launcher.exe / arrow_standalone_rt.lib / arrow_standalone.exe when there) to <DeployDir>\old\v<prev>\,
+#               (targets\ and INSTALL.md, which release_published.py places, go there too)
 #               then copy the new exe / DLL / launcher / VSIX and the deployed ar_config.json, with the sections it lacks added from
 #               packaging/ar_config.json (scripts/release_files.py config; every script reads this file, so no development paths).
 #               bridge\js_bridge.cjs is replaced too when it changed (the old one goes to old\v<prev>\bridge\).
@@ -243,6 +244,13 @@ foreach ($f in $runtimeFiles) {
         Write-Host "  $f was not deployed yet (nothing to move)"
     }
 }
+# What release_published.py placed for the previous version: the parts in targets\ are refused by a newer arrow, so they do not stay.
+foreach ($f in @('targets', 'INSTALL.md')) {
+    if (Test-Path (Join-Path $DeployDir $f)) {
+        Move-Item (Join-Path $DeployDir $f) (Join-Path $backup $f)
+        Write-Host "  moved $f"
+    }
+}
 foreach ($f in $libFiles) {
     if (Test-Path (Join-Path $DeployDir $f)) {
         New-Item -ItemType Directory -Force (Join-Path $backup 'lib') | Out-Null
@@ -317,3 +325,4 @@ if ($NoPushTag) {
 Write-Host ''
 Write-Host "released $Version (tag $Tag) to $DeployDir; previous files in $backup" -ForegroundColor Green
 Write-Host 'branches are NOT pushed (git push when wanted)'
+Write-Host "when GitHub Releases has $Version (about 40 minutes): python -X utf8 scripts/release_published.py $Version --deploy `"$DeployDir`""
