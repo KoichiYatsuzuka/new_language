@@ -382,8 +382,7 @@ impl Parser {
 
     fn parse_class_stmt_inner(&mut self) -> Result<Stmt, String> {
         match self.current().clone() {
-            // `!装飾子` — 対象はフィールド宣言・メソッド定義（設計書 §1.6 / タスク 1-4）。
-            Token::Bang => self.parse_meta_decorated(true),
+            Token::At | Token::Bang => super::stmts::parse_decorated(self, true),
             // フィールド宣言: mut/let/const キーワードで始まる
             Token::Mut | Token::Let | Token::Const => {
                 let kind = match self.current() {

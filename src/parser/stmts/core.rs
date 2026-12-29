@@ -238,22 +238,8 @@ impl Parser {
         self.parse_expr().map(Some)
     }
 
-    /// `@装飾子` の行と、それに続く `fn` / `class` を読む。
-    fn parse_decorated_def(&mut self) -> Result<Stmt, String> {
-        let decorators = self.parse_decorators()?;
-        super::metafn::reject_nested_fn(self)?;
-        match self.current().clone() {
-            Token::Fn => self.parse_fn_def_decorated(decorators),
-            Token::Class if self.block_depth > 0 && self.metafn_depth == 0 => Err(self.nested_definition_error()),
-            Token::Class => self.parse_class_def_decorated(decorators),
-            tok => Err(format!(
-                "ParseError: '@' decorator must be followed by 'fn' or 'class', got `{tok}`"
-            )),
-        }
-    }
-
     /// 関数・ブロックの中に書いた型の定義・`import`（現在のトークン）のエラーの文面。
-    fn nested_definition_error(&self) -> String {
+    pub(super) fn nested_definition_error(&self) -> String {
         let what = match self.current() {
             Token::Import | Token::From => {
                 return "`import` must be at the top level of a module; it cannot be written inside a function or a block"
@@ -419,11 +405,9 @@ impl Parser {
                 let exc = self.parse_opt_value()?;
                 Ok(Stmt::Raise { exc, span })
             }
-            Token::At => self.parse_decorated_def(),
+            Token::At | Token::Bang => super::parse_decorated(self, false),
             // ── メタ関数（コンパイル時展開）─────────────────────────
             Token::ExprConst => self.parse_meta_fn_def(),
-            // `!装飾子` — `@` と違い、対象はクラス・関数・フィールド・変数束縛まで広い（§1.6）。
-            Token::Bang => self.parse_meta_decorated(false),
             Token::Quote => self.parse_quote(),
             // ⚠⚠ **型の定義と `import` はモジュールの最上位だけ**（フェーズ10 10-16）。関数・ブロックの中に
             //    書くと、以前は実行時に内部エラー（`VmForceError`）になっていた。関数の中でクラスを作るのは

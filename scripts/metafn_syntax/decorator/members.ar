@@ -34,7 +34,7 @@ class A(Unit):
     static fn zero() -> int:
         return 0
     @keep
-    class_method fn make(let cls: type[Self]) -> int:
+    class_method fn make(let cls: type) -> int:
         return 7
 
 let v = A(5, 1, 10)

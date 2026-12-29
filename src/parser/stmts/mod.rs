@@ -35,4 +35,5 @@ mod functions;
 mod definitions;
 // メタ関数（`meta` / `pre` / `code:` / `quote`）の解析。
 mod metafn;
-pub(crate) use metafn::meta_def_at;
+mod decorators;
+pub(crate) use {decorators::parse_decorated, metafn::meta_def_at};

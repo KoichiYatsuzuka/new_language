@@ -20,7 +20,7 @@
 // リテラルの中にも書けるので、**境界を正しく決められるのはパーサだけ**。
 
 use {
-    crate::ast::{CodeLine, CodePiece, Expr, SeqEntry, Stmt},
+    crate::ast::{CodeLine, CodePiece, Stmt},
     crate::parser::Parser,
     crate::token::{Spanned, Token},
 };
@@ -301,53 +301,6 @@ impl Parser {
     }
 }
 
-impl Parser {
-    /// `!装飾子名` の列 + 装飾される宣言をパースして [`Stmt::MetaDecorated`] を返す。
-    /// `!` の位置で呼ぶ（設計書 §1.6 / タスク 1-4）。
-    ///
-    /// `in_class` が真ならクラス本体の中（対象はフィールド・メソッド）。
-    ///
-    /// ⚠ `@` の [`Parser::parse_decorators`] と**別実装にしてある**。`@` は実行時クロージャ
-    /// 装飾子として据え置きと決まっており（§1.6）、受け付ける対象も `fn` / `class` だけで違う。
-    ///
-    /// ⚠ **対象の種類をここで検査する。** 通さないと `!deco import x` のような書き方が
-    /// 黙って `MetaDecorated(Import)` になり、展開器が扱えない形が AST に入る。
-    pub(crate) fn parse_meta_decorated(&mut self, in_class: bool) -> Result<Stmt, String> {
-        let mut decorators = Vec::new();
-        let mut spans = Vec::new();
-        while *self.current() == Token::Bang {
-            spans.push(self.current_span());
-            self.advance(); // `!` を消費
-            let together = *self.current() == Token::LBracket;
-            decorators.push(check_together(self.parse_expr()?, together)?);
-            while *self.current() == Token::Newline {
-                self.advance();
-            }
-        }
-
-        let target = if in_class { self.parse_class_stmt()? } else { self.parse_stmt()? };
-        if !is_decoratable(&target) {
-            return Err(format!(
-                "`!` decorators can only be applied to a class, enum, new_type, function, field or \
-                 variable binding, got `{}`",
-                crate::stmt_walk::stmt_kind_of(&target)
-            ));
-        }
-        Ok(Stmt::MetaDecorated { decorators, spans, target: Box::new(target), section: None })
-    }
-}
-
-/// `[` で始まる装飾子（`together`）なら、同時適用 `![a, b]` の並びの形を確かめる。
-fn check_together(deco: Expr, together: bool) -> Result<Expr, String> {
-    let plain = |e: &SeqEntry| matches!(e, SeqEntry::Item(e) if !matches!(e, Expr::List(..)));
-    match &deco {
-        _ if !together => Ok(deco),
-        Expr::List(items, _) if items.is_empty() => Err("`![]` applies no decorator; write at least one, as in `![a, b]`".to_string()),
-        Expr::List(items, _) if items.iter().all(plain) => Ok(deco),
-        _ => Err("`![..]` takes the decorators to apply together, one by one, as in `![a, b(1)]`".to_string()),
-    }
-}
-
 /// `code:` の中の位置 `start` が開き括弧（`<!` を含む）なら、対応する閉じ括弧の次の位置を返す（括弧でなければ次の位置）。
 /// 閉じていない・種類が違う・開き括弧の無い閉じ括弧は、その括弧の位置と文面のエラーにする。
 ///
@@ -428,26 +381,4 @@ fn reject_unreachable_after_quote(fn_name: &str, body: &[Stmt]) -> Result<(), St
         }
     }
     Ok(())
-}
-
-/// 装飾子を付けられる宣言かどうか（設計書 §1.6）。
-///
-/// ⚠ **網羅 match にしない**（`Stmt` は 40 種類以上あり、ほとんどが対象外）。
-/// 代わりに**受け付けるものを列挙**する。増やすときはここ 1 箇所。
-fn is_decoratable(stmt: &Stmt) -> bool {
-    matches!(
-        stmt,
-        Stmt::ClassDef { .. }
-            | Stmt::FnDef { .. }
-            | Stmt::GenDef { .. }
-            | Stmt::EnumDef { .. }
-            | Stmt::NewTypeDef { .. }
-            | Stmt::Field { .. }
-            | Stmt::Let(..)
-            | Stmt::Mut(..)
-            | Stmt::Const(..)
-            | Stmt::Static { .. }
-            // 入れ子の装飾子（`!a` の対象がさらに装飾された宣言）も通す。
-            | Stmt::MetaDecorated { .. }
-    )
 }

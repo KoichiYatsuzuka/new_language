@@ -461,6 +461,61 @@ fn stacked_meta_decorators_collect_into_one_wrapper() {
     assert!(matches!(**target, Stmt::FnDef { .. }));
 }
 
+/// メタ関数だけが付けられる宣言とメンバーの `@` は、`!` と同じに宣言を包む（metafn_syntax_plan.md 2-3）。
+#[test]
+fn at_wraps_the_declarations_only_metafunctions_can_decorate() {
+    use crate::ast::Stmt;
+    let wrapped = |st: &Stmt, line: &str| {
+        let Stmt::MetaDecorated { decorators, spans, target, .. } = st else { panic!("{line}: MetaDecorated を期待") };
+        assert_eq!((decorators.len(), spans.len()), (2, 2), "{line}");
+        assert!(!matches!(**target, Stmt::MetaDecorated { .. }), "{line}");
+    };
+    for line in ["let v = 1", "mut v = 1", "const V: int = 1", "enum E:\n    A", "new_type M: float", "gen g() -> int:\n    yield 1"] {
+        wrapped(&parse(&format!("@a\n\n@b(1,\n   2)\n{line}\n"))[0], line);
+    }
+    let members = ["let x: int", "const K: int = 1", "fn f(self) -> int:\n        return 1", "static fn f() -> int:\n        return 1", "gen g(self) -> int:\n        yield 1"];
+    for (line, head) in members.iter().flat_map(|m| [(m, "class C"), (m, "trait T")]) {
+        let stmts = parse(&format!("{head}:\n    @a\n    @m.b\n    {line}\n"));
+        let (Stmt::ClassDef { body, .. } | Stmt::TraitDef { body, .. }) = &stmts[0] else { panic!("{head}") };
+        wrapped(&body[0], line);
+    }
+}
+
+/// `fn` と `class` の前の `@` は、実行時の装飾子と同じに `decorators` に入る（どちらかは展開器が決める）。`@[..]` の行までは、
+/// メタ関数だけが書けるので包む。
+#[test]
+fn at_before_a_function_or_a_class_is_left_to_the_expander() {
+    use crate::ast::{Expr, Stmt};
+    for decl in ["fn f() -> int:\n    return 1", "class C:\n    let x: int"] {
+        let stmts = parse(&format!("@a\n@b\n{decl}\n"));
+        let (Stmt::FnDef { decorators, .. } | Stmt::ClassDef { decorators, .. }) = &stmts[0] else { panic!("{decl}") };
+        assert_eq!(decorators.len(), 2);
+
+        let stmts = parse(&format!("@a\n@[b, c(1)]\n@d\n{decl}\n"));
+        let Stmt::MetaDecorated { decorators, target, .. } = &stmts[0] else { panic!("{decl}") };
+        assert!(matches!(&decorators[..], [Expr::Ident { .. }, Expr::List(items, _)] if items.len() == 2));
+        let (Stmt::FnDef { decorators, .. } | Stmt::ClassDef { decorators, .. }) = &**target else { panic!("{decl}") };
+        assert!(matches!(&decorators[..], [Expr::Ident { name, .. }] if name == "d"));
+    }
+}
+
+/// `@` の後ろに書けない形のエラーは、書いた印で示す。
+#[test]
+fn at_on_a_wrong_target_is_rejected() {
+    for (src, wants) in [
+        ("@a\nprint(1)\n", "`@` decorators can only be applied to"),
+        ("@a\ntrait T:\n    let x: int\n", "`@` decorators can only be applied to"),
+        ("class C:\n    @a\n    pass\n", "`@` decorators can only be applied to"),
+        ("fn f() -> int:\n    @a\n    class C:\n        let x: int\n    return 1\n", "top level of a module"),
+        ("@[]\nlet x = 1\n", "`@[]` applies no decorator"),
+        ("@[a, [b]]\nlet x = 1\n", "`@[..]` takes the decorators"),
+        ("@[a][0]\nfn f() -> int:\n    return 1\n", "`@[..]` takes the decorators"),
+    ] {
+        let err = parse_fails(src);
+        assert!(err.contains(wants), "{src}: {err}");
+    }
+}
+
 /// ⚠ 対象にできない文を黙って包まない。包むと展開器が扱えない形が AST に入る。
 #[test]
 fn meta_decorator_on_a_non_declaration_is_rejected() {

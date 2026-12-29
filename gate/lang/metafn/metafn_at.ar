@@ -1,0 +1,126 @@
+# metafn_at.ar — メタ関数の装飾子を `@` で付ける（metafn_syntax_plan.md 2-3）。
+#
+# 付けられるのは、クラスと trait のメンバー・変数の束縛・`enum`・`new_type`・`gen`・関数・クラス。`@[a, b]` は同時適用。
+from ...lib.check import check_eq
+
+meta getter(m: meta_member, prefix: str = "get_") -> None:
+    quote m.code() + code:
+        fn <! prefix + m.name !>(self) -> <! m.type !>:
+            return self.<! m.name !>
+
+meta keep(m: Union[meta_member, meta_function]) -> None:
+    quote m.code()
+
+trait Unit:
+    @getter
+    let mp: int
+
+class A(Unit):
+    @getter
+    let id: int
+    private:
+    @getter("read_")
+
+    # 装飾子の間の空行とコメント
+    @keep
+    mut hp: int
+    @keep
+    gen each(self) -> int:
+        yield self.hp
+    public:
+    @keep
+    fn total(self) -> int:
+        mut n = self.read_hp()
+        for v in self.each():
+            n += v
+        return n
+    @keep
+    static fn zero() -> int:
+        return 0
+    @keep
+    class_method fn make(let cls: type) -> int:
+        return 7
+
+let v = A(5, 1, 10)
+check_eq([v.get_mp(), v.get_id(), v.total(), A.zero(), A.make()], [5, 1, 20, 0, 7], "members of a class and a trait")
+check_eq(hasattr(v, "read_hp"), False, "the added member is in the section of the decorated one")
+
+meta mark(m: Union[meta_class, meta_new_type, meta_function], name: str) -> None:
+    let kind = m.kind
+    quote m.code() + code:
+        let <! name !> = <! literal(m.name + " " + kind) !>
+
+meta set_to(m: meta_instance, value: int) -> None:
+    quote code:
+        let <! m.name !> = <! value !>
+
+@mark("on_gen")
+gen g() -> int:
+    yield 1
+
+@mark("on_enum")
+enum Color:
+    Red
+    Blue
+
+@mark(
+    "on_new_type"
+)
+new_type Meter: float
+
+@set_to(1)
+let a: int = 0
+
+@set_to(2)
+mut b: int = 0
+
+@set_to(3)
+const c: int = 0
+
+check_eq([on_gen, on_enum, on_new_type], ["g meta_function", "Color meta_class", "Meter meta_new_type"], "a generator, an enum and a new_type")
+check_eq([a, b, c], [1, 2, 3], "variables")
+check_eq([x for x in g()], [1], "the generator still works")
+
+# 同時適用は、どれも元の宣言を見る
+meta constant(m: meta_class, name: str, value: int) -> None:
+    let method = code:
+        fn <! name !>(self) -> int:
+            return <! value !>
+    quote m.code() + method.indent()
+
+meta counted(m: meta_class) -> None:
+    let method = code:
+        fn method_count(self) -> int:
+            return <! len(m.methods) !>
+    quote m.code() + method.indent()
+
+@[counted, constant("one", 1), constant("two", 2)]
+class Together:
+    let x: int
+
+let t = Together(0)
+check_eq([t.one(), t.two(), t.method_count()], [1, 2, 1], "decorators applied together")
+
+class Members:
+    @[keep, getter]
+    let x: int
+
+check_eq(Members(4).get_x(), 4, "together on a member")
+
+# 置くコードの中の装飾子
+fn twice(f: function[int]->int) -> function[int]->int:
+    fn doubled(x: int) -> int:
+        return f(x) * 2
+    return doubled
+
+meta add_decorated(name: str, class_name: str) -> None:
+    quote code:
+        @twice
+        fn <! name !>(x: int) -> int:
+            return x + 1
+        class <! class_name !>:
+            @getter
+            let x: int
+
+add_decorated("h", "Placed")
+check_eq([h(3), Placed(6).get_x()], [8, 6], "decorators in placed code")
