@@ -35,7 +35,9 @@ function Get-DiagShape($Diag, [string]$Tree) {
 function Get-Record($R, [string]$Tree) {
     if ($R.TimedOut) { return $null }
     $out = (Read-GateText $R.OutPath) -replace "`r`n", "`n"
-    $shapes = @(Read-GateDiag $R.DiagPath | Where-Object { $_ } | ForEach-Object { Get-DiagShape $_ $Tree }) -join "`n"
+    # ⚠ Read-GateDiag は配列を 1 つの値として返す。パイプへ直接流すと、診断が 2 件以上のとき全部が 1 つの `$_` になる
+    $diags = Read-GateDiag $R.DiagPath
+    $shapes = @(foreach ($d in @($diags)) { if ($d) { Get-DiagShape $d $Tree } }) -join "`n"
     $text = "EXIT=$($R.Exit)`n--- STDOUT ---`n$out`n--- DIAG ---`n$shapes"
     foreach ($form in @($Tree, ($Tree -replace '\\', '/'), ($Tree -replace '\\', '\\'))) { $text = $text.Replace($form, '<root>') }
     return ConvertTo-GateAbStable $text
