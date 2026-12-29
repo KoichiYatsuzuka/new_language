@@ -2,8 +2,6 @@
 //
 // `reflect` は予約語ではない。メタ関数の中ではいつも組み込みとして読み、外では、同じ名前を利用者が束縛している所（[`own_ranges`]）だけ
 // 利用者のものとして読む。
-//
-// 旧い書き方の `^対象` も、書き換えが済むまで読む（同じ計画のフェーズ 4 で外す）。
 
 use std::ops::Range;
 
@@ -11,9 +9,9 @@ use super::{meta_def_at, Parser};
 use crate::ast::Expr;
 use crate::token::{Spanned, Token, REFLECT};
 
-/// 今の位置が、メタ情報の式（組み込みの `reflect(..)` か、旧い `^対象`）の始まりか。
+/// 今の位置が、メタ情報の式（組み込みの `reflect(..)`）の始まりか。
 pub(super) fn at_meta_info(p: &Parser) -> bool {
-    *p.current() == Token::Caret || p.current().is_name(REFLECT) && *p.peek1() == Token::LParen && (p.metafn_depth > 0 || !owns_reflect(p))
+    p.current().is_name(REFLECT) && *p.peek1() == Token::LParen && (p.metafn_placing.is_some() || !owns_reflect(p))
 }
 
 /// 今の位置で `reflect` が利用者の名前か（メタ関数の外で見る）。
@@ -21,15 +19,12 @@ pub(super) fn owns_reflect(p: &Parser) -> bool {
     p.own_reflect.iter().any(|r| r.contains(&p.pos))
 }
 
-/// メタ情報の式 `reflect(宣言)` を読む。旧い `^対象` もここで受ける。
+/// メタ情報の式 `reflect(宣言)` を読む。
 ///
 /// 書けるのは、メタ関数の中か、呼び出しの実引数の中だけ。本来の規則は「**メタ関数**の呼び出しの実引数」だが、呼び先がメタ関数かは
 /// 構文解析では分からないので、正しいコードを弾かない側に緩く受け、展開器が呼び先を確かめる。
 pub(super) fn parse_meta_info(p: &mut Parser) -> Result<Expr, String> {
-    if *p.current() == Token::Caret {
-        return parse_caret(p);
-    }
-    if p.metafn_depth == 0 && p.call_arg_depth == 0 {
+    if p.metafn_placing.is_none() && p.call_arg_depth == 0 {
         return Err("`reflect(..)` can only be written inside a metafunction or as an argument to one".to_string());
     }
     p.advance(); // `reflect` を消費
@@ -55,28 +50,6 @@ pub(super) fn parse_meta_info(p: &mut Parser) -> Result<Expr, String> {
 
 fn not_a_declaration(p: &Parser) -> String {
     format!("`reflect(..)` takes one declaration, written by its name (as in `reflect(Box[int])`), got `{}`", p.current())
-}
-
-/// `^対象` — 旧い書き方。`.` より強く束縛し、対象に取り込むのは名前と `[..]`・`<|..|>` まで（`^Box[int].fields` は
-/// `reflect(Box[int]).fields`）。
-fn parse_caret(p: &mut Parser) -> Result<Expr, String> {
-    if p.metafn_depth == 0 && p.call_arg_depth == 0 {
-        return Err("`^` (the meta-info operator) can only be written inside a metafunction or as an argument to one".to_string());
-    }
-    p.advance(); // `^` を消費
-    // ⚠ `^^` は D10 で廃止。素通しすると `^(^x)` として通ってしまうので明示的に弾く。
-    if *p.current() == Token::Caret {
-        return Err("`^^` was removed; write `^` once and follow it with a projection (for example `^T.fields`)".to_string());
-    }
-    let mut target = p.parse_primary()?;
-    // `^p.Engine.fields` — `p` が `import` したモジュールなら、`p.Engine` のメタ情報の `fields`（metafn_env_plan.md D-14）
-    while *p.current() == Token::Dot && target.dotted_path().is_some_and(|path| p.meta_modules.is_module(&path) || super::dependent::values_follow(p)) {
-        target = p.parse_attr_suffix(target)?;
-    }
-    while *p.current() == Token::LBracket {
-        target = p.parse_type_arg_suffix(target)?;
-    }
-    parse_given_values(p, Expr::MetaInfo(Box::new(target)))
 }
 
 /// メタ情報 `info` の後の値 `<|3|>`（`reflect(V<|3|>)`）。無ければそのまま。
@@ -148,7 +121,7 @@ enum Scope {
 impl Scope {
     /// `tokens[at]` から始まる行が、次のブロックの範囲を作る見出しなら、その範囲。
     fn of_header(tokens: &[Spanned], at: usize) -> Option<Scope> {
-        if tokens[at].token == Token::ExprConst || meta_def_at(tokens, at) {
+        if meta_def_at(tokens, at) {
             return Some(Scope::MetaFn);
         }
         match tokens[at..].iter().map(|t| &t.token).find(|t| !matches!(t, Token::Static | Token::ClassMethod))? {

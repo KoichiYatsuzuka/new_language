@@ -105,7 +105,7 @@ impl Parser {
         // メソッドの本体の f-string の `{Self.K}`（open_bugs.md の #80。以前は「クラスの外の `Self`」のエラーだった）
         sub_parser.class_or_trait_depth = self.class_or_trait_depth;
         sub_parser.self_value = self.self_value;
-        sub_parser.metafn_depth = self.metafn_depth;
+        sub_parser.metafn_placing = self.metafn_placing;
         if super::super::reflect::owns_reflect(self) {
             sub_parser.set_own_reflect();
         }

@@ -41,7 +41,7 @@ fn diagnostics(source: &str) -> Vec<(String, String, Value)> {
 #[test]
 fn an_error_in_placed_code_is_reported() {
     let d = diagnostics(concat!(
-        "exprconst !fn with_int() -> None:\n",
+        "meta with_int() -> None:\n",
         "    quote code:\n",
         "        let n: int = \"not an int\"\n",
         "\n",
@@ -57,7 +57,7 @@ fn an_error_in_placed_code_is_reported() {
 #[test]
 fn a_failed_expansion_reports_only_the_meta_error_at_the_call() {
     let d = diagnostics(concat!(
-        "exprconst !fn broken() -> None:\n",
+        "meta broken() -> None:\n",
         "    compile_error(\"nope\")\n",
         "\n",
         "let bad: int = \"s\"\n",
@@ -93,7 +93,7 @@ fn a_wrong_decorator_is_reported_at_its_line() {
 #[test]
 fn an_endless_metafunction_does_not_hang_the_editor() {
     let d = diagnostics(concat!(
-        "exprconst !fn spin() -> None:\n",
+        "meta spin() -> None:\n",
         "    mut i = 0\n",
         "    while True:\n",
         "        i += 1\n",
@@ -118,7 +118,7 @@ fn types(source: &str) -> (Vec<(String, String)>, Value) {
 
 const BODY: &str = concat!(
     "const LIMIT = 3\n",
-    "exprconst !fn deco(m: meta_class) -> None:\n",
+    "meta deco(m: meta_class) -> None:\n",
     "    let count = len(m.fields)\n",
     "    for f in m.fields:\n",
     "        let name = f.name\n",
@@ -133,9 +133,9 @@ fn the_types_in_a_metafunction_body_are_reported() {
     let want: Vec<_> = want.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
     for (what, tail) in [
         ("not used", format!("    quote m.code()\n{CLASS}")),
-        ("used", format!("    quote m.code()\n!deco\n{CLASS}")),
-        ("the expansion fails", format!("    compile_error(\"stop\")\n    quote m.code()\n!deco\n{CLASS}")),
-        ("a line is being typed", format!("    let y = \n    quote m.code()\n!deco\n{CLASS}")),
+        ("used", format!("    quote m.code()\n@deco\n{CLASS}")),
+        ("the expansion fails", format!("    compile_error(\"stop\")\n    quote m.code()\n@deco\n{CLASS}")),
+        ("a line is being typed", format!("    let y = \n    quote m.code()\n@deco\n{CLASS}")),
     ] {
         let (got, v) = types(&format!("{BODY}{tail}"));
         assert_eq!(got, want, "{what}: {v}");
@@ -148,7 +148,7 @@ fn the_types_in_a_metafunction_body_are_reported() {
 /// 本体の変数の使っている位置は、その宣言に結び付く。
 #[test]
 fn a_use_in_a_metafunction_body_points_at_its_declaration() {
-    let v = types("let n = 1\nexprconst !fn f() -> None:\n    let n = \"a\"\n    print(n)\n").1;
+    let v = types("let n = 1\nmeta f() -> None:\n    let n = \"a\"\n    print(n)\n").1;
     let used = serde_json::json!({ "at": { "line": 3, "col": 10 }, "decl": { "line": 2, "col": 8 } });
     assert!(v["uses"].as_array().unwrap().contains(&used), "{}", v["uses"]);
 }
@@ -156,7 +156,7 @@ fn a_use_in_a_metafunction_body_points_at_its_declaration() {
 /// 補完とホバーが読む、メタ情報と `Code` のメンバ表（7-2）。メタ関数の無いプログラムには出さない。
 #[test]
 fn the_members_of_meta_information_are_listed() {
-    let v = types("exprconst !fn deco(m: meta_class) -> None:\n    let a = m.\n    quote m.code()\n").1;
+    let v = types("meta deco(m: meta_class) -> None:\n    let a = m.\n    quote m.code()\n").1;
     let member = |ty: &str, name: &str| {
         let of = v["members"][ty]["members"].as_array().unwrap_or_else(|| panic!("no members of {ty}"));
         of.iter().find(|m| m["name"] == name).unwrap_or_else(|| panic!("{ty}.{name}")).clone()
@@ -178,11 +178,11 @@ fn the_members_of_meta_information_are_listed() {
 /// 宣言のホバーと引数の表示に出すシグネチャ（7-3）。
 #[test]
 fn a_metafunction_shows_its_signature() {
-    let v = types("exprconst !fn make(name: str, n: int) -> None:\n    quote code:\n        pass\nexprconst fn frag() -> Code:\n    return code:\n        pass\n").1;
+    let v = types("meta make(name: str, n: int) -> None:\n    quote code:\n        pass\npre frag() -> Code:\n    return code:\n        pass\n").1;
     let of = |name: &str| v["symbols"].as_array().unwrap().iter().find(|s| s["name"] == name).unwrap().clone();
-    assert_eq!(of("make")["signature"], "exprconst !fn make(let name: str, let n: int) -> None");
+    assert_eq!(of("make")["signature"], "meta make(let name: str, let n: int) -> None");
     assert_eq!(of("make")["bases"], serde_json::json!(["name", "n"]));
-    assert_eq!(of("frag")["signature"], "exprconst fn frag() -> Code");
+    assert_eq!(of("frag")["signature"], "pre frag() -> Code");
     let v = types("meta make(name: str) -> None:\n    quote code:\n        pass\npre frag() -> Code:\n    return code:\n        pass\n").1;
     let decls = v["symbols"].as_array().expect("symbols").clone();
     let of = |name: &str| decls.iter().find(|d| d["name"] == name).expect("declared").clone();
@@ -198,14 +198,14 @@ fn meta_fn_ranges_come_from_the_tokens() {
         let of = |m: &serde_json::Value| (m["start"]["line"].as_i64().unwrap(), m["start"]["col"].as_i64().unwrap(), m["endLine"].as_i64().unwrap());
         out["metaFns"].as_array().unwrap().iter().map(of).collect::<Vec<_>>()
     };
-    let body = "exprconst !fn a(m: meta_class) -> None:\n    if True:\n        quote m.code()\n    quote m.code()\n\nlet x = 1\n";
+    let body = "meta a(m: meta_class) -> None:\n    if True:\n        quote m.code()\n    quote m.code()\n\nlet x = 1\n";
     assert_eq!(ranges(body), [(0, 0, 4)]);
-    assert_eq!(ranges(&format!("{body}exprconst fn b() -> Code:\n    return code:\n        pass\n")), [(0, 0, 4), (6, 0, -1)]);
+    assert_eq!(ranges(&format!("{body}pre b() -> Code:\n    return code:\n        pass\n")), [(0, 0, 4), (6, 0, -1)]);
     // 本体が無い・途中で切れている
-    assert_eq!(ranges("exprconst !fn a(m: meta_class) -> None:\n\nlet x = 1\n"), [(0, 0, 1)]);
-    assert_eq!(ranges("exprconst !fn a(m: meta_class) -> None:\n    let y =\nlet x = 1\n"), [(0, 0, 1)]);
-    assert_eq!(ranges("exprconst !fn a(m: meta_class"), [(0, 0, -1)]);
-    assert!(ranges("let exprconst_like = 1\n").is_empty());
+    assert_eq!(ranges("meta a(m: meta_class) -> None:\n\nlet x = 1\n"), [(0, 0, 1)]);
+    assert_eq!(ranges("meta a(m: meta_class) -> None:\n    let y =\nlet x = 1\n"), [(0, 0, 1)]);
+    assert_eq!(ranges("meta a(m: meta_class"), [(0, 0, -1)]);
+    assert!(ranges("let meta = 1\nmeta(1)\n").is_empty());
     assert_eq!(ranges("meta a(m: meta_class) -> None:\n    quote m.code()\n\npre b() -> int:\n    return 1\nmeta(1)\n"), [(0, 0, 2), (3, 0, 4)]);
 }
 

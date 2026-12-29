@@ -1,0 +1,5 @@
+# 旧い書き方の、引数つきの装飾子 `!名前(..)`。
+
+!m.also("_a")                                   # expect: parse - "write `@m.also(..)`"
+fn f(let x: int) -> int:
+    return x

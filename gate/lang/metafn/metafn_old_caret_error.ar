@@ -1,0 +1,10 @@
+# 旧い書き方のメタ情報 `^名前` は、`reflect(名前)` に書き換える（metafn_syntax_plan.md D-4）。
+
+class A:
+    let x: int
+
+meta show(m: meta_class) -> None:
+    quote code:
+        print(<! m.name !>)
+
+show(^A)                                        # expect: parse - "write `reflect(A)`"

@@ -15,7 +15,7 @@ fn forbidden_builtins_are_rejected_while_expanding() {
     ] {
         let src = format!(
             concat!(
-                "exprconst !fn sneaky() -> None:\n",
+                "meta sneaky() -> None:\n",
                 "    let r = {}\n",
                 "    quote code:\n",
                 "\n",
@@ -36,7 +36,7 @@ fn forbidden_builtins_are_rejected_while_expanding() {
 #[test]
 fn the_event_loop_cannot_be_touched_while_expanding() {
     let err = expand(concat!(
-        "exprconst !fn ev() -> None:\n",
+        "meta ev() -> None:\n",
         "    EventLoop.run()\n",
         "    quote code:\n",
         "\n",
@@ -50,7 +50,7 @@ fn the_event_loop_cannot_be_touched_while_expanding() {
 #[test]
 fn allowed_builtins_still_work_while_expanding() {
     let out = expand(concat!(
-        "exprconst !fn count_up() -> None:\n",
+        "meta count_up() -> None:\n",
         "    let n = len([1, 2, 3]) + int(\"4\")\n",
         "    let name = \"v\" + str(n)\n",
         "    quote code:\n",
@@ -67,7 +67,7 @@ fn allowed_builtins_still_work_while_expanding() {
 #[test]
 fn a_decorator_can_wrap_a_function_keeping_its_body() {
     let out = expand(concat!(
-        "exprconst !fn logged(m) -> None:\n",
+        "meta logged(m) -> None:\n",
         "    let impl_name = m.name + \"_impl\"\n",
         "    mut first = True\n",
         "    mut rest = code:\n",
@@ -83,7 +83,7 @@ fn a_decorator_can_wrap_a_function_keeping_its_body() {
         "            return <! impl_name !>(x)\n",
         "    quote head + rest + wrapper\n",
         "\n",
-        "!logged\n",
+        "@logged\n",
         "fn double(x: int) -> int:\n",
         "    let y = x * 2\n",
         "    return y\n",
@@ -107,7 +107,7 @@ fn a_decorator_can_wrap_a_function_keeping_its_body() {
 #[test]
 fn indent_nests_a_fragment_under_another() {
     let out = expand(concat!(
-        "exprconst !fn guarded() -> None:\n",
+        "meta guarded() -> None:\n",
         "    let body = code:\n",
         "        let inside = 1\n",
         "    let guard = code:\n",
@@ -125,7 +125,7 @@ fn indent_nests_a_fragment_under_another() {
 #[test]
 fn dedent_below_the_start_is_an_error() {
     let err = expand(concat!(
-        "exprconst !fn bad() -> None:\n",
+        "meta bad() -> None:\n",
         "    let c = code:\n",
         "        print(1)\n",
         "    quote c.dedent()\n",
@@ -141,10 +141,10 @@ fn dedent_below_the_start_is_an_error() {
 #[test]
 fn code_returns_the_whole_declaration_including_its_body() {
     let out = expand(concat!(
-        "exprconst !fn duplicate(m) -> None:\n",
+        "meta duplicate(m) -> None:\n",
         "    quote m.code()\n",
         "\n",
-        "!duplicate\n",
+        "@duplicate\n",
         "fn triple(x: int) -> int:\n",
         "    let y = x * 3\n",
         "    return y\n",
@@ -164,13 +164,13 @@ fn declared_at_points_at_the_declaration() {
         "fn area(w: int) -> int:\n",   // 3 行目
         "    return w\n",
         "\n",
-        "exprconst !fn where_is(m) -> None:\n",
+        "meta where_is(m) -> None:\n",
         "    let loc = m.declared_at\n",
         "    let n = \"line_\" + str(loc.line)\n",
         "    quote code:\n",
         "        let <! n !> = 1\n",
         "\n",
-        "where_is(^area)\n",
+        "where_is(reflect(area))\n",
     ))
     .expect("expand");
     assert!(
@@ -187,12 +187,12 @@ fn code_of_a_generated_declaration_says_so() {
         "class Point:\n",
         "    mut x: int\n",
         "\n",
-        "exprconst !fn show(m) -> None:\n",
+        "meta show(m) -> None:\n",
         "    let init = m.methods[0]\n",
         "    let c = init.code()\n",
         "    quote code:\n",
         "\n",
-        "show(^Point)\n",
+        "show(reflect(Point))\n",
     ))
     .expect_err("弾かれること");
     assert!(err.contains("was generated rather than written in source"), "実際のエラー: {err}");
@@ -208,12 +208,12 @@ fn an_unannotated_binding_has_an_inferred_type() {
         "\n",
         "let origin = Point(0)\n",
         "\n",
-        "exprconst !fn same_type(m) -> None:\n",
+        "meta same_type(m) -> None:\n",
         "    let t = m.type\n",
         "    quote code:\n",
         "        let <! t !> = 1\n",
         "\n",
-        "same_type(^origin)\n",
+        "same_type(reflect(origin))\n",
     ))
     .expect("expand");
     assert!(
@@ -227,12 +227,12 @@ fn an_unannotated_binding_has_an_inferred_type() {
 #[test]
 fn a_decorated_binding_has_an_inferred_type_too() {
     let out = expand(concat!(
-        "exprconst !fn typed_copy(m) -> None:\n",
+        "meta typed_copy(m) -> None:\n",
         "    let t = m.type\n",
         "    quote code:\n",
         "        let copy_of: <! t !> = 0\n",
         "\n",
-        "!typed_copy\n",
+        "@typed_copy\n",
         "let source = 42\n",
     ))
     .expect("expand");
@@ -247,12 +247,12 @@ fn a_decorated_binding_has_an_inferred_type_too() {
 #[test]
 fn an_uninferable_binding_type_is_an_error() {
     let err = expand(concat!(
-        "exprconst !fn show(m) -> None:\n",
+        "meta show(m) -> None:\n",
         "    let t = m.type\n",
         "    quote code:\n",
         "\n",
         "let mystery = unknown_thing\n",
-        "show(^mystery)\n",
+        "show(reflect(mystery))\n",
     ))
     .expect_err("弾かれること");
     assert!(
@@ -268,7 +268,7 @@ fn a_spliced_str_that_is_not_an_identifier_is_rejected() {
     for bad in ["a b", "list[int]", "if", "1x", ""] {
         let src = format!(
             concat!(
-                "exprconst !fn bind(n: str) -> None:\n",
+                "meta bind(n: str) -> None:\n",
                 "    quote code:\n",
                 "        let <! n !> = 1\n",
                 "\n",
@@ -290,7 +290,7 @@ fn a_spliced_str_that_is_an_identifier_is_accepted() {
     for good in ["answer", "_private", "Point", "x1"] {
         let src = format!(
             concat!(
-                "exprconst !fn bind(n: str) -> None:\n",
+                "meta bind(n: str) -> None:\n",
                 "    quote code:\n",
                 "        let <! n !> = 1\n",
                 "\n",
@@ -312,10 +312,10 @@ fn a_spliced_str_that_is_an_identifier_is_accepted() {
 #[test]
 fn a_nested_expansion_reports_where_it_came_from() {
     let err = expand(concat!(
-        "exprconst !fn inner() -> None:\n",
+        "meta inner() -> None:\n",
         "    compile_error(\"inner refuses\")\n",
         "\n",
-        "exprconst !fn outer() -> None:\n",
+        "meta outer() -> None:\n",
         "    quote code:\n",
         "        inner()\n",
         "\n",
@@ -338,7 +338,7 @@ fn a_nested_expansion_reports_where_it_came_from() {
 #[test]
 fn compile_error_reports_only_the_authors_message() {
     let err = expand(concat!(
-        "exprconst !fn need_positive(n: int) -> None:\n",
+        "meta need_positive(n: int) -> None:\n",
         "    if n <= 0:\n",
         "        compile_error(\"need_positive requires a positive literal\")\n",
         "    quote code:\n",
@@ -359,7 +359,7 @@ fn compile_error_reports_only_the_authors_message() {
 #[test]
 fn compile_error_does_not_fire_when_the_check_passes() {
     let out = expand(concat!(
-        "exprconst !fn need_positive(n: int) -> None:\n",
+        "meta need_positive(n: int) -> None:\n",
         "    if n <= 0:\n",
         "        compile_error(\"nope\")\n",
         "    quote code:\n",
@@ -376,7 +376,7 @@ fn compile_error_does_not_fire_when_the_check_passes() {
 #[test]
 fn gensym_keeps_placed_local_names_apart() {
     let out = expand(concat!(
-        "exprconst !fn twice() -> None:\n",
+        "meta twice() -> None:\n",
         "    quote code:\n",
         "        let <! gensym(\"tmp\") !> = 1\n",
         "\n",
@@ -401,7 +401,7 @@ fn gensym_keeps_placed_local_names_apart() {
 #[test]
 fn placing_the_same_local_name_twice_collides() {
     let out = expand(concat!(
-        "exprconst !fn twice() -> None:\n",
+        "meta twice() -> None:\n",
         "    quote code:\n",
         "        let tmp = 1\n",
         "\n",

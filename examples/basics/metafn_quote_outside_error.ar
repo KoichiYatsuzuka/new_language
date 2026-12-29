@@ -12,8 +12,7 @@
 # ⚠ 成功例は `metafn.ar` の「引数を取る装飾子」。
 #
 # 期待されるエラー:
-#   ParseError: `quote` can only be written inside a metafunction (`exprconst fn` /
-#               `exprconst !fn`); outside one there is nowhere to place the code
+#   ParseError: `quote` can only be written inside a `meta` metafunction; outside one there is nowhere to place the code
 
 fn announce() -> None:
     print("before")

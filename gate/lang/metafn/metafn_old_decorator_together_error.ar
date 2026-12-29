@@ -1,0 +1,5 @@
+# 旧い書き方の同時適用 `![a, b]` は、`@[a, b]` に書き換える（metafn_syntax_plan.md D-4）。
+
+![one, two]                                     # expect: parse - "write `@[..]`"
+fn f(let x: int) -> int:
+    return x

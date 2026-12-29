@@ -46,6 +46,7 @@ mod types;
 pub(crate) use types::canonical_type_text;
 mod exprs;
 mod reflect;
+mod old_meta;
 mod subscript_call;
 mod dependent;
 pub(crate) mod fragment;
@@ -89,16 +90,13 @@ pub struct Parser {
     /// いま読んでいる式で `Self` を値として読めるか（`Self(1)` / `Self.K`）。クラス・trait のメソッドの本体の中だけ真で、クラスの本体の直下
     /// （まだクラスが無い）と仮引数の既定値（呼んだクラスの文脈の外で評価する）では偽（open_bugs.md の #80）。
     self_value: bool,
-    /// メタ関数の本体に入ると増える。`^`（メタ情報演算子）が書ける文脈の片方
-    /// （設計書 §1.5 / タスク 1-3）。
-    pub(crate) metafn_depth: usize,
-    /// `meta` / `pre` で書いたメタ関数の本体の中なら、`meta`（真）か `pre`（偽）か。関数の定義は書けず、`quote` は `meta` にだけ書ける
+    /// メタ関数の本体の中なら、`meta`（真）か `pre`（偽）か。関数の定義は書けず、`quote` は `meta` にだけ書ける
     /// （metafn_syntax_plan.md D-2・D-3）。
     metafn_placing: Option<bool>,
     /// 入れ子のブロック（関数・`if` / `for` などの本体・クラス本体）の深さ（フェーズ10 10-16）。
     /// 0 のときだけ `class` / `trait` / `protocol` / `new_type` / `import` を書ける。
     pub(crate) block_depth: usize,
-    /// 呼び出しの実引数リストをパース中なら増える。`^` が書ける文脈のもう片方。
+    /// 呼び出しの実引数リストをパース中なら増える。メタ関数の外で `reflect(..)` が書ける文脈。
     ///
     /// ⚠ **これは近似**。本来の規則は「**メタ関数**呼び出しの実引数位置」だが、
     /// パース時には呼び先がメタ関数かどうか分からない（解決は展開器の仕事）。
@@ -132,8 +130,6 @@ pub struct Parser {
     ambiguous_names: HashSet<String>,
     /// クラス・trait・`enum` などの名前（`C`・import した `m.C`）。メンバーの `C.reg[k]()` は添字の呼び出し（open_bugs.md #149）。
     known_classes: HashSet<String>,
-    /// `import` したモジュールの名前（`^p.Engine` の `p.` を宣言の名前と読む）
-    meta_modules: crate::module_names::ModuleNames,
     /// Names declared with `protocol` — instantiation of these is a parse-time error.
     known_protocols: HashSet<String>,
     /// 現在パース中のファイルのディレクトリ（相対 import の起点・[`crate::module_path`]）。
@@ -266,7 +262,6 @@ impl Parser {
             known_traits,
             class_or_trait_depth: 0,
             self_value: false,
-            metafn_depth: 0,
             metafn_placing: None,
             block_depth: 0,
             call_arg_depth: 0,
@@ -280,7 +275,6 @@ impl Parser {
             own_reflect,
             ambiguous_names,
             known_classes,
-            meta_modules: Default::default(),
             known_protocols: HashSet::new(),
             source_dir: resolved.clone(),
             has_source_dir,
@@ -420,11 +414,6 @@ impl Parser {
     pub(crate) fn set_known_traits(&mut self, known: std::collections::HashMap<String, TraitInfo>, imported: crate::trait_home::ImportedTraits) {
         self.known_traits.extend(known);
         self.imported_traits = imported;
-    }
-
-    /// 展開器が置いたコードから見えるモジュールの名前を渡す。パースを始める前に呼ぶ。
-    pub(crate) fn set_meta_modules(&mut self, names: crate::module_names::ModuleNames) {
-        self.meta_modules = names;
     }
 
     /// `reflect` を、メタ関数の外のどこでも利用者の名前と読む。パースを始める前に呼ぶ。

@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 # 旧構文のエラーを確かめるテスト
-GUIDES = re.compile(r"scripts/metafn_syntax/old/|gate/lang/metafn/metafn_old_\w+_error\.ar$")
+GUIDES = re.compile(r"scripts/metafn_syntax/old/|(gate/lang/metafn|examples/basics)/metafn_old_\w+_error\.ar$")
 # メタ情報から読む名前。`^p.Engine.fields` は、ここに無い名前までが対象（`p.Engine`）
 PROJECTIONS = set(
     """access base_type bases class_info code conditions constraints declared_at decorators default fields gen_methods

@@ -291,8 +291,6 @@ pub(super) struct Visible<'a> {
     /// テンプレートの名前と、テンプレートのメソッドの名前（`Box[int]` / `c.conv[int]` を添字でなく具体化と読む）
     pub(super) templates: Vec<String>,
     pub(super) methods: &'a std::collections::HashSet<String>,
-    /// `^p.Engine` の `p` になる、モジュールの名前
-    pub(super) modules: crate::module_names::ModuleNames,
     /// 置く先のファイルが、自分で `reflect` を宣言しているか
     pub(super) own_reflect: bool,
     /// クラスの本体に置くとき、そのクラスの宣言（本体は空）
@@ -424,7 +422,6 @@ pub(super) fn code_to_stmts(
     if let Some(v) = visible {
         parser.set_known_traits(v.traits.clone(), v.imported.for_placed_code());
         parser.set_known_templates(v.templates, v.methods);
-        parser.set_meta_modules(v.modules);
         if v.own_reflect {
             parser.set_own_reflect();
         }

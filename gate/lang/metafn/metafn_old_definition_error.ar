@@ -1,0 +1,4 @@
+# 旧い書き方の配置メタ関数 `exprconst !fn` は、`meta` に書き換える（metafn_syntax_plan.md D-4）。
+
+exprconst !fn keep(m: meta_function) -> None:   # expect: parse - "write `meta keep(..)`"
+    quote m.code()

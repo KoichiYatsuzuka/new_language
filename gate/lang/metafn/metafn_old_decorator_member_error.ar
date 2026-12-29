@@ -1,0 +1,5 @@
+# 旧い書き方の、メンバーに付けた装飾子。
+
+class A:
+    !getter                                     # expect: parse - "write `@getter`"
+    let x: int

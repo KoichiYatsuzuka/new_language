@@ -258,6 +258,7 @@ impl Parser {
     }
 
     fn parse_stmt_inner(&mut self) -> Result<Stmt, String> {
+        super::super::old_meta::reject_old_stmt(self)?;
         super::metafn::reject_nested_fn(self)?;
         match self.current().clone() {
             // `let 変数名 [: 型] = 式` — イミュータブル変数宣言
@@ -405,16 +406,14 @@ impl Parser {
                 let exc = self.parse_opt_value()?;
                 Ok(Stmt::Raise { exc, span })
             }
-            Token::At | Token::Bang => super::parse_decorated(self, false),
-            // ── メタ関数（コンパイル時展開）─────────────────────────
-            Token::ExprConst => self.parse_meta_fn_def(),
+            Token::At => super::parse_decorated(self, false),
             Token::Quote => self.parse_quote(),
             // ⚠⚠ **型の定義と `import` はモジュールの最上位だけ**（フェーズ10 10-16）。関数・ブロックの中に
             //    書くと、以前は実行時に内部エラー（`VmForceError`）になっていた。関数の中でクラスを作るのは
             //    Python のコード（CPython が走らせる・このパーサを通らない）だけ。⚠ メタ関数の本体は展開時に走る
             //    コードなので対象外。`enum` は関数の中でも書ける（#68）。
             Token::Class | Token::Trait | Token::Protocol | Token::NewType | Token::Import | Token::From
-                if self.block_depth > 0 && self.metafn_depth == 0 =>
+                if self.block_depth > 0 && self.metafn_placing.is_none() =>
             {
                 Err(self.nested_definition_error())
             }

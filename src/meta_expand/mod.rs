@@ -105,7 +105,7 @@ fn gensym(prefix: str) -> str:
 class MetaLiteral:
     let text: str
 
-exprconst fn literal(text: str) -> Code:
+pre literal(text: str) -> Code:
     let one = code:
         <! MetaLiteral(text) !>
     return one
@@ -379,14 +379,9 @@ impl Expander {
     /// 置き先の文脈に合わせて `Code` を文へ戻す（採番は本体と共有）。
     fn place(&self, code: &[CodeLine], ctx: Context) -> Result<Vec<Stmt>, String> {
         let mut names = code.iter().flat_map(|l| &l.pieces).filter_map(|p| if let CodePiece::Token(t) = p { Some(&t.token) } else { None });
-        let has_info = names.clone().any(|t| *t == Token::Caret || t.is_name(REFLECT));
         let handle = self.interp.meta_prefix_handle();
         let before = handle.borrow();
-        let mut modules = crate::module_names::ModuleNames::default();
-        if has_info {
-            before.iter().for_each(|st| modules.note(st));
-        }
-        let own_reflect = has_info && (self.interp.meta_file().names.contains(REFLECT) || self.runtime_names.contains(REFLECT));
+        let own_reflect = self.interp.meta_file().names.contains(REFLECT) || self.runtime_names.contains(REFLECT);
         // `import` した宣言のメタ情報から来た型と `Code` は、元のモジュールを隠れた別名を通して読む（metafn_env_plan.md D-14）
         let mut imports = self.home_imports.borrow_mut();
         while let Some(alias) = names.by_ref().find_map(|t| if let Token::Ident(n) = t { Some(n).filter(|n| crate::module_path::is_home_alias(n)) } else { None }) {
@@ -402,7 +397,6 @@ impl Expander {
             imported: &templates.traits,
             templates: templates.spellings(),
             methods: &self.mono.method_names,
-            modules,
             own_reflect,
             owner: self.owner.as_deref().filter(|_| ctx == Context::TypeBody),
         };
@@ -427,7 +421,7 @@ impl Expander {
         let stmts = parse_internal(PRELUDE, "<meta-prelude>", None)
             .map_err(|e| format!("MetaError: internal — the expander prelude does not parse: {e}"))?;
         for st in &stmts {
-            // `code:` は `exprconst fn` の中にだけ書けるので、`literal` はその形で書いてある
+            // `code:` はメタ関数の中にだけ書けるので、`literal` はその形で書いてある
             let as_fn = match st {
                 Stmt::MetaFnDef { name, body, .. } => body_check::as_fn(st, name, body.clone()),
                 _ => None,

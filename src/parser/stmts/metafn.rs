@@ -7,8 +7,6 @@
 //   code:                           … `Code` 値を作るブロック
 //   quote <Code 型の式>             … `Code` を AST にして呼び出し位置へ配置
 //
-// 旧い語の `exprconst fn` / `exprconst !fn` も、書き換えが済むまで読む（metafn_syntax_plan.md のフェーズ 4 で外す）。
-//
 // ⚠⚠ **`code:` の中身はパースしない。** `code: if cond:` のように**本体の無い `if`** を
 // 書けることが要件（未完の断片を組み立てて最後に一度だけパースする）。
 // ⇒ 字句だけして行に切り、`CodeLine { pieces, indent }` として持つ。
@@ -38,27 +36,11 @@ pub(crate) fn meta_def_at(tokens: &[Spanned], at: usize) -> bool {
         && matches!(token(at + 2), Some(Token::LParen | Token::LBracket | Token::ValueOpen))
 }
 
-/// `exprconst` の後の `fn` / `!fn` を読み、配置メタ関数（`!fn`）かを返す。
-///
-/// ⚠ `!fn` の `!` は [`Token::Bang`]。字句側で `!=` / `!>` を先に判定しているので、
-/// ここへ来る `Bang` は単独の `!` だけ（設計書 §1.9）。
-fn parse_exprconst_head(p: &mut Parser) -> Result<bool, String> {
-    let is_placing = *p.current() == Token::Bang;
-    if is_placing {
-        p.advance(); // `!` を消費
-    }
-    if *p.current() != Token::Fn {
-        return Err(format!("`exprconst` must be followed by `fn` or `!fn`, got `{}`", p.current()));
-    }
-    p.advance(); // `fn` を消費
-    Ok(is_placing)
-}
-
 /// 今の文が、メタ関数の中に書いた関数の定義ならエラーにする（metafn_syntax_plan.md D-2）。
 ///
-/// `code:` の中の `fn` は置くコードで、文としては読まないのでここへ来ない。旧い語のメタ関数では今までどおり書ける。
+/// `code:` の中の `fn` は置くコードで、文としては読まないのでここへ来ない。
 pub(super) fn reject_nested_fn(p: &Parser) -> Result<(), String> {
-    let defines = matches!(p.current(), Token::Fn | Token::Gen | Token::ExprConst) || meta_def_at(&p.tokens, p.pos);
+    let defines = matches!(p.current(), Token::Fn | Token::Gen) || meta_def_at(&p.tokens, p.pos);
     if p.metafn_placing.is_none() || !defines {
         return Ok(());
     }
@@ -68,18 +50,10 @@ pub(super) fn reject_nested_fn(p: &Parser) -> Result<(), String> {
 }
 
 impl Parser {
-    /// メタ関数の定義（`meta f(..):` / `pre f(..):`・旧い `exprconst fn` / `exprconst !fn`）を [`Stmt::MetaFnDef`] に読む。
+    /// メタ関数の定義（`meta f(..):` / `pre f(..):`・[`meta_def_at`]）を [`Stmt::MetaFnDef`] に読む。
     pub(crate) fn parse_meta_fn_def(&mut self) -> Result<Stmt, String> {
-        let word = match self.current() {
-            Token::Ident(word) => Some(word.clone()),
-            _ => None,
-        };
-        self.advance(); // `meta` / `pre` / `exprconst` を消費
-        let is_placing = match &word {
-            Some(word) => word == "meta",
-            None => parse_exprconst_head(self)?,
-        };
-
+        let is_placing = self.current().is_name("meta");
+        self.advance(); // `meta` / `pre` を消費
         let name = self.expect_ident()?;
         // ⚠ `note_def` は `expect_ident` の直後に呼ぶ（位置は `prev_pos()` 由来なので、
         //   型注釈を先に読むとシンボルが別のトークンを指す）。
@@ -108,7 +82,7 @@ impl Parser {
         self.note_type_ann(decl_h, return_type.as_deref());
         #[cfg(feature = "editor")]
         {
-            let keyword = word.as_deref().unwrap_or(if is_placing { "exprconst !fn" } else { "exprconst fn" });
+            let keyword = if is_placing { "meta" } else { "pre" };
             let rendered = crate::parser::editor_hooks::render_fn_signature(keyword, &name, &params, None, return_type.as_deref());
             self.note_signature(decl_h, &rendered);
             // 仮引数の名前（引数の表示が、今の引数を強調するのに使う）
@@ -117,12 +91,9 @@ impl Parser {
         }
 
         self.eat(&Token::Colon)?;
-        // ⚠ 本体の中では `^`（メタ情報演算子）を書ける（設計書 §1.5）。
-        self.metafn_depth += 1;
-        let outer = std::mem::replace(&mut self.metafn_placing, word.map(|_| is_placing));
+        let outer = self.metafn_placing.replace(is_placing);
         let body = self.parse_block();
         self.metafn_placing = outer;
-        self.metafn_depth -= 1;
         let body = body?;
         reject_unreachable_after_quote(&name, &body)?;
 
@@ -134,15 +105,10 @@ impl Parser {
     /// ⚠ メタ関数の外では書けない。`quote` は `Op::Return` に落ちるので、素通しすると**囲む関数を黙って抜ける**（最上位なら
     /// プログラムがその場で exit 0 で終わる）。
     pub(crate) fn parse_quote(&mut self) -> Result<Stmt, String> {
-        if self.metafn_depth == 0 {
-            return Err(
-                "`quote` can only be written inside a metafunction (`exprconst fn` / \
-                 `exprconst !fn`); outside one there is nowhere to place the code"
-                    .to_string(),
-            );
-        }
-        if self.metafn_placing == Some(false) {
-            return Err("`quote` can only be written in `meta`; a `pre` metafunction gives its value with `return`".to_string());
+        match self.metafn_placing {
+            Some(true) => {}
+            Some(false) => return Err("`quote` can only be written in `meta`; a `pre` metafunction gives its value with `return`".to_string()),
+            None => return Err("`quote` can only be written inside a `meta` metafunction; outside one there is nowhere to place the code".to_string()),
         }
         self.advance(); // `quote` を消費
         if matches!(
@@ -170,7 +136,7 @@ impl Parser {
     /// 存在しない値。1-5 の型検査は**束縛点**で弾くが、式文として書いた `code:` は
     /// 束縛点を通らないので、**中身が一度も走らずに黙って完走した**（実測）。
     pub(crate) fn parse_code_block(&mut self) -> Result<Vec<CodeLine>, String> {
-        if self.metafn_depth == 0 {
+        if self.metafn_placing.is_none() {
             return Err(
                 "`code:` blocks can only be written inside a metafunction \
                  (a `Code` value exists only while the compile-time expander runs)"

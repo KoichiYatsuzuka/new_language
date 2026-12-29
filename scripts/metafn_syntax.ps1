@@ -22,7 +22,7 @@ $total = [regex]::Match(($out | Select-Object -Last 1 | Out-String), 'METAFN-ENV
 if (($code -gt 1) -or (-not $total.Success)) { exit 2 }
 
 # 旧構文を確かめるファイル
-$guides = '^scripts/metafn_syntax/old/|^gate/lang/metafn/metafn_old_\w+_error\.ar$'
+$guides = '^scripts/metafn_syntax/old/|^(gate/lang/metafn|examples/basics)/metafn_old_\w+_error\.ar$'
 $old = '\bexprconst\b|^\s*!\[?[A-Za-z_]|(^|[(,=\[{:!+]|\breturn|\bin)\s*\^\s*[A-Za-z_]'
 $left = @()
 foreach ($rel in @(& git -C $repo ls-files -co --exclude-standard -- '*.ar' '*.in' | Where-Object { $_ -notmatch $guides })) {

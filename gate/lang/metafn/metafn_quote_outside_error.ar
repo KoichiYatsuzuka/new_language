@@ -12,14 +12,13 @@
 # ⚠ 成功例は `metafn.ar` の「引数を取る装飾子」。
 #
 # 期待されるエラー:
-#   ParseError: `quote` can only be written inside a metafunction (`exprconst fn` /
-#               `exprconst !fn`); outside one there is nowhere to place the code
+#   ParseError: `quote` can only be written inside a `meta` metafunction; outside one there is nowhere to place the code
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_quote_outside_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn announce() -> None:
     print("before")
-    quote code:   # expect: parse - "`quote` can only be written inside a metafunction (`exprcons"
+    quote code:   # expect: parse - "`quote` can only be written inside a `meta` metafunction"
         print("placed?")
     print("after")
 

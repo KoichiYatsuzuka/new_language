@@ -153,17 +153,17 @@ fn caret_on_a_template_instantiation_sees_the_concrete_declaration() {
         "class Box[T]:\n",
         "    mut v: T\n",
         "\n",
-        "exprconst !fn field_type_of(m) -> None:\n",
+        "meta field_type_of(m) -> None:\n",
         "    let t = m.fields[0].type\n",
         "    quote code:\n",
         "        let copy: <! t !> = 0\n",
         "\n",
-        "field_type_of(^Box[int])\n",
+        "field_type_of(reflect(Box[int]))\n",
     ))
     .expect("expand");
     assert!(
         out.iter().any(|s| matches!(s, Stmt::Let(n, Some(t), _, _) if n == "copy" && t == "int")),
-        "`^Box[int].fields[0].type` が `int` になっていない"
+        "`reflect(Box[int]).fields[0].type` が `int` になっていない"
     );
 }
 

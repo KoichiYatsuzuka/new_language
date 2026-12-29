@@ -260,7 +260,7 @@ fn first_token(line: &CodeLine) -> Option<&Token> {
 }
 
 fn is_decorator(line: &CodeLine) -> bool {
-    matches!(first_token(line), Some(Token::At | Token::Bang))
+    first_token(line) == Some(&Token::At)
 }
 
 fn same_tokens(a: &[CodeLine], b: &[CodeLine]) -> bool {

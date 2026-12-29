@@ -395,7 +395,7 @@ impl Parser {
     /// - `::` → トレイトアクセス（`Expr::TraitAccess`）
     /// - `[` → `parse_bracket_suffix()` に委譲（template or subscript）
     fn parse_call(&mut self) -> Result<Expr, String> {
-        // 宣言のメタ情報 `reflect(対象)`・`^対象`。後ろの `.射影` などは、ほかの式と同じく下で積む
+        // 宣言のメタ情報 `reflect(宣言)`。後ろの `.射影` などは、ほかの式と同じく下で積む
         let mut expr = if super::reflect::at_meta_info(self) {
             super::reflect::parse_meta_info(self)?
         } else {
@@ -406,7 +406,7 @@ impl Parser {
                 Token::LParen => {
                     let call_span = self.current_span();
                     self.advance(); // `(` を消費
-                    // ⚠ 実引数の中では `^` を書ける（設計書 §1.5）。
+                    // ⚠ 実引数の中では `reflect(..)` を書ける（設計書 §1.5）。
                     self.call_arg_depth += 1;
                     let mut args = Vec::new();
                     // 引数リストをパース。キーワード引数（`name=expr`）と位置引数を区別する
@@ -893,6 +893,7 @@ impl Parser {
                 "`{}` can only appear inside a `code:` block",
                 self.current()
             )),
+            Token::Caret => Err(super::old_meta::old_meta_info(self)),
             // 行の継続の `\` の後に改行以外が来た（行末の空白・コメント・open_bugs.md の #28）。字句解析は直後が改行の `\` だけを読み飛ばす
             Token::Unknown('\\') => Err(
                 "a `\\` continues the line only as the last character of the line (nothing may follow it, not even a space or a comment)"

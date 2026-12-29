@@ -43,7 +43,7 @@ fn expand(src: &str) -> Result<Vec<Stmt>, String> {
 #[test]
 fn metafn_definitions_are_removed_from_the_ast() {
     let kinds = expand_kinds(
-        "exprconst !fn place_it() -> None:\n    quote code:\n\nprint(1)\n",
+        "meta place_it() -> None:\n    quote code:\n\nprint(1)\n",
     )
     .expect("expand");
     assert_eq!(kinds, vec!["Expr"], "`print(1)` だけが残る");
@@ -53,7 +53,7 @@ fn metafn_definitions_are_removed_from_the_ast() {
 #[test]
 fn a_placing_metafn_call_is_replaced_by_its_code() {
     let out = expand(
-        "exprconst !fn place_it() -> None:\n    quote code:\n        let placed = 1\n\nplace_it()\n",
+        "meta place_it() -> None:\n    quote code:\n        let placed = 1\n\nplace_it()\n",
     )
     .expect("expand");
     assert_eq!(out.len(), 1);
@@ -68,7 +68,7 @@ fn a_placing_metafn_call_is_replaced_by_its_code() {
 #[test]
 fn quoting_an_empty_code_block_places_nothing() {
     let kinds = expand_kinds(
-        "exprconst !fn place_nothing() -> None:\n    quote code:\n\nplace_nothing()\nprint(1)\n",
+        "meta place_nothing() -> None:\n    quote code:\n\nplace_nothing()\nprint(1)\n",
     )
     .expect("expand");
     assert_eq!(kinds, vec!["Expr"], "`print(1)` だけが残る");
@@ -79,7 +79,7 @@ fn quoting_an_empty_code_block_places_nothing() {
 #[test]
 fn a_splice_fills_in_an_identifier() {
     let out = expand(
-        "exprconst !fn bind(n: str) -> None:\n    quote code:\n        let <! n !> = 1\n\nbind(\"chosen\")\n",
+        "meta bind(n: str) -> None:\n    quote code:\n        let <! n !> = 1\n\nbind(\"chosen\")\n",
     )
     .expect("expand");
     assert_eq!(out.len(), 1);
@@ -94,7 +94,7 @@ fn a_splice_fills_in_an_identifier() {
 #[test]
 fn code_placed_by_a_metafn_is_expanded_too() {
     let out = expand(
-        "exprconst !fn inner() -> None:\n    quote code:\n        let deep = 1\n\nexprconst !fn outer() -> None:\n    quote code:\n        inner()\n\nouter()\n",
+        "meta inner() -> None:\n    quote code:\n        let deep = 1\n\nmeta outer() -> None:\n    quote code:\n        inner()\n\nouter()\n",
     )
     .expect("expand");
     assert_eq!(out.len(), 1);
@@ -105,7 +105,7 @@ fn code_placed_by_a_metafn_is_expanded_too() {
 /// 黙って無視すると「メタ関数を書いたのに何も起きない」になる。
 #[test]
 fn a_placing_metafn_that_never_quotes_is_an_error() {
-    let err = expand("exprconst !fn nothing() -> None:\n    pass\n\nnothing()\n")
+    let err = expand("meta nothing() -> None:\n    pass\n\nnothing()\n")
         .expect_err("エラーになること");
     assert!(err.contains("without placing any `Code`"), "実際のエラー: {err}");
 }
@@ -127,29 +127,21 @@ fn the_expander_redirects_print_to_stderr() {
     );
 }
 
-/// ⚠⚠ **装飾子ファクトリ**（設計書 §1.6「装飾子にはクロージャも書ける」・タスク 4-8）。
-/// `!repeat(3)` は `repeat(3)` を評価し、返ってきたクロージャを対象に適用する
-/// —— Python の `@deco(args)` と同じ形。クロージャの中の `quote` はそのクロージャを抜ける
-/// （ファクトリは既に返っているので、それ以外の意味は取りようがない）。
+/// `@tag_with("seen")` は `tag_with(対象, "seen")` を呼ぶ（metafn_syntax_plan.md D-2）。
 #[test]
-fn a_decorator_factory_receives_its_arguments() {
+fn the_arguments_of_a_decorator_follow_its_target() {
     let out = expand(concat!(
-        "exprconst fn tag_with(label: str):\n",
-        "    fn deco(m) -> None:\n",
-        "        let n = m.name + \"_\" + label\n",
-        "        quote code:\n",
-        "            let <! n !> = 1\n",
-        "    return deco\n",
+        "meta tag_with(m, label: str) -> None:\n",
+        "    let n = m.name + \"_\" + label\n",
+        "    quote code:\n",
+        "        let <! n !> = 1\n",
         "\n",
-        "!tag_with(\"seen\")\n",
+        "@tag_with(\"seen\")\n",
         "fn f() -> int:\n",
         "    return 1\n",
     ))
     .expect("expand");
-    assert!(
-        out.iter().any(|s| matches!(s, Stmt::Let(n, _, _, _) if n == "f_seen")),
-        "ファクトリの引数が届いていない"
-    );
+    assert!(out.iter().any(|s| matches!(s, Stmt::Let(n, _, _, _) if n == "f_seen")), "装飾子の引数が届いていない");
 }
 
 /// ⚠⚠ メタ関数に束縛した `const` は**展開時専用**なので実行時の AST から消える（タスク 4-8）。
@@ -159,13 +151,13 @@ fn a_decorator_factory_receives_its_arguments() {
 #[test]
 fn a_const_bound_to_a_metafn_works_as_a_decorator_and_vanishes() {
     let out = expand(concat!(
-        "exprconst !fn tagged(m) -> None:\n",
+        "meta tagged(m) -> None:\n",
         "    quote code:\n",
         "        let tag_seen = 1\n",
         "\n",
         "const my_deco = tagged\n",
         "\n",
-        "!my_deco\n",
+        "@my_deco\n",
         "fn f() -> int:\n",
         "    return 1\n",
     ))
@@ -174,19 +166,19 @@ fn a_const_bound_to_a_metafn_works_as_a_decorator_and_vanishes() {
     assert_eq!(kinds, vec!["Let"], "`const my_deco` が残っていない・装飾子が効いていること");
 }
 
-/// ⚠ 呼べないものを装飾子に書いたら**そう言う**。
+/// 値を返すだけの `pre` は装飾子にできない（metafn_syntax_plan.md D-10）。
 #[test]
-fn a_decorator_that_is_not_callable_is_an_error() {
+fn a_pre_metafunction_is_not_a_decorator() {
     let err = expand(concat!(
-        "exprconst fn not_a_deco() -> int:\n",
+        "pre not_a_deco(m) -> int:\n",
         "    return 42\n",
         "\n",
-        "!not_a_deco()\n",
+        "@not_a_deco\n",
         "fn f() -> int:\n",
         "    return 1\n",
     ))
     .expect_err("弾かれること");
-    assert!(err.contains("did not produce something callable"), "実際のエラー: {err}");
+    assert!(err.contains("`@not_a_deco` cannot be used as a decorator") && err.contains("line 4, col 1"), "実際のエラー: {err}");
 }
 
 /// ⚠⚠ **配置メタ関数を呼んでよいのは展開器だけ**（設計書 §1.1 の表・タスク 3-8）。
@@ -195,17 +187,17 @@ fn a_decorator_that_is_not_callable_is_an_error() {
 #[test]
 fn a_placing_metafn_called_from_a_metafn_is_an_error() {
     let greet = concat!(
-        "exprconst !fn greet() -> None:\n",
+        "meta greet() -> None:\n",
         "    quote code:\n",
         "        print(\"hi\")\n",
         "\n",
     );
     let from_placing = format!(
-        "{greet}exprconst !fn outer() -> None:\n    greet()\n    quote code:\n\nouter()\n"
+        "{greet}meta outer() -> None:\n    greet()\n    quote code:\n\nouter()\n"
     );
     let from_pure = format!(
-        "{greet}exprconst fn helper() -> Code:\n    greet()\n    let c = code:\n    return c\n\n\
-             exprconst !fn outer() -> None:\n    quote helper()\n\nouter()\n"
+        "{greet}pre helper() -> Code:\n    greet()\n    let c = code:\n    return c\n\n\
+             meta outer() -> None:\n    quote helper()\n\nouter()\n"
     );
     for src in [from_placing, from_pure] {
         let err = expand(&src).expect_err("弾かれること");
@@ -221,10 +213,10 @@ fn a_placing_metafn_called_from_a_metafn_is_an_error() {
 #[test]
 fn a_placing_metafn_used_as_an_argument_is_an_error() {
     let err = expand(concat!(
-        "exprconst !fn greet() -> None:\n",
+        "meta greet() -> None:\n",
         "    quote code:\n",
         "\n",
-        "exprconst !fn take(c) -> None:\n",
+        "meta take(c) -> None:\n",
         "    quote code:\n",
         "\n",
         "take(greet())\n",
@@ -242,12 +234,12 @@ fn a_placing_metafn_used_as_an_argument_is_an_error() {
 #[test]
 fn compile_error_in_an_argument_is_reported_with_its_message() {
     let err = expand(concat!(
-        "exprconst fn checked(n: int) -> int:\n",
+        "pre checked(n: int) -> int:\n",
         "    if n < 0:\n",
         "        compile_error(\"n must not be negative\")\n",
         "    return n\n",
         "\n",
-        "exprconst !fn bind(value: int) -> None:\n",
+        "meta bind(value: int) -> None:\n",
         "    quote code:\n",
         "        let x = <! value !>\n",
         "\n",
@@ -261,23 +253,21 @@ fn compile_error_in_an_argument_is_reported_with_its_message() {
     assert!(!err.contains("__raise__"), "番兵が漏れている: {err}");
 }
 
-/// ⚠⚠ 装飾子式の評価の失敗は**握り潰さない**（タスク 3-8）。
+/// ⚠⚠ 装飾子の引数の評価の失敗は**握り潰さない**（タスク 3-8）。
 /// 以前は `.ok()` で捨てていたので「前に宣言されていない」という無関係な診断になった（実測）。
 #[test]
-fn a_failing_decorator_expression_is_described() {
+fn a_failing_argument_of_a_decorator_is_described() {
     let err = expand(concat!(
-        "exprconst fn tag_with(n: int):\n",
-        "    fn deco(m) -> None:\n",
-        "        quote code:\n",
-        "    return deco\n",
+        "meta tag_with(m, n: int) -> None:\n",
+        "    quote m.code()\n",
         "\n",
-        "!tag_with(1 // 0)\n",
+        "@tag_with(1 // 0)\n",
         "fn f() -> int:\n",
         "    return 1\n",
     ))
     .expect_err("弾かれること");
     assert!(
-        err.contains("while evaluating decorator '!tag_with(...)'") && err.contains("ZeroDivisionError"),
+        err.contains("while evaluating the arguments of 'tag_with") && err.contains("ZeroDivisionError"),
         "実際のエラー: {err}"
     );
     assert!(!err.contains("not a metafunction declared"), "取り違えている: {err}");
@@ -301,13 +291,13 @@ fn a_runtime_name_error_on_a_removed_metafn_gets_a_note() {
 #[test]
 fn caret_on_a_metafn_says_what_it_is() {
     let err = expand(concat!(
-        "exprconst !fn greet() -> None:\n",
+        "meta greet() -> None:\n",
         "    quote code:\n",
         "\n",
-        "exprconst !fn show(m) -> None:\n",
+        "meta show(m) -> None:\n",
         "    quote code:\n",
         "\n",
-        "show(^greet)\n",
+        "show(reflect(greet))\n",
     ))
     .expect_err("弾かれること");
     assert!(
@@ -334,16 +324,16 @@ fn caret_evaluated_at_run_time_says_so() {
 #[test]
 fn a_decorator_failure_points_at_the_decorator() {
     let err = expand(concat!(
-        "exprconst fn not_a_deco() -> int:\n",
-        "    return 42\n",
+        "meta refuses(m, why: str) -> None:\n",
+        "    compile_error(why)\n",
         "\n",
-        "!not_a_deco()\n",
+        "@refuses(\"not this one\")\n",
         "fn f() -> int:\n",
         "    return 1\n",
     ))
     .expect_err("弾かれること");
     assert!(
-        err.contains("while expanding '!not_a_deco(...)' at") && err.contains("line 4, col 1"),
+        err.contains("while expanding '!refuses(...)' at") && err.contains("line 4, col 1"),
         "実際のエラー: {err}"
     );
 }
@@ -355,11 +345,11 @@ fn a_method_projection_that_does_not_fit_names_itself() {
         "fn helper() -> int:\n",
         "    return 1\n",
         "\n",
-        "exprconst !fn probe(m) -> None:\n",
+        "meta probe(m) -> None:\n",
         "    let b = m.has_field(\"x\")\n",
         "    quote code:\n",
         "\n",
-        "probe(^helper)\n",
+        "probe(reflect(helper))\n",
     ))
     .expect_err("弾かれること");
     assert!(
@@ -373,7 +363,7 @@ fn a_method_projection_that_does_not_fit_names_itself() {
 #[test]
 fn a_placed_code_parse_error_points_into_the_code_block() {
     let err = expand(concat!(
-        "exprconst !fn broken() -> None:\n",
+        "meta broken() -> None:\n",
         "    quote code:\n",
         "        let = 1\n",
         "\n",
@@ -391,7 +381,7 @@ fn a_placed_code_parse_error_points_into_the_code_block() {
 #[test]
 fn a_placing_call_inside_a_function_is_rejected() {
     let err = expand(concat!(
-        "exprconst !fn greet() -> None:\n",
+        "meta greet() -> None:\n",
         "    quote code:\n",
         "        print(\"hi\")\n",
         "\n",
@@ -406,7 +396,7 @@ fn a_placing_call_inside_a_function_is_rejected() {
 #[test]
 fn a_placing_call_inside_a_method_is_rejected() {
     let err = expand(concat!(
-        "exprconst !fn greet() -> None:\n",
+        "meta greet() -> None:\n",
         "    quote code:\n",
         "        print(\"hi\")\n",
         "\n",
@@ -423,7 +413,7 @@ fn a_placing_call_inside_a_method_is_rejected() {
 #[test]
 fn a_placing_call_inside_a_top_level_block_is_rejected() {
     let err = expand(concat!(
-        "exprconst !fn greet() -> None:\n",
+        "meta greet() -> None:\n",
         "    quote code:\n",
         "        print(\"hi\")\n",
         "\n",
@@ -439,7 +429,7 @@ fn a_placing_call_inside_a_top_level_block_is_rejected() {
 #[test]
 fn a_placing_metafn_used_as_a_value_is_rejected() {
     let err = expand(concat!(
-        "exprconst !fn greet() -> None:\n",
+        "meta greet() -> None:\n",
         "    quote code:\n",
         "        print(\"hi\")\n",
         "\n",
@@ -453,11 +443,11 @@ fn a_placing_metafn_used_as_a_value_is_rejected() {
 #[test]
 fn a_pure_metafn_called_from_ordinary_code_is_rejected() {
     let err = expand(concat!(
-        "exprconst !fn greet() -> None:\n",
+        "meta greet() -> None:\n",
         "    quote code:\n",
         "        print(\"hi\")\n",
         "\n",
-        "exprconst fn frag() -> Code:\n",
+        "pre frag() -> Code:\n",
         "    let c = code:\n",
         "    return c\n",
         "\n",
@@ -471,12 +461,12 @@ fn a_pure_metafn_called_from_ordinary_code_is_rejected() {
 #[test]
 fn a_metafn_defined_inside_a_function_is_rejected() {
     let err = expand(concat!(
-        "exprconst !fn greet() -> None:\n",
+        "meta greet() -> None:\n",
         "    quote code:\n",
         "        print(\"hi\")\n",
         "\n",
         "fn outer() -> None:\n",
-        "    exprconst fn inner() -> Code:\n",
+        "    pre inner() -> Code:\n",
         "        let c = code:\n",
         "        return c\n",
         "    print(1)\n",
@@ -489,15 +479,15 @@ fn a_metafn_defined_inside_a_function_is_rejected() {
 #[test]
 fn a_decorator_inside_a_function_is_rejected() {
     let err = expand(concat!(
-        "exprconst !fn greet() -> None:\n",
+        "meta greet() -> None:\n",
         "    quote code:\n",
         "        print(\"hi\")\n",
         "\n",
-        "exprconst !fn deco(m) -> None:\n",
+        "meta deco(m) -> None:\n",
         "    quote m.code()\n",
         "\n",
         "fn f() -> None:\n",
-        "    !deco\n",
+        "    @deco\n",
         "    let x = 1\n",
         "    print(x)\n",
     ))
@@ -509,14 +499,14 @@ fn a_decorator_inside_a_function_is_rejected() {
 #[test]
 fn caret_in_ordinary_code_is_rejected_while_expanding() {
     let err = expand(concat!(
-        "exprconst !fn greet() -> None:\n",
+        "meta greet() -> None:\n",
         "    quote code:\n",
         "        print(\"hi\")\n",
         "\n",
         "class Marker:\n",
         "    mut id: int\n",
         "\n",
-        "print(^Marker)\n",
+        "print(reflect(Marker))\n",
     ))
     .expect_err("弾かれること");
     assert!(err.contains("`^Marker` is written at the top level in ordinary code"), "実際のエラー: {err}");
@@ -527,7 +517,7 @@ fn caret_in_ordinary_code_is_rejected_while_expanding() {
 #[test]
 fn a_parameter_that_shadows_a_metafn_is_not_rejected() {
     expand(concat!(
-        "exprconst !fn greet() -> None:\n",
+        "meta greet() -> None:\n",
         "    quote code:\n",
         "        print(\"hi\")\n",
         "\n",

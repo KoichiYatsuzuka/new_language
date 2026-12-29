@@ -3,8 +3,6 @@
 // メタ関数の装飾子も実行時の装飾子も同じ `@` で書く。名前がどちらを指すかは import の先まで見ないと決まらないので、両方が書ける
 // `fn` と `class` では `decorators` に読んでおき、展開器が分ける（`meta_expand/split.rs`）。ほかの宣言とメンバーに付けられるのは
 // メタ関数だけなので、初めから [`Stmt::MetaDecorated`] で包む。
-//
-// 旧い書き方の `!deco` も、書き換えが済むまで読む（metafn_syntax_plan.md のフェーズ 4 で外す）。
 
 use {
     super::metafn::reject_nested_fn,
@@ -15,20 +13,19 @@ use {
 
 /// 装飾子の行と、それに続く宣言を読む。`in_class`: クラスか trait の本体の中か。
 pub(crate) fn parse_decorated(p: &mut Parser, in_class: bool) -> Result<Stmt, String> {
-    let mark = p.current().clone();
     let count = meta_line_count(p, in_class);
     if count == 0 {
         return parse_function_or_class(p);
     }
     let (mut decorators, mut spans) = (Vec::new(), Vec::new());
-    while *p.current() == mark && decorators.len() < count {
+    while *p.current() == Token::At && decorators.len() < count {
         spans.push(p.current_span());
-        decorators.push(parse_line(p, &mark)?);
+        decorators.push(parse_line(p)?);
     }
     let target = if in_class { p.parse_class_stmt()? } else { p.parse_stmt()? };
     if !is_decoratable(&target) {
         return Err(format!(
-            "`{mark}` decorators can only be applied to a class, enum, new_type, function, field or \
+            "`@` decorators can only be applied to a class, enum, new_type, function, field or \
              variable binding, got `{}`",
             crate::stmt_walk::stmt_kind_of(&target)
         ));
@@ -40,9 +37,6 @@ pub(crate) fn parse_decorated(p: &mut Parser, in_class: bool) -> Result<Stmt, St
 ///
 /// `fn` と `class` の前では、同時適用の行（`@[..]`・メタ関数だけが書ける）まで。
 fn meta_line_count(p: &Parser, in_class: bool) -> usize {
-    if *p.current() != Token::At {
-        return usize::MAX;
-    }
     let lines = decorator_lines(&p.tokens, p.pos);
     let token = |i: usize| p.tokens.get(i).map(|t| &t.token);
     let (decl, lines) = lines.split_last().expect("at least the start");
@@ -56,23 +50,23 @@ fn meta_line_count(p: &Parser, in_class: bool) -> usize {
 fn parse_function_or_class(p: &mut Parser) -> Result<Stmt, String> {
     let mut decorators = Vec::new();
     while *p.current() == Token::At {
-        decorators.push(parse_line(p, &Token::At)?);
+        decorators.push(parse_line(p)?);
     }
     reject_nested_fn(p)?;
     match p.current() {
         Token::Fn => p.parse_fn_def_decorated(decorators),
-        Token::Class if p.block_depth > 0 && p.metafn_depth == 0 => Err(p.nested_definition_error()),
+        Token::Class if p.block_depth > 0 && p.metafn_placing.is_none() => Err(p.nested_definition_error()),
         _ => p.parse_class_def_decorated(decorators),
     }
 }
 
 /// 装飾子 1 行を、後ろの空行まで読む。
-fn parse_line(p: &mut Parser, mark: &Token) -> Result<Expr, String> {
+fn parse_line(p: &mut Parser) -> Result<Expr, String> {
     p.advance(); // `@` を消費
     let together = *p.current() == Token::LBracket;
     let deco = p.parse_expr()?;
     if together {
-        check_together(&deco, mark)?;
+        check_together(&deco)?;
     }
     while *p.current() == Token::Newline {
         p.advance();
@@ -81,12 +75,12 @@ fn parse_line(p: &mut Parser, mark: &Token) -> Result<Expr, String> {
 }
 
 /// 同時適用 `@[a, b]` の並びの形を確かめる。
-fn check_together(deco: &Expr, mark: &Token) -> Result<(), String> {
+fn check_together(deco: &Expr) -> Result<(), String> {
     let plain = |e: &SeqEntry| matches!(e, SeqEntry::Item(e) if !matches!(e, Expr::List(..)));
     match deco {
-        Expr::List(items, _) if items.is_empty() => Err(format!("`{mark}[]` applies no decorator; write at least one, as in `{mark}[a, b]`")),
+        Expr::List(items, _) if items.is_empty() => Err("`@[]` applies no decorator; write at least one, as in `@[a, b]`".to_string()),
         Expr::List(items, _) if items.iter().all(plain) => Ok(()),
-        _ => Err(format!("`{mark}[..]` takes the decorators to apply together, one by one, as in `{mark}[a, b(1)]`")),
+        _ => Err("`@[..]` takes the decorators to apply together, one by one, as in `@[a, b(1)]`".to_string()),
     }
 }
 
@@ -106,8 +100,6 @@ fn is_decoratable(stmt: &Stmt) -> bool {
             | Stmt::Mut(..)
             | Stmt::Const(..)
             | Stmt::Static { .. }
-            // 旧い `!a` の行の下に `@b` の行を書いた形
-            | Stmt::MetaDecorated { .. }
     )
 }
 

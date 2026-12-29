@@ -381,8 +381,9 @@ impl Parser {
     }
 
     fn parse_class_stmt_inner(&mut self) -> Result<Stmt, String> {
+        super::old_meta::reject_old_stmt(self)?;
         match self.current().clone() {
-            Token::At | Token::Bang => super::stmts::parse_decorated(self, true),
+            Token::At => super::stmts::parse_decorated(self, true),
             // フィールド宣言: mut/let/const キーワードで始まる
             Token::Mut | Token::Let | Token::Const => {
                 let kind = match self.current() {

@@ -26,8 +26,8 @@ fn an_unfinished_line_is_not_an_error() {
         assert_eq!(line(part, false, false), None, "{part}");
     }
     for header in [
-        "if x:", "elif x:", "else:", "except ValueError as e:", "finally:", "case 1:", "is int:", "public:", "class C(Unknown):", "@deco", "!deco",
-        "meta f(m: meta_class) -> None:", "pre f():", "quote c", "code:",
+        "if x:", "elif x:", "else:", "except ValueError as e:", "finally:", "case 1:", "is int:", "public:", "class C(Unknown):", "@deco",
+        "@deco(1)", "@[a, b(1)]", "meta f(m: meta_class) -> None:", "pre f():", "quote c", "code:",
     ] {
         assert_eq!(line(header, false, true), None, "{header}");
     }
@@ -38,7 +38,7 @@ fn an_unfinished_line_is_not_an_error() {
         assert_eq!(line(open, true, true), None, "{open}");
     }
     // `p` がモジュールかは、行だけでは分からない
-    for given in ["use(^p.Vec<|2|>, ^p.Box[int])", "use(^p.sub.Pt[int]<|2|>)", "use(^Vec.fields[0])"] {
+    for given in ["use(reflect(p.Vec<|2|>), reflect(p.Box[int]))", "use(reflect(p.sub.Pt[int]<|2|>))", "use(reflect(Vec).fields[0])"] {
         assert_eq!(line(given, false, true), None, "{given}");
     }
     // 差し込みの手前（`zeros<|3|><! args !>`）

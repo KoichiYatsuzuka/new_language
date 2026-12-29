@@ -1,0 +1,20 @@
+# metafn_old_syntax_error.ar — メタ関数の旧い書き方（1.0 まで）は、新しい書き方を示すエラーになる。
+#
+#   旧い書き方                    今の書き方
+#   exprconst !fn f(..) -> None:  meta f(..) -> None:      コードを置くメタ関数
+#   exprconst fn f(..) -> 型:     pre f(..) -> 型:         値を返すメタ関数
+#   ^X ／ ^Box[int]               reflect(X) ／ reflect(Box[int])
+#   !deco ／ !deco(引数)          @deco ／ @deco(引数)
+#   ![a, b]                       @[a, b]
+#
+# 正しい書き方: metafn.ar
+#
+# 期待されるエラー:
+#   ParseError: `exprconst !fn` is the old way to define a metafunction that places code; write `meta keep(..)`
+
+exprconst !fn keep(m: meta_class) -> None:
+    quote m.code()
+
+!keep
+class A:
+    let x: int

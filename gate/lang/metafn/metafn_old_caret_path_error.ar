@@ -1,0 +1,6 @@
+# `^p.Engine.fields` は、どこまでが宣言の名前か字句だけでは決まらない。書き換えた形ではなく、`reflect(..)` で名前を囲むことを言う。
+
+meta show() -> None:
+    let fields = ^p.Engine.fields               # expect: parse - "write `reflect(..)` around its name"
+    quote code:
+        print(<! len(fields) !>)
