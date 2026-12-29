@@ -24,10 +24,11 @@ pub(super) fn has_unloaded_import(stmts: &[Stmt]) -> bool {
 /// 展開の失敗の文面から、**このファイルの中で**展開を始めた位置（行・列）を拾う（D5・タスク 5-0）。
 ///
 /// 展開器は失敗に「どのメタ関数をどこで展開していたか」を添える（`while expanding 'f' at <位置>`・
-/// 外側から順）。最初の 1 行が、このファイルの文（配置呼び出し・装飾子）の位置。
-/// 位置は `ファイル:行:列`（ファイル名つき）か `line 行, col 列` の形。拾えなければ `None`（ファイル全体）。
-fn meta_error_pos(message: &str) -> Option<(usize, usize)> {
-    let line = message.lines().find(|l| l.trim_start().starts_with("while expanding '"))?;
+/// 外側から順）。最初の 1 行が、このファイルの文（配置呼び出し・装飾子）の位置。展開を始める前に止めたエラーは、代わりに `at <位置>` の
+/// 行を持つ。位置は `ファイル:行:列`（ファイル名つき）か `line 行, col 列` の形。拾えなければ `None`（ファイル全体）。
+fn meta_error_pos(message: &str, filename: &str) -> Option<(usize, usize)> {
+    let own = format!("  at {filename}:");
+    let line = message.lines().find(|l| l.trim_start().starts_with("while expanding '") || l.starts_with(&own))?;
     let at = &line[line.rfind(" at ")? + 4..];
     let at = at.trim();
     if let Some(rest) = at.strip_prefix("line ") {
@@ -103,7 +104,7 @@ pub(super) fn import_errors(
 /// 展開（メタ関数・単相化）の失敗。
 pub(super) fn meta_error(cols: &Utf16Cols, filename: &str, error: &str) -> Value {
     let message = strip_ansi(error);
-    let at = meta_error_pos(&message).map(|(line, col)| Span { file: std::sync::Arc::from(filename), line, col });
+    let at = meta_error_pos(&message, filename).map(|(line, col)| Span { file: std::sync::Arc::from(filename), line, col });
     diag_json(cols, at.as_ref(), SEVERITY_ERROR, message, "MetaError")
 }
 

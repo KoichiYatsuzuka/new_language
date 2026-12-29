@@ -50,7 +50,7 @@ struct FrameState {
     prefix: Vec<Stmt>,
     templates: super::monomorph::Templates,
     file: Rc<crate::meta_home::MetaFile>,
-    own_checked: bool,
+    declared: HashMap<String, bool>,
     owner: Option<Rc<Stmt>>,
     known_traits: HashMap<String, crate::parser::TraitInfo>,
 }
@@ -81,7 +81,7 @@ pub(super) fn expand_module(
         prefix: std::mem::take(&mut *prefix_handle.borrow_mut()),
         templates: std::mem::take(&mut ex.mono.templates),
         file: ex.interp.meta_swap_file(Default::default()),
-        own_checked: ex.own_checked,
+        declared: std::mem::take(&mut ex.declared),
         owner: ex.owner.take(),
         known_traits: std::mem::take(&mut ex.known_traits),
     };
@@ -97,10 +97,7 @@ pub(super) fn expand_module(
 
     let expanded = expand_stmts(ex, body, Context::TopLevel, Rc::new(Vec::new()))
         .and_then(|out| {
-            ordinary::check(
-                &out,
-                &ordinary::MetaNames { plain: &ex.metafns, modules: &ex.modules },
-            )?;
+            ordinary::check(&out, &ordinary::MetaNames::of(ex))?;
             ex.mono.templates.traits.check(&out).map_err(|(_, e)| e)?;
             Ok(out)
         });
@@ -113,7 +110,7 @@ pub(super) fn expand_module(
     ex.known_traits = saved.known_traits;
     ex.mono.templates = saved.templates;
     ex.interp.meta_swap_file(saved.file);
-    (ex.own_checked, ex.owner) = (saved.own_checked, saved.owner);
+    (ex.declared, ex.owner) = (saved.declared, saved.owner);
     ex.interp.meta_swap_decls(saved.decls);
     *prefix_handle.borrow_mut() = saved.prefix;
 

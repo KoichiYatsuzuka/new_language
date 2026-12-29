@@ -1,0 +1,7 @@
+# metafn_at_pre_error.ar — `pre` は値を返すだけなので、装飾子にならない（metafn_syntax_plan.md D-10）。
+# expect-file: expand MetaError "`@d.text_of` cannot be used as a decorator — 'd.text_of' is a `pre` metafunction"
+import metafn_at_mods.decos as d
+
+@d.text_of
+fn f(let x: int) -> int:
+    return x

@@ -1,0 +1,10 @@
+# metafn_at_pre_args_error.ar — 引数を付けても、`const` の別名でも、`pre` は装飾子にならない（metafn_syntax_plan.md D-10）。
+# expect-file: expand MetaError "'alias_of' is a `pre` metafunction, which only returns a value"
+pre text_of(m: meta_function, n: int) -> Code:
+    return m.code()
+
+const alias_of = text_of
+
+@alias_of(1)
+class A:
+    let x: int

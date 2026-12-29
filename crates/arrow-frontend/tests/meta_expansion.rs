@@ -72,6 +72,25 @@ fn a_failed_expansion_reports_only_the_meta_error_at_the_call() {
 }
 
 #[test]
+fn a_wrong_decorator_is_reported_at_its_line() {
+    let d = diagnostics(concat!(
+        "meta keep(m: meta_function) -> None:\n",
+        "    quote m.code()\n",
+        "fn wrap(let f: function[int]->int) -> function[int]->int:\n",
+        "    return f\n",
+        "@wrap\n",
+        "@keep\n",
+        "fn g(let x: int) -> int:\n",
+        "    return x\n",
+    ));
+    assert_eq!(d.len(), 1, "{d:?}");
+    let (src, msg, at) = &d[0];
+    assert_eq!(src, "MetaError");
+    assert!(msg.contains("`@wrap` is not a metafunction"), "{msg}");
+    assert_eq!(at["line"], Value::from(4), "{at}");
+}
+
+#[test]
 fn an_endless_metafunction_does_not_hang_the_editor() {
     let d = diagnostics(concat!(
         "exprconst !fn spin() -> None:\n",

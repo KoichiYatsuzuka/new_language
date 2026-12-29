@@ -35,6 +35,15 @@ pub(super) struct MetaNames<'a> {
     pub(super) plain: &'a HashMap<String, bool>,
     /// `import` したモジュールの束縛名 → そのモジュールのメタ関数（タスク 2-12）。
     pub(super) modules: &'a HashMap<String, HashMap<String, bool>>,
+    /// 名前 `checked` が組み込みの装飾子を指すか（ファイルの最上位が同じ名前を束縛していないか）。
+    checked: bool,
+}
+
+impl<'a> MetaNames<'a> {
+    /// `ex` が今のファイルの展開で見つけた名前。
+    pub(super) fn of(ex: &'a super::Expander) -> Self {
+        Self { plain: &ex.metafns, modules: &ex.modules, checked: !ex.runtime_names.contains(super::CHECKED) }
+    }
 }
 
 impl MetaNames<'_> {
@@ -207,6 +216,11 @@ impl Walker<'_> {
                     ) + &at(Some(span)));
                 }
             }
+            // ⚠ `stmt_walk` は装飾子の式を列挙しない
+            Stmt::FnDef { decorators, src, .. } | Stmt::ClassDef { decorators, src, .. } if !decorators.is_empty() => {
+                let spans = super::split::spans_of(src.as_ref(), decorators.len());
+                decorators.iter().zip(&spans).try_for_each(|(deco, span)| self.decorator(deco, span, place))?;
+            }
             _ => {}
         }
         let fn_name = match stmt {
@@ -239,6 +253,22 @@ impl Walker<'_> {
             };
         });
         result
+    }
+
+    /// `fn` か `class` に残った装飾子 `deco`。最上位のメタ関数は、展開器が外している。
+    fn decorator(&self, deco: &Expr, span: &Span, place: &Place) -> Result<(), String> {
+        let callee = super::split::callee_of(deco);
+        let builtin = |name: &String| name == super::CHECKED && self.names.checked && !self.shadowed.contains(name);
+        if self.names.lookup(callee, &self.shadowed).is_some() || matches!(callee, Expr::Ident { name, .. } if builtin(name)) {
+            return Err(format!(
+                "MetaError: `@{}` is written {} — a metafunction can decorate only a declaration at the top level or directly in a \
+                 class body{}",
+                super::decorator_label(deco),
+                place.describe(),
+                at(Some(span))
+            ));
+        }
+        self.expr(deco, place)
     }
 
     fn expr(&self, e: &Expr, place: &Place) -> Result<(), String> {
@@ -309,7 +339,7 @@ fn violation(label: &str, placing: bool, place: &Place) -> String {
 }
 
 /// 位置があれば出所の行として添える。
-fn at(span: Option<&Span>) -> String {
+pub(super) fn at(span: Option<&Span>) -> String {
     match span {
         Some(s) if s.line != 0 => format!("\n  at {s}"),
         _ => String::new(),
@@ -329,6 +359,13 @@ pub(super) fn mentions_meta(stmts: &[Stmt]) -> bool {
 fn stmt_mentions_meta(st: &Stmt) -> bool {
     if matches!(st, Stmt::MetaFnDef { .. } | Stmt::MetaDecorated { .. }) {
         return true;
+    }
+    // ほかの名前のメタ関数には、その定義か `import` があるので、そちらで見つかる
+    let checked = |d: &Expr| matches!(super::split::callee_of(d), Expr::Ident { name, .. } if name == super::CHECKED);
+    if let Stmt::FnDef { decorators, .. } | Stmt::ClassDef { decorators, .. } = st {
+        if decorators.iter().any(|d| checked(d) || expr_mentions_meta(d)) {
+            return true;
+        }
     }
     let mut found = false;
     crate::stmt_walk::each_subpart(st, &mut |part| {

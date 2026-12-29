@@ -408,6 +408,20 @@ pub enum Token {
 /// 宣言のメタ情報を作る組み込みの名前。予約語ではなく、メタ関数の外では利用者も使える（`parser/reflect.rs`）。
 pub(crate) const REFLECT: &str = "reflect";
 
+/// `tokens[at..]` に並ぶ `@` の行（宣言に付ける装飾子）の始まりと、その最後に、装飾される宣言の始まり。
+///
+/// ⚠ 行の終わりは最初の `NEWLINE`。字句解析は括弧の中で改行を出さないので、何行にも渡る引数も 1 行になる。
+pub(crate) fn decorator_lines(tokens: &[Spanned], at: usize) -> Vec<usize> {
+    let mut starts = vec![at];
+    let mut line = at;
+    while tokens.get(line).is_some_and(|t| t.token == Token::At) {
+        let end = tokens[line..].iter().position(|t| t.token == Token::Newline).map_or(tokens.len(), |n| line + n);
+        line = tokens[end..].iter().position(|t| t.token != Token::Newline).map_or(tokens.len(), |n| end + n);
+        starts.push(line);
+    }
+    starts
+}
+
 impl Token {
     /// 名前 `name` のトークンか。
     pub(crate) fn is_name(&self, name: &str) -> bool {

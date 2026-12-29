@@ -3,7 +3,7 @@
 // 縦に並べた装飾子は**順次適用**: 内側（下）から 1 つずつ、前の結果に適用する。1 行の `![a, b]`（装飾子の式がリスト）は**同時適用**: 全部を同じ宣言に
 // 適用し、結果を合わせる（`merge.rs`）。
 
-use super::{merge, render_trail, signature, walk, Context, Expander, Frame, ShRc, Stage, Value, MAX_TRAIL};
+use super::{merge, render_trail, signature, split, walk, Context, Expander, Frame, ShRc, Stage, Value, MAX_TRAIL};
 use crate::ast::{member_access_mut, Accessibility, put_in_section, CodeLine, Expr, SeqEntry, Stmt};
 use crate::interpreter::value::{meta_method, MetaValue};
 use crate::token::Span;
@@ -37,6 +37,8 @@ pub(super) fn apply_decorators(
         let mut one = || -> Result<(), String> {
             let at = declaration_in(&current, name.as_deref())
                 .map_err(|why| format!("MetaError: decorator '!{label}' cannot be applied — {why}"))?;
+            // 内側の装飾子が置いたコードにも、メタ関数の装飾子が書いてあることがある
+            current[at] = split::split(ex, current[at].clone())?;
             let mut placed = match &deco {
                 Expr::List(items, _) => run_together(ex, items, &label, &current[at], ctx)?,
                 _ => match run(ex, &deco, &label, &current[at])? {
@@ -204,15 +206,17 @@ enum Outcome {
 /// ⚠⚠ 装飾子は**式**（設計書 §1.6「装飾子にはクロージャも書ける」・タスク 4-8）。
 ///   - `!name`          … 名前で登録されたメタ関数
 ///   - `!alias`         … `const` に束縛したメタ関数（3-6 で展開時に評価される）
-///   - `!deco(x=1)`     … `deco` が配置メタ関数なら、対象を 1 つ目の引数に、書いた引数をその後に渡す
+///   - `!deco(x=1)`     … `deco` が配置メタ関数（か、それに束縛した `const`）なら、対象を 1 つ目の引数に、書いた引数をその後に渡す
 ///   - `!repeat(3)`     … **装飾子ファクトリ**（配置メタ関数でないもの）。`repeat(3)` を評価して返ってきたクロージャを対象に適用する（Python の `@deco(args)` と同じ形）
 ///
 ///   ⚠ ファクトリが返したクロージャの中の `quote` は**そのクロージャを抜ける**。ファクトリは既に返っているので、それ以外の意味は取りようがない。
 ///     §1.3 の未決（外側のメタ関数の実行中に呼ばれた補助クロージャの `quote`）とは別の場合。
 fn run(ex: &mut Expander, deco: &Expr, label: &str, target: &Stmt) -> Result<Outcome, String> {
     let (deco, given) = match deco {
-        Expr::Call { func, args, .. } if walk::placing_call_name(ex, func).is_some() => (&**func, walk::eval_args(ex, args, label)?),
-        _ => (deco, Vec::new()),
+        Expr::Call { func, args, .. } if !matches!(**func, Expr::Call { .. }) && split::role_of(ex, func) == split::Role::Meta => {
+            (&**func, Some(walk::eval_args(ex, args, label)?))
+        }
+        _ => (deco, None),
     };
     let callee = match deco {
         Expr::Ident { name: n, .. } if ex.metafns.contains_key(n) => ex.interp.vm_load_name(n),
@@ -226,7 +230,10 @@ fn run(ex: &mut Expander, deco: &Expr, label: &str, target: &Stmt) -> Result<Out
             Err(e) => return Err(ex.describe_failure(e, Stage::Decorator(label))),
         },
     };
-    let builtin = matches!(deco, Expr::Ident { name, .. } if name == CHECKED) && callee.is_none() && !ex.own_checked;
+    let builtin = matches!(deco, Expr::Ident { name, .. } if name == CHECKED) && callee.is_none() && !ex.declared.contains_key(CHECKED);
+    if builtin && given.is_some() {
+        return Err(format!("MetaError: the built-in decorator '!{CHECKED}' takes no arguments"));
+    }
     if builtin {
         let added = checked_version(ex, target).map_err(|why| format!("MetaError: decorator '!{label}' cannot be applied: {why}"))?;
         return Ok(Outcome::Added(Box::new(added)));
@@ -251,7 +258,7 @@ fn run(ex: &mut Expander, deco: &Expr, label: &str, target: &Stmt) -> Result<Out
              and variable bindings)"
         )
     })?;
-    let args = std::iter::once((None, arg)).chain(given).collect();
+    let args = std::iter::once((None, arg)).chain(given.into_iter().flatten()).collect();
     ex.call_for_code(callee, label, args).map(Outcome::Code)
 }
 

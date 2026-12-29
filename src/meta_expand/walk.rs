@@ -1,6 +1,6 @@
 // meta_expand/walk.rs — 文の列を前から順に歩き、メタ関数の定義・配置呼び出し・`!装飾子` を展開する。
 
-use super::{apply, modules, monomorph, ordinary, render_trail, Context, Expander, Frame, Stage, Value, MAX_TRAIL, STEP_BUDGET};
+use super::{apply, modules, monomorph, ordinary, render_trail, split, Context, Expander, Frame, Stage, Value, MAX_TRAIL, STEP_BUDGET};
 use crate::ast::{CallArg, Expr, Stmt};
 use crate::parser::classes;
 use crate::token::Span;
@@ -205,6 +205,11 @@ pub(super) fn expand_stmts(
                 "MetaError: expansion did not finish within {STEP_BUDGET} steps — \
                  a metafunction is probably placing a call to itself ({culprit})"
             ));
+        }
+
+        // `fn` と `class` の `@` を、メタ関数のものと実行時のものに分ける
+        if ex.has_metafns {
+            stmt = split::split(ex, stmt).map_err(|e| e + &render_trail(&here))?;
         }
 
         // ⚠⚠ **分岐の前に登録する。** `^` はここから引く（タスク 4-0）。

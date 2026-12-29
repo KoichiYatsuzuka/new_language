@@ -366,9 +366,8 @@ fn code_lines_of(tokens: &[crate::token::Spanned]) -> Vec<CodeLine> {
     let mut span: Option<crate::token::Span> = None;
     for t in tokens {
         match &t.token {
-            Token::Indent => depth += 1,
-            Token::Dedent => depth -= 1,
-            Token::Newline | Token::Eof => {
+            // ⚠ 末尾に改行の無いファイル（と対話 REPL のブロック）では、最後の行の後に `Newline` が来ずに `Dedent` が来る
+            end @ (Token::Newline | Token::Eof | Token::Indent | Token::Dedent) => {
                 if !pieces.is_empty() {
                     lines.push(CodeLine {
                         pieces: std::mem::take(&mut pieces),
@@ -376,6 +375,7 @@ fn code_lines_of(tokens: &[crate::token::Spanned]) -> Vec<CodeLine> {
                         span: span.take().unwrap_or_else(crate::token::Span::unknown),
                     });
                 }
+                depth += i32::from(*end == Token::Indent) - i32::from(*end == Token::Dedent);
             }
             _ => {
                 span.get_or_insert_with(|| t.span.clone());
@@ -762,13 +762,12 @@ fn template_param_record(m: &MetaValue, tp: &TemplateParam) -> Value {
 
 /// `@` 装飾子の名前。
 ///
-/// ⚠ `@deco` と `@deco(...)` の両方を名前として読む。それ以外の式は名前を持たないので
+/// ⚠ `@deco`・`@deco(...)`・`@m.deco` を名前として読む。それ以外の式は名前を持たないので
 /// そのまま出す（**黙って落とさない** —— 装飾子が消えたように見えるのを避ける）。
 fn decorator_name(d: &Expr) -> String {
     match d {
-        Expr::Ident { name, .. } => name.clone(),
         Expr::Call { func, .. } => decorator_name(func),
-        other => format!("<{}>", crate::vm::compiler::expr_kind(other)),
+        other => other.dotted_path().unwrap_or_else(|| format!("<{}>", crate::vm::compiler::expr_kind(other))),
     }
 }
 

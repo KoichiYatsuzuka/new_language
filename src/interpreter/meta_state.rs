@@ -140,10 +140,10 @@ impl Interpreter {
     ///
     /// ⚠ 見るのは**今の枠だけ**。外側に同じ名前があっても隠して束縛する —— 別のモジュールに
     /// 同じ名前の `const` があっても、各モジュールのメタ関数は自分のモジュールの値を読む。
-    /// ⚠ 同じ枠に既にあれば束縛しない（先に束縛した方が残る。再宣言は型検査が弾く）。
+    /// ⚠ 同じ枠に既にあれば束縛しない（先に束縛した方が残る。再宣言は型検査が弾く）。`None` は、REPL が忘れた前の宣言。
     pub(crate) fn meta_bind(&mut self, name: &str, value: Value) {
         if let Some(scope) = self.scopes.last_mut() {
-            if !scope.contains_key(name) {
+            if scope.get(name).is_none_or(|v| matches!(v.get_value(), Value::None)) {
                 scope.insert(name.to_string(), Var::new(value, false));
             }
         }

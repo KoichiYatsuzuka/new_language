@@ -1,0 +1,67 @@
+# metafn_decorators.in — 対話 REPL: `@` がメタ関数か実行時の装飾子かは、名前の今の定義で決まる（metafn_syntax_plan.md 2-4）。
+# 前のブロックのメタ関数を定義し直すと、新しい定義に置き換わる（open_bugs.md 2026-12-28 からの #29）。ブロックの最後の宣言にも付く（#28）
+##REPL_EXEC##
+meta keep(m: meta_function) -> None:
+    quote m.code() + code:
+        let <! m.name + "_kept" !> = True
+##REPL_EXEC##
+@keep
+fn f(let x: int) -> int:
+    return x
+##REPL_EXEC##
+print(f(1), f_kept)
+##REPL_EXEC##
+fn keep(let f: function[int]->int) -> function[int]->int:
+    fn wrapped(let x: int) -> int:
+        return f(x) * 10
+    return wrapped
+##REPL_EXEC##
+@keep
+fn g(let x: int) -> int:
+    return x
+##REPL_EXEC##
+print(g(1))
+##REPL_EXEC##
+print(g_kept)
+##REPL_EXEC##
+meta keep(m: meta_function) -> None:
+    quote m.code() + code:
+        let <! m.name + "_again" !> = True
+##REPL_EXEC##
+@keep
+fn h(let x: int) -> int:
+    return x
+##REPL_EXEC##
+print(h(1), h_again)
+##REPL_EXEC##
+pre doubled(n: int) -> int:
+    return n * 2
+##REPL_EXEC##
+pre doubled(n: int) -> int:
+    return n * 2 + 1
+##REPL_EXEC##
+meta show(n: int) -> None:
+    quote code:
+        print(<! doubled(n) !>)
+##REPL_EXEC##
+show(5)
+##REPL_EXEC##
+@checked
+fn half(let n: int) {n % 2 == 0} -> int:
+    return n // 2
+##REPL_EXEC##
+print(half_checked(4))
+##REPL_EXEC##
+fn checked(let f: function[int]->int) -> function[int]->int:
+    return keep_ten(f)
+fn keep_ten(let f: function[int]->int) -> function[int]->int:
+    fn wrapped(let x: int) -> int:
+        return f(x) + 10
+    return wrapped
+##REPL_EXEC##
+@checked
+fn k(let x: int) -> int:
+    return x
+##REPL_EXEC##
+print(k(1))
+##REPL_EXEC##

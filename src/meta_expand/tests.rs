@@ -1,6 +1,7 @@
 // meta_expand/tests.rs — メタ関数の展開器のテスト（共通の補助と、展開の基本）。
 
 mod code;
+mod decorators;
 mod meta_members;
 mod modules;
 mod projections;

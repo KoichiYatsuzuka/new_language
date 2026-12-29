@@ -1,0 +1,17 @@
+# metafn_at_checked_meta.ar — ファイルが宣言した `meta checked` は、組み込みの `@checked` より優先する（metafn_syntax_plan.md 2-4）。
+from ...lib.check import check_eq
+
+meta checked(m: meta_function, name: str = "seen") -> None:
+    quote m.code() + code:
+        let <! name !> = <! literal(m.name) !>
+
+@checked
+fn f(let x: int) -> int:
+    return x
+
+@checked("seen_g")
+fn g(let x: int) -> int:
+    return x
+
+check_eq([f(1), g(2)], [1, 2], "the functions are kept")
+check_eq([seen, seen_g], ["f", "g"], "the metafunction of this file")

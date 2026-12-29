@@ -1,7 +1,7 @@
 // stmts/decorators.rs — 宣言に付ける装飾子 `@deco` / `@[a, b]` の構文。
 //
 // メタ関数の装飾子も実行時の装飾子も同じ `@` で書く。名前がどちらを指すかは import の先まで見ないと決まらないので、両方が書ける
-// `fn` と `class` では `decorators` に読んでおき、展開器が分ける（metafn_syntax_plan.md 2-4）。ほかの宣言とメンバーに付けられるのは
+// `fn` と `class` では `decorators` に読んでおき、展開器が分ける（`meta_expand/split.rs`）。ほかの宣言とメンバーに付けられるのは
 // メタ関数だけなので、初めから [`Stmt::MetaDecorated`] で包む。
 //
 // 旧い書き方の `!deco` も、書き換えが済むまで読む（metafn_syntax_plan.md のフェーズ 4 で外す）。
@@ -10,22 +10,8 @@ use {
     super::metafn::reject_nested_fn,
     crate::ast::{Expr, SeqEntry, Stmt},
     crate::parser::Parser,
-    crate::token::{Spanned, Token},
+    crate::token::{decorator_lines, Token},
 };
-
-/// `tokens[at..]` に並ぶ `@` の行の始まりと、その最後に、装飾される宣言の始まり。
-///
-/// ⚠ 行の終わりは最初の `NEWLINE`。字句解析は括弧の中で改行を出さないので、何行にも渡る引数も 1 行になる。
-pub(crate) fn decorator_lines(tokens: &[Spanned], at: usize) -> Vec<usize> {
-    let mut starts = vec![at];
-    let mut line = at;
-    while tokens.get(line).is_some_and(|t| t.token == Token::At) {
-        let end = tokens[line..].iter().position(|t| t.token == Token::Newline).map_or(tokens.len(), |n| line + n);
-        line = tokens[end..].iter().position(|t| t.token != Token::Newline).map_or(tokens.len(), |n| end + n);
-        starts.push(line);
-    }
-    starts
-}
 
 /// 装飾子の行と、それに続く宣言を読む。`in_class`: クラスか trait の本体の中か。
 pub(crate) fn parse_decorated(p: &mut Parser, in_class: bool) -> Result<Stmt, String> {
