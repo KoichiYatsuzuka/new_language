@@ -286,7 +286,7 @@ fn a_runtime_name_error_on_a_removed_metafn_gets_a_note() {
     assert_eq!(other, "NameError: 'other' is not defined", "関係ない名前には書き添えない");
 }
 
-/// ⚠⚠ 宣言は**あるが**メタ情報を持たない種類に `^` を当てたら、**そう言う**（タスク 3-9）。
+/// ⚠⚠ 宣言は**あるが**メタ情報を持たない種類に `reflect(..)` を当てたら、**そう言う**（タスク 3-9）。
 /// 以前は対象の種類だけを宣言表に入れていたので「前に何も宣言されていない」と誤報した（実測）。
 #[test]
 fn caret_on_a_metafn_says_what_it_is() {
@@ -301,13 +301,13 @@ fn caret_on_a_metafn_says_what_it_is() {
     ))
     .expect_err("弾かれること");
     assert!(
-        err.contains("`^greet` is not available — 'greet' is a placing metafunction"),
+        err.contains("`reflect(greet)` is not available — 'greet' is a placing metafunction"),
         "実際のエラー: {err}"
     );
 }
 
-/// ⚠⚠ `^` が**実行時に**評価されたら「宣言されていない」ではない（タスク 3-9）。
-/// `print(^T)` は位置制限（1-3）を通る（呼び先がメタ関数かはパース時に分からない）ので、
+/// ⚠⚠ `reflect(..)` が**実行時に**評価されたら「宣言されていない」ではない（タスク 3-9）。
+/// `print(reflect(T))` は位置制限（1-3）を通る（呼び先がメタ関数かはパース時に分からない）ので、
 /// 展開器が評価しないまま実行時に来る。以前は「前に何も宣言されていない」と誤報した（実測）。
 #[test]
 fn caret_evaluated_at_run_time_says_so() {
@@ -333,7 +333,7 @@ fn a_decorator_failure_points_at_the_decorator() {
     ))
     .expect_err("弾かれること");
     assert!(
-        err.contains("while expanding '!refuses(...)' at") && err.contains("line 4, col 1"),
+        err.contains("while expanding '@refuses(...)' at") && err.contains("line 4, col 1"),
         "実際のエラー: {err}"
     );
 }
@@ -475,7 +475,7 @@ fn a_metafn_defined_inside_a_function_is_rejected() {
     assert!(err.contains("metafunction 'inner' is defined inside function 'outer'"), "実際のエラー: {err}");
 }
 
-/// ⚠ 関数の中の `!装飾子` も展開されない。以前は実行時まで残って落ちた。
+/// ⚠ 関数の中の `@装飾子` も展開されない。以前は実行時まで残って落ちた。
 #[test]
 fn a_decorator_inside_a_function_is_rejected() {
     let err = expand(concat!(
@@ -492,10 +492,10 @@ fn a_decorator_inside_a_function_is_rejected() {
         "    print(x)\n",
     ))
     .expect_err("弾かれること");
-    assert!(err.contains("decorator '!deco' is written inside function 'f'"), "実際のエラー: {err}");
+    assert!(err.contains("decorator '@deco' is written inside function 'f'"), "実際のエラー: {err}");
 }
 
-/// ⚠ 通常コードの `^` は展開時に止める（以前は実行時に 3-9 の文面で落ちた）。
+/// ⚠ 通常コードの `reflect(..)` は展開時に止める（以前は実行時に 3-9 の文面で落ちた）。
 #[test]
 fn caret_in_ordinary_code_is_rejected_while_expanding() {
     let err = expand(concat!(
@@ -509,7 +509,7 @@ fn caret_in_ordinary_code_is_rejected_while_expanding() {
         "print(reflect(Marker))\n",
     ))
     .expect_err("弾かれること");
-    assert!(err.contains("`^Marker` is written at the top level in ordinary code"), "実際のエラー: {err}");
+    assert!(err.contains("`reflect(Marker)` is written at the top level in ordinary code"), "実際のエラー: {err}");
 }
 
 /// ⚠⚠ 同じ名前の普通の束縛（ここでは仮引数）があるメタ関数は**調べない**（保守的・2-11）。

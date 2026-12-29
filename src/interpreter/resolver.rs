@@ -600,7 +600,7 @@ fn rewrite_expr(expr: &mut Expr, base: &HashMap<String, u32>,
         }
         return;
     }
-    // メタ関数の中だけに書く式（`code:` と `^x`）は、展開のときに名前で引く
+    // メタ関数の中だけに書く式（`code:` と `reflect(x)`）は、展開のときに名前で引く
     if matches!(expr, Expr::CodeBlock(_) | Expr::MetaInfo(_)) {
         return;
     }

@@ -1,4 +1,4 @@
-// meta_expand/tests/projections.rs — 展開時に見える名前と `^`（宣言の情報）・装飾子による差し替え。
+// meta_expand/tests/projections.rs — 展開時に見える名前と `reflect(..)`（宣言の情報）・装飾子による差し替え。
 
 use super::modules::*;
 use super::templates::{body_of, find_decl};
@@ -54,7 +54,7 @@ fn a_const_that_needs_run_time_values_is_not_available_while_expanding() {
     assert!(err.contains("is declared at run time"), "実際のエラー: {err}");
 }
 
-/// `^名前` が**自分より前の宣言**からメタ情報を作ること（設計書 §1.5 / タスク 4-0）。
+/// `reflect(名前)` が**自分より前の宣言**からメタ情報を作ること（設計書 §1.5 / タスク 4-0）。
 #[test]
 fn caret_builds_meta_info_from_an_earlier_declaration() {
     let out = expand(concat!(
@@ -246,7 +246,7 @@ fn a_projection_that_does_not_fit_the_kind_is_an_error() {
     );
 }
 
-/// ⚠ 展開は前方のみ（§1.7）。**後ろの宣言には `^` を当てられない**。
+/// ⚠ 展開は前方のみ（§1.7）。**後ろの宣言には `reflect(..)` を当てられない**。
 /// ⚠ 「まだ宣言されていない」と「メタ情報を取れない種類」を言い分ける。
 #[test]
 fn caret_on_a_later_declaration_says_it_is_not_visible_yet() {
@@ -382,7 +382,7 @@ fn a_self_placing_metafn_is_stopped_by_the_step_budget() {
     assert!(err.contains("did not finish within"), "実際のエラー: {err}");
 }
 
-/// `!装飾子` が対象の宣言を置き換える（設計書 §1.6）。
+/// `@装飾子` が対象の宣言を置き換える（設計書 §1.6）。
 #[test]
 fn a_decorator_replaces_its_target() {
     let out = expand(
@@ -609,7 +609,7 @@ fn the_auto_init_sees_fields_added_by_a_decorator() {
     );
 }
 
-/// 組み込みの `!checked` を付けられない宣言は、理由を言う（dependent_types_plan.md の D-14）。
+/// 組み込みの `@checked` を付けられない宣言は、理由を言う（dependent_types_plan.md の D-14）。
 #[test]
 fn checked_says_why_it_cannot_be_applied() {
     let cases = [
@@ -630,7 +630,7 @@ fn checked_says_why_it_cannot_be_applied() {
     }
 }
 
-/// `!checked` は元の宣言の後に `<名前>_checked` を置く。前提条件は本体に移る。
+/// `@checked` は元の宣言の後に `<名前>_checked` を置く。前提条件は本体に移る。
 #[test]
 fn checked_adds_a_function_after_the_original() {
     let out = expand("@checked\nfn f(let n: int, let k: int = 2) {n > 0 and k > n} -> int:\n    return n\n").expect("expand");

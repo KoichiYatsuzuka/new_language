@@ -1,4 +1,4 @@
-// type_check/refine/checked.rs — 関数の条件を実行時に確かめる式と、`!checked` が置く関数（dependent_types_plan.md の D-14）。
+// type_check/refine/checked.rs — 関数の条件を実行時に確かめる式と、`@checked` が置く関数（dependent_types_plan.md の D-14）。
 //
 // メタ関数の展開（`crate::meta_expand`）から呼ばれる。展開は型検査の前に走るので、ここが見るのは展開済みの前の文と、その関数の宣言
 // だけ。何を確かめるかの求め方は、Python から呼ぶメソッドの入口（`lower` の `checked_entry`）と同じ（`Tables::runtime_checks`）。

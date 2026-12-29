@@ -1,5 +1,5 @@
 # metafn_together_binding_error.ar — 変数の束縛は元のコードを持たないので、置かないことも「消した」と数える（metafn_env_plan.md 5-3）
-# expect-file: expand MetaError "`!as_three` and `!beside` change 'x' in different ways"
+# expect-file: expand MetaError "`@as_three` and `@beside` change 'x' in different ways"
 meta as_three(m: meta_instance) -> None:
     quote code:
         let <! m.name !>: <! m.type !> = 3

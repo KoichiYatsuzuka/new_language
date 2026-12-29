@@ -1,5 +1,5 @@
 # metafn_decorator_nothing_error.ar — 内側が宣言を消した後に、外側を適用する（metafn_env_plan.md 5-2）
-# expect-file: expand MetaError "decorator '!keep' cannot be applied — the inner decorator placed nothing"
+# expect-file: expand MetaError "decorator '@keep' cannot be applied — the inner decorator placed nothing"
 meta dropped(m: meta_function) -> None:
     quote code:
 

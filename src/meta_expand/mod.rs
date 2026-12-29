@@ -4,9 +4,9 @@
 //
 // パース済みの文の列を**ファイル先頭から逐次に**歩き、
 //
-//   * `exprconst fn` / `exprconst !fn` の定義を**登録して AST から消す**
+//   * `meta` / `pre` の定義を**登録して AST から消す**
 //   * 配置メタ関数の呼び出し文を、`quote` した `Code` の中身で**置き換える**
-//   * `!装飾子` 付きの宣言を、装飾子が返した `Code` の中身で**置き換える**
+//   * `@装飾子` 付きの宣言を、装飾子が返した `Code` の中身で**置き換える**
 //
 // を行う。⚠ **繰り返し（不動点）はしない**（§1.7）。⇒ メタ関数・装飾子は
 // **自分より前に宣言されたものだけ**を見られる。
@@ -69,7 +69,7 @@ use crate::token::{Span, Token, REFLECT};
 /// メタ関数を**2 回以上呼ぶ**と、置いたコードの局所名がぶつかる。
 ///
 /// ```ar
-/// exprconst !fn twice() -> None:
+/// meta twice() -> None:
 ///     quote code:
 ///         let tmp = 1
 /// twice()
@@ -113,8 +113,8 @@ pre literal(text: str) -> Code:
 fn __enter_placing(name: str) -> None:
     if not __placing_armed:
         compile_error(\"placing metafunction '\" + name + \"' can only run as a statement of the program \
-or as a `!` decorator; here it was called from inside a metafunction or as part of an expression, \
-where there is nowhere to place its code (to reuse its code, make it a pure metafunction that \
+or as a decorator; here it was called from inside a metafunction or as part of an expression, \
+where there is nowhere to place its code (to reuse its code, write a `pre` metafunction that \
 returns `Code`)\")
     __placing_armed = False
 ";
@@ -134,8 +134,8 @@ const ABORT_CLASS: &str = "MetaAbort";
 
 /// 「いま展開器が配置メタ関数を呼ぼうとしている」フラグ（設計書 §1.1 の呼び出し可能性・タスク 3-8）。
 ///
-/// ⚠⚠ **配置メタ関数を呼んでよいのは展開器だけ**（§1.1 の表: `exprconst fn` からも
-/// `exprconst !fn` からも**不可**）。メタ関数の本体から呼ぶと `quote` の結果は
+/// ⚠⚠ **配置メタ関数を呼んでよいのは展開器だけ**（§1.1 の表: `meta` からも
+/// `pre` からも**不可**）。メタ関数の本体から呼ぶと `quote` の結果は
 /// ただの返り値になって**黙って捨てられた**（実測）—— 置いたつもりのコードが消える。
 /// ⇒ 展開器は呼ぶ直前にこのフラグを立て、配置メタ関数の入口（`__enter_placing`）がフラグを
 /// **倒しながら**確かめる。フラグが立っていない呼び出しは展開器以外からのもの。
@@ -158,8 +158,6 @@ enum Stage<'a> {
     Body(&'a str),
     /// メタ関数呼び出しの実引数を評価している。
     Args(&'a str),
-    /// `!装飾子` の式を評価している（`!repeat(3)` の `repeat(3)`）。
-    Decorator(&'a str),
 }
 
 impl Stage<'_> {
@@ -168,7 +166,6 @@ impl Stage<'_> {
         match self {
             Stage::Body(n) => format!("raised by metafunction '{n}'"),
             Stage::Args(n) => format!("raised while evaluating the arguments of '{n}'"),
-            Stage::Decorator(n) => format!("raised while evaluating decorator '!{n}'"),
         }
     }
 
@@ -177,7 +174,6 @@ impl Stage<'_> {
         match self {
             Stage::Body(n) => format!("while expanding '{n}'"),
             Stage::Args(n) => format!("while evaluating the arguments of '{n}'"),
-            Stage::Decorator(n) => format!("while evaluating decorator '!{n}'"),
         }
     }
 }
@@ -245,7 +241,7 @@ fn render_trail(trail: &[Frame]) -> String {
 
 /// 展開器の状態。メタ関数の登録簿と、それを実行するインタプリタを持つ。
 struct Expander {
-    /// メタ関数名 → 配置メタ関数（`exprconst !fn`）かどうか。
+    /// メタ関数名 → 配置メタ関数（`meta`）かどうか。
     ///
     /// ⚠ 実体（呼べる関数値）は `interp` のグローバルスコープに入っている。
     /// ここが持つのは「メタ関数である」ことと種別だけ。
@@ -276,12 +272,12 @@ struct Expander {
     /// ⚠ 装飾子でメンバーが増えたクラスは、**展開後に** `finalize_class_body` を
     /// 走らせないと自動 `__init__` に増えたフィールドが入らない。
     known_traits: std::collections::HashMap<String, TraitInfo>,
-    /// このプログラムが**メタ関数を持つか**（最上位に `exprconst` があるか）。
+    /// このプログラムが**メタ関数の構文を持つか**（[`ordinary::mentions_meta`]）。
     ///
     /// ⚠ 偽なら次の 2 つを**やらない**（どちらも全文の複製を伴う）:
     ///   - 展開済みの最上位の文を展開時型推論のために共有する（タスク 4-4）
-    ///   - `^` のための宣言表を埋める（タスク 4-0。3-9 で省くようにした）
-    ///   メタ関数が無ければ `^` は展開時に評価されず、推論も起きえない。
+    ///   - `reflect(..)` のための宣言表を埋める（タスク 4-0。3-9 で省くようにした）
+    ///   メタ関数が無ければ `reflect(..)` は展開時に評価されず、推論も起きえない。
     has_metafns: bool,
     /// 置いたコードを採番する node-id カウンタ（設計書 §0.3 / タスク 2-1）。
     ///
@@ -291,8 +287,7 @@ struct Expander {
     node_counter: std::rc::Rc<std::cell::Cell<u32>>,
     /// 配置メタ関数の**実体**（タスク 3-8）。呼ぶ直前に [`PLACING_ARMED`] を立てるかの判定に使う。
     ///
-    /// ⚠ **名前ではなく実体で見る。** `const my_deco = tagged` のように別名で呼ばれても、
-    /// 装飾子ファクトリが返したクロージャ（配置メタ関数ではない）と取り違えないように。
+    /// ⚠ **名前ではなく実体で見る。** `const my_deco = tagged` のように別名で呼ばれても分かるように。
     placing_fns: Vec<std::rc::Rc<FnValue>>,
     /// 今の枠で `import` したモジュール（束縛名 → 公開しているメタ関数）（タスク 2-12）。
     ///
@@ -305,7 +300,7 @@ struct Expander {
     /// 本体を展開しているクラス・trait（本体は書いたまま。展開するメンバーが無ければ空）。メンバーの装飾子が、値テンプレートと
     /// ほかのメンバー（`.owner`）を読む。
     owner: Option<std::rc::Rc<Stmt>>,
-    /// 今の文（クラスか trait）が、展開でメンバーの変わったものだったか。立っていれば、展開した後の形で登録し直す。後ろの `^クラス` が、
+    /// 今の文（クラスか trait）が、展開でメンバーの変わったものだったか。立っていれば、展開した後の形で登録し直す。後ろの `reflect(クラス)` が、
     /// 足されたメンバーと、展開の後に作った `__init__` を読めるようにするため（open_bugs.md #4・2026-12-28）。
     reshaped: bool,
     /// 置いたコードが使う隠れた別名の `import` 文。今の最上位の文の前に足す。
@@ -500,8 +495,8 @@ impl Expander {
     /// そのまま出すと `MetaError: while expanding 'go':  __raise__` という
     /// 何も分からない診断になる（実測）。⇒ 本体の入口（`src/lib.rs`）と
     /// 同じように取り出して整形する。`RecursionError` の traceback もこれで出る。
-    /// ⚠ 本体だけでなく**実引数と装飾子式**もここを通す（タスク 3-8）。以前は実引数の中の
-    /// `compile_error` が番兵のまま漏れ、装飾子式の失敗は握り潰されていた（どちらも実測）。
+    /// ⚠ 本体だけでなく**実引数**もここを通す（タスク 3-8）。以前は実引数の中の
+    /// `compile_error` が番兵のまま漏れていた（実測）。
     fn describe_failure(&mut self, e: String, stage: Stage<'_>) -> String {
         if e == crate::interpreter::RAISE_SENTINEL {
             let detail = self
@@ -526,10 +521,9 @@ impl Expander {
         format!("MetaError: {}: {body}", stage.during())
     }
 
-    /// 呼べる値を呼んで `Code` を得る（タスク 4-8）。`name` は診断用の呼び名。
+    /// メタ関数の値 `callee` を呼んで `Code` を得る（タスク 4-8）。`name` は診断用の呼び名。
     ///
-    /// ⚠ 名前で引けない装飾子（`!repeat(3)` のファクトリが返したクロージャ・
-    /// `const` に束縛したメタ関数）も**ここを通る**。診断の整形を 1 か所にするため。
+    /// ⚠ 装飾子と、`const` に束縛したメタ関数も**ここを通る**。診断の整形を 1 か所にするため。
     fn call_for_code(
         &mut self,
         callee: Value,
@@ -607,14 +601,14 @@ pub fn explain_removed_metafn(
         }
         let why = if *placing {
             format!(
-                "note: '{name}' is a placing metafunction (`exprconst !fn`). The expander replaces a \
+                "note: '{name}' is a placing metafunction (`meta`). The expander replaces a \
                  call to it only when the call is a statement at the top level or directly in a class \
                  body; a call inside a function body or a block, or one used as a value, is not \
                  expanded, and metafunctions no longer exist at run time"
             )
         } else {
             format!(
-                "note: '{name}' is a pure metafunction (`exprconst fn`). It exists only while the \
+                "note: '{name}' is a pure metafunction (`pre`). It exists only while the \
                  compile-time expander runs, so ordinary code cannot call it; call it from another \
                  metafunction and `quote` the `Code` it returns"
             )
@@ -673,7 +667,7 @@ pub fn expand_program(
     expand_with(&mut ex, stmts)
 }
 
-/// プログラムがメタ関数の構文（`exprconst` / `code:` / `!装飾子` / `^` など）を含むか
+/// プログラムがメタ関数の構文（`meta` / `pre` / `@装飾子` / `reflect(..)` など）を含むか
 /// （入れ子・`import` 先も見る・タスク 2-11 の `ordinary::mentions_meta`）。
 ///
 /// ⚠ エディタは含まないプログラムでは展開器を起こさない（D5・タスク 5-0）。含まないなら
@@ -787,7 +781,7 @@ fn expand_with(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String>
     //     （全プログラムで AST を複製するのは割に合わない）。
     // ⚠ 最上位だけでなく入れ子・`import` 先まで見る（タスク 2-11。`ordinary::mentions_meta`）。
     ex.has_metafns = ordinary::mentions_meta(&stmts);
-    // ⚠ メタ関数の構文があれば、テンプレートの宣言は展開で初めて現れうる（`quote` で置いたもの・`!装飾子` を付けたもの）ので、
+    // ⚠ メタ関数の構文があれば、テンプレートの宣言は展開で初めて現れうる（`quote` で置いたもの・`@装飾子` を付けたもの）ので、
     //   展開の前の文の列だけでは決められない。以前は宣言だけを見て、置いたテンプレートの具体化がどこにも作られず、実行時に
     //   `TemplateError: 'id[int]' is not instantiated` になった（open_bugs.md #18）。
     ex.mono.look_for_templates(&stmts, ex.has_metafns);
@@ -802,7 +796,7 @@ fn expand_body(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String>
     monomorph::finish(&mut ex.mono, &mut out)?;
     trait_statics::canonical(&mut out);
     // ⚠⚠ 展開後の通常コードに残ったメタ関数への言及を弾く（§1.1・タスク 2-11）。
-    //   関数の中の呼び出し・値としての使用・入れ子の定義・通常コードの `^`。
+    //   関数の中の呼び出し・値としての使用・入れ子の定義・通常コードの `reflect(..)`。
     if ex.has_metafns {
         ordinary::check(&out, &ordinary::MetaNames::of(ex))?;
         ex.mono.templates.traits.check(&out).map_err(|(_, e)| e)?;

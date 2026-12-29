@@ -3,8 +3,8 @@
 // ## 規則（設計書 §1.7・2026-09-25 確定）
 //
 //   * モジュールは**初めて読み込まれるとき**に、**モジュールごとに**展開する。
-//   * **別のモジュールのメタ関数も使える** —— `import m` なら `m.greet()` / `!m.deco`、
-//     `from m import greet` なら `greet()` / `!greet`。
+//   * **別のモジュールのメタ関数も使える** —— `import m` なら `m.greet()` / `@m.deco`、
+//     `from m import greet` なら `greet()` / `@greet`。
 //
 // ## 形は実行時の `exec_module` に揃えてある
 //
@@ -13,7 +13,7 @@
 // 展開も同じにする:
 //
 //   1. 最初の `import` で、スコープを 1 つ積んだ**展開の枠**の中で本体を展開する。
-//      枠の中では、そのモジュールのメタ関数・`^` の宣言表・展開時型推論の前提が
+//      枠の中では、そのモジュールのメタ関数・`reflect(..)` の宣言表・展開時型推論の前提が
 //      **そのモジュールだけ**のものになる（呼び出し側の分は退避して戻す）。
 //   2. 枠で定義した名前（メタ関数・`const`）を名前空間にまとめ、`import` の束縛名で
 //      展開用インタプリタに束縛する。実行時の `import` と同じ名前で引ける。
@@ -122,7 +122,7 @@ pub(super) fn expand_module(
 
 /// `import m` の結果を今の枠に束縛する（タスク 2-12）。
 ///
-/// ⚠ 展開用インタプリタには名前空間として束縛する。`m.CONST` や `!m.deco` は
+/// ⚠ 展開用インタプリタには名前空間として束縛する。`m.CONST` や `@m.deco` は
 /// これを普通の式として評価して引く。
 pub(super) fn bind_import(ex: &mut Expander, bind_name: &str, module: &[String], m: &ExpandedModule) {
     let ns = crate::interpreter::value::NamespaceData { id: Default::default(),

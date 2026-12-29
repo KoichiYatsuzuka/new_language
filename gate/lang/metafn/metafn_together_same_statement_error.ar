@@ -1,5 +1,5 @@
 # metafn_together_same_statement_error.ar — 同時適用した 2 つの装飾子が、宣言の隣に同じ名前を置く（metafn_env_plan.md 5-3）
-# expect-file: expand MetaError "`!place(...)` (item 1) and `!place(...)` (item 2) both add 'side'"
+# expect-file: expand MetaError "`@place(...)` (item 1) and `@place(...)` (item 2) both add 'side'"
 meta place(m: meta_function, value: int) -> None:
     quote m.code() + code:
         let side = <! value !>

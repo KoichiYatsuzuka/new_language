@@ -58,7 +58,7 @@ pub fn fill_splices(lines: &[CodeLine], values: &[Value]) -> Result<Vec<CodeLine
 /// これが「どこに差し込まれたか」を指せる唯一の手がかり。
 fn splice_tokens(v: &Value, span: &Span) -> Result<Vec<Spanned>, String> {
     // ⚠⚠ **型の値は型として差し込む**（D23・タスク 4-2 / 4-3 の後半・2026-09-27）。
-    //   `^` の `.type` は型の値を返すので、`let x: <! m.type !> = ...` がそのまま書ける。
+    //   `reflect(..)` の `.type` は型の値を返すので、`let x: <! m.type !> = ...` がそのまま書ける。
     //   型として読めることを確かめてから、本物の字句解析器で字句に分ける（型の文字列を
     //   組み立てて差し込む経路は 4-3 で塞いである・壊れた型が黙って通らない）。
     if let Value::Type(t) = v {
@@ -138,7 +138,7 @@ fn splice_tokens(v: &Value, span: &Span) -> Result<Vec<Spanned>, String> {
 
 /// 型の値の文字列が**型として読める**ことを確かめ、正規の綴りを返す（D23・タスク 4-3 の後半）。
 ///
-/// 型の合成（`list[t]`）・差し込み（`<! t !>`）・`^` の射影がここを通る。読めなければ展開時の
+/// 型の合成（`list[t]`）・差し込み（`<! t !>`）・`reflect(..)` の射影がここを通る。読めなければ展開時の
 /// エラー（壊れた型を黙って置かない）。⚠ 読み方は型注釈と同じパーサ、判定は型検査と同じ `from_ann`
 /// （自前の規則を書かない）。綴りを揃えるので、同じ型の値どうしは `==` で等しい。
 pub(crate) fn canonical_type(t: &str) -> Result<String, String> {
@@ -462,7 +462,7 @@ pub(super) fn code_to_stmts(
 /// という形になる（実測）。メンバーを消したいなら**空の `Code`** を `quote` する
 /// （設計書 §1.2 の B-2）。そちらは「意図して何も置かない」と読める。
 ///
-/// ⚠ `!装飾子` は通す。置いた直後に同じ前向き走査が展開する。
+/// ⚠ `@装飾子` は通す。置いた直後に同じ前向き走査が展開する。
 fn check_type_body_members(stmts: &[Stmt]) -> Result<(), String> {
     for st in stmts {
         match st {

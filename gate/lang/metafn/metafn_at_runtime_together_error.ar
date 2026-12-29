@@ -1,0 +1,12 @@
+# `@[..]` に実行時の装飾子は入れられない（別の行に、メタ関数より下に書く）。
+# expect-file: expand MetaError "`@wrap` is not a metafunction declared before this point"
+
+fn wrap(let f: function[int]->int) -> function[int]->int:
+    return f
+
+meta keep(m: meta_function) -> None:
+    quote m.code()
+
+@[keep, wrap]
+fn f(let x: int) -> int:
+    return x

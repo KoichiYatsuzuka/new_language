@@ -5,7 +5,7 @@ meta tag(m: meta_member, n: int, name: str = "x") -> None:
 class A:
     @tag("a")           # expect: static CallArgTypeMismatch
     let a: int
-    @tag                # expect: static MetaDecoratorArity "`!tag(..)`"
+    @tag                # expect: static MetaDecoratorArity "`@tag(..)`"
     let b: int
     @tag(1, "b", 2)     # expect: static CallArgCountMismatch
     let c: int

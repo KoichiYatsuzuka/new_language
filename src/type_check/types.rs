@@ -127,7 +127,7 @@ pub enum MetaKind {
     Member,
     /// `meta_new_type` — `new_type` のメタ情報。
     NewType,
-    // ── `^` では作れず、射影の値としてだけ現れるもの（metafn_env_plan.md 2-1）。補助の関数の仮引数に型を書けるように名前を持つ ──
+    // ── `reflect(..)` では作れず、射影の値としてだけ現れるもの（metafn_env_plan.md 2-1）。補助の関数の仮引数に型を書けるように名前を持つ ──
     /// `meta_param` — 仮引数 1 つ（`.params` の要素）。
     Param,
     /// `meta_condition` — 呼ぶ側が示す条件 1 つ（`.conditions` の要素）。
@@ -362,10 +362,10 @@ pub enum InferredType {
     /// 通常の変数に束縛できてしまうと「実行時に評価できない値」が普通の型検査を
     /// すり抜ける。⇒ 束縛点で弾く（`TypeErrorKind::CodeEscapesMetafunction`）。
     Code,
-    /// メタ情報型（`^` が返す。設計書 §1.5 / タスク 1-5）。
+    /// メタ情報型（`reflect(..)` が返す。設計書 §1.5 / タスク 1-5）。
     ///
     /// ⚠ どの種別が返るかは**対象によって変わる**。対象の解決は展開器の仕事なので、
-    /// `^x` の推論は今はまだ [`InferredType::Unresolved`]（4-1 で射影ごと入れる）。
+    /// `reflect(x)` の推論は今はまだ [`InferredType::Unresolved`]（4-1 で射影ごと入れる）。
     /// ここで足しているのは**注釈として書けるようにする**ため（メタ関数の仮引数は
     /// 注釈必須なので、これが無いとメタ関数そのものが書けない）。
     Meta(MetaKind),

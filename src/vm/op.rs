@@ -516,7 +516,7 @@ pub enum Op {
     SubscriptSlice,
     /// 添字書き: pop value, pop key, pop obj, `eval_setitem(obj, key, value)`（`obj[key] = value`）。
     SetIndex,
-    /// `^名前` — メタ情報を引く（設計書 §1.5 / タスク 4-0）。
+    /// `reflect(名前)` — メタ情報を引く（設計書 §1.5 / タスク 4-0）。
     ///
     /// 被演算子は**名前プール**の索引（飛び先ではない）。展開器が埋めた宣言表から引く。
     /// ⚠ 通常実行では表が空なので必ず失敗する。1-3 の位置制限で通常コードには書けないので、

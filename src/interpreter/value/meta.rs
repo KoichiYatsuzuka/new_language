@@ -1,6 +1,6 @@
 // value/meta.rs — メタ情報の値（設計書 §1.5 / タスク 4-0）。
 //
-// `^対象` が返す値。**展開時にしか存在しない**（`Value::Code` と同じ立場）。
+// `reflect(対象)` が返す値。**展開時にしか存在しない**（`Value::Code` と同じ立場）。
 //
 // ⚠⚠ **`parse_ar` が返す `Value::Namespace` の木とは別物にしてある。**
 // あちらは「Arrow の AST を他言語へ出す」ための表現で、`std_tools/convert_to_python/`
@@ -15,29 +15,29 @@ use crate::type_check::MetaKind;
 /// 展開時に見えている宣言 1 つ（`Interpreter::meta_decls` の値・タスク 4-0 / 3-9）。
 #[derive(Debug, Clone)]
 pub enum MetaDecl {
-    /// メタ情報を作れる宣言。`^名前` はこれから値を作る。
+    /// メタ情報を作れる宣言。`reflect(名前)` はこれから値を作る。
     Decl(Rc<Stmt>),
     /// **メタ情報を持たない種類**の宣言。呼び名（「a protocol」など）だけを持つ。
     ///
-    /// ⚠ `^` が引けなかったときに「まだ宣言されていない」と言い分けるためにある
-    ///   （以前は `^メタ関数名` が「前に何も宣言されていない」と誤報された）。
+    /// ⚠ `reflect(..)` が引けなかったときに「まだ宣言されていない」と言い分けるためにある
+    ///   （以前は `reflect(メタ関数名)` が「前に何も宣言されていない」と誤報された）。
     /// ⚠⚠ **本体は持たない**。`import` の本体はモジュール丸ごとなので、複製すると重い。
     Opaque(&'static str),
 }
 
 
-/// `^対象` が返すメタ情報（設計書 §1.5）。
+/// `reflect(対象)` が返すメタ情報（設計書 §1.5）。
 ///
 /// ⚠ 射影（`.name` / `.fields` / …）は**宣言そのもの**から引く。値を作る時点で
 /// 全部を展開しておくと、使われない射影のために毎回 AST を舐めることになる。
 #[derive(Debug, Clone)]
 pub struct MetaValue {
-    /// 種別。`^` で作れるもの（[`Self::kind_of`]）のどれか。
+    /// 種別。`reflect(..)` で作れるもの（[`Self::kind_of`]）のどれか。
     ///
     /// ⚠ 型検査側の [`MetaKind`] と**同じ定義を使う**。種別が 2 か所にあると、
     /// 片方だけ増やしたときに黙ってずれる。
     pub kind: MetaKind,
-    /// 対象の名前（`^Point` なら `"Point"`）。
+    /// 対象の名前（`reflect(Point)` なら `"Point"`）。
     pub name: String,
     /// 対象の宣言。射影はここから引く。
     ///
@@ -45,7 +45,7 @@ pub struct MetaValue {
     pub decl: Rc<Stmt>,
     /// **注釈の無い変数束縛**の推論済みの型（タスク 4-4）。それ以外は `None`。
     ///
-    /// ⚠ メタ値を作った時点で決める（`^x` を評価した時点の「それより前の文」で推論する）。
+    /// ⚠ メタ値を作った時点で決める（`reflect(x)` を評価した時点の「それより前の文」で推論する）。
     /// 射影を引く時点まで遅らせると、その間に展開が進んで前提の文が変わる。
     /// ⚠ 推論できなかったときも `None`。`.type` が「推論できない」と言う。
     pub binding_type: Option<String>,
@@ -66,7 +66,7 @@ impl MetaValue {
     ///
     /// ⚠⚠ **網羅 match にしない。** `Stmt` は 40 種類以上あり、メタ情報の対象になるのは
     /// ごく一部。代わりに**対象になるものを列挙**し、それ以外は `None` を返して
-    /// 呼び出し側に「`^` を当てられない」と言わせる。
+    /// 呼び出し側に「`reflect(..)` を当てられない」と言わせる。
     pub fn kind_of(decl: &Stmt) -> Option<MetaKind> {
         Some(match decl {
             Stmt::ClassDef { .. } | Stmt::TraitDef { .. } | Stmt::EnumDef { .. } => MetaKind::Class,
@@ -87,7 +87,7 @@ impl MetaValue {
     /// 答えるモジュールで、クラスのフィールドは**インスタンスのフィールド**であって
     /// スコープの名前ではないので**意図的に報告しない**（`decl_names` の doc）。
     /// メタ情報が欲しいのは「宣言に書かれた名前」なので、問いが違う。
-    /// ⇒ 混ぜると `^T.fields[0].name` が**空文字列になる**（実測）。
+    /// ⇒ 混ぜると `reflect(T).fields[0].name` が**空文字列になる**（実測）。
     pub fn name_of(decl: &Stmt) -> Option<String> {
         Some(match decl {
             Stmt::ClassDef { name, .. }

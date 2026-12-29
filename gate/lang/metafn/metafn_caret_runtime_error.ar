@@ -17,7 +17,7 @@
 #              an argument to a metafunction call
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_caret_runtime_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: expand MetaError "MetaError: `^Marker` is written at the top level in ordinary"
+# expect-file: expand MetaError "MetaError: `reflect(Marker)` is written at the top level in ordinary"
 
 class Marker:
     mut id: int

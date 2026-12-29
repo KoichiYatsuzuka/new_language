@@ -1,0 +1,9 @@
+# まだ宣言していないメタ関数を、メンバーに付けた。
+# expect-file: expand MetaError "`@same` is used before the metafunction 'same' is declared"
+
+class A:
+    @same
+    let x: int
+
+meta same(m: meta_member) -> None:
+    quote m.code()

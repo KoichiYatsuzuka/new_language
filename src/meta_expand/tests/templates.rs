@@ -145,8 +145,8 @@ fn a_constrained_instantiation_waits_for_its_class() {
     assert!(dog < inst, "クラスの宣言の後ろに置く");
 }
 
-/// ⚠⚠ `^Box[int]` で具体化のメタ情報を引ける（タスク 2-8）。フィールドの型は置換後のもの。
-/// ⚠ 呼び出しの付かない `^Box[int]` は以前、添字（`Box` の `int` 番目）として読まれていた。
+/// ⚠⚠ `reflect(Box[int])` で具体化のメタ情報を引ける（タスク 2-8）。フィールドの型は置換後のもの。
+/// ⚠ 呼び出しの付かない `reflect(Box[int])` は以前、添字（`Box` の `int` 番目）として読まれていた。
 #[test]
 fn caret_on_a_template_instantiation_sees_the_concrete_declaration() {
     let out = expand(concat!(

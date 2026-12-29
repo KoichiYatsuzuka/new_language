@@ -196,9 +196,9 @@ pub enum TypeErrorKind {
     InvalidCodeLine { message: String },
     /// 複数の種別のどれかであるメタ情報から、持たない種別もある名前を読んだ（metafn_env_plan.md 2-5）。
     MetaMemberNotInAll { union: InferredType, member: String, missing: InferredType },
-    /// `!装飾子` の 1 つ目の仮引数が、付けた宣言の種別を受け取らない（metafn_env_plan.md 2-4）。
+    /// `@装飾子` の 1 つ目の仮引数が、付けた宣言の種別を受け取らない（metafn_env_plan.md 2-4）。
     MetaDecoratorTarget { decorator: String, expected: InferredType, target: String, got: InferredType },
-    /// `!装飾子` が、宣言 1 つだけを渡しては呼べない。
+    /// `@装飾子` が、宣言 1 つだけを渡しては呼べない。
     MetaDecoratorArity { decorator: String, takes: usize },
     /// クラスのメンバー（フィールド・`const`・`static mut`・メソッド）を**裸の名前で**読んでいる
     /// （name_scope_plan.md の 1-3）。実行時は `NameError`。メンバーは `self.x` / `C.K` で読む。
@@ -425,15 +425,15 @@ impl TypeErrorKind {
             ),
             Self::MetaDecoratorTarget { decorator, expected, target, got } => format!(
                 "decorator {} takes {}, but {} is {}",
-                hl_q(format!("!{decorator}")),
+                hl_q(format!("@{decorator}")),
                 hl_q(expected),
                 hl_q(target),
                 hl_q(got)
             ),
             Self::MetaDecoratorArity { decorator, takes } => format!(
                 "decorator {} is called with the declaration as its only argument, but it takes {takes} (to pass more, write \
-                 `!{decorator}(..)` with the arguments after the first)",
-                hl_q(format!("!{decorator}"))
+                 `@{decorator}(..)` with the arguments after the first)",
+                hl_q(format!("@{decorator}"))
             ),
             Self::NotSpliceable { got } => format!(
                 "`<! !>` cannot splice {} (str, int, float, bool, types and one-line `Code` can be spliced)",

@@ -1,0 +1,9 @@
+# メタ関数は関数を返さないので、`@rename("g")(1)` のように 2 回は呼べない。
+# expect-file: expand MetaError "calls the metafunction 'rename' twice"
+
+meta rename(m: meta_function, name: str) -> None:
+    quote m.code()
+
+@rename("g")(1)
+fn f(let x: int) -> int:
+    return x

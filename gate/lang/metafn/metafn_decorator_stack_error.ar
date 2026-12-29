@@ -2,7 +2,7 @@
 #
 # 縦に並べた装飾子は**内側から**（宣言に近い方から）適用する。外側の装飾子は、内側が置いた文のうち、元と同じ名前の宣言を受け取る
 # （`f` のほかに文を足すのはよい: metafn_decorator_order.ar）。ここでは `f` が無くなっているので、外側に渡す宣言が無い。
-# expect-file: expand MetaError "decorator '!keep' cannot be applied — the inner decorator placed 2 statements, and none of them declares 'f'"
+# expect-file: expand MetaError "decorator '@keep' cannot be applied — the inner decorator placed 2 statements, and none of them declares 'f'"
 
 meta split_in_two(m: meta_function) -> None:
     quote code:

@@ -397,7 +397,7 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
         //   ⇒ そのまま複製する。単相化（D35）で扱うのは展開**後**の AST。
         //   ただし `<! !>` の中は普通の式なので、ここは置換して降りる。
         Expr::CodeBlock(lines) => Expr::CodeBlock(subst_code(lines, type_map)),
-        // `^対象` の対象は普通の式なので、型注釈の置換はそのまま降りる。
+        // `reflect(対象)` の対象は普通の式なので、型注釈の置換はそのまま降りる。
         Expr::MetaInfo(target) => Expr::MetaInfo(Box::new(subst_expr(target, type_map))),
         Expr::Ident { name, node_id, konst, res, span } => Expr::Ident {
             name: name.clone(),
@@ -984,10 +984,10 @@ pub(crate) fn unshare_code(lines: &[CodeLine]) -> Vec<CodeLine> {
     subst_code(lines, &HashMap::new())
 }
 
-/// `^` の後に、名前でもテンプレートの具体化でもない式を書いたときの文面。
-pub(crate) const NOT_META_TARGET: &str = "MetaError: `^` takes a declared name or a template instantiation (such as `^Point`, `^m.Point` or `^Box[int]`)";
+/// `reflect(..)` の後に、名前でもテンプレートの具体化でもない式を書いたときの文面。
+pub(crate) const NOT_META_TARGET: &str = "MetaError: `reflect(..)` takes a declared name or a template instantiation (such as `reflect(Point)`, `reflect(m.Point)` or `reflect(Box[int])`)";
 
-/// `^` の対象の名前: `Engine`・`p.Engine`・`Box[int]`・`p.Box[int]`（具体化の名前は、展開時の単相化が置く宣言のもの）。ほかの式は `None`
+/// `reflect(..)` の対象の名前: `Engine`・`p.Engine`・`Box[int]`・`p.Box[int]`（具体化の名前は、展開時の単相化が置く宣言のもの）。ほかの式は `None`
 pub(crate) fn meta_target(target: &Expr) -> Option<String> {
     match target {
         Expr::TemplateInstantiate { base, type_args } => Some(instance_name(&base.dotted_path()?, type_args)),

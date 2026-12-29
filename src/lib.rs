@@ -42,7 +42,7 @@ mod template_imports;
 // 別のモジュールの trait を継ぐクラスへ写す宣言の書き直し（open_bugs.md #38）と、trait の宣言のうちクラスの仕上げが使うもの。
 mod trait_home;
 mod trait_info;
-// `import` した宣言のメタ情報（`^p.Engine`・metafn_env_plan.md D-14）。
+// `import` した宣言のメタ情報（`reflect(p.Engine)`・metafn_env_plan.md D-14）。
 mod meta_home;
 mod module_names;
 // テンプレートの型変数を具体型へ置き換える AST 置換（タスク 2-7）。実行時・展開時・型検査で共有する。

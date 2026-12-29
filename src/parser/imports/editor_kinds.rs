@@ -98,7 +98,7 @@ fn lookup_in_body(body: &[Stmt], name: &str, depth: usize) -> Option<Imported> {
 
 /// `name` を束縛する文 `st`（束縛の出どころは `origin`）から正体を作る。
 fn describe(st: &Stmt, origin: DeclOrigin, name: &str, depth: usize) -> Option<Imported> {
-    // `!装飾子` は包み（`each_declared_name` も透かす）。中身の宣言で決める。
+    // `@装飾子` は包み（`each_declared_name` も透かす）。中身の宣言で決める。
     if let Stmt::MetaDecorated { target, .. } = st {
         return describe(target, origin, name, depth);
     }

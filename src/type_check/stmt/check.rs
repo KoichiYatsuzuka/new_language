@@ -258,7 +258,7 @@ impl TypeChecker {
             }
             Stmt::Quote(expr, _) => crate::type_check::meta_bodies::check_quote(self, expr),
             Stmt::TagDef { .. } => unreachable!("{}", crate::dep_syntax::not_lowered()),
-            // ⚠ `!装飾子` は**包みなので透かして対象を検査する**。透かさないと
+            // ⚠ `@装飾子` は**包みなので透かして対象を検査する**。透かさないと
             //   装飾された宣言だけが型検査から抜け落ち、退行が緑のまま通る。
             //   装飾子式そのものの検査（メタ関数かどうか）は展開器（2-0）の仕事。
             Stmt::MetaDecorated { target, .. } => self.check_stmt(target),

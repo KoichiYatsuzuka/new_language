@@ -305,7 +305,7 @@ pub enum Token {
     // ⚠ いずれも**現在の Arrow では到達不能な並び**なので、予約しても既存コードを壊さない
     //   （`!` 単独は従来 `Unknown('!')` でどこでもパースエラーだった）。
     //   設計は implementation_logs/comptime_metafn_design.md §1.9。
-    /// `!` 単独。メタ関数の定義（`!fn`）と装飾子の適用（`!名前`）の目印。
+    /// `!` 単独。メタ関数の旧い書き方を見分けて、新しい書き方を示すためだけに読む（`parser/old_meta.rs`）。
     /// ⚠ 判定順は `=`（`!=`）→ `>`（`!>`）→ この `Bang`。
     /// `exprconst` — メタ関数の宣言（`exprconst fn` / `exprconst !fn`）。
     ExprConst,

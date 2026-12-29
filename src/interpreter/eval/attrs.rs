@@ -266,7 +266,7 @@ impl Interpreter {
             }),
             Value::PyObject(handle) => crate::interpreter::py_interop::py_getattr(handle, attr),
             // 型の値の名前（`int` / `list[int]`・D23・タスク 4-2）。型の値から識別子を組み立てるのに使う
-            // （`^` の `.type` は型の値を返すので、文字列としては `.name` で取り出す）。
+            // （`reflect(..)` の `.type` は型の値を返すので、文字列としては `.name` で取り出す）。
             Value::Type(t) => match attr {
                 // `__name__` / `__qualname__` は Python の名前（`type(3).__name__` は `int`・タスク 2-2）。
                 "name" | "__name__" | "__qualname__" => Ok(Value::str(&*crate::module_path::shown_type(&crate::dep_syntax::without_bound(crate::builtin_names::builtin_instance_base(t).unwrap_or(t))))),

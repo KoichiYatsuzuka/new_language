@@ -1,5 +1,5 @@
 # metafn_together_function_error.ar — 同時適用した 2 つの装飾子が、関数を違う形に変える（metafn_env_plan.md 5-3）
-# expect-file: expand MetaError "`!returning(...)` and `!dropped` change 'f' in different ways"
+# expect-file: expand MetaError "`@returning(...)` and `@dropped` change 'f' in different ways"
 meta returning(m: meta_function, value: int) -> None:
     quote code:
         fn <! m.name !>() -> int:

@@ -11,7 +11,7 @@ use crate::token::{decorator_lines, Span};
 
 /// 装飾子の名前の指すもの。
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Role {
+enum Role {
     /// 配置メタ関数（`meta`）か、組み込みの [`CHECKED`]
     Meta,
     /// 純粋メタ関数（`pre`）
@@ -27,15 +27,14 @@ pub(super) fn callee_of(deco: &Expr) -> &Expr {
     if let Expr::Call { func, .. } = deco { callee_of(func) } else { deco }
 }
 
-pub(super) fn role_of(ex: &mut Expander, deco: &Expr) -> Role {
+fn role_of(ex: &mut Expander, deco: &Expr) -> Role {
     // `@[..]` に書けるのはメタ関数だけ
     if matches!(deco, Expr::List(..)) {
         return Role::Meta;
     }
     let callee = callee_of(deco);
     let name = if let Expr::Ident { name, .. } = callee { name.as_str() } else { "" };
-    let placing = match value_of(ex, callee) {
-        _ if PRELUDE_NAMES.contains(&name) => None,
+    let placing = match metafn_of(ex, callee) {
         Some(Value::Function(f)) => Some(ex.is_placing(f.rc())),
         Some(Value::OverloadedFn(fns)) => Some(fns.iter().any(|f| ex.is_placing(f))),
         _ => None,
@@ -50,6 +49,14 @@ pub(super) fn role_of(ex: &mut Expander, deco: &Expr) -> Role {
     } else {
         Role::Runtime
     }
+}
+
+/// 名前（`deco` / `m.deco`）が指す、利用者のメタ関数。展開器が持つ関数は、メタ関数と前口上のものだけ。
+pub(super) fn metafn_of(ex: &mut Expander, name: &Expr) -> Option<Value> {
+    if matches!(name, Expr::Ident { name, .. } if PRELUDE_NAMES.contains(&name.as_str())) {
+        return None;
+    }
+    value_of(ex, name).filter(|v| matches!(v, Value::Function(_) | Value::OverloadedFn(_)))
 }
 
 /// 名前（`deco` / `m.deco`）の、展開のときの値。
@@ -93,26 +100,52 @@ pub(super) fn split(ex: &mut Expander, stmt: Stmt) -> Result<Stmt, String> {
     Ok(Stmt::MetaDecorated { decorators: metafns, spans, target: Box::new(decl), section })
 }
 
+/// メタ関数の名前を書いてあるのに、装飾子 `deco` に使えない理由（D-9・D-10）。
+fn misuse(ex: &Expander, deco: &Expr, role: Role) -> Option<String> {
+    let (label, name) = (decorator_label(deco), decorator_label(callee_of(deco)));
+    if ex.declared.get(&name) == Some(&true) {
+        return Some(format!(
+            "`@{label}` could mean two things — this file declares '{name}' both as a metafunction and as an ordinary name; rename \
+             one of them"
+        ));
+    }
+    match role {
+        Role::Pre => Some(format!(
+            "`@{label}` cannot be used as a decorator — '{name}' is a `pre` metafunction, which only returns a value; \
+             define it with `meta` and place the code with `quote`"
+        )),
+        Role::Later => Some(format!("`@{label}` is used before the metafunction '{name}' is declared — write the declaration above it")),
+        Role::Meta if matches!(deco, Expr::Call { func, .. } if matches!(**func, Expr::Call { .. })) => Some(format!(
+            "`@{label}` calls the metafunction '{name}' twice — write all its arguments in one pair of parentheses, `@{name}(..)`"
+        )),
+        Role::Meta | Role::Runtime => None,
+    }
+}
+
+/// メタ関数だけを書ける所（メンバー・変数・`enum`・`new_type`・`gen`・`@[..]` の中）の装飾子 `deco` が、使えない理由。
+pub(super) fn not_applicable(ex: &mut Expander, deco: &Expr) -> Option<String> {
+    let role = role_of(ex, deco);
+    let runtime = || {
+        format!(
+            "`@{}` is not a metafunction declared before this point — a run-time decorator can only be written on its own line before a \
+             `fn` or a class; members, variables, `enum`, `new_type`, `gen` and `@[..]` take metafunctions",
+            decorator_label(deco)
+        )
+    };
+    misuse(ex, deco, role).or_else(|| (role == Role::Runtime).then(runtime))
+}
+
 /// 並んだ装飾子のうち、上のいくつがメタ関数か。書けない並びと、まだ使えないメタ関数はエラー。
 fn check_order(ex: &mut Expander, decorators: &[Expr], spans: &[Span]) -> Result<usize, String> {
     let roles: Vec<Role> = decorators.iter().map(|d| role_of(ex, d)).collect();
     let count = roles.iter().position(|r| *r == Role::Runtime).unwrap_or(roles.len());
     for (i, (deco, role)) in decorators.iter().zip(&roles).enumerate() {
-        let (label, name) = (decorator_label(deco), decorator_label(callee_of(deco)));
-        let why = match role {
-            _ if ex.declared.get(&name) == Some(&true) => format!(
-                "`@{label}` could mean two things — this file declares '{name}' both as a metafunction and as an ordinary name; rename \
-                 one of them"
-            ),
-            Role::Pre => format!(
-                "`@{label}` cannot be used as a decorator — '{name}' is a `pre` metafunction, which only returns a value; \
-                 define it with `meta` and place the code with `quote`"
-            ),
-            Role::Later => format!("`@{label}` is used before the metafunction '{name}' is declared — write the declaration above it"),
-            Role::Meta if i > count => return Err(wrong_order(&decorators[count], deco, spans.get(count))),
-            Role::Meta | Role::Runtime => continue,
-        };
-        return Err(format!("MetaError: {why}{}", ordinary::at(spans.get(i))));
+        if let Some(why) = misuse(ex, deco, *role) {
+            return Err(format!("MetaError: {why}{}", ordinary::at(spans.get(i))));
+        }
+        if *role == Role::Meta && i > count {
+            return Err(wrong_order(&decorators[count], deco, spans.get(count)));
+        }
     }
     Ok(count)
 }

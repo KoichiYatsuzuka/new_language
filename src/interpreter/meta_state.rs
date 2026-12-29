@@ -1,4 +1,4 @@
-// interpreter/meta_state.rs — メタ関数の展開のための状態（見えている宣言・展開しているファイル・命令数の上限）と、`^名前` の検索。
+// interpreter/meta_state.rs — メタ関数の展開のための状態（見えている宣言・展開しているファイル・命令数の上限）と、`reflect(名前)` の検索。
 //
 // 展開器（`meta_expand`）が、最上位の文ごとに宣言を足しながら呼ぶ。
 
@@ -20,12 +20,12 @@ impl Interpreter {
         self.meta_decls.insert(name, decl);
     }
 
-    /// `^名前` を引く（タスク 4-0）。
+    /// `reflect(名前)` を引く（タスク 4-0）。
     ///
     /// ⚠ 見つからないときのエラーは**呼び出し側で作る**（「まだ宣言されていない」のか
     /// 「メタ情報を取れない種類」なのかで文面を変えたいため）。
     pub(crate) fn meta_lookup(&self, name: &str) -> Option<Value> {
-        // ⚠ `^x` の `x` は**もう前の文に入っている**（前方のみ参照・§1.7）。
+        // ⚠ `reflect(x)` の `x` は**もう前の文に入っている**（前方のみ参照・§1.7）。
         //   ⇒ 推論の前提に自分の宣言を足さない（足すと再宣言になる）。
         if let Some(crate::interpreter::value::MetaDecl::Decl(decl)) = self.meta_decls.get(name) {
             return self.make_meta_value(name, Rc::clone(decl), false, None, None);
@@ -66,7 +66,7 @@ impl Interpreter {
         Rc::clone(&self.meta_prefix)
     }
 
-    /// 展開器専用: `^` の宣言表を差し替え、元の表を返す（タスク 2-12）。
+    /// 展開器専用: `reflect(..)` の宣言表を差し替え、元の表を返す（タスク 2-12）。
     ///
     /// ⚠ モジュールは**それぞれ自分の宣言だけ**を見る。展開の枠を移るたびに入れ替える。
     pub(crate) fn meta_swap_decls(
@@ -195,39 +195,39 @@ impl Interpreter {
         })))
     }
 
-    /// `^名前` が引けなかったときの文面（タスク 4-0）。
+    /// `reflect(名前)` が引けなかったときの文面（タスク 4-0）。
     ///
     /// ⚠ 「まだ宣言されていない」と「メタ情報を取れない種類」を**言い分ける**。
     /// 同じ文面にすると、前方参照の間違いと対象違いの間違いが区別できない。
     pub(crate) fn meta_lookup_error(&self, name: &str) -> String {
         // ⚠⚠ **実行時に評価されたら「宣言されていない」ではない**（タスク 3-9）。
-        //   `^` はパース時に「メタ関数の中か、呼び出しの実引数の中」まで絞ってある（1-3）が、
-        //   呼び先がメタ関数かはパース時に分からないので、`print(^T)` は通る。展開器は
+        //   `reflect(..)` はパース時に「メタ関数の中か、呼び出しの実引数の中」まで絞ってある（1-3）が、
+        //   呼び先がメタ関数かはパース時に分からないので、`print(reflect(T))` は通る。展開器は
         //   それを評価しないので実行時にここへ来る —— 以前は宣言表が空なので
         //   「前に何も宣言されていない」と**誤報した**（実測）。
         if !self.meta_expanding {
             return format!(
-                "MetaError: `^{name}` can only be evaluated while the compile-time expander runs \
+                "MetaError: `reflect({name})` can only be evaluated while the compile-time expander runs \
                  — inside a metafunction, or as an argument to a metafunction call (here it is \
                  part of ordinary code, which runs at run time)"
             );
         }
         match self.meta_decls.get(name) {
             None if name.contains('.') => format!(
-                "MetaError: `^{name}` names nothing that has meta information — it exists only for the classes, traits, enums, new_types, \
+                "MetaError: `reflect({name})` names nothing that has meta information — it exists only for the classes, traits, enums, new_types, \
                  functions and variables that the module declares or re-exports"
             ),
             Some(crate::interpreter::value::MetaDecl::Opaque(what)) => format!(
-                "MetaError: `^{name}` is not available — '{name}' is {what}, and meta information \
+                "MetaError: `reflect({name})` is not available — '{name}' is {what}, and meta information \
                  exists only for classes, traits, enums, functions, fields and variable bindings"
             ),
             // ⚠ 引けたのに値が作れなかった（種類の判定と値の作り方がずれた）。ここへは来ないはず。
             Some(crate::interpreter::value::MetaDecl::Decl(_)) => format!(
-                "MetaError: internal — `^{name}` names a declaration whose meta information \
+                "MetaError: internal — `reflect({name})` names a declaration whose meta information \
                  could not be built"
             ),
             None => format!(
-                "MetaError: `^{name}` refers to nothing declared before this point \
+                "MetaError: `reflect({name})` refers to nothing declared before this point \
                  (expansion only sees declarations above it)"
             ),
         }

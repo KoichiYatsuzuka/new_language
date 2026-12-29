@@ -1,4 +1,4 @@
-// meta_home.rs — import した宣言のメタ情報（`^Engine`・`^p.Engine`・`f.type.class_info`・metafn_env_plan.md D-14）。
+// meta_home.rs — import した宣言のメタ情報（`reflect(Engine)`・`reflect(p.Engine)`・`f.type.class_info`・metafn_env_plan.md D-14）。
 //
 // import したクラスも、同じファイルのクラスと同じに読める。違うのは名前の見え方だけ: 宣言の中の名前（型・既定値・条件・本体）は、それを
 // 書いたファイル（元のファイル）のもので、使う側のファイルからは見えないか、同じ名前の別のものを指す。そこで、宣言は元のファイルの文脈で
@@ -130,7 +130,7 @@ pub struct DeclHome {
     /// 使う側のファイルと、その展開済みの文
     file: Rc<MetaFile>,
     before: Rc<RefCell<Vec<Stmt>>>,
-    /// テンプレートの具体化（`^Box[Tag]`）の、型パラメータ（と `Self`）→ 使う側で書いた型
+    /// テンプレートの具体化（`reflect(Box[Tag])`）の、型パラメータ（と `Self`）→ 使う側で書いた型
     given: HashMap<String, String>,
     /// 値テンプレートに与えた値（`p.Vec<|SIZE|>`）の中の、使う側の名前
     theirs: HashSet<String>,
@@ -206,12 +206,12 @@ impl DeclHome {
         object && self.home.module.lang == "py"
     }
 
-    /// 具体化（`^p.Box[Tag]`）で、`Self` の指す型を [`Self::type_here`] が答えるか。
+    /// 具体化（`reflect(p.Box[Tag])`）で、`Self` の指す型を [`Self::type_here`] が答えるか。
     pub(crate) fn gives_self(&self) -> bool {
         self.given.contains_key("Self")
     }
 
-    /// 具体化（`^p.Box[Tag]`）の、使う側での綴り。
+    /// 具体化（`reflect(p.Box[Tag])`）の、使う側での綴り。
     pub(crate) fn self_here(&self) -> Option<&str> {
         self.given.get("Self").map(String::as_str)
     }
@@ -334,7 +334,7 @@ impl DeclHome {
     /// 例: `parts.ar` の `return clamp(self.rpm)` → `return __home__0__parts.clamp(self.rpm)`
     pub(crate) fn tokens_here(&self, decl: &Stmt, tokens: &[Spanned], own: &HashSet<&str>) -> Result<Vec<Spanned>, String> {
         let Some(first) = tokens.first() else { return Ok(Vec::new()) };
-        // 具体化（`^p.Box[int]`）の字句も、書いたままのテンプレートのもの
+        // 具体化（`reflect(p.Box[int])`）の字句も、書いたままのテンプレートのもの
         let own = &own.iter().copied().chain(self.given.keys().map(String::as_str)).collect();
         let marks = self.home.names.marks(decl, own, &first.span.file)?;
         marks.outer.iter().filter(|n| !own.contains(n.as_str())).try_for_each(|n| self.hidden(n))?;

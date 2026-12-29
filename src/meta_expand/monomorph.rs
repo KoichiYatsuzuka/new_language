@@ -3,7 +3,7 @@
 // ## 何をするか
 //
 // 最上位の文を前から順に歩く展開器（§1.7）の中で、テンプレートの具体化
-// （`Box[int](3)` / `ident[str]("s")` / `^Box[int]`）に**出会った時点で**実体を作る:
+// （`Box[int](3)` / `ident[str]("s")` / `reflect(Box[int])`）に**出会った時点で**実体を作る:
 //
 //   1. テンプレートの宣言を `subst_*`（`crate::template_subst`）で置換した**普通の宣言**を作る。
 //      名前は `Box[int]`（`template_subst::instance_name`）。
@@ -139,7 +139,7 @@ pub(super) fn declares_template(stmts: &[Stmt]) -> bool {
         .any(|s| template_decl_name(s).is_some() || arrow_import(s).is_some_and(|(_, _, body)| declares_template(body)))
 }
 
-/// 型引数を持つ宣言か（中の型は型変数のままなので、具体化を拾わない）。`!装飾子` に包まれた宣言は中身を見る。
+/// 型引数を持つ宣言か（中の型は型変数のままなので、具体化を拾わない）。`@装飾子` に包まれた宣言は中身を見る。
 ///
 /// ⚠ 具体化を作る対象の判定（[`template_decl_name`]）と違い、trait・protocol も数える。以前は注釈を集める側が
 ///   `class` / `fn` / `gen` だけを除いたので、`trait H[T]:` の `-> Box[T]` や、装飾子を付けた `class Box[T]:` の中の `Box[T]` から
@@ -569,7 +569,7 @@ fn note_template(t: &mut Templates, name: &str, st: &Stmt) {
 /// ⚠ **テンプレートの宣言そのものの中は見ない**（型変数のままの `Box[T]` は、そのテンプレートを
 /// 具体化したときに置換されて現れる）。メタ関数の本体も見ない（展開時に走るコード）。
 /// ⚠ 具体化が終わらないとき（再帰的な具体化・タスク 2-9）は `Err`。
-/// ⚠ 置いた宣言は `out` の末尾に積むだけ。展開器は積まれた分を `^` の宣言表へ登録する。
+/// ⚠ 置いた宣言は `out` の末尾に積むだけ。展開器は積まれた分を `reflect(..)` の宣言表へ登録する。
 pub(super) fn instantiate_sites(
     m: &mut Mono,
     stmt: &Stmt,

@@ -13,7 +13,7 @@
 #              classes, traits, enums, functions, fields and variable bindings
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_caret_kind_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: expand MetaError "MetaError: while evaluating the arguments of 'describe': `^g"
+# expect-file: expand MetaError "MetaError: while evaluating the arguments of 'describe': `reflect(g"
 
 meta greet() -> None:
     quote code:

@@ -1,4 +1,4 @@
-// type_check/meta_members.rs — メタ情報（`^` が返す値と、その要素）が持つ名前の表（metafn_env_plan.md の 2-1・D-2）。
+// type_check/meta_members.rs — メタ情報（`reflect(..)` が返す値と、その要素）が持つ名前の表（metafn_env_plan.md の 2-1・D-2）。
 //
 // どの種別がどの名前を持ち、何の型を返すかは**この表だけ**が決める。実行時（`interpreter::value::meta_projection`）は名前から射影を引くのに、
 // 型検査は本体の検査に、拡張は補完とホバーに読む。
@@ -8,7 +8,7 @@
 
 use super::types::{InferredType, MetaKind};
 
-/// `^` に書ける射影（引数を取らないもの）の一覧（参考B・D12）。
+/// `reflect(..)` に書ける射影（引数を取らないもの）の一覧（参考B・D12）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Projection {
     Name,
