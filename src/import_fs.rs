@@ -31,6 +31,18 @@ pub use native::*;
 #[cfg(target_arch = "wasm32")]
 pub use host::*;
 
+/// `arrow` のフォルダ `dir` から見た、付属の標準ライブラリ `std_lib/` のあるディレクトリ（metafn_env_plan.md D-10・D-11）。無ければ `None`。
+///
+/// `dir` そのもの（リリースが `arrow` の隣に置く）。Cargo が作った `arrow`（`target/release/` など）の隣には無いので、上のディレクトリのうち
+/// `Cargo.toml` のあるもの（このリポジトリ）の `std_lib/` を、写さずに読む。
+fn std_lib_near(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let has_lib = |d: &std::path::Path| is_dir(&d.join(crate::module_path::STD_LIB));
+    if has_lib(dir) {
+        return Some(dir.to_path_buf());
+    }
+    ancestors(dir).into_iter().skip(1).find(|d| is_file(&d.join("Cargo.toml")) && has_lib(d))
+}
+
 /// CLI（と、ネイティブでビルドした `arrow-frontend` のテスト）: `std::fs` / `std::env` をそのまま使う。
 /// [`mount`] したディレクトリの下だけは、メモリの中のファイルの表で答える（1 つの exe にまとめたプログラム・full_compile_plan.md 4-1）。
 #[cfg(not(target_arch = "wasm32"))]
@@ -213,22 +225,17 @@ mod native {
         }
     }
 
-    /// 付属の標準ライブラリ `std_lib/` を置いたディレクトリ（絶対パス・metafn_env_plan.md D-10）。無ければ `None`。
-    ///
-    /// `arrow.exe` と同じ階層（リリースが置く）。Cargo が作った exe（`target/release/` など）の隣には無いので、exe の上のディレクトリのうち
-    /// `Cargo.toml` のあるもの（このリポジトリ）の `std_lib/` を、写さずに読む。
+    /// 付属の標準ライブラリ `std_lib/` を置いたディレクトリ（絶対パス）: 動いている `arrow` のフォルダから探す（`std_lib_near`）。無ければ `None`。
     /// ⚠ 単独で動くプログラムの実行時（VM の無い lib）は、いつも `None`: 使うモジュールはプログラムの中の `std_lib/` に入っている。
-    pub fn std_lib_home() -> Option<&'static Path> {
+    pub fn std_lib_home() -> Option<PathBuf> {
         static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
         let find = || {
             let exe = std::env::current_exe().ok().filter(|_| cfg!(any(feature = "vm", feature = "editor")))?;
             // PATH に置いたシンボリックリンクから走らせても、本体の隣を見る（Windows の `canonicalize` は `\\?\` を付けるので使わない）
             let exe = if cfg!(windows) { exe } else { std::fs::canonicalize(&exe).unwrap_or(exe) };
-            let has_lib = |d: &&Path| d.join(crate::module_path::STD_LIB).is_dir();
-            let beside = exe.parent().filter(has_lib);
-            beside.or_else(|| exe.ancestors().skip(2).find(|d| d.join("Cargo.toml").is_file() && has_lib(d))).map(Path::to_path_buf)
+            super::std_lib_near(exe.parent()?)
         };
-        HOME.get_or_init(find).as_deref()
+        HOME.get_or_init(find).clone()
     }
 
     /// カレントディレクトリ。取れなければ `None`。
@@ -564,10 +571,10 @@ mod host {
         env(name, true).unwrap_or_default()
     }
 
-    /// ホストが環境変数 `AR_STD_LIB` で答える（拡張には `arrow.exe` の場所の設定が無い・metafn_env_plan.md D-11）。
-    pub fn std_lib_home() -> Option<&'static Path> {
-        static HOME: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-        HOME.get_or_init(|| env_path("AR_STD_LIB")).as_deref()
+    /// 利用者の `arrow` が読む `std_lib/` のあるディレクトリ（`std_lib_near`・metafn_env_plan.md D-11）。
+    /// ⚠ 答えを持ち続けない: ホストは解析を始めた後で `arrow` の場所を決め、設定 `arrow.executablePath` も途中で変わる。
+    pub fn std_lib_home() -> Option<PathBuf> {
+        super::std_lib_near(&arrow_dir()?)
     }
 
     pub fn current_dir() -> Option<PathBuf> {

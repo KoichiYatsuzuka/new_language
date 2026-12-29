@@ -40,6 +40,7 @@ import {
     loadPrelude,
     SEMANTIC_TOKENS_LEGEND,
 } from './wasm_providers';
+import { setHostArrowDir } from './wasm_host';
 
 // ── ANSI helpers ──────────────────────────────────────────────────────────────
 
@@ -215,6 +216,9 @@ function main(): void {
         console.error('build it with: cd crates/arrow-frontend && cargo build --release --target wasm32-unknown-unknown');
         process.exit(1);
     }
+
+    // The arrow built in this repository stands for the user's one (its std_lib/ is the repository's).
+    setHostArrowDir(path.join(extensionRoot, '..', 'target', 'release'));
 
     // Load the builtin stubs, exactly as activate() does.
     //

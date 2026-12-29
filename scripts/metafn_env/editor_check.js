@@ -1,6 +1,6 @@
 // editor_check.js — メタ関数の作成環境の試験のうち、VS Code 拡張の側（metafn_env_plan.md の 1-1・目標 1・5・6）。
 //
-//   ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" editor_check.js <out_debug> <arrow_frontend.wasm> <vscode-extension>
+//   ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" editor_check.js <out_debug> <arrow_frontend.wasm> <vscode-extension> <arrow のフォルダ>
 //
 // scripts/metafn_env.ps1 が、専用の置き場にビルドした拡張（out_debug）と wasm を渡して呼ぶ。1 件ごとに
 //   CASE<TAB><目標の番号><TAB>ok|NG<TAB><名前><TAB><外れた理由>
@@ -12,12 +12,13 @@ const Module = require('module');
 const fs = require('fs');
 const path = require('path');
 
-const [outDebug, wasm, extDir] = process.argv.slice(2);
+const [outDebug, wasm, extDir, arrowDir] = process.argv.slice(2);
 const mock = path.join(outDebug, 'vscode_mock');
 const origLoad = Module._load.bind(Module);
 Module._load = (req, parent, isMain) => (req === 'vscode' ? require(mock) : origLoad(req, parent, isMain));
 const vscode = require(mock);
-const { loadFrontend, frontendLoadError } = require(path.join(outDebug, 'frontend'));
+const { loadFrontend, frontendLoadError, invalidateModules } = require(path.join(outDebug, 'frontend'));
+const { setHostArrowDir } = require(path.join(outDebug, 'wasm_host'));
 const P = require(path.join(outDebug, 'wasm_providers'));
 
 if (!loadFrontend(extDir, wasm)) {
@@ -176,8 +177,14 @@ signature(5, 'call of a metafunction', MAKE + 'make("a", @@)\n', 'name: str', 'n
 signature(5, '`gensym(`', DECO + '    let n = gensym(@@)\n    quote m.code()\n', 'gensym', 'str');
 signature(5, '`m.has_field(`', DECO + '    let n = m.has_field(@@)\n    quote m.code()\n', 'has_field', 'str');
 
-// ── `std_lib`（D-11）: 拡張が、付属の標準ライブラリを読む ──────────────────────────────────────
+// ── `std_lib`（D-11）: 拡張が、利用者の `arrow` のフォルダの標準ライブラリを読む ────────────────────
 const USE_LIB = 'from std_lib.class_tools import delegate\nclass Engine:\n    let rpm: int\n    fn speed(self) -> int:\n        return self.rpm\n';
+// 保存していない文書はカレントディレクトリ（リポジトリの直下）の `std_lib` を読むので、`std_lib` の無いフォルダのファイルとして解析する
+folder = path.join(__dirname, 'stdlib');
+// 場所が決まっていないときの答えを持ち続けない（拡張は `arrow` を探す前に組み込みの宣言を解析し、設定も途中で変わる）
+diagnostics('lib', 'no `arrow`: `std_lib` is not found', USE_LIB.replace('delegate\n', 'delegate@@\n'), 'std_lib');
+setHostArrowDir(arrowDir);
+invalidateModules();
 diagnostics('lib', 'a decorator of `std_lib`', USE_LIB + 'class Car:\n    !delegate\n    let engine: Engine\nlet n: int = Car(Engine(1)).speed()\n', null);
 hover('lib', 'the signature of `delegate`', USE_LIB + 'class Car:\n    !dele@@gate\n    let engine: Engine\n', 'delegate', 'meta_member');
 completion('lib', 'an imported decorator after `!`', USE_LIB + 'class Car:\n    !@@\n    let engine: Engine\n', '+delegate +checked -Engine');

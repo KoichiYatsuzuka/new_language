@@ -155,7 +155,7 @@ if (-not ($CliOnly -or $custom)) {
         if ($b.Exit -ne 0) { Write-Host $b.Out; Write-Host 'tsc failed' -ForegroundColor Red; exit 2 }
     }
     if (-not (Test-Path -LiteralPath $wasm)) { Write-Host "no wasm: $wasm (run without -SkipBuild)" -ForegroundColor Red; exit 2 }
-    $c = Invoke-Child $node ('"{0}" "{1}" "{2}" "{3}"' -f (Join-Path $PSScriptRoot 'metafn_env\editor_check.js'), $outJs, $wasm, $ext) $repo 300 $nodeEnv
+    $c = Invoke-Child $node ('"{0}" "{1}" "{2}" "{3}" "{4}"' -f (Join-Path $PSScriptRoot 'metafn_env\editor_check.js'), $outJs, $wasm, $ext, (Split-Path -Parent $Exe)) $repo 300 $nodeEnv
     $seen = 0; $done = -1
     foreach ($line in ($c.Out -split "`r?`n")) {
         $f = $line -split "`t"

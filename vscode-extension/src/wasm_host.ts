@@ -101,25 +101,12 @@ export function setHostCwd(dir: string | null): void {
 let arrowDir: string | null = null;
 
 /**
- * 利用者の `arrow` のフォルダを決める。CLI は、最後にそこの `ar_config.json` も見る（`src/ar_config.rs` の `arrow_config`）。
+ * 利用者の `arrow` のフォルダを決める。CLI と同じく、最後にそこの `ar_config.json` も見て（`src/ar_config.rs` の `arrow_config`）、付属の
+ * 標準ライブラリ `std_lib/` もそこから読む（`src/import_fs.rs` の `std_lib_home`・metafn_env_plan.md D-11）。
  * 拡張は `arrow_program.ts` が見つけたものを渡す。
  */
 export function setHostArrowDir(dir: string | null): void {
     arrowDir = dir;
-}
-
-/** 付属の標準ライブラリ `std_lib/` のあるディレクトリ（ホストの形）。null なら無い。 */
-let stdLibHome: string | null = null;
-
-/**
- * 付属の標準ライブラリの場所を決める（`frontend.ts` の `loadFrontend`）。
- *
- * CLI は `arrow.exe` の隣を見る。拡張には exe の場所が無いので、wasm は環境変数 `AR_STD_LIB` として尋ねる
- * （`src/import_fs.rs`・metafn_env_plan.md D-11）。本当の環境変数があれば、そちらを使う。
- * ⚠ wasm は最初の答えを使い続けるので、解析より前に呼ぶこと。
- */
-export function setStdLibHome(dir: string | null): void {
-    stdLibHome = dir;
 }
 
 /** Python の標準ライブラリと site-packages の場所（1 度だけ調べる）。 */
@@ -248,7 +235,7 @@ export function hostImports(memory: () => HostMemory): Record<string, (...args: 
          */
         host_env_path(ptr: number, len: number, list: number): number {
             const name = str(ptr, len);
-            const value = process.env[name] ?? (name === 'AR_STD_LIB' ? stdLibHome ?? undefined : undefined);
+            const value = process.env[name];
             if (value === undefined) return NOT_FOUND;
             const items = list ? value.split(path.delimiter) : [value];
             return putText(items.map(toWasmPath).join('\n'));

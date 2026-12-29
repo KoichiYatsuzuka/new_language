@@ -26,7 +26,6 @@ $contentTypes = @'
   <Default Extension="svg"          ContentType="image/svg+xml"/>
   <Default Extension="wasm"         ContentType="application/wasm"/>
   <Default Extension="txt"          ContentType="text/plain"/>
-  <Default Extension="ar"           ContentType="text/plain"/>
 </Types>
 '@
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
@@ -144,18 +143,7 @@ Write-Host ("Bundled arrow_frontend.wasm ({0} KB)" -f [Math]::Round((Get-Item $w
 #   （pandas_import_plan.md の 1-6）
 Copy-Item "$root\..\stubs\generated\LICENSE-typeshed.txt" "$tmp\extension\LICENSE-typeshed.txt"
 
-# 付属の標準ライブラリ（`from std_lib.class_tools import ..`）。拡張はここから読む（metafn_env_plan.md D-11）。版は arrow.exe の隣に置く
-# もの（release.ps1）と同じ。コンパイルした結果（.arc / .ars）は入れない。
-$stdLib = (Resolve-Path -LiteralPath (Join-Path $root "..\std_lib")).Path
-$modules = @(Get-ChildItem -LiteralPath $stdLib -Recurse -File -Filter *.ar | Where-Object { $_.Extension -eq '.ar' })
-if ($modules.Count -eq 0) { throw "no .ar file in $stdLib" }
-foreach ($f in $modules) {
-    $to = Join-Path "$tmp\extension\std_lib" $f.FullName.Substring($stdLib.Length + 1)
-    New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
-    Copy-Item -LiteralPath $f.FullName $to
-}
-Write-Host ("Bundled std_lib ({0} file(s))" -f $modules.Count)
-
+# ⚠ 付属の標準ライブラリ `std_lib/` は同梱しない。拡張は利用者の `arrow` のフォルダのものを読む（metafn_env_plan.md D-11）。
 # ⚠ builtins.ars はもう同梱しない。組み込み関数の宣言は wasm が埋め込んでいる
 #   （src/built_in_stab/builtins.ars・型検査器と同じ本文を `ar_builtins` で渡す）。
 Get-ChildItem "$root\icons\*.svg" | ForEach-Object {

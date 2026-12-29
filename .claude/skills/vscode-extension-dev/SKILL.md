@@ -43,9 +43,9 @@ Rust frontend and expose it through the analysis JSON.
 | File | Responsibility |
 |------|-----------------|
 | `extension.ts` | Entry point (`activate`): loads the wasm frontend + the built-in prelude (from the wasm), registers the seven providers and the Send-to-REPL command, schedules debounced diagnostics |
-| `arrow_program.ts` | Finds the user's `arrow` (setting `arrow.executablePath`, else PATH): the REPL runs it (`cargo run -- --repl` only for files inside the Arrow repository), and its folder's `ar_config.json` is the last one import resolution reads (`setHostArrowDir`) |
+| `arrow_program.ts` | Finds the user's `arrow` (setting `arrow.executablePath`, else PATH): the REPL runs it (`cargo run -- --repl` only for files inside the Arrow repository), and import resolution reads its folder's `ar_config.json` last and the standard library `std_lib/` next to it (`setHostArrowDir`, metafn_env_plan.md D-11). In this repository point the setting at `target/release/arrow.exe`: the `std_lib/` of the repository is then read, as the CLI does |
 | `frontend.ts` | Loads `arrow_frontend.wasm` and exposes `analyze(source, fsPath?) → JSON` and `invalidateModules()`. Owns the raw C ABI (`ar_alloc` / `ar_analyze_at` / `ar_result_ptr` / …) |
-| `wasm_host.ts` | The host functions the wasm imports (`arrow_host`: stat / read / read_dir / realpath / env_path / cwd / python_lib_dirs / path / take) and the path-form conversion. `setStdLibHome` answers `AR_STD_LIB` with the folder that holds the bundled `std_lib/` (the VSIX, or the repository in development). No `vscode` dependency — `crates/arrow-frontend/dump_diags.js` (the `compare_wasm_frontend` gate) drives the wasm through it too |
+| `wasm_host.ts` | The host functions the wasm imports (`arrow_host`: stat / read / read_dir / realpath / env_path / cwd / python_lib_dirs / path / take) and the path-form conversion. No `vscode` dependency — `crates/arrow-frontend/dump_diags.js` (the `compare_wasm_frontend` gate) drives the wasm through it too |
 | `wasm_providers.ts` | All seven providers, built on the analysis JSON: hover, inlay hints, semantic tokens, completion, signature help, go-to-definition, document symbols, diagnostics |
 | `analysis_store.ts` | The JSON types, the per-document analysis cache (`getAnalysis`), the built-in prelude (`loadPrelude`, text from `builtinsSource()`), the scope walk (`visibleSymbols` / `lookup`), token lookup, and the member tables per type (`membersOf`) |
 | `receiver_types.ts` | The type of the expression before a `.` (`receiverTypeAt`), narrowed types at a use (`narrowedTypeAt`) |
@@ -237,8 +237,7 @@ pwsh ./make-vsix.ps1   # or: powershell -File make-vsix.ps1
 4. Copies `package.json`, `language-configuration.json`, `out/*.js`, `out/arrow_frontend.wasm`,
    `syntaxes/*.json` and `icons/*.svg` into a staging folder (the built-in declarations are inside
    the wasm).
-   It also copies `std_lib/**/*.ar` to `extension/std_lib` (the bundled standard library, metafn_env_plan.md D-11); the extension
-   reads `from std_lib…` from there.
+   `std_lib/` is **not** packaged: the extension reads the one of the user's `arrow` (`arrow_program.ts`).
 5. Zips it into `arrow-<version>.vsix` at the `vscode-extension/` root.
 
 If you add a new runtime asset, add a `Copy-Item` line **and** a `<Default Extension=…>` entry in

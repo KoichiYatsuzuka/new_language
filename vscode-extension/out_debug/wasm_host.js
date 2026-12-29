@@ -25,7 +25,7 @@
  *   拡張の外から読み込み、**拡張と同じホスト**で wasm を動かして CLI と突き合わせる。
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.hostImports = exports.setStdLibHome = exports.setHostArrowDir = exports.setHostCwd = exports.displayPaths = exports.toHostPath = exports.toWasmPath = void 0;
+exports.hostImports = exports.setHostArrowDir = exports.setHostCwd = exports.displayPaths = exports.toHostPath = exports.toWasmPath = void 0;
 const child_process = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -100,26 +100,14 @@ exports.setHostCwd = setHostCwd;
 /** 利用者の `arrow` のフォルダ（ホストの形）。null なら無い。 */
 let arrowDir = null;
 /**
- * 利用者の `arrow` のフォルダを決める。CLI は、最後にそこの `ar_config.json` も見る（`src/ar_config.rs` の `arrow_config`）。
+ * 利用者の `arrow` のフォルダを決める。CLI と同じく、最後にそこの `ar_config.json` も見て（`src/ar_config.rs` の `arrow_config`）、付属の
+ * 標準ライブラリ `std_lib/` もそこから読む（`src/import_fs.rs` の `std_lib_home`・metafn_env_plan.md D-11）。
  * 拡張は `arrow_program.ts` が見つけたものを渡す。
  */
 function setHostArrowDir(dir) {
     arrowDir = dir;
 }
 exports.setHostArrowDir = setHostArrowDir;
-/** 付属の標準ライブラリ `std_lib/` のあるディレクトリ（ホストの形）。null なら無い。 */
-let stdLibHome = null;
-/**
- * 付属の標準ライブラリの場所を決める（`frontend.ts` の `loadFrontend`）。
- *
- * CLI は `arrow.exe` の隣を見る。拡張には exe の場所が無いので、wasm は環境変数 `AR_STD_LIB` として尋ねる
- * （`src/import_fs.rs`・metafn_env_plan.md D-11）。本当の環境変数があれば、そちらを使う。
- * ⚠ wasm は最初の答えを使い続けるので、解析より前に呼ぶこと。
- */
-function setStdLibHome(dir) {
-    stdLibHome = dir;
-}
-exports.setStdLibHome = setStdLibHome;
 /** Python の標準ライブラリと site-packages の場所（1 度だけ調べる）。 */
 let pythonDirs = null;
 /**
@@ -251,9 +239,8 @@ function hostImports(memory) {
          * 値が無ければ負。
          */
         host_env_path(ptr, len, list) {
-            var _a;
             const name = str(ptr, len);
-            const value = (_a = process.env[name]) !== null && _a !== void 0 ? _a : (name === 'AR_STD_LIB' ? stdLibHome !== null && stdLibHome !== void 0 ? stdLibHome : undefined : undefined);
+            const value = process.env[name];
             if (value === undefined)
                 return NOT_FOUND;
             const items = list ? value.split(path.delimiter) : [value];

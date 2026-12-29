@@ -43,6 +43,8 @@ const {loadFrontend,frontendLoadError,analyze}=require('./out_debug/frontend');
 const P=require('./out_debug/wasm_providers');
 
 if(!loadFrontend(__dirname)){ console.error('load failed:',frontendLoadError()); process.exit(1); }
+// このリポジトリでビルドした arrow を、利用者の arrow の代わりにする（std_lib/ はリポジトリのもの）
+require('./out_debug/wasm_host').setHostArrowDir(path.join(__dirname,'..','target','release'));
 
 // 組み込みスタブも activate() と同じように読む。
 // ⚠ ここが抜けていると、この掃引は**実際の拡張が決して見ない**「組み込みの無い世界」を

@@ -2,6 +2,7 @@
 //
 //   node dump_diags.js <arrow_frontend.wasm> <file.ar>                      # one file, JSON on stdout
 //   node dump_diags.js <arrow_frontend.wasm> --list <files.txt> --out <out.jsonl>
+//   ... --arrow-dir <dir>   # the folder of the user's arrow (its ar_config.json and std_lib/ are read, as the extension does)
 //
 // Used by scripts/compare_wasm_frontend.ps1. The one-file form prints JSON on stdout and nothing
 // else, so the caller can pipe it straight into ConvertFrom-Json.
@@ -24,10 +25,11 @@ const path = require('path');
 
 const argv = process.argv.slice(2);
 const wasmPath = argv[0];
-let arPath = null, listPath = null, outPath = null;
+let arPath = null, listPath = null, outPath = null, arrowDir = null;
 for (let i = 1; i < argv.length; i++) {
     if (argv[i] === '--list') { listPath = argv[++i]; }
     else if (argv[i] === '--out') { outPath = argv[++i]; }
+    else if (argv[i] === '--arrow-dir') { arrowDir = argv[++i]; }
     else if (arPath === null) { arPath = argv[i]; }
     else { arPath = undefined; }
 }
@@ -40,12 +42,13 @@ if (!wasmPath || arPath === undefined || (listPath === null) === (arPath === nul
 
 const ext = path.join(__dirname, '..', '..', 'vscode-extension', 'out');
 const { loadFrontend, frontendLoadError, analyze } = require(path.join(ext, 'frontend.js'));
-const { setHostCwd } = require(path.join(ext, 'wasm_host.js'));
+const { setHostArrowDir, setHostCwd } = require(path.join(ext, 'wasm_host.js'));
 
 if (!loadFrontend(path.dirname(ext), path.resolve(wasmPath))) {
     console.error(String(frontendLoadError()));
     process.exit(1);
 }
+setHostArrowDir(arrowDir);
 
 // Only what the gate reads. The full result also has `members` (the module/class member tables),
 // whose keys may differ only by case (class `Vec2`, module `vec2`); PowerShell 5.1's ConvertFrom-Json

@@ -35,7 +35,7 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "description": "Path of the arrow program that \"Send to REPL\" starts. When empty, arrow is looked for on PATH."
+          "description": "Path of the arrow program that \"Send to REPL\" starts. Its folder also gives the editor the standard library (std_lib) and the last ar_config.json. When empty, arrow is looked for on PATH."
         }
       }
     },

@@ -59,7 +59,7 @@ python -X utf8 scripts/release_published.py 1.0.2 --deploy ..\Arrow   # --downlo
 - Windows x86-64 の圧縮ファイルと、7 つの相手の部品を取り、`SHA256SUMS.txt` と照らし、配布先に触る前に `check_package.py` で確かめる（7 つの相手への `--target` を含む）。
 - `release.ps1` が置いた同じ版は `old/v<版>-local/` へ移す（違う版なら `old/v<版>/`）。途中で失敗したら元に戻す。`ar_config.json` は今のものを残し、ひな形にだけある節を足す。
 - 最後に `release_smoke.ps1` で、置いた場所で動くかを見る。最後の行は `RELEASE-PUBLISHED: ok`。
-- ⚠ 置けるのは 1.0.2 以降の版: 確かめが `arrow --version` を見る（1.0.1 までの `arrow` には無いので、確かめで止まり、配布先は変わらない）。
+- ⚠ 置けるのは 1.0.2 より後の版: 確かめが `std_lib/` を見る（1.0.2 までの圧縮ファイルには無いので、確かめで止まり、配布先は変わらない）。
 - `release.ps1` を走らせていない PC でも、配布先に前の版があれば使える。
 
 ## Linux・Windows AArch64・macOS 向け（この PC で作るとき）

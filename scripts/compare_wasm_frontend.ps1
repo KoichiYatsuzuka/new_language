@@ -196,14 +196,15 @@ $parseFailList = New-Object System.Collections.Generic.List[string]
 $skippedList = New-Object System.Collections.Generic.List[string]
 
 # --- wasm side: all files in one process (7-1), or one process per file (-PerFile) ------------
-# AR_STD_LIB: where std_lib/ is (arrow.exe looks next to itself; the wasm asks its host, src/import_fs.rs)
-$envv = @{ AR_STD_LIB = $repo }
+# The wasm gets the folder of the arrow.exe it is compared with: both read std_lib/ and the last ar_config.json from there.
+$arrowDir = Split-Path -Parent $exe
+$envv = @{}
 if ($node.Electron) { $envv.ELECTRON_RUN_AS_NODE = '1' }
 $wasmByFile = @{}
 $swWasm = [Diagnostics.Stopwatch]::StartNew()
 if ($PerFile) {
     foreach ($f in $files) {
-        $w = Invoke-Child $node.Exe ('"{0}" "{1}" "{2}"' -f $dump, $wasm, $f.FullName) $repo $envv
+        $w = Invoke-Child $node.Exe ('"{0}" "{1}" "{2}" --arrow-dir "{3}"' -f $dump, $wasm, $f.FullName, $arrowDir) $repo $envv
         if ($w.TimedOut) { $wasmByFile[$f.FullName] = [pscustomobject]@{ error = 'timed out' }; continue }
         try { $wasmByFile[$f.FullName] = ($w.Out | ConvertFrom-Json) }
         catch { $wasmByFile[$f.FullName] = [pscustomobject]@{ error = "bad JSON: $($w.Err.Trim())" } }
@@ -218,7 +219,7 @@ if ($PerFile) {
     # stops a hang).
     $saveTimeout = $TimeoutSec
     $TimeoutSec = [Math]::Max($TimeoutSec, $TimeoutSec * [Math]::Ceiling($files.Count / 10))
-    $w = Invoke-Child $node.Exe ('"{0}" "{1}" --list "{2}" --out "{3}"' -f $dump, $wasm, $listFile, $outFile) $repo $envv
+    $w = Invoke-Child $node.Exe ('"{0}" "{1}" --list "{2}" --out "{3}" --arrow-dir "{4}"' -f $dump, $wasm, $listFile, $outFile, $arrowDir) $repo $envv
     $TimeoutSec = $saveTimeout
     if ($w.TimedOut -or $w.Code -ne 0 -or -not (Test-Path $outFile)) {
         Write-Host ("WASM-RUN: FAILED (timed out: {0}, exit {1}) {2}" -f $w.TimedOut, $w.Code, $w.Err.Trim()) -ForegroundColor Red

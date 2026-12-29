@@ -29,7 +29,7 @@ PROGRAMS = {
     "linux": ["arrow", "arrow_launcher", "libarrow_runtime.so", "arrow_standalone", "libarrow_standalone_rt.a", "lib/start.o", "lib/libc.so"],
     "macos": ["arrow", "arrow_launcher", "libarrow_runtime.dylib", "arrow_standalone", "libarrow_standalone_rt.a"],
 }
-COMMON = ["ar_config.json", "INSTALL.md", "bridge/js_bridge.cjs", "third_party/LICENSE-arrow.txt", "third_party/THIRD_PARTY.txt"]
+COMMON = ["ar_config.json", "INSTALL.md", "bridge/js_bridge.cjs", "std_lib/class_tools/__init__.ar", "third_party/LICENSE-arrow.txt", "third_party/THIRD_PARTY.txt"]
 
 HELLO = """import helper
 fn add(let a: int, let b: int) -> int:
@@ -43,9 +43,16 @@ HELPER = """fn twice(let x: int) -> int:
 WRONG = """import helper
 let s: str = helper.twice(1)
 """
+# 付属の標準ライブラリ（arrow の隣から読む）
+LIBRARY = """from std_lib.class_tools import default_constructor
+!default_constructor
+class P:
+    let x: int
+print(P(3).x)
+"""
 VSIX_PROBE = """
 const path = require('path');
-const [ext, good, bad] = process.argv.slice(2);
+const [ext, good, bad, library] = process.argv.slice(2);
 const front = require(path.join(ext, 'out', 'frontend.js'));
 if (!front.loadFrontend(ext)) { console.log(front.frontendLoadError()); process.exit(1); }
 const count = (f) => {
@@ -53,7 +60,8 @@ const count = (f) => {
     return r.ok ? r.diagnostics.length : r.parseError;
 };
 const arrow = require(path.join(ext, 'out', 'arrow_program.js')).findArrow('');
-console.log(JSON.stringify([count(good), count(bad), arrow === null ? null : path.basename(path.dirname(arrow))]));
+require(path.join(ext, 'out', 'wasm_host.js')).setHostArrowDir(arrow === null ? null : path.dirname(arrow));
+console.log(JSON.stringify([count(good), count(bad), count(library), arrow === null ? null : path.basename(path.dirname(arrow))]));
 """
 
 
@@ -142,6 +150,7 @@ class Package:
         want = f"arrow {self.version} ({self.name.split('-', 2)[2]}, build "
         self.note("arrow --version", None if r.returncode == 0 and r.stdout.startswith(want) else f"exit {r.returncode}: {r.stdout!r}, wanted {want!r}")
         self.expect("run a script", self.run(["arrow", "hello.ar"], cwd), "6")
+        self.expect("import std_lib", self.run(["arrow", "library.ar"], self.project("library", {"library.ar": LIBRARY})), "3")
         block = "let x = 20\n##REPL_EXEC##\nimport helper\nprint(helper.twice(x + 1))\n##REPL_EXEC##\n"
         r = self.run(["arrow", "--repl"], cwd, stdin=block)
         self.note("REPL", None if r.returncode == 0 and "42" in r.stdout.split() else f"exit {r.returncode}: {r.stdout[-600:]!r} {r.stderr[-600:]!r}")
@@ -222,11 +231,12 @@ class Package:
         if not shutil.which("node"):
             self.skipped.append("the program of the VSIX (no Node.js)")
             return
-        cwd = self.project("vsix", {"hello.ar": HELLO, "helper.ar": HELPER, "wrong.ar": WRONG})
+        cwd = self.project("vsix", {"hello.ar": HELLO, "helper.ar": HELPER, "wrong.ar": WRONG, "library.ar": LIBRARY})
         probe = os.path.join(self.work, "probe.js")
         write(self.work, {"probe.js": VSIX_PROBE})
-        r = self.run(["node", probe, ext, os.path.join(cwd, "hello.ar"), os.path.join(cwd, "wrong.ar")], cwd, tools=["node"])
-        self.expect("the VSIX: errors in a file, and arrow on PATH", r, f'[0,1,"{self.name}"]')
+        files = [os.path.join(cwd, f) for f in ("hello.ar", "wrong.ar", "library.ar")]
+        r = self.run(["node", probe, ext, *files], cwd, tools=["node"])
+        self.expect("the VSIX: errors in a file, arrow on PATH and its std_lib", r, f'[0,1,0,"{self.name}"]')
 
 
 def main():

@@ -60,7 +60,7 @@ pub(crate) fn shown_name(baked: &str, module_file: &str) -> Option<String> {
         return Some(module_file.to_string());
     }
     if let Some(rel) = rel.strip_prefix(STD_LIB).and_then(|r| r.strip_prefix(':')) {
-        let home = crate::import_fs::std_lib_home().unwrap_or(Path::new(""));
+        let home = crate::import_fs::std_lib_home().unwrap_or_default();
         return Some(format!("{}.ar", module_path::normalize(&home.join(STD_LIB).join(rel)).display()));
     }
     let path = module_path::normalize(&module.parent().unwrap_or(Path::new("")).join(rel));

@@ -281,7 +281,7 @@ pub fn arrow_search_dirs(level: u32, module: &[String], base: PathBuf) -> Vec<Pa
     }
     let own = base.join(STD_LIB);
     let hidden = crate::import_fs::is_dir(&own) || ["ar", "arc"].iter().any(|e| crate::import_fs::exists(&own.with_extension(e)));
-    let home = crate::import_fs::std_lib_home().filter(|_| !hidden).map(Path::to_path_buf);
+    let home = crate::import_fs::std_lib_home().filter(|_| !hidden);
     std::iter::once(base).chain(home).collect()
 }
 
@@ -300,7 +300,7 @@ pub fn program_place(path: &Path, root: &Path) -> PathBuf {
 
 /// `path` が付属の標準ライブラリのファイルなら、`std_lib/` から書いた位置（[`in_std_lib`]）。
 pub fn std_lib_file<'a>(path: &'a Path, root: &Path) -> Option<&'a Path> {
-    crate::import_fs::std_lib_home().and_then(|home| in_std_lib(path, root, home))
+    crate::import_fs::std_lib_home().and_then(|home| in_std_lib(path, root, &home))
 }
 
 /// パスを**字句的に**正規化する（`.` を消し、`..` を手前の部分と打ち消す）。fs は引かない。

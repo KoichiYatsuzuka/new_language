@@ -12,7 +12,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { hostImports, setStdLibHome, toWasmPath } from './wasm_host';
+import { hostImports, toWasmPath } from './wasm_host';
 
 // `WebAssembly` の型は `lib: ["ES2020"]` には含まれず、`"DOM"` を足すと Node に
 // 存在しないブラウザ API まで型が通ってしまう。実際に使う 3 つだけをここで宣言する。
@@ -71,8 +71,8 @@ let loadError: string | null = null;
  * `WebAssembly.instantiate` ではなく同期版の `Module` + `Instance` を使う。
  * 425 KB のコンパイルは実測 1〜2 ms で、activate を非同期にする価値が無いため。
  *
- * wasm には import 先を読むためのホスト関数（`wasm_host.ts`）を渡す。付属の標準ライブラリ `std_lib/` は、拡張の中（VSIX に同じ版が
- * 入っている）か、開発中はリポジトリのものを読む（metafn_env_plan.md D-11）。
+ * wasm には import 先を読むためのホスト関数（`wasm_host.ts`）を渡す。付属の標準ライブラリ `std_lib/` は VSIX に入れず、利用者の `arrow` の
+ * フォルダのものを読む（`setHostArrowDir`・metafn_env_plan.md D-11）。
  *
  * @param extensionPath 拡張のルートディレクトリ（`context.extensionPath`）
  * @param wasmPath 読む wasm を直接指定する（`compare_wasm_frontend.ps1` が使う）。省略時は探す
@@ -81,7 +81,6 @@ let loadError: string | null = null;
 export function loadFrontend(extensionPath: string, wasmPath?: string): boolean {
     if (exports_) return true;
     if (loadError) return false;
-    setStdLibHome([extensionPath, path.join(extensionPath, '..')].find(d => fs.existsSync(path.join(d, 'std_lib'))) ?? null);
     const candidates = wasmPath ? [wasmPath] : [
         // 配布形態: VSIX に同梱されたもの。
         path.join(extensionPath, 'out', 'arrow_frontend.wasm'),

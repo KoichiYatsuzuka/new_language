@@ -27,6 +27,7 @@ const fs = require("fs");
 const path = require("path");
 const frontend_1 = require("./frontend");
 const wasm_providers_1 = require("./wasm_providers");
+const wasm_host_1 = require("./wasm_host");
 // ── ANSI helpers ──────────────────────────────────────────────────────────────
 const A = {
     reset: '\x1b[0m',
@@ -183,6 +184,8 @@ function main() {
         console.error('build it with: cd crates/arrow-frontend && cargo build --release --target wasm32-unknown-unknown');
         process.exit(1);
     }
+    // The arrow built in this repository stands for the user's one (its std_lib/ is the repository's).
+    (0, wasm_host_1.setHostArrowDir)(path.join(extensionRoot, '..', 'target', 'release'));
     // Load the builtin stubs, exactly as activate() does.
     //
     // This was imported but never called, so every run exercised a prelude-less world
