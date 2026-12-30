@@ -1,0 +1,7 @@
+# metafn_at_in_function_error.ar — 関数の中の宣言には、メタ関数の装飾子を付けられない（metafn_syntax_plan.md 2-4）。
+# expect-file: expand MetaError "`@checked` is written inside function 'outer' — a metafunction can decorate only a declaration at the top level"
+fn outer(let n: int) -> int:
+    @checked
+    fn inner(let x: int) {x > 0} -> int:
+        return x
+    return inner(1)

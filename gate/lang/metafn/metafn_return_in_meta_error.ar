@@ -1,0 +1,9 @@
+# 値の `return` は `pre` の中だけに書ける（metafn_syntax_plan.md D-3）。`meta` の戻り値は、注釈を省いても `None`
+meta with_annotation(m: meta_function) -> None:
+    return m.code()   # expect: static ReturnTypeMismatch
+
+meta without_annotation(m: meta_function):
+    return m.code()   # expect: static ReturnTypeMismatch
+
+pre value(m: meta_function) -> Code:
+    return m.code()

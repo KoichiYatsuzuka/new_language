@@ -12,7 +12,7 @@
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_code_nested_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
-exprconst fn nested() -> Code:
+pre nested() -> Code:
     let outer = code:
         let inner = code:   # expect: parse - "`code:` blocks cannot be nested (the inner block would be em"
             print("inner")

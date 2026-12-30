@@ -1,26 +1,26 @@
 # 途中までの断片は誤りにしない（計画の 2-6）。どれも呼ばれない
-exprconst !fn header(m: meta_function) -> None:
+meta header(m: meta_function) -> None:
     let head = code:
         fn <! m.name + "_x" !>(let a: int) -> int:
     let body = code:
         return a
     quote head + body.indent()
 
-exprconst fn listed(m: meta_function) -> Code:
+pre listed(m: meta_function) -> Code:
     mut out = code:
     for p in m.params:
         out = code:
             <! out !>, let <! p.name !>: <! p.type !>
     return out
 
-exprconst !fn half_if(flag: bool) -> None:
+meta half_if(flag: bool) -> None:
     let head = code:
         if <! flag !>:
     let body = code:
         print("inside")
     quote head + body.indent()
 
-exprconst !fn members(m: meta_member) -> None:
+meta members(m: meta_member) -> None:
     quote m.code() + code:
         mut hits: int
         fn count(self) -> int:

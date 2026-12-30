@@ -29,7 +29,7 @@ CRLF のソースの `"""a<改行>b"""` が `'a\r\nb'`、単独の `\r` のソ�
 | import | `import` `from` `as` |
 | 演算子 | `and` `or` `not` `in` `is`（`not in` / `is not` は 2 語で 1 つ） `mustbe` |
 | 並行処理・イベント | `async` `on` `once` `off` |
-| メタ関数 | `exprconst` `code` `quote` |
+| メタ関数 | `code` `quote` |
 | デバッガ | `break_point` |
 | 値 | `True` `False` `None` `Self` |
 | 予約だけで、書くと `ParseError` | `assert` `await` `del` `global` `lambda` `nonlocal` `template` `with` `yield from` |
@@ -45,12 +45,13 @@ CRLF のソースの `"""a<改行>b"""` が `'a\r\nb'`、単独の `\r` のソ�
 &   |   ^   ~   <<  >>
 &=  |=  ^=  <<= >>=
 =   ::  ->  <-  =>
-!   <!  !>          （メタ関数・14_metafunctions.md）
+<!  !>              （メタ関数・14_metafunctions.md）
 <|  |>              （値テンプレート・15_dependent_types.md）
 ```
 
 - `@` はデコレータにだけ使います（行列積の `@` / `@=` は無い）。`:=` も字句としては読みますが、式には書けません。
-- 前置の `^` はメタ情報の演算子（メタ関数の中と、メタ関数への実引数だけ）、中置の `^` は XOR です。
+- メタ関数の `meta` / `pre` / `reflect`（[14_metafunctions.md](14_metafunctions.md)）と、`tag` / `by` / `assume`
+  （[15_dependent_types.md](15_dependent_types.md)）は予約語ではなく、決まった並びで書いたときだけ構文の語になります。
 
 ---
 

@@ -1,5 +1,5 @@
 # 続きをどうつないでも正しくならない `code:` の断片（計画の 2-6）。メタ関数は呼ばれない
-exprconst !fn never_called(m: meta_class) -> None:
+meta never_called(m: meta_class) -> None:
     quote code:
         let a = 1
         let = 3                       # wants: any

@@ -1,6 +1,6 @@
-// meta_expand/walk.rs — 文の列を前から順に歩き、メタ関数の定義・配置呼び出し・`!装飾子` を展開する。
+// meta_expand/walk.rs — 文の列を前から順に歩き、メタ関数の定義・配置呼び出し・`@装飾子` を展開する。
 
-use super::{apply, modules, monomorph, ordinary, render_trail, Context, Expander, Frame, Stage, Value, MAX_TRAIL, STEP_BUDGET};
+use super::{apply, modules, monomorph, ordinary, render_trail, split, Context, Expander, Frame, Stage, Value, MAX_TRAIL, STEP_BUDGET};
 use crate::ast::{CallArg, Expr, Stmt};
 use crate::parser::classes;
 use crate::token::Span;
@@ -25,7 +25,7 @@ fn reject_leftover_body_calls(body: &[Stmt], type_name: &str) -> Result<(), Stri
             };
             return Err(format!(
                 "MetaError: unexpected statement in the body of '{type_name}': `{callee}(..)` is not a placing metafunction \
-                 (only a call to a metafunction declared with `exprconst !fn` may be written as a statement in a class body)"
+                 (only a call to a metafunction declared with `meta` may be written as a statement in a class body)"
             ));
         }
     }
@@ -37,7 +37,7 @@ fn bind_const(ex: &mut Expander, name: &str, init: &Expr) -> bool {
     // ⚠ `exec` には渡せない。最上位の文は VM 経由で走る決まりなので、
     //   `Stmt::Const` を `exec` へ渡すと `VmForceError` になる（実測）。
     //   ⇒ 初期化子だけ評価して、VM と同じ経路で束縛する。
-    // ⚠⚠ **メタ関数（やそれが返したクロージャ）に束縛した `const` は展開時専用**
+    // ⚠⚠ **メタ関数に束縛した `const` は展開時専用**
     //   （タスク 4-8）。メタ関数は展開後の AST から消えるので、`const` を残すと
     //   実行時に**もう存在しない名前を読んで `NameError`** になる（実測）。
     //   ⇒ メタ関数の定義と同じく、実行時の AST から消す。
@@ -207,16 +207,21 @@ pub(super) fn expand_stmts(
             ));
         }
 
-        // ⚠⚠ **分岐の前に登録する。** `^` はここから引く（タスク 4-0）。
+        // `fn` と `class` の `@` を、メタ関数のものと実行時のものに分ける
+        if ex.has_metafns {
+            stmt = split::split(ex, stmt).map_err(|e| e + &render_trail(&here))?;
+        }
+
+        // ⚠⚠ **分岐の前に登録する。** `reflect(..)` はここから引く（タスク 4-0）。
         //   前から順に入れるので、メタ関数は自分より前の宣言しか見られない（§1.7）。
         //   ⚠ **自分自身は含めない**ようにここで入れる —— 登録してから展開すると、
         //     その宣言を装飾している最中の装飾子が「展開前の自分」を見てしまう。
-        // ⚠⚠ **メタ関数の無いプログラムでは登録しない。** `^` を評価する場面が無いのに、
+        // ⚠⚠ **メタ関数の無いプログラムでは登録しない。** `reflect(..)` を評価する場面が無いのに、
         //   以前は全プログラムで最上位の宣言を**全部複製して**いた（4-0 で入った無駄・3-9）。
         let out_len_before = out.len();
 
         // ⚠⚠ **テンプレートの具体化はこの文より前に置く**（インライン単相化・タスク 2-8）。
-        //   `^Box[int]` や `Box[int](..)` を含む配置呼び出しは、展開の途中で具体化を参照する
+        //   `reflect(Box[int])` や `Box[int](..)` を含む配置呼び出しは、展開の途中で具体化を参照する
         //   ので、文を処理する**前**に作っておく。置いたコードの中の具体化も、その文が
         //   ここへ来たときに拾われる（反復は要らない）。
         if ctx == Context::TopLevel {
@@ -224,7 +229,7 @@ pub(super) fn expand_stmts(
             let before_inst = out.len();
             monomorph::prepare(&mut ex.mono, &mut stmt, &mut out)
                 .map_err(|e| e + &render_trail(&here))?;
-            // 置いた具体化も `^Box[int]` で引けるようにする。
+            // 置いた具体化も `reflect(Box[int])` で引けるようにする。
             if ex.has_metafns {
                 for i in before_inst..out.len() {
                     register_decl(ex, &out[i]);
@@ -269,12 +274,12 @@ pub(super) fn expand_stmts(
                 }
             }
 
-            // `!装飾子` 付きの宣言 → 装飾子が返した中身で置き換える。
+            // `@装飾子` 付きの宣言 → 装飾子が返した中身で置き換える。
             Stmt::MetaDecorated { decorators, spans, target, section: _ } => {
                 let placed = if ctx == Context::TypeBody {
                     added.decorated(ex, decorators, spans, *target, &here)?
                 } else {
-                    // ⚠ 位置は `!` のもの（`Expr::Ident` は `Span` を持たないので AST 側に控えてある・3-9）。
+                    // ⚠ 位置は `@` のもの（`Expr::Ident` は `Span` を持たないので AST 側に控えてある・3-9）。
                     apply::apply_decorators(ex, decorators, spans, *target, ctx, &here)?
                 };
                 for s in placed.into_iter().rev() {
@@ -360,12 +365,12 @@ pub(super) fn expand_stmts(
 
 /// 展開時に見える宣言として登録する（タスク 4-0）。
 ///
-/// ⚠⚠ **メタ情報の対象にならない種類も入れる**（タスク 3-9）。`^` が引けなかったときに
+/// ⚠⚠ **メタ情報の対象にならない種類も入れる**（タスク 3-9）。`reflect(..)` が引けなかったときに
 /// 「まだ宣言されていない」と「宣言はあるがメタ情報を持たない種類」を言い分けるため
 /// （`Interpreter::meta_lookup_error`）。以前は対象の種類だけを入れていたので、
-/// `^メタ関数名` が**「前に何も宣言されていない」と誤報された**（実測）。
+/// `reflect(メタ関数名)` が**「前に何も宣言されていない」と誤報された**（実測）。
 /// 値を作るかどうかは `MetaValue::kind_of` が引くときに決める。
-/// ⚠ `!装飾子` に包まれた宣言は**中身**を登録する（包みには名前が無い）。
+/// ⚠ `@装飾子` に包まれた宣言は**中身**を登録する（包みには名前が無い）。
 fn register_decl(ex: &mut Expander, stmt: &Stmt) {
     use crate::interpreter::value::MetaDecl;
     let inner = match stmt {
@@ -399,7 +404,7 @@ fn register_reshaped(ex: &mut Expander, out: &[Stmt], ctx: Context) {
     }
 }
 
-/// `^` を当てられない宣言の呼び名（タスク 3-9）。
+/// `reflect(..)` を当てられない宣言の呼び名（タスク 3-9）。
 ///
 /// ⚠ **何を取り違えたのかまで言う。** 「使えません」だけだと、名前を間違えたのか
 /// 対象の種類を間違えたのかが分からない。

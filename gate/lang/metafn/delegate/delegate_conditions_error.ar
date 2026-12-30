@@ -9,7 +9,7 @@ class Row:
         return i
 
 class Holder:
-    !delegate
+    @delegate
     let row: Row
 
 let h = Holder(Row(1))

@@ -471,7 +471,7 @@ impl Parser {
                 while *self.current() != Token::RBracket && *self.current() != Token::Eof {
                     let prefix = self.parse_mut_or_let();
                     let auto = format!("param{auto_idx}");
-                    // この関数が返した綴り（`^` の `.type` を差し込んだもの）には、自動で付けた名前がある
+                    // この関数が返した綴り（`reflect(..)` の `.type` を差し込んだもの）には、自動で付けた名前がある
                     if matches!(self.current(), Token::Ident(n) if *n == auto) && *self.peek1() == Token::Colon {
                         self.advance();
                         self.advance();
@@ -640,7 +640,7 @@ pub(super) fn tokens_of(src: &str, name: &'static str) -> Vec<crate::token::Span
 
 /// 型の文字列を、パーサが型注釈に付ける**正規の綴り**にする（D23・タスク 4-2）。
 ///
-/// ⚠ 型の値（`^` の `.type`・`list[t]` の合成）の比較は綴りで行うので、同じ型が同じ綴りに
+/// ⚠ 型の値（`reflect(..)` の `.type`・`list[t]` の合成）の比較は綴りで行うので、同じ型が同じ綴りに
 ///   ならないと `==` が食い違う（型注釈は `dict[str,int]`、素朴に組むと `dict[str, int]`）。
 ///   ⇒ 型注釈と同じくこのパーサに通して揃える。読めなければ `Err`。
 pub(crate) fn canonical_type_text(text: &str) -> Result<String, String> {

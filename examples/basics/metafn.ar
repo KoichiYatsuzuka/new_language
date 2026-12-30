@@ -2,11 +2,11 @@
 #
 # メタ関数は**実行前に展開されて AST から消える**。残るのは置かれたコードだけ。
 #
-#   exprconst fn  名前(...) -> Code:   純粋メタ関数。`return` で `Code` を返す。
-#   exprconst !fn 名前(...) -> None:   配置メタ関数。`quote` で呼び出し位置へ置く。
+#   pre  名前(...) -> Code:   純粋メタ関数。`return` で `Code` を返す。
+#   meta 名前(...) -> None:   配置メタ関数。`quote` で呼び出し位置へ置く。
 #   code:                              `Code` を作るブロック（中身は字句のまま持つ）。
 #   <! 式 !>                           展開時の値をトークンへ変換して差し込む。
-#   !装飾子名                          宣言に適用する。対象が第一引数として渡る。
+#   @装飾子名                          宣言に適用する。対象が第一引数として渡る。
 #
 # ⚠ 展開は**ファイル先頭から逐次**（設計書 §1.7）。メタ関数は**自分より前に宣言された
 #   ものだけ**を見られる。繰り返し（不動点）はしない。
@@ -14,7 +14,7 @@
 print("=== 配置メタ関数 ===")
 
 # `quote` は関数を抜ける（§1.3）。置かれるのは `code:` の中身。
-exprconst !fn greet() -> None:
+meta greet() -> None:
     quote code:
         print("hello from a metafunction")
 
@@ -28,13 +28,13 @@ fn loud() -> str:
 # ⚠ `code:` の中身は字句のまま持つ。⇒ 未完の断片でも作れる（どう続けても正しくならない行は静的なエラー）。
 #   組み立て終わったものを `quote` が一度だけパースする。
 # ⚠ スプライスした `str` は**識別子**になる（§1.4）。ここでは呼ぶ関数の名前を差し込む。
-exprconst fn call_of(fn_name: str) -> Code:
+pre call_of(fn_name: str) -> Code:
     let frag = code:
         print(<! fn_name !>())
     return frag
 
 # 配置メタ関数は純粋メタ関数の結果をそのまま置ける。
-exprconst !fn say_via(fn_name: str) -> None:
+meta say_via(fn_name: str) -> None:
     quote call_of(fn_name)
 
 say_via("loud")
@@ -42,7 +42,7 @@ say_via("loud")
 print("=== スプライス <! !> ===")
 
 # ⚠ `str` は**識別子**になる（文字列リテラルではない）。名前を組み立てて差し込むのが主用途。
-exprconst !fn bind(name: str, value: int) -> None:
+meta bind(name: str, value: int) -> None:
     quote code:
         let <! name !> = <! value !>
 
@@ -55,7 +55,7 @@ print("=== 展開時の分岐（const）===")
 #   実行時の `let` / `mut` は読めない。失敗例は `metafn_runtime_value_error.ar`。
 const VERBOSE = True
 
-exprconst !fn log_if_verbose() -> None:
+meta log_if_verbose() -> None:
     if VERBOSE:
         quote code:
             print("verbose build")
@@ -70,7 +70,7 @@ print("=== 同じメタ関数を 2 回呼ぶ（gensym）===")
 #   `let tmp = 1` をそのまま置くと 2 回目で「既に宣言されている」になる。
 # ⇒ `gensym("tmp")` が `tmp__1` / `tmp__2` … を返す。
 # ⚠ `gensym` は**展開時だけの道具**。実行時に呼んでも未定義。
-exprconst !fn make_slot(value: int) -> None:
+meta make_slot(value: int) -> None:
     quote code:
         let <! gensym("slot") !> = <! value !>
 
@@ -81,7 +81,7 @@ print("two slots placed without a name clash")
 print("=== 空の Code は何も置かない ===")
 
 # `code:` の直後にインデントが無ければ空。何も出さずに抜けるときに使う（§1.2 の B-2）。
-exprconst !fn place_nothing() -> None:
+meta place_nothing() -> None:
     let empty = code:
     quote empty
 
@@ -91,13 +91,13 @@ print("nothing was placed above")
 print("=== 装飾子 ===")
 
 # ⚠ 対象が**第一引数**として渡る。ここでは対象を捨てて別の宣言に差し替えている。
-# ⚠ `@` は実行時クロージャ装飾子として据え置き。別物なので混ぜない。
-exprconst !fn replace_with_greeting(target: meta_function) -> None:
+# ⚠ 実行時の装飾子（`fn` を受け取って `fn` を返す関数）も同じ `@` で書く。両方を付けるときは、メタ関数の装飾子を上に書く。
+meta replace_with_greeting(target: meta_function) -> None:
     quote code:
         fn decorated() -> str:
             return "produced by a decorator"
 
-!replace_with_greeting
+@replace_with_greeting
 fn original() -> str:
     return "this declaration is replaced"
 
@@ -109,36 +109,36 @@ print("=== クラス本体への配置 ===")
 #   同じ `Code` でも置き先で読み方が変わる。
 # ⚠ 自動 `__init__` の生成は**展開後**に走る（タスク 2-4）。⇒ 装飾子が足した
 #   フィールドがちゃんと引数に入る。パース時に生成していた頃は入らなかった。
-exprconst !fn add_counter(target: meta_member) -> None:
+meta add_counter(target: meta_member) -> None:
     quote code:
         mut hits: int
 
 class Page:
     mut title: str
-    !add_counter
+    @add_counter
     mut placeholder: int
 
 mut page = Page("top", 0)
 print(page.title)                   # top
 print(page.hits)                    # 0
 
-print("=== メタ情報演算子 ^ ===")
+print("=== メタ情報 reflect(..) ===")
 
-# ⚠ `^対象` は対象のメタ情報を返す（設計書 §1.5）。
+# ⚠ `reflect(対象)` は対象のメタ情報を返す（設計書 §1.5）。
 #   返る型は対象によって変わる――クラスなら `meta_class`、関数なら `meta_function`。
-# ⚠ **前方のみ参照**（§1.7）。自分より後ろの宣言には `^` を当てられない。
+# ⚠ **前方のみ参照**（§1.7）。自分より後ろの宣言には `reflect(..)` を当てられない。
 # ⚠ 装飾子の第一引数も同じメタ情報。
 class Marker:
     mut id: int
 
 # ⚠ スプライスは**トークン単位**。`<! x !>_kind` は連結されず 2 トークンになる。
 #   ⇒ 名前は**メタ関数の中で組み立ててから**差し込む。
-exprconst !fn bind_named(m: meta_class) -> None:
+meta bind_named(m: meta_class) -> None:
     let slot = m.name + "_kind"
     quote code:
         let <! slot !> = 1
 
-bind_named(^Marker)
+bind_named(reflect(Marker))
 print(Marker_kind)                  # 1
 
 # ⚠ 射影（`.fields` / `.methods` / `.params` …）は宣言そのものから引く。
@@ -149,14 +149,14 @@ class Tagged:
     mut id: int
     mut label: str
 
-exprconst !fn bind_first_field(m: meta_class) -> None:
+meta bind_first_field(m: meta_class) -> None:
     if m.has_field("label"):
         let first = m.fields[0].name + "_seen"
         quote code:
             let <! first !> = 1
     quote code:
 
-bind_first_field(^Tagged)
+bind_first_field(reflect(Tagged))
 print(id_seen)                      # 1
 
 # ⚠ **注釈の無い変数でも `.type` が答えを持つ**（展開時型推論・タスク 4-4）。
@@ -164,21 +164,22 @@ print(id_seen)                      # 1
 # ⚠ 推論できなければエラー（`unknown` のような文字列を型名として返さない）。
 let seed = 7
 
-exprconst !fn twin_of(m: meta_instance) -> None:
+meta twin_of(m: meta_instance) -> None:
     let t = m.type
     quote code:
         let twin: <! t !> = 0
 
-twin_of(^seed)
+twin_of(reflect(seed))
 print(twin)                         # 0（`int` として宣言されている）
 
 # 列の要素も種別ごとの型を持ち、注釈と `is` に書ける（`.params` の要素は `meta_param`）。
 fn area(let w: int, let h: int = 1) -> int:
     return w * h
 
-exprconst !fn count_optional(m: meta_function) -> None:
-    fn optional(let p: meta_param) -> bool:
-        return p.has_default
+pre optional(let p: meta_param) -> bool:
+    return p.has_default
+
+meta count_optional(m: meta_function) -> None:
     mut n = 0
     for p in m.params:
         if optional(p):
@@ -186,7 +187,7 @@ exprconst !fn count_optional(m: meta_function) -> None:
     quote code:
         let optional_args = <! n !>
 
-count_optional(^area)
+count_optional(reflect(area))
 print(optional_args)                # 1
 
 print("=== 元のコード .code() / .declared_at ===")
@@ -194,10 +195,10 @@ print("=== 元のコード .code() / .declared_at ===")
 # ⚠ `.code()` は宣言の**元のコードを本体ごと**返す（設計書 §1.5）。
 #   装飾子が「元の関数を保ったまま置き直す」のに使う。
 # ⚠ 合成された宣言（自動 `__init__` など）には元のコードが無いのでエラー。
-exprconst !fn keep_as_is(m: meta_function) -> None:
+meta keep_as_is(m: meta_function) -> None:
     quote m.code()
 
-!keep_as_is
+@keep_as_is
 fn triple(x: int) -> int:
     let y = x * 3
     return y
@@ -211,7 +212,7 @@ print("=== 関数を包む装飾子（Code の演算）===")
 # ⚠ `Code` の演算（設計書 §1.2）: `+`（連結）/ `.indent()` / `.dedent()` / 1 行ずつの反復。
 #   `.indent()` はメソッド形なので `+` より強く結合する。
 # ⚠ 0 未満になる行が生じる `.dedent()` はエラー。
-exprconst !fn logged(m: meta_function) -> None:
+meta logged(m: meta_function) -> None:
     let impl_name = m.name + "_impl"
     # 元の本体（1 行目の `fn ...:` 以外）を取り出す
     mut first = True
@@ -229,54 +230,50 @@ exprconst !fn logged(m: meta_function) -> None:
             return <! impl_name !>(x)
     quote head + rest + wrapper
 
-!logged
+@logged
 fn double(x: int) -> int:
     let y = x * 2
     return y
 
 print(double(21))                   # calling the wrapped function / 42
 
-print("=== 引数を取る装飾子（装飾子ファクトリ）===")
+print("=== 引数を取る装飾子 ===")
 
-# ⚠ `!repeat(3)` は `repeat(3)` を展開時に評価し、返ってきたクロージャを対象に適用する
-#   （Python の `@repeat(3)` と同じ形・設計書 §1.6「装飾子にはクロージャも書ける」）。
-# ⚠ クロージャの中の `quote` はそのクロージャを抜ける。ファクトリは既に返っているので、
-#   それ以外の意味は取りようがない。
+# ⚠ `@repeat(3)` は、対象を 1 つ目の引数に、書いた引数をその後に渡す（`repeat(m, 3)`）。
+#   Python の `@repeat(3)` と違い、関数を返す関数は書かない。
 # ⚠ メタ関数を `const` に束縛して装飾子に使うこともできる（その `const` は展開後に消える）。
-exprconst fn repeat(times: int):
-    fn deco(m: meta_function) -> None:
-        let impl_name = m.name + "_once"
-        mut first = True
-        mut rest = code:
-        for line in m.code():
-            if first:
-                first = False
-            else:
-                rest = rest + line
-        let head = code:
-            fn <! impl_name !>() -> None:
-        let wrapper = code:
-            fn <! m.name !>() -> None:
-                for i in range(<! times !>):
-                    <! impl_name !>()
-        quote head + rest + wrapper
-    return deco
+meta repeat(m: meta_function, times: int) -> None:
+    let impl_name = m.name + "_once"
+    mut first = True
+    mut rest = code:
+    for line in m.code():
+        if first:
+            first = False
+        else:
+            rest = rest + line
+    let head = code:
+        fn <! impl_name !>() -> None:
+    let wrapper = code:
+        fn <! m.name !>() -> None:
+            for i in range(<! times !>):
+                <! impl_name !>()
+    quote head + rest + wrapper
 
-!repeat(3)
+@repeat(3)
 fn cheer() -> None:
     print("hooray")
 
 cheer()                             # hooray × 3
 
-print("=== 入れ子関数の quote ===")
+print("=== 部品を純粋メタ関数に分ける ===")
 
-# ⚠ `quote` は**最も内側の関数を抜ける**（設計書 §1.3・2026-09-25 確定）。
-#   メタ関数の中の入れ子関数で `quote` すると、その入れ子関数が `Code` を返すだけ。
-#   外側のメタ関数は受け取った `Code` を組み合わせて、自分で `quote` する。
-exprconst !fn two_lines() -> None:
-    fn line_of(n: int) -> Code:
-        quote code:
-            print(<! n !>)
+# ⚠ メタ関数の中では関数を定義できない。繰り返す部品は、`Code` を返す純粋メタ関数に分ける。
+#   配置メタ関数は受け取った `Code` を組み合わせて、自分で `quote` する。
+pre line_of(n: int) -> Code:
+    return code:
+        print(<! n !>)
+
+meta two_lines() -> None:
     let first = line_of(1)
     quote first + line_of(2)
 
@@ -285,14 +282,10 @@ two_lines()                         # 1 / 2
 print("=== 展開されないもの ===")
 
 # 呼ばれなかったメタ関数は**登録されるだけで AST から消える**。
-#   本体は一度も走らない（下の `^Marker` も評価されない）。
-# ⚠ 入れ子関数の中にも `code:` と `^` を書ける（`syntax_cov` の NESTED-GAP を塞ぐために置いてある）。
-exprconst fn describe() -> Code:
-    fn inner() -> Code:
-        let kind = ^Marker
-        let frag = code:
-            print("inner")
-        return frag
-    return inner()
+#   本体は一度も走らない（下の `reflect(Marker)` も評価されない）。
+pre describe() -> Code:
+    let kind = reflect(Marker)
+    return code:
+        print("never placed")
 
 print("done")

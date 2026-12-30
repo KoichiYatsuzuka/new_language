@@ -20,7 +20,7 @@
 #              in a class body)
 #     at ...metafn_ordinary_call_error.ar:28:13
 
-exprconst !fn log_call() -> None:
+meta log_call() -> None:
     quote code:
         print("called")
 

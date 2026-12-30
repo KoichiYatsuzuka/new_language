@@ -1,10 +1,10 @@
-# Python のクラスにも、Arrow のクラスと同じに `^` と `!delegate` を使う（metafn_env_plan.md 8-5・2026-12-29）
+# Python のクラスにも、Arrow のクラスと同じに `reflect(..)` と `@delegate` を使う（metafn_env_plan.md 8-5・2026-12-29）
 from ..lib.check import check_eq
 from std_lib.class_tools import delegate
 import[py] .test_modules.py_metafn_zoo as z
 from .test_modules.py_metafn_zoo import[py] Dog
 
-exprconst !fn look(m: meta_class, label: str) -> None:
+meta look(m: meta_class, label: str) -> None:
     mut out = m.name + " " + ",".join([f.name for f in m.fields])
     for f in m.methods:
         if f.name != "__init__":
@@ -12,8 +12,8 @@ exprconst !fn look(m: meta_class, label: str) -> None:
     quote code:
         const <! label !> = <! literal(out) !>
 
-look(^z.Dog, "A")
-look(^Dog, "B")
+look(reflect(z.Dog), "A")
+look(reflect(Dog), "B")
 check_eq(A, "Dog name,tag tagged/t make/ names/", "a class through its module")
 check_eq(B, A, "a class bound by `from .. import[py]`")
 
@@ -21,17 +21,17 @@ check_eq(B, A, "a class bound by `from .. import[py]`")
 class Tag:
     let other: str
 
-exprconst !fn tagger(m: meta_class) -> None:
+meta tagger(m: meta_class) -> None:
     quote code:
         fn tag_number(let n: int) -> int:
             mut t: <! m.ref !> = <! m.ref !>(n)
             return t.n
 
-tagger(^z.Tag)
+tagger(reflect(z.Tag))
 check_eq(tag_number(3), 3, "`.ref` of a Python class")
 
 class Owner:
-    !delegate
+    @delegate
     mut dog: z.Dog
 
 mut o = Owner(Dog("a"))

@@ -1,0 +1,57 @@
+# `meta` は `quote` でコードを置き、`pre` は `return` で値を返す（計画の 2 節）
+from ....gate.lib.check import check_eq
+
+const SUFFIX: str = "_twice"
+
+pre name_of(m: meta_function, suffix: str = SUFFIX) -> str:
+    return m.name + suffix
+
+pre double(count: int) -> int:
+    if count < 0:
+        return 0
+    return count * 2
+
+pre body_of(m: meta_function) -> Code:
+    return code:
+        fn <! name_of(m) !>(let x: int) -> int:
+            return <! m.name !>(x) * <! double(1) !>
+
+fn inc(let x: int) -> int:
+    return x + 1
+
+# `code:` の中の `fn` は置くコードで、入れ子の関数ではない
+meta twice(m: meta_function) -> None:
+    quote body_of(m)
+
+twice(reflect(inc))
+check_eq(inc_twice(1), 4, "a pure one gives the code, a placing one places it")
+
+# 値は変数に取っても、文として呼んで捨ててもよい（D-6）。戻り値の注釈は省ける
+meta constant(name: str, value: int):
+    double(3)
+    let c = code:
+        let <! name !> = <! value !>
+    if value > 0:
+        quote c + code:
+            let <! name + "_big" !> = <! double(value) !>
+    quote c
+
+constant("three", 3)
+constant("zero", 0)
+check_eq([three, three_big, zero], [3, 6, 0], "without a return annotation")
+
+# クラスの本体の呼び出し
+meta getter(name: str, value: int) -> None:
+    quote code:
+        fn <! name !>(self) -> int:
+            return <! value !>
+
+class A:
+    getter("one", 1)
+    private:
+    getter("two", 2)
+    public:
+    fn both(self) -> int:
+        return self.one() + self.two()
+
+check_eq(A().both(), 3, "calls in a class body")

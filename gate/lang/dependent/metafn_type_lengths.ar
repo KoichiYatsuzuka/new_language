@@ -5,7 +5,7 @@ from ...lib.check import check_eq
 const K = 2
 
 # クラスの中: クラス自身の `N`
-exprconst !fn with_getters(m: meta_class) -> None:
+meta with_getters(m: meta_class) -> None:
     mut out = m.code()
     for f in m.fields:
         let getter = code:
@@ -14,7 +14,7 @@ exprconst !fn with_getters(m: meta_class) -> None:
         out = out + getter.indent()
     quote out
 
-!with_getters
+@with_getters
 class V<|N: int|>:
     let x: list[int]<|N|>
     let y: dict[str, list[int]<|N + K|>]
@@ -29,20 +29,20 @@ check_eq(ys, {"a": [1, 2, 3, 4, 5]}, "a length inside an element")
 check_eq(zs, [8, 9], "a length that is a top-level const")
 
 # 関数: 置く関数が宣言する `N`、仮引数、局所変数
-exprconst !fn twin(m: meta_function) -> None:
+meta twin(m: meta_function) -> None:
     let p = m.params[0]
     quote m.code() + code:
         fn <! m.name + "_twin" !><|N: int|>(let <! p.name !>: <! p.type !>) -> <! m.return_type !>:
             return <! m.name !>(<! p.name !>)
 
-!twin
+@twin
 fn doubled<|N: int|>(let xs: list[int]<|N|>) -> list[int]<|N|>:
     return [xs[i] * 2 for i in range(N)]
 
 let two: list[int]<|2|> = doubled_twin([1, 2])
 check_eq(two, [2, 4], "a twin that keeps the length")
 
-exprconst !fn counted(m: meta_function) -> None:
+meta counted(m: meta_function) -> None:
     quote m.code() + code:
         fn <! m.name + "_again" !>(let n: int) {n >= 0} -> <! m.return_type !>:
             let out: <! m.return_type !> = <! m.name !>(n)
@@ -54,7 +54,7 @@ exprconst !fn counted(m: meta_function) -> None:
                 return len(out)
             return 0
 
-!counted
+@counted
 fn zeros(let n: int) {n >= 0} -> list[int]<|n|>:
     return [0 for i in range(n)]
 
@@ -63,7 +63,7 @@ check_eq(four, [0, 0, 0, 0], "a parameter in the length")
 check_eq(zeros_of_three(), 3, "a local variable in the length")
 
 # 装飾子を付けたメンバー: 置き先のクラスの `N`
-exprconst !fn with_copy(m: meta_function) -> None:
+meta with_copy(m: meta_function) -> None:
     quote m.code() + code:
         fn <! m.name + "_copy" !>(self) -> <! m.return_type !>:
             return self.<! m.name !>()
@@ -71,7 +71,7 @@ exprconst !fn with_copy(m: meta_function) -> None:
 class W<|N: int|>:
     let x: list[int]<|N|>
 
-    !with_copy
+    @with_copy
     fn all(self) -> list[int]<|N|>:
         return self.x
 
@@ -79,7 +79,7 @@ let all: list[int]<|2|> = W<|2|>([5, 6]).all_copy()
 check_eq(all, [5, 6], "a method of a class with N")
 
 # 型の値として: 長さも含めて比べる。合成しても残る
-exprconst !fn compared(m: meta_class) -> None:
+meta compared(m: meta_class) -> None:
     let x = m.fields[0].type
     quote code:
         let names = <! literal(x.name + " " + str(x)) !>
@@ -90,7 +90,7 @@ exprconst !fn compared(m: meta_class) -> None:
         fn lengths<|N: int|>(let xs: <! list[x] !>) -> int:
             return N * len(xs)
 
-compared(^V)
+compared(reflect(V))
 check_eq(names, "list[int]<|N|> <class 'list[int]<|N|>'>", "the name of the type")
 check_eq(same, [True, False, False], "comparing types")
 check_eq(bare, [True, True, True], "types without lengths")

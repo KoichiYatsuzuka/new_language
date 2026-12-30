@@ -309,7 +309,7 @@ impl Parser {
             let mut stmt = self.parse_class_stmt()?;
             self.expect_stmt_end()?;
             // apply current accessibility to fields and method definitions
-            // ⚠ `!装飾子` の付いたメンバーと、配置メタ関数の呼び出しも入れる（展開が足すメンバーの区切りになる）。
+            // ⚠ `@装飾子` の付いたメンバーと、配置メタ関数の呼び出しも入れる（展開が足すメンバーの区切りになる）。
             crate::ast::put_in_section(&mut stmt, &current_access);
             // 同じ判断を索引側にも反映する（hover の "public mut x: int" 表示に使う）。
             self.note_access(decls_before, match current_access {
@@ -381,9 +381,9 @@ impl Parser {
     }
 
     fn parse_class_stmt_inner(&mut self) -> Result<Stmt, String> {
+        super::old_meta::reject_old_stmt(self)?;
         match self.current().clone() {
-            // `!装飾子` — 対象はフィールド宣言・メソッド定義（設計書 §1.6 / タスク 1-4）。
-            Token::Bang => self.parse_meta_decorated(true),
+            Token::At => super::stmts::parse_decorated(self, true),
             // フィールド宣言: mut/let/const キーワードで始まる
             Token::Mut | Token::Let | Token::Const => {
                 let kind = match self.current() {

@@ -1,0 +1,9 @@
+# 引数を付けても、`const` の別名でも同じ（D-10）
+pre text_of(m: meta_function, n: int) -> Code:
+    return m.code()
+
+const alias_of = text_of
+
+@alias_of(1)                                # wants: error "`pre`"
+fn f(let x: int) -> int:
+    return x

@@ -1,0 +1,4 @@
+# 旧い書き方の純粋メタ関数 `exprconst fn` は、`pre` に書き換える（metafn_syntax_plan.md D-4）。
+
+exprconst fn text_of(n: int) -> str:            # expect: parse - "write `pre text_of(..)`"
+    return str(n)

@@ -35,7 +35,7 @@ pub(super) fn lex_symbol(cur: &mut Cursor) -> Token {
         '=' if cur.eat('=') => with_eq(cur, Token::EqEqEq, Token::EqEq),
         '=' if cur.eat('>') => Token::FatArrow,
         '=' => Token::Eq,
-        // `!=` / `!>`（スプライス終了）/ `!` 単独（メタ関数の目印）
+        // `!=` / `!>`（スプライス終了）/ `!` 単独（メタ関数の旧い書き方）
         // ⚠ `!>` を 2 文字で取らないと `>` が後続の `=` / `>` を貪欲に食い、`<!name!>= 3` が `>=` になって壊れる
         //   （comptime_metafn_design.md 参考E）。
         '!' if cur.eat('>') => Token::SpliceClose,

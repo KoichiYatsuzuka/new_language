@@ -201,7 +201,7 @@ impl Parser {
     /// # エラー
     /// 未対応のトークンが先頭に現れた場合、またはサブパーサがエラーを返した場合
     pub(crate) fn parse_stmt(&mut self) -> Result<Stmt, String> {
-        // ⚠ 宣言には元のソースの範囲を付ける（タスク 4-7・`^x.code()` / `^x.declared_at`）。
+        // ⚠ 宣言には元のソースの範囲を付ける（タスク 4-7・`reflect(x).code()` / `reflect(x).declared_at`）。
         //   **ここ（入口）で付ける**ので、`@` 行や `static` のような前置きも範囲に入る。
         let start = self.pos;
         // エディタ索引: この文の中の束縛に「文の位置」を付けるための目印（`leave_editor_stmt`）。
@@ -238,21 +238,8 @@ impl Parser {
         self.parse_expr().map(Some)
     }
 
-    /// `@装飾子` の行と、それに続く `fn` / `class` を読む。
-    fn parse_decorated_def(&mut self) -> Result<Stmt, String> {
-        let decorators = self.parse_decorators()?;
-        match self.current().clone() {
-            Token::Fn => self.parse_fn_def_decorated(decorators),
-            Token::Class if self.block_depth > 0 && self.metafn_depth == 0 => Err(self.nested_definition_error()),
-            Token::Class => self.parse_class_def_decorated(decorators),
-            tok => Err(format!(
-                "ParseError: '@' decorator must be followed by 'fn' or 'class', got `{tok}`"
-            )),
-        }
-    }
-
     /// 関数・ブロックの中に書いた型の定義・`import`（現在のトークン）のエラーの文面。
-    fn nested_definition_error(&self) -> String {
+    pub(super) fn nested_definition_error(&self) -> String {
         let what = match self.current() {
             Token::Import | Token::From => {
                 return "`import` must be at the top level of a module; it cannot be written inside a function or a block"
@@ -271,6 +258,8 @@ impl Parser {
     }
 
     fn parse_stmt_inner(&mut self) -> Result<Stmt, String> {
+        super::super::old_meta::reject_old_stmt(self)?;
+        super::metafn::reject_nested_fn(self)?;
         match self.current().clone() {
             // `let 変数名 [: 型] = 式` — イミュータブル変数宣言
             // `let x, mut y, _ = expr` — タプルアンパック宣言
@@ -417,18 +406,14 @@ impl Parser {
                 let exc = self.parse_opt_value()?;
                 Ok(Stmt::Raise { exc, span })
             }
-            Token::At => self.parse_decorated_def(),
-            // ── メタ関数（コンパイル時展開）─────────────────────────
-            Token::ExprConst => self.parse_meta_fn_def(),
-            // `!装飾子` — `@` と違い、対象はクラス・関数・フィールド・変数束縛まで広い（§1.6）。
-            Token::Bang => self.parse_meta_decorated(false),
+            Token::At => super::parse_decorated(self, false),
             Token::Quote => self.parse_quote(),
             // ⚠⚠ **型の定義と `import` はモジュールの最上位だけ**（フェーズ10 10-16）。関数・ブロックの中に
             //    書くと、以前は実行時に内部エラー（`VmForceError`）になっていた。関数の中でクラスを作るのは
             //    Python のコード（CPython が走らせる・このパーサを通らない）だけ。⚠ メタ関数の本体は展開時に走る
             //    コードなので対象外。`enum` は関数の中でも書ける（#68）。
             Token::Class | Token::Trait | Token::Protocol | Token::NewType | Token::Import | Token::From
-                if self.block_depth > 0 && self.metafn_depth == 0 =>
+                if self.block_depth > 0 && self.metafn_placing.is_none() =>
             {
                 Err(self.nested_definition_error())
             }
@@ -446,6 +431,7 @@ impl Parser {
                 self.note_imported_names(&st);
                 Ok(st)
             }
+            Token::Ident(_) if super::meta_def_at(&self.tokens, self.pos) => self.parse_meta_fn_def(),
             Token::Ident(_) if self.at_tag_def() => self.parse_tag_def(),
             Token::Ident(_) => self.parse_ident_stmt(),
             Token::SelfType => self.parse_self_type_stmt(),

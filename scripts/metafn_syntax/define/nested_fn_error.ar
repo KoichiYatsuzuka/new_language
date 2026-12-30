@@ -1,0 +1,5 @@
+# メタ関数の中で関数を定義できない（D-2）
+meta outer(m: meta_function) -> None:
+    fn helper(let x: int) -> int:           # wants: parse "metafunction"
+        return x
+    quote m.code()

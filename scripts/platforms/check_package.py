@@ -45,7 +45,7 @@ let s: str = helper.twice(1)
 """
 # 付属の標準ライブラリ（arrow の隣から読む）
 LIBRARY = """from std_lib.class_tools import default_constructor
-!default_constructor
+@default_constructor
 class P:
     let x: int
 print(P(3).x)

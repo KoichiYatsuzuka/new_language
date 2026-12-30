@@ -1,0 +1,5 @@
+# metafn_at_checked_args_error.ar — 組み込みの `@checked` は引数を取らない（metafn_syntax_plan.md 2-4）。
+# expect-file: expand MetaError "takes no arguments"
+@checked(1)
+fn half(let n: int) {n % 2 == 0} -> int:
+    return n // 2

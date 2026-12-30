@@ -262,7 +262,7 @@ pub(crate) fn delimiter(ann: &str, i: usize, quoted: bool) -> Option<bool> {
 
 /// 値テンプレートの中の名前が、書いた宣言の値テンプレートか仮引数を指すことの印（名前の後ろに付ける・metafn_env_plan.md 4-2）。
 ///
-/// `^` の `.type` が付け、別の場所へ置くときに照らして外す。型の値の中とそれを差し込んだ `Code` の中にだけ現れる。名前の一部として字句に
+/// `reflect(..)` の `.type` が付け、別の場所へ置くときに照らして外す。型の値の中とそれを差し込んだ `Code` の中にだけ現れる。名前の一部として字句に
 /// なる文字なので、型の値を組み立て直しても失われない。
 pub(crate) const BOUND: char = '\u{A78F}';
 
@@ -278,7 +278,7 @@ pub(crate) fn mark_bound(ty: &str, names: &[&str]) -> String {
     map_names(ty, &mut |name, of_self| (!of_self && names.contains(&name)).then(|| format!("{name}{BOUND}")))
 }
 
-/// `^V<|3|>` を、`^V` のこの名前のメソッドの呼び出しとして読む（利用者には書けない名前・metafn_env_plan.md 4-3）。
+/// `reflect(V<|3|>)` を、`reflect(V)` の、この名前のメソッドの呼び出しとして読む（利用者には書けない名前・metafn_env_plan.md 4-3）。
 pub(crate) const GIVEN_VALUES: &str = "<|..|>";
 
 /// 型の文字列の `<| |>` の中にある名前を置き換える（`with` が `None` を返した名前はそのまま）。`self.N` は `self.` ごと 1 つの名前とし、`with` の

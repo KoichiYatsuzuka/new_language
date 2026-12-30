@@ -4,9 +4,9 @@
 //
 // パース済みの文の列を**ファイル先頭から逐次に**歩き、
 //
-//   * `exprconst fn` / `exprconst !fn` の定義を**登録して AST から消す**
+//   * `meta` / `pre` の定義を**登録して AST から消す**
 //   * 配置メタ関数の呼び出し文を、`quote` した `Code` の中身で**置き換える**
-//   * `!装飾子` 付きの宣言を、装飾子が返した `Code` の中身で**置き換える**
+//   * `@装飾子` 付きの宣言を、装飾子が返した `Code` の中身で**置き換える**
 //
 // を行う。⚠ **繰り返し（不動点）はしない**（§1.7）。⇒ メタ関数・装飾子は
 // **自分より前に宣言されたものだけ**を見られる。
@@ -37,6 +37,7 @@ mod method_templates;
 mod monomorph;
 mod trait_statics;
 mod type_names;
+mod split;
 mod walk;
 // REPL が使う
 pub use method_templates::{add_late, drop_unused, share as share_methods, LateMethod};
@@ -57,9 +58,9 @@ use apply::{decorator_label, CHECKED};
 use walk::expand_stmts;
 
 use crate::ast::{CodeLine, CodePiece, Stmt};
-use crate::interpreter::{value::ShRc, Interpreter, Value};
+use crate::interpreter::{value::{FnValue, ShRc}, Interpreter, Value};
 use crate::parser::{Parser, TraitInfo};
-use crate::token::{Span, Token};
+use crate::token::{Span, Token, REFLECT};
 
 /// 展開器が最初に読み込む前口上（設計書 タスク 3-1）。
 ///
@@ -68,7 +69,7 @@ use crate::token::{Span, Token};
 /// メタ関数を**2 回以上呼ぶ**と、置いたコードの局所名がぶつかる。
 ///
 /// ```ar
-/// exprconst !fn twice() -> None:
+/// meta twice() -> None:
 ///     quote code:
 ///         let tmp = 1
 /// twice()
@@ -104,7 +105,7 @@ fn gensym(prefix: str) -> str:
 class MetaLiteral:
     let text: str
 
-exprconst fn literal(text: str) -> Code:
+pre literal(text: str) -> Code:
     let one = code:
         <! MetaLiteral(text) !>
     return one
@@ -112,11 +113,14 @@ exprconst fn literal(text: str) -> Code:
 fn __enter_placing(name: str) -> None:
     if not __placing_armed:
         compile_error(\"placing metafunction '\" + name + \"' can only run as a statement of the program \
-or as a `!` decorator; here it was called from inside a metafunction or as part of an expression, \
-where there is nowhere to place its code (to reuse its code, make it a pure metafunction that \
+or as a decorator; here it was called from inside a metafunction or as part of an expression, \
+where there is nowhere to place its code (to reuse its code, write a `pre` metafunction that \
 returns `Code`)\")
     __placing_armed = False
 ";
+
+/// 前口上（[`PRELUDE`]）が宣言する名前。
+const PRELUDE_NAMES: [&str; 6] = [ABORT_CLASS, LITERAL_CLASS, "compile_error", "gensym", "literal", "__enter_placing"];
 
 /// 前口上の `literal` が、文字列リテラルとして差し込む文字列に付ける印のクラス（metafn_env_plan.md 3-1）。`str` のままでは識別子になる
 /// （`code::splice_tokens`）。利用者には見えない。
@@ -130,8 +134,8 @@ const ABORT_CLASS: &str = "MetaAbort";
 
 /// 「いま展開器が配置メタ関数を呼ぼうとしている」フラグ（設計書 §1.1 の呼び出し可能性・タスク 3-8）。
 ///
-/// ⚠⚠ **配置メタ関数を呼んでよいのは展開器だけ**（§1.1 の表: `exprconst fn` からも
-/// `exprconst !fn` からも**不可**）。メタ関数の本体から呼ぶと `quote` の結果は
+/// ⚠⚠ **配置メタ関数を呼んでよいのは展開器だけ**（§1.1 の表: `meta` からも
+/// `pre` からも**不可**）。メタ関数の本体から呼ぶと `quote` の結果は
 /// ただの返り値になって**黙って捨てられた**（実測）—— 置いたつもりのコードが消える。
 /// ⇒ 展開器は呼ぶ直前にこのフラグを立て、配置メタ関数の入口（`__enter_placing`）がフラグを
 /// **倒しながら**確かめる。フラグが立っていない呼び出しは展開器以外からのもの。
@@ -154,8 +158,6 @@ enum Stage<'a> {
     Body(&'a str),
     /// メタ関数呼び出しの実引数を評価している。
     Args(&'a str),
-    /// `!装飾子` の式を評価している（`!repeat(3)` の `repeat(3)`）。
-    Decorator(&'a str),
 }
 
 impl Stage<'_> {
@@ -164,7 +166,6 @@ impl Stage<'_> {
         match self {
             Stage::Body(n) => format!("raised by metafunction '{n}'"),
             Stage::Args(n) => format!("raised while evaluating the arguments of '{n}'"),
-            Stage::Decorator(n) => format!("raised while evaluating decorator '!{n}'"),
         }
     }
 
@@ -173,7 +174,6 @@ impl Stage<'_> {
         match self {
             Stage::Body(n) => format!("while expanding '{n}'"),
             Stage::Args(n) => format!("while evaluating the arguments of '{n}'"),
-            Stage::Decorator(n) => format!("while evaluating decorator '!{n}'"),
         }
     }
 }
@@ -241,7 +241,7 @@ fn render_trail(trail: &[Frame]) -> String {
 
 /// 展開器の状態。メタ関数の登録簿と、それを実行するインタプリタを持つ。
 struct Expander {
-    /// メタ関数名 → 配置メタ関数（`exprconst !fn`）かどうか。
+    /// メタ関数名 → 配置メタ関数（`meta`）かどうか。
     ///
     /// ⚠ 実体（呼べる関数値）は `interp` のグローバルスコープに入っている。
     /// ここが持つのは「メタ関数である」ことと種別だけ。
@@ -272,12 +272,12 @@ struct Expander {
     /// ⚠ 装飾子でメンバーが増えたクラスは、**展開後に** `finalize_class_body` を
     /// 走らせないと自動 `__init__` に増えたフィールドが入らない。
     known_traits: std::collections::HashMap<String, TraitInfo>,
-    /// このプログラムが**メタ関数を持つか**（最上位に `exprconst` があるか）。
+    /// このプログラムが**メタ関数の構文を持つか**（[`ordinary::mentions_meta`]）。
     ///
     /// ⚠ 偽なら次の 2 つを**やらない**（どちらも全文の複製を伴う）:
     ///   - 展開済みの最上位の文を展開時型推論のために共有する（タスク 4-4）
-    ///   - `^` のための宣言表を埋める（タスク 4-0。3-9 で省くようにした）
-    ///   メタ関数が無ければ `^` は展開時に評価されず、推論も起きえない。
+    ///   - `reflect(..)` のための宣言表を埋める（タスク 4-0。3-9 で省くようにした）
+    ///   メタ関数が無ければ `reflect(..)` は展開時に評価されず、推論も起きえない。
     has_metafns: bool,
     /// 置いたコードを採番する node-id カウンタ（設計書 §0.3 / タスク 2-1）。
     ///
@@ -287,9 +287,8 @@ struct Expander {
     node_counter: std::rc::Rc<std::cell::Cell<u32>>,
     /// 配置メタ関数の**実体**（タスク 3-8）。呼ぶ直前に [`PLACING_ARMED`] を立てるかの判定に使う。
     ///
-    /// ⚠ **名前ではなく実体で見る。** `const my_deco = tagged` のように別名で呼ばれても、
-    /// 装飾子ファクトリが返したクロージャ（配置メタ関数ではない）と取り違えないように。
-    placing_fns: Vec<std::rc::Rc<crate::interpreter::value::FnValue>>,
+    /// ⚠ **名前ではなく実体で見る。** `const my_deco = tagged` のように別名で呼ばれても分かるように。
+    placing_fns: Vec<std::rc::Rc<FnValue>>,
     /// 今の枠で `import` したモジュール（束縛名 → 公開しているメタ関数）（タスク 2-12）。
     ///
     /// ⚠ `m.greet()` を配置呼び出しと見分けるのに使う。`metafns` と同じく**枠ごと**。
@@ -301,13 +300,14 @@ struct Expander {
     /// 本体を展開しているクラス・trait（本体は書いたまま。展開するメンバーが無ければ空）。メンバーの装飾子が、値テンプレートと
     /// ほかのメンバー（`.owner`）を読む。
     owner: Option<std::rc::Rc<Stmt>>,
-    /// 今の文（クラスか trait）が、展開でメンバーの変わったものだったか。立っていれば、展開した後の形で登録し直す。後ろの `^クラス` が、
+    /// 今の文（クラスか trait）が、展開でメンバーの変わったものだったか。立っていれば、展開した後の形で登録し直す。後ろの `reflect(クラス)` が、
     /// 足されたメンバーと、展開の後に作った `__init__` を読めるようにするため（open_bugs.md #4・2026-12-28）。
     reshaped: bool,
     /// 置いたコードが使う隠れた別名の `import` 文。今の最上位の文の前に足す。
     home_imports: std::cell::RefCell<Vec<Stmt>>,
-    /// 今のファイルがどこかで `checked` というメタ関数を宣言しているか（組み込みの [`CHECKED`] より優先する）。
-    own_checked: bool,
+    /// 今のファイルがどこかで宣言か `import` をしているメタ関数の、書くときの名前（`f`・`m.f`）と、同じ名前の実行時の宣言もあるか。
+    /// まだ宣言していないものを使ったことを言い分けるのと、組み込みの [`CHECKED`] より優先するのに使う。
+    declared: std::collections::HashMap<String, bool>,
     /// 展開時の単相化の状態（タスク 2-8）。テンプレートは**枠ごと**、具体化の数は全体で 1 つ。
     mono: monomorph::Mono,
 }
@@ -333,7 +333,7 @@ impl Expander {
             owner: None,
             reshaped: false,
             home_imports: Default::default(),
-            own_checked: false,
+            declared: std::collections::HashMap::new(),
             mono,
         }
     }
@@ -374,13 +374,9 @@ impl Expander {
     /// 置き先の文脈に合わせて `Code` を文へ戻す（採番は本体と共有）。
     fn place(&self, code: &[CodeLine], ctx: Context) -> Result<Vec<Stmt>, String> {
         let mut names = code.iter().flat_map(|l| &l.pieces).filter_map(|p| if let CodePiece::Token(t) = p { Some(&t.token) } else { None });
-        let has_caret = names.clone().any(|t| *t == Token::Caret);
         let handle = self.interp.meta_prefix_handle();
         let before = handle.borrow();
-        let mut modules = crate::module_names::ModuleNames::default();
-        if has_caret {
-            before.iter().for_each(|st| modules.note(st));
-        }
+        let own_reflect = self.interp.meta_file().names.contains(REFLECT) || self.runtime_names.contains(REFLECT);
         // `import` した宣言のメタ情報から来た型と `Code` は、元のモジュールを隠れた別名を通して読む（metafn_env_plan.md D-14）
         let mut imports = self.home_imports.borrow_mut();
         while let Some(alias) = names.by_ref().find_map(|t| if let Token::Ident(n) = t { Some(n).filter(|n| crate::module_path::is_home_alias(n)) } else { None }) {
@@ -396,7 +392,7 @@ impl Expander {
             imported: &templates.traits,
             templates: templates.spellings(),
             methods: &self.mono.method_names,
-            modules,
+            own_reflect,
             owner: self.owner.as_deref().filter(|_| ctx == Context::TypeBody),
         };
         code::code_to_stmts(code, ctx, Some(std::rc::Rc::clone(&self.node_counter)), Some(visible))
@@ -420,7 +416,7 @@ impl Expander {
         let stmts = parse_internal(PRELUDE, "<meta-prelude>", None)
             .map_err(|e| format!("MetaError: internal — the expander prelude does not parse: {e}"))?;
         for st in &stmts {
-            // `code:` は `exprconst fn` の中にだけ書けるので、`literal` はその形で書いてある
+            // `code:` はメタ関数の中にだけ書けるので、`literal` はその形で書いてある
             let as_fn = match st {
                 Stmt::MetaFnDef { name, body, .. } => body_check::as_fn(st, name, body.clone()),
                 _ => None,
@@ -441,9 +437,7 @@ impl Expander {
         }
         // ⚠ モジュールの展開の枠にも前口上を置く（枠ごとに大域が分かれている・名前空間の分離）。
         //   フラグ（[`PLACING_ARMED`]）は置かない —— フラグは 1 つでなければならない。
-        let mut prelude: Vec<&str> = vec![ABORT_CLASS, LITERAL_CLASS, "compile_error", "gensym", "literal", "__enter_placing"];
-        prelude.extend(TYPE_CONSTRUCTORS);
-        self.interp.meta_set_prelude(&prelude);
+        self.interp.meta_set_prelude(&[&PRELUDE_NAMES[..], &TYPE_CONSTRUCTORS[..]].concat());
         Ok(())
     }
 
@@ -478,14 +472,31 @@ impl Expander {
         Ok(())
     }
 
+    /// 関数の値が配置メタ関数か。
+    fn is_placing(&self, f: &std::rc::Rc<FnValue>) -> bool {
+        self.placing_fns.iter().any(|p| std::rc::Rc::ptr_eq(p, f))
+    }
+
+    /// REPL のブロックが宣言する名前 `names` について、前のブロックのメタ関数とモジュールを忘れる。
+    ///
+    /// 同じ名前の関数は多重定義として合わさるので、忘れないと前の定義が残る（実行時は `Interpreter::forget_repl_fn`）。
+    fn forget_redeclared(&mut self, names: std::collections::HashSet<String>) {
+        for name in names.into_iter().filter(|n| !PRELUDE_NAMES.contains(&n.as_str())) {
+            self.metafns.remove(&name);
+            self.modules.remove(&name);
+            self.runtime_names.remove(&name);
+            self.interp.forget_repl_fn(&name);
+        }
+    }
+
     /// 展開用インタプリタで起きた失敗を、利用者に読める診断にする（タスク 3-0 / 3-2 / 3-8）。
     ///
     /// ⚠⚠ インタプリタは例外を**番兵文字列**で返し、実体は自分の中に置く。
     /// そのまま出すと `MetaError: while expanding 'go':  __raise__` という
     /// 何も分からない診断になる（実測）。⇒ 本体の入口（`src/lib.rs`）と
     /// 同じように取り出して整形する。`RecursionError` の traceback もこれで出る。
-    /// ⚠ 本体だけでなく**実引数と装飾子式**もここを通す（タスク 3-8）。以前は実引数の中の
-    /// `compile_error` が番兵のまま漏れ、装飾子式の失敗は握り潰されていた（どちらも実測）。
+    /// ⚠ 本体だけでなく**実引数**もここを通す（タスク 3-8）。以前は実引数の中の
+    /// `compile_error` が番兵のまま漏れていた（実測）。
     fn describe_failure(&mut self, e: String, stage: Stage<'_>) -> String {
         if e == crate::interpreter::RAISE_SENTINEL {
             let detail = self
@@ -510,10 +521,9 @@ impl Expander {
         format!("MetaError: {}: {body}", stage.during())
     }
 
-    /// 呼べる値を呼んで `Code` を得る（タスク 4-8）。`name` は診断用の呼び名。
+    /// メタ関数の値 `callee` を呼んで `Code` を得る（タスク 4-8）。`name` は診断用の呼び名。
     ///
-    /// ⚠ 名前で引けない装飾子（`!repeat(3)` のファクトリが返したクロージャ・
-    /// `const` に束縛したメタ関数）も**ここを通る**。診断の整形を 1 か所にするため。
+    /// ⚠ 装飾子と、`const` に束縛したメタ関数も**ここを通る**。診断の整形を 1 か所にするため。
     fn call_for_code(
         &mut self,
         callee: Value,
@@ -526,8 +536,7 @@ impl Expander {
         // ⚠ 配置メタ関数を呼ぶときだけフラグを立てる（[`PLACING_ARMED`] の doc）。
         //   ⚠⚠ **呼んだ後は必ず下ろす。** 入口の手前で失敗すると（引数の数違いなど）フラグが
         //   立ったまま残り、次に式の中から呼ばれた配置メタ関数が素通りしてしまう。
-        let armed = matches!(&callee, Value::Function(f)
-            if self.placing_fns.iter().any(|p| std::rc::Rc::ptr_eq(p, f.rc())));
+        let armed = matches!(&callee, Value::Function(f) if self.is_placing(f.rc()));
         if armed {
             self.interp
                 .meta_assign_main_global(PLACING_ARMED, Value::Bool(true))
@@ -592,14 +601,14 @@ pub fn explain_removed_metafn(
         }
         let why = if *placing {
             format!(
-                "note: '{name}' is a placing metafunction (`exprconst !fn`). The expander replaces a \
+                "note: '{name}' is a placing metafunction (`meta`). The expander replaces a \
                  call to it only when the call is a statement at the top level or directly in a class \
                  body; a call inside a function body or a block, or one used as a value, is not \
                  expanded, and metafunctions no longer exist at run time"
             )
         } else {
             format!(
-                "note: '{name}' is a pure metafunction (`exprconst fn`). It exists only while the \
+                "note: '{name}' is a pure metafunction (`pre`). It exists only while the \
                  compile-time expander runs, so ordinary code cannot call it; call it from another \
                  metafunction and `quote` the `Code` it returns"
             )
@@ -658,7 +667,7 @@ pub fn expand_program(
     expand_with(&mut ex, stmts)
 }
 
-/// プログラムがメタ関数の構文（`exprconst` / `code:` / `!装飾子` / `^` など）を含むか
+/// プログラムがメタ関数の構文（`meta` / `pre` / `@装飾子` / `reflect(..)` など）を含むか
 /// （入れ子・`import` 先も見る・タスク 2-11 の `ordinary::mentions_meta`）。
 ///
 /// ⚠ エディタは含まないプログラムでは展開器を起こさない（D5・タスク 5-0）。含まないなら
@@ -734,6 +743,9 @@ impl Session {
             ex.load_prelude()?;
             self.started = true;
         }
+        let names = names_of(&stmts);
+        self.metafns.retain(|def| names_of(std::slice::from_ref(def)).is_disjoint(&names));
+        ex.forget_redeclared(names);
         // ⚠ 前のブロックでメタ関数・テンプレートに出会っていれば、この先も有効のまま。
         ex.has_metafns = ex.has_metafns || ordinary::mentions_meta(&stmts);
         let was_enabled = ex.mono.enabled;
@@ -754,6 +766,13 @@ impl Session {
     }
 }
 
+/// 文の列 `stmts` が最上位で宣言する名前。
+fn names_of(stmts: &[Stmt]) -> std::collections::HashSet<String> {
+    let mut names = std::collections::HashSet::new();
+    stmts.iter().for_each(|st| crate::decl_names::each_declared_name(st, &mut |n, _, _| names.extend([n.to_string()])));
+    names
+}
+
 fn expand_with(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String> {
     crate::run_report::note_front("expand", "");
     ex.load_prelude()?;
@@ -762,7 +781,7 @@ fn expand_with(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String>
     //     （全プログラムで AST を複製するのは割に合わない）。
     // ⚠ 最上位だけでなく入れ子・`import` 先まで見る（タスク 2-11。`ordinary::mentions_meta`）。
     ex.has_metafns = ordinary::mentions_meta(&stmts);
-    // ⚠ メタ関数の構文があれば、テンプレートの宣言は展開で初めて現れうる（`quote` で置いたもの・`!装飾子` を付けたもの）ので、
+    // ⚠ メタ関数の構文があれば、テンプレートの宣言は展開で初めて現れうる（`quote` で置いたもの・`@装飾子` を付けたもの）ので、
     //   展開の前の文の列だけでは決められない。以前は宣言だけを見て、置いたテンプレートの具体化がどこにも作られず、実行時に
     //   `TemplateError: 'id[int]' is not instantiated` になった（open_bugs.md #18）。
     ex.mono.look_for_templates(&stmts, ex.has_metafns);
@@ -777,9 +796,9 @@ fn expand_body(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String>
     monomorph::finish(&mut ex.mono, &mut out)?;
     trait_statics::canonical(&mut out);
     // ⚠⚠ 展開後の通常コードに残ったメタ関数への言及を弾く（§1.1・タスク 2-11）。
-    //   関数の中の呼び出し・値としての使用・入れ子の定義・通常コードの `^`。
+    //   関数の中の呼び出し・値としての使用・入れ子の定義・通常コードの `reflect(..)`。
     if ex.has_metafns {
-        ordinary::check(&out, &ordinary::MetaNames { plain: &ex.metafns, modules: &ex.modules })?;
+        ordinary::check(&out, &ordinary::MetaNames::of(ex))?;
         ex.mono.templates.traits.check(&out).map_err(|(_, e)| e)?;
     }
     Ok(out)
@@ -793,17 +812,19 @@ fn prescan_runtime_names(ex: &mut Expander, module: &str, stmts: &[Stmt]) {
         Stmt::TagDef { name, .. } => Some(name.clone()),
         _ => None,
     });
-    let mut names = std::collections::HashSet::new();
-    stmts.iter().for_each(|st| crate::decl_names::each_declared_name(st, &mut |n, _, _| names.extend([n.to_string()])));
-    ex.interp.meta_swap_file(std::rc::Rc::new(crate::meta_home::MetaFile::new(module.to_string(), tags.collect(), names)));
-    ex.own_checked = stmts.iter().any(|st| matches!(st, Stmt::MetaFnDef { name, .. } if name == CHECKED));
+    ex.interp.meta_swap_file(std::rc::Rc::new(crate::meta_home::MetaFile::new(module.to_string(), tags.collect(), names_of(stmts))));
+    ex.declared = body_check::metafns_in(&mut stmts.iter()).into_keys().map(|n| (n, false)).collect();
     for st in stmts {
         // ⚠ `const` は展開時に読めるはず（設計書 §1.7）なので**実行時の名前ではない**。
         if matches!(st, Stmt::Const(..)) {
             continue;
         }
+        let metafns = body_check::metafns_in(&mut std::iter::once(st));
         crate::decl_names::each_declared_name(st, &mut |n, _, _| {
             ex.runtime_names.insert(n.to_string());
+            if let Some(also) = ex.declared.get_mut(n).filter(|_| !metafns.contains_key(n)) {
+                *also = true;
+            }
         });
     }
 }

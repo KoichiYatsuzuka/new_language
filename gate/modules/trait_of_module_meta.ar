@@ -11,13 +11,13 @@ check_eq(mt.Here2("q", 5).hi(), "deco4", "a plain class")
 
 # 別のファイルのクラスが継ぐ。メタ関数が置いたメソッドとフィールドも入る
 class A(mt.Plain):
-    !same
+    @same
     fn x(self) -> int:
         return 1
 class B(MM):
     let z: int
 class C(MM, mt.Plain):
-    !mt.same
+    @mt.same
     fn y(self) -> str:
         return self.hi() + self::MM.tail()
 check_eq([A("a").plain(), str(A("a").x())], ["a5", "1"], "a decorated member of the heir")
@@ -30,11 +30,11 @@ trait Own:
     let o: str
     fn mine(self) -> str:
         return self.o
-!same
+@same
 class W(Own):
     fn x(self) -> int:
         return 1
-!same
+@same
 class W2(mt.Plain, Own):
     pass
 check_eq([W("w").mine(), W2("a", "o").plain() + W2("a", "o").mine()], ["w", "a10o"], "a decorated class")

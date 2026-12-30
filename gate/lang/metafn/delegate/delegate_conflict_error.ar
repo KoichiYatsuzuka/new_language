@@ -1,5 +1,5 @@
 # delegate_conflict_error.ar — 2 つのフィールドの中継が、同じ名前を足す（metafn_env_plan.md 6-4・2026-12-29）
-# expect-file: expand MetaError "`!delegate` on 'a' and `!delegate` on 'b' both add 'show' to 'Both'"
+# expect-file: expand MetaError "`@delegate` on 'a' and `@delegate` on 'b' both add 'show' to 'Both'"
 from std_lib.class_tools import delegate
 
 class A:
@@ -13,7 +13,7 @@ class B:
         return self.y
 
 class Both:
-    !delegate
+    @delegate
     let a: A
-    !delegate
+    @delegate
     let b: B

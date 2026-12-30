@@ -85,7 +85,7 @@ class Pocket[T]:
 ##REPL_EXEC##
 Pocket[int](1).get()
 ##REPL_EXEC##
-exprconst !fn hello() -> None:
+meta hello() -> None:
     quote code:
         print("hello from a metafunction")
 ##REPL_EXEC##

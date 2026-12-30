@@ -160,7 +160,7 @@ impl TypeChecker {
         }
         self.check_params_annotated(name, params);
         match return_type {
-            // 純粋メタ関数の戻り値の型は省略できる（ファクトリ・補助の関数）
+            // 純粋メタ関数の戻り値の型は省略できる
             None if self.meta.is_some() => {}
             None => self.report_error(StaticTypeError {
                 kind: TypeErrorKind::Annotation(AnnotationError::MissingReturnTypeAnn { func_name: name.to_string() }),

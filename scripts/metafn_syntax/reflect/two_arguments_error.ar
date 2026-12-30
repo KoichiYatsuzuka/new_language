@@ -1,0 +1,9 @@
+# 引数は 1 つ
+class A:
+    let x: int
+
+meta show(m: meta_class) -> None:
+    quote code:
+        let x = 1
+
+show(reflect(A, A))                         # wants: parse "reflect"

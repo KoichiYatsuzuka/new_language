@@ -1,7 +1,7 @@
 # 文字列リテラルの差し込み `<! literal(s) !>`（D-8・計画の 3-1）。`<! s !>` は今までどおり識別子
 from ....gate.lib.check import check_eq
 
-exprconst !fn bind(name: str, value: str) -> None:
+meta bind(name: str, value: str) -> None:
     quote code:
         let <! name !> = <! literal(value) !>
 
@@ -24,7 +24,7 @@ check_eq(empty, "", "empty")
 check_eq(japanese, "日本語", "non-ASCII")
 
 # フィールド名つきの表示（`P(x=1, y='a')`）が作れる
-exprconst !fn auto_repr(m: meta_class) -> None:
+meta auto_repr(m: meta_class) -> None:
     mut body = code:
         mut out = <! literal(m.name + "(") !>
     mut sep = ""
@@ -38,7 +38,7 @@ exprconst !fn auto_repr(m: meta_class) -> None:
         return out + ")"
     quote m.code() + (head + (body + last).indent()).indent()
 
-!auto_repr
+@auto_repr
 class P:
     let x: int
     let y: str

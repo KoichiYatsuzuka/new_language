@@ -4,11 +4,11 @@
 # 足したフィールドも自動の `__init__` の引数になる。
 # 禁止の形: metafn_class_body_call_error.ar（メタ関数でない呼び出し）
 
-exprconst !fn add_id_field() -> None:
+meta add_id_field() -> None:
     quote code:
         mut id: int
 
-exprconst !fn add_describe() -> None:
+meta add_describe() -> None:
     quote code:
         fn describe(let self) -> str:
             return self.name + "#" + str(self.id)

@@ -1,0 +1,5 @@
+# 旧い書き方の装飾子 `!名前` は、`@名前` に書き換える（metafn_syntax_plan.md D-4）。
+
+!keep                                           # expect: parse - "write `@keep`"
+fn f(let x: int) -> int:
+    return x

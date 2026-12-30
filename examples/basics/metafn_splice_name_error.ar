@@ -16,7 +16,7 @@
 #   MetaError: while expanding 'bind': `<! !>` spliced the str "a b", which is not a
 #              single identifier. ...
 
-exprconst !fn bind(name: str) -> None:
+meta bind(name: str) -> None:
     quote code:
         let <! name !> = 1
 

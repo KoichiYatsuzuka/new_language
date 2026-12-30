@@ -7,7 +7,7 @@ class Row:
         return self.x[i]
 
 class Holder:
-    !delegate
+    @delegate
     let row: Row
 
 let h = Holder(Row([1, 2, 3]))

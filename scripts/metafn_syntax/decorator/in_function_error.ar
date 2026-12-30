@@ -1,0 +1,9 @@
+# 関数の中の宣言には付けられない（今までどおり）
+meta keep(m: meta_function) -> None:
+    quote m.code()
+
+fn outer() -> int:
+    @keep                                   # wants: error "@keep"
+    fn inner(let x: int) -> int:
+        return x
+    return inner(1)

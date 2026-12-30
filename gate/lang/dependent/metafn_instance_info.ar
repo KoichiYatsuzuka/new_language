@@ -1,17 +1,17 @@
-# `^V<|3|>`: 値テンプレートに値を与えたメタ情報（metafn_env_plan.md 4-3）
+# `reflect(V<|3|>)`: 値テンプレートに値を与えたメタ情報（metafn_env_plan.md 4-3）
 # 禁止の形: metafn_instance_count_error.ar / metafn_instance_type_error.ar / metafn_instance_plain_error.ar
 from ...lib.check import check_eq
 
 const K = 4
 
-exprconst !fn keep(m: meta_function) -> None:
+meta keep(m: meta_function) -> None:
     quote m.code()
 
 class V<|N: int, unit: str|>:
     let x: list[int]<|N|>
     let y: dict[str, list[int]<|N + K|>]
 
-    !keep
+    @keep
     fn at(let self, let i: int) {0 <= i and i < self.N} -> int:
         return self.x[i]
 
@@ -22,18 +22,18 @@ fn zeros<|N: int|>() {N >= 0} -> list[int]<|N|>:
     return [0 for i in range(N)]
 
 # 型を差し込む: 最上位でも、`N` は値になっているので読める
-exprconst !fn declare_first(m: meta_class) -> None:
+meta declare_first(m: meta_class) -> None:
     quote code:
         let first: <! m.fields[0].type !> = [1, 2, 3]
 
 fn need3(let xs: list[int]<|3|>) -> int:
     return len(xs)
 
-declare_first(^V<|3, "m"|>)
+declare_first(reflect(V<|3, "m"|>))
 check_eq(need3(first), 3, "the length of an instance")
 
 # 読めるもの: 型・条件の `N` と `self.N` は値、メソッド自身の `M` はそのまま
-exprconst fn described(m: Union[meta_class, meta_function]) -> str:
+pre described(m: Union[meta_class, meta_function]) -> str:
     mut out = m.name + " " + str(len(m.value_params)) + ":"
     if m.kind == "meta_class":
         for f in m.fields:
@@ -51,25 +51,25 @@ exprconst fn described(m: Union[meta_class, meta_function]) -> str:
         out += str([c.text for c in m.conditions])
     return out
 
-exprconst !fn describe(name: str, m: Union[meta_class, meta_function]) -> None:
+meta describe(name: str, m: Union[meta_class, meta_function]) -> None:
     quote code:
         let <! name !> = <! literal(described(m)) !>
 
 const LENGTH = 1 + 2
-describe("class_info", ^V<|LENGTH, "m" + "/s"|>)
-describe("negative_info", ^V<|-2, ""|>)
-describe("fn_info", ^zeros<|7|>)
-describe("open_info", ^V)
+describe("class_info", reflect(V<|LENGTH, "m" + "/s"|>))
+describe("negative_info", reflect(V<|-2, ""|>))
+describe("fn_info", reflect(zeros<|7|>))
+describe("open_info", reflect(V))
 check_eq(class_info, "V<|3, \"m/s\"|> 0: list[int]<|3|> dict[str,list[int]<|3 + K|>] int['0 <= i', 'i < 3'] list[int]<|3 + M|>[]", "a class with values")
 check_eq(negative_info, "V<|-2, \"\"|> 0: list[int]<|-2|> dict[str,list[int]<|-2 + K|>] int['0 <= i', 'i < -2'] list[int]<|-2 + M|>[]", "a negative value")
 check_eq(fn_info, "zeros<|7|> 0: list[int]<|7|>['7 >= 0']", "a function with a value")
-check_eq(open_info, "V 2: list[int]<|N|> dict[str,list[int]<|N + K|>] int['0 <= i', 'i < self.N'] list[int]<|N + M|>[]", "^V itself does not change")
+check_eq(open_info, "V 2: list[int]<|N|> dict[str,list[int]<|N + K|>] int['0 <= i', 'i < self.N'] list[int]<|N + M|>[]", "reflect(V) itself does not change")
 
 # メタ関数の中で、仮引数を値に使う
-exprconst !fn sized(name: str, n: int) -> None:
+meta sized(name: str, n: int) -> None:
     quote code:
-        let <! name !>: <! (^V<|n, ""|>).fields[0].type !> = [i for i in range(<! n !>)]
-        let <! name + "_second" !>: <! ^zeros<|n + 1|>.return_type !> = zeros<|<! n + 1 !>|>()
+        let <! name !>: <! reflect(V<|n, ""|>).fields[0].type !> = [i for i in range(<! n !>)]
+        let <! name + "_second" !>: <! reflect(zeros<|n + 1|>).return_type !> = zeros<|<! n + 1 !>|>()
 
 sized("two", 2)
 let two_again: list[int]<|2|> = two
@@ -80,10 +80,10 @@ check_eq([two_again, three], [[0, 1], [0, 0, 0]], "a value computed in a metafun
 class Shaped<|shape: tuple[int, int]|>:
     let cells: list[int]<|shape[0] * shape[1]|>
 
-exprconst !fn cells_of(m: meta_class) -> None:
+meta cells_of(m: meta_class) -> None:
     quote code:
         let cells: <! m.fields[0].type !> = [1, 2, 3, 4, 5, 6]
 
-cells_of(^Shaped<|(2, 3)|>)
+cells_of(reflect(Shaped<|(2, 3)|>))
 let six: list[int]<|6|> = cells
 check_eq(len(six), 6, "a tuple value")

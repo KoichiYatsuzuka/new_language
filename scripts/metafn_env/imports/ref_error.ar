@@ -1,8 +1,8 @@
 # フィールドは、インスタンスが無ければ指せないので `.ref` を持たない
 import .part_mods.parts as p
 
-exprconst !fn first(m: meta_class) -> None:
+meta first(m: meta_class) -> None:
     quote code:
         let x = <! m.fields[0].ref !>  # wants: error "'meta_member' has no member 'ref'"
 
-first(^p.Engine)
+first(reflect(p.Engine))

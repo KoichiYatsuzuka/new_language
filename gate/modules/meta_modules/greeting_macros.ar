@@ -8,27 +8,27 @@
 const VERBOSE = True
 
 # モジュールの中で使う純粋メタ関数。
-exprconst fn line_of(n: int) -> Code:
+pre line_of(n: int) -> Code:
     let c = code:
         print("greeting", <! n !>)
     return c
 
 # 公開する配置メタ関数。`m.greet_times(2)` / `from ... import greet_times` で使う。
-exprconst !fn greet_times(n: int) -> None:
+meta greet_times(n: int) -> None:
     mut out = code:
     for i in range(n):
         out = out + line_of(i + 1)
     quote out
 
 # 公開する装飾子。対象はそのまま残し、宣言されたことを示す変数を足す。
-exprconst !fn tagged(m: meta_function) -> None:
+meta tagged(m: meta_function) -> None:
     let flag = m.name + "_is_tagged"
     let extra = code:
         let <! flag !> = True
     quote m.code() + extra
 
 # このモジュール自身の展開（読み込まれたときに一度だけ）。
-exprconst !fn announce() -> None:
+meta announce() -> None:
     if VERBOSE:
         quote code:
             print("greeting_macros loaded")

@@ -1,7 +1,7 @@
 // type_check/meta_bodies.rs — メタ関数の本体を検査するときだけの規則（metafn_env_plan.md 2-2）。
 //
 // 本体は普通の関数と同じ検査にかける（検査するプログラムは `meta_expand/body_check.rs` が作る）。ここに置くのは、展開のときにしか無い
-// もの: メタ情報と `Code` の属性・`^対象` の種別・`code:` の中の差し込み・実行時の名前を読んだときのエラー。
+// もの: メタ情報と `Code` の属性・`reflect(対象)` の種別・`code:` の中の差し込み・実行時の名前を読んだときのエラー。
 //
 // ⚠ どれも [`MetaScope`] があるときと、メタ情報の型の値だけに働く。普通の関数の検査は変わらない。
 
@@ -20,7 +20,7 @@ use crate::token::{Span, Spanned, Token};
 pub struct MetaScope {
     /// 実行時の宣言の名前（最上位の `let` / `fn` / `class` など）。
     pub runtime_names: HashSet<String>,
-    /// 最上位の宣言と、メタ関数が `^` を当てた `import` した宣言（`p.Engine`）の、`^名前` の種別。
+    /// 最上位の宣言と、メタ関数が `reflect(..)` を当てた `import` した宣言（`p.Engine`）の、`reflect(名前)` の種別。
     pub kinds: HashMap<String, MetaKind>,
     /// 型は分からないが見える名前: 型の構築子と、メタ関数を持つモジュールから来たもの（モジュールそのものと、その `const`）。
     pub untyped: Vec<String>,
@@ -36,9 +36,9 @@ pub struct MetaScope {
 pub enum MetaUse {
     /// 配置メタ関数の呼び出し文。
     Call(Stmt),
-    /// `!deco` を、種別 `kind` の宣言 `target` に付けている。`label` は診断に出す名前。`given`: `deco` は配置メタ関数の呼び出しで、
-    /// 対象が 1 つ目の引数・書いた引数がその後に渡る（`!delegate(special=True)`）。
-    Decorator { deco: Expr, label: String, span: Span, kind: MetaKind, target: String, given: bool },
+    /// `@deco` を、種別 `kind` の宣言 `target` に付けている。`label` は診断に出す名前。`given`: `deco` は配置メタ関数の呼び出しで、
+    /// 対象が 1 つ目の引数・書いた引数がその後に渡る（`@delegate(special=True)`）。
+    Decorator { deco: Expr, label: String, span: Span, kind: MetaKind, target: String },
 }
 
 /// メタ関数の本体の式と変数の型（[`check`] が控える・VS Code 拡張のホバーなど・metafn_env_plan.md 7-1）。
@@ -79,10 +79,10 @@ pub(crate) fn check(view: &[Stmt], mut scope: MetaScope, types: Option<&mut Body
     for used in uses {
         match used {
             MetaUse::Call(st) => tc.check_stmts(std::slice::from_ref(&st)),
-            MetaUse::Decorator { mut deco, label, span, kind, target, given } => {
+            MetaUse::Decorator { mut deco, label, span, kind, target } => {
                 tc.stmt_pos = Some(span);
                 match &mut deco {
-                    Expr::Call { func, args, .. } if given => {
+                    Expr::Call { func, args, .. } => {
                         if check_decorator(&mut tc, func, label, kind, target, false) {
                             // 対象を渡した呼び出しとして、ほかの引数を照らす
                             if let Some(scope) = &mut tc.meta {
@@ -113,12 +113,12 @@ pub(crate) fn check(view: &[Stmt], mut scope: MetaScope, types: Option<&mut Body
     tc.diags.into_parts().0
 }
 
-/// 装飾する宣言を指す、利用者には書けない名前（`!deco(x=1)` を、対象を渡した呼び出しとして照らすときに使う）。
+/// 装飾する宣言を指す、利用者には書けない名前（`@deco(x=1)` を、対象を渡した呼び出しとして照らすときに使う）。
 const DECORATED: &str = "<decorated>";
 
-/// `!deco` が、種別 `kind` の宣言 `target` を 1 つ目の引数に取れるか。取れなければ報告して `false`。`alone`: ほかの引数を渡さない。
+/// `@deco` が、種別 `kind` の宣言 `target` を 1 つ目の引数に取れるか。取れなければ報告して `false`。`alone`: ほかの引数を渡さない。
 fn check_decorator(tc: &mut TypeChecker, deco: &Expr, decorator: String, kind: MetaKind, target: String, alone: bool) -> bool {
-    // ⚠ 呼べない値・型の分からない関数の値（注釈の無いファクトリの結果など）は、展開のときに確かめる
+    // ⚠ シグネチャの決まらないもの（多重定義など）は、展開のときに確かめる
     let InferredType::Function { params: Some(params), .. } = tc.infer(deco) else { return !alone };
     let got = InferredType::Meta(kind);
     let kind = match params.split_first() {
@@ -155,7 +155,7 @@ pub(super) fn kind_test(cond: &Expr) -> Option<(String, String, bool, Span)> {
     }
 }
 
-/// `^target` の型。宣言が見つからない・メタ情報を持たない対象は、展開のときに止まるので、ここでは分からないとする。
+/// `reflect(target)` の型。宣言が見つからない・メタ情報を持たない対象は、展開のときに止まるので、ここでは分からないとする。
 pub(super) fn info_type(tc: &TypeChecker, target: &Expr) -> InferredType {
     let kind = |name: String| tc.meta.as_ref().and_then(|m| m.kinds.get(&name)).map(|k| InferredType::Meta(*k));
     match target {
@@ -278,7 +278,7 @@ pub(super) fn attr_type(tc: &mut TypeChecker, ty: &InferredType, attr: &str, is_
     };
     let of_kind = |kind: MetaKind| META_MEMBERS.iter().find(|m| m.name == attr && m.of.contains(&kind)).and_then(type_of);
     let found = match ty {
-        // `^V<|3|>`: 値の数と型は展開のときに見る（宣言は展開で決まる）
+        // `reflect(V<|3|>)`: 値の数と型は展開のときに見る（宣言は展開で決まる）
         InferredType::Meta(_) if attr == crate::dep_syntax::GIVEN_VALUES => {
             Some(InferredType::Function { params: None, return_type: Box::new(ty.clone()), mutates_immutable: None })
         }

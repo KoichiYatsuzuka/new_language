@@ -1,0 +1,15 @@
+# metafn_at_order_error.ar — 実行時の装飾子を、メタ関数の装飾子の上に書いた（metafn_syntax_plan.md D-5）。
+#
+# メタ関数が宣言のコードを書き換え、できた関数を実行時の装飾子が包むので、上がメタ関数、下が実行時。
+# expect-file: expand MetaError "`@runtime` is not a metafunction, so it cannot be written above the metafunction `@keep`"
+fn runtime(let f: function[int]->int) -> function[int]->int:
+    return f
+
+meta keep(m: meta_function) -> None:
+    quote m.code()
+
+@keep
+@runtime
+@keep
+fn f(let x: int) -> int:
+    return x

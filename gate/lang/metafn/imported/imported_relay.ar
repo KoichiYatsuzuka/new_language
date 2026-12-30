@@ -1,4 +1,4 @@
-# `!delegate` の相手が import したクラス: 引数・結果の型、既定値、テンプレートのメソッド、関数型、`static fn`、値テンプレート（metafn_env_plan.md D-14・2026-12-29）
+# `@delegate` の相手が import したクラス: 引数・結果の型、既定値、テンプレートのメソッド、関数型、`static fn`、値テンプレート（metafn_env_plan.md D-14・2026-12-29）
 # 使う側に同じ名前の別の宣言（`Tag`・`LIMIT`・`double`）があっても、元の宣言のものを指す。
 from ....lib.check import check_eq
 from std_lib.class_tools import delegate
@@ -17,23 +17,23 @@ class Tag:
 class Mine(p.Named):
     let q: int
 
-exprconst !fn copy_class(m: meta_class) -> None:
+meta copy_class(m: meta_class) -> None:
     let name = code:
         Copy
     quote m.code().replace_name(m.name, name)
 
-copy_class(^p.Show)
+copy_class(reflect(p.Show))
 
 class W:
-    !delegate
+    @delegate
     let s: Show
 
 class H<|M: int|>:
-    !delegate
+    @delegate
     let v: p.Vec<|M|>
 
 class S:
-    !delegate
+    @delegate
     let v: Vec<|SIZE|>
 
 fn number(let t: b.Tag) -> int:
@@ -55,11 +55,11 @@ check_eq([h.at(2), S(Vec<|2|>([5, 6])).at(1)], [3, 6], "conditions of a class wi
 
 # `Self` は、中継の相手のクラスを指す
 class A:
-    !delegate
+    @delegate
     let c: p.Cell[int]
 
 class B:
-    !delegate
+    @delegate
     let c: p.One
 
 let a = A(Cell[int](1))

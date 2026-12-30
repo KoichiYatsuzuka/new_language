@@ -9,7 +9,7 @@
 #
 # ⚠ **メンバーを消したいなら空の `Code` を `quote` する**（設計書 §1.2 の B-2）:
 #
-#     exprconst !fn drop_it(target: meta_member) -> None:
+#     meta drop_it(target: meta_member) -> None:
 #         let empty = code:
 #         quote empty
 #
@@ -25,13 +25,13 @@
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: `Pass` cannot be placed in a class or trait body"
 
-exprconst !fn passy(target: meta_member) -> None:
+meta passy(target: meta_member) -> None:
     quote code:
         pass
 
 class Point:
     mut x: int
-    !passy
+    @passy
     mut y: int
 
 print("unreachable")

@@ -746,7 +746,7 @@ impl Interpreter {
 
 }
 
-/// クラス／トレイト／プロトコル本体に残った `!装飾子` を明示エラーにする（タスク 1-4）。
+/// クラス／トレイト／プロトコル本体に残った `@装飾子` を明示エラーにする（タスク 1-4）。
 ///
 /// ⚠⚠ **本体の文は `exec` を通らない**（フィールド・メソッドとして読み取られるだけ）ので、
 /// [`Stmt::MetaDecorated`] を放っておくと**黙って無視される**。「装飾子を書いたのに何も
@@ -759,7 +759,7 @@ fn reject_unexpanded_member_decorators(
     for st in body {
         if let Stmt::MetaDecorated { decorators, .. } = st {
             let what = match decorators.first() {
-                Some(Expr::Ident { name: d, .. }) => format!("`!{d}`"),
+                Some(Expr::Ident { name: d, .. }) => format!("`@{d}`"),
                 Some(_) => "this decorator".to_string(),
                 None => "a decorator".to_string(),
             };

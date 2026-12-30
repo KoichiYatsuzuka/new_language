@@ -1,7 +1,7 @@
-# enum に `!` を付ける（D-8・計画の 3-2）。`.variant_values` は仮の名前（書いた値か、自動の番号）
+# enum に `@` を付ける（D-8・計画の 3-2）。`.variant_values` は仮の名前（書いた値か、自動の番号）
 from ....gate.lib.check import check, check_eq
 
-exprconst !fn from_value(m: meta_class) -> None:
+meta from_value(m: meta_class) -> None:
     let head = code:
         fn <! m.name + "_from_value" !>(let v: int) -> <! m.name !>:
     mut body = code:
@@ -13,7 +13,7 @@ exprconst !fn from_value(m: meta_class) -> None:
         raise ValueError(str(v))
     quote m.code() + head + (body + last).indent()
 
-!from_value
+@from_value
 enum Color:
     Red
     Green = 5
@@ -21,10 +21,10 @@ enum Color:
 
 check(Color_from_value(5) == Color.Green, "from_value")
 
-exprconst !fn second_value(m: meta_class) -> None:
+meta second_value(m: meta_class) -> None:
     quote code:
         let second = <! m.variant_values[1] !>
         let third = <! m.variant_values[2] !>
 
-second_value(^Color)
+second_value(reflect(Color))
 check_eq([second, third], [Color.Green.value, Color.Blue.value], "variant values")

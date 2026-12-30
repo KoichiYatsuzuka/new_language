@@ -1,4 +1,4 @@
-// meta_expand/merge.rs — 同時適用 `![a, b]` の結果を合わせる（docs/grammar/14_metafunctions.md 7.4・metafn_env_plan.md 5-3）。
+// meta_expand/merge.rs — 同時適用 `@[a, b]` の結果を合わせる（docs/grammar/14_metafunctions.md 7.4・metafn_env_plan.md 5-3）。
 //
 // どの装飾子にも元の宣言を渡し、置いたコードを元のコード（`m.code()`）と、字句の並びで比べる。比べる単位は、最上位では文、クラスと
 // enum の宣言では頭の行とメンバー。
@@ -15,7 +15,7 @@ use crate::{
 
 /// 装飾子 1 つが置いたコード。
 pub(super) struct Placed {
-    /// エラーに出す装飾子の呼び名（`` `!repeat(...)` ``）
+    /// エラーに出す装飾子の呼び名（`` `@repeat(...)` ``）
     pub(super) label: String,
     pub(super) code: Vec<CodeLine>,
     /// `code` の文（[`split`] の段 0）ごとの、宣言する名前
@@ -226,7 +226,7 @@ fn written(head: &[CodeLine], body: &[Member<'_>]) -> Vec<CodeLine> {
 
 // ── 行と字句 ─────────────────────────────────────────────────────────────
 
-/// 段 `level` の文ごとに分ける。`@` / `!` の装飾子の行は次の文に、`else:` などの続きの行は前の文に入れる。
+/// 段 `level` の文ごとに分ける。装飾子の行は次の文に、`else:` などの続きの行は前の文に入れる。
 pub(super) fn split(code: &[CodeLine], level: i32) -> Vec<&[CodeLine]> {
     let mut out = Vec::new();
     let mut start = 0;
@@ -260,7 +260,7 @@ fn first_token(line: &CodeLine) -> Option<&Token> {
 }
 
 fn is_decorator(line: &CodeLine) -> bool {
-    matches!(first_token(line), Some(Token::At | Token::Bang))
+    first_token(line) == Some(&Token::At)
 }
 
 fn same_tokens(a: &[CodeLine], b: &[CodeLine]) -> bool {

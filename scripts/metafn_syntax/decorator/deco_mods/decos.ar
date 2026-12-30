@@ -1,0 +1,16 @@
+meta also(m: meta_function, suffix: str = "_too") -> None:
+    quote m.code() + code:
+        fn <! m.name + suffix !>(let x: int) -> int:
+            return <! m.name !>(x) + 1
+
+pre text_of(m: meta_function) -> Code:
+    return m.code()
+
+const again = also
+
+fn logged(let f: function[int]->int) -> function[int]->int:
+    return f
+
+@also
+fn here(let x: int) -> int:
+    return x

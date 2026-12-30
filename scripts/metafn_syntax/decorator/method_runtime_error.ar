@@ -1,0 +1,8 @@
+# メソッドに付けられるのもメタ関数だけ（実行時の装飾子は、今までどおり `fn` と `class` だけ）
+fn runtime(let f: function[int]->int) -> function[int]->int:
+    return f
+
+class A:
+    @runtime                                # wants: any "@runtime"
+    fn f(self) -> int:
+        return 1

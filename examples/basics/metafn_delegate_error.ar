@@ -1,4 +1,4 @@
-# metafn_delegate_error.ar — 2 つの !delegate が同じ名前のメソッドを足す
+# metafn_delegate_error.ar — 2 つの @delegate が同じ名前のメソッドを足す
 #
 # 期待されるエラー（展開時）:
 #   MetaError: .. both add 'show' to 'Both' ..
@@ -17,7 +17,7 @@ class B:
         return self.y
 
 class Both:
-    !delegate
+    @delegate
     let a: A
-    !delegate
+    @delegate
     let b: B

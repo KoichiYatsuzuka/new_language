@@ -1595,7 +1595,7 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> Elig {
         }),
         Stmt::EventSubscribe { .. } | Stmt::EventUnsubscribe { .. } => Err("an event subscription (`on` / `once` / `off`)".to_string()),
         Stmt::BreakPoint { .. } | Stmt::DebugLet(..) => Err("a debugger statement (`break_point` / `dbg::`)".to_string()),
-        // 関数の本体には書けない文（構文解析のエラー）か、展開や型検査が消す文（メタ関数・`quote`・`!装飾子`・`tag`）。来たら名前だけ出す
+        // 関数の本体には書けない文（構文解析のエラー）か、展開や型検査が消す文（メタ関数・`quote`・`@装飾子`・`tag`）。来たら名前だけ出す
         Stmt::ClassDef { .. }
         | Stmt::TraitDef { .. }
         | Stmt::ProtocolDef { .. }
@@ -1700,8 +1700,8 @@ fn expr_eligible<'s>(expr: &'s Expr, sc: &mut EligScope<'s>) -> Elig {
         Expr::Cast { .. } => Err("a cast (`=>`)".to_string()),
         Expr::MustBe { .. } => Err("`mustbe`".to_string()),
         Expr::DebugVar(_) | Expr::LocalVar(_) => Err("a `dbg::` / `local::` name".to_string()),
-        // 展開が消す式（`code:` ブロック・`^`）。来たら名前だけ出す
-        Expr::CodeBlock(_) | Expr::MetaInfo(_) => Err("a meta expression (`code:` / `^`)".to_string()),
+        // 展開が消す式（`code:` ブロック・`reflect(..)`）。来たら名前だけ出す
+        Expr::CodeBlock(_) | Expr::MetaInfo(_) => Err("a meta expression (`code:` / `reflect(..)`)".to_string()),
         // 型検査の入口が消す式（依存型の構文・`type_check/refine/lower.rs`）。来たら型検査を通っていない
         Expr::Dep(_) => Err("a dependent-type expression (`assume` / `<|..|>`)".to_string()),
     }

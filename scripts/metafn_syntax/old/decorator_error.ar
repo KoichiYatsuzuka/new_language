@@ -1,0 +1,4 @@
+# 旧構文の装飾子
+!keep                                           # wants: parse "`@keep`"
+fn f(let x: int) -> int:
+    return x

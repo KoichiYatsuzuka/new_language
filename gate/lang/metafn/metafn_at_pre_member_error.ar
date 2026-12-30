@@ -1,0 +1,9 @@
+# 値を返すだけの `pre` は、メンバーの装飾子にもならない（以前は `Code` を返すものが通った）。
+# expect-file: expand MetaError "`@same` cannot be used as a decorator — 'same' is a `pre` metafunction"
+
+pre same(m: meta_member) -> Code:
+    return m.code()
+
+class A:
+    @same
+    let x: int

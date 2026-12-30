@@ -1,0 +1,4 @@
+# 旧構文の同時適用
+![one, two]                                     # wants: parse "`@[..]`"
+fn f(let x: int) -> int:
+    return x

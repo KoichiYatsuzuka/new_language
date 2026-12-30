@@ -1,0 +1,33 @@
+# 装飾子の書き方: 引数・`const` の別名・モジュールのもの・重ねる・同時適用
+from ....gate.lib.check import check_eq
+import deco_mods.decos as d
+from deco_mods.decos import also, also as too, here, here_too
+
+const plus = also
+
+@also
+@also("_a")
+@also(suffix="_b")
+fn one(let x: int) -> int:
+    return x
+
+@plus
+fn two(let x: int) -> int:
+    return x
+
+@d.also
+@d.also("_d")
+@d.again("_e")
+@too("_f")
+fn three(let x: int) -> int:
+    return x
+
+@[also("_g"), d.also("_h"), plus("_i")]
+fn four(let x: int) -> int:
+    return x
+
+check_eq([one_too(1), one_a(1), one_b(1)], [2, 2, 2], "arguments")
+check_eq(two_too(1), 2, "a `const` alias")
+check_eq([three_too(1), three_d(1), three_e(1), three_f(1)], [2, 2, 2, 2], "of a module")
+check_eq([four(1), four_g(1), four_h(1), four_i(1)], [1, 2, 2, 2], "together")
+check_eq([here(1), here_too(1)], [1, 2], "decorated in the module")

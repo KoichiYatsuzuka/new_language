@@ -35,6 +35,15 @@ pub(super) struct MetaNames<'a> {
     pub(super) plain: &'a HashMap<String, bool>,
     /// `import` したモジュールの束縛名 → そのモジュールのメタ関数（タスク 2-12）。
     pub(super) modules: &'a HashMap<String, HashMap<String, bool>>,
+    /// 名前 `checked` が組み込みの装飾子を指すか（ファイルの最上位が同じ名前を束縛していないか）。
+    checked: bool,
+}
+
+impl<'a> MetaNames<'a> {
+    /// `ex` が今のファイルの展開で見つけた名前。
+    pub(super) fn of(ex: &'a super::Expander) -> Self {
+        Self { plain: &ex.metafns, modules: &ex.modules, checked: !ex.runtime_names.contains(super::CHECKED) }
+    }
 }
 
 impl MetaNames<'_> {
@@ -93,7 +102,7 @@ impl Place {
 /// ⚠ 最初の 1 件で止める（他の展開エラーと同じ）。
 /// ⚠ `import` 先のモジュール本体へは降りない。モジュールはそれぞれの展開で調べる（2-12）。
 pub(super) fn check(stmts: &[Stmt], names: &MetaNames<'_>) -> Result<(), String> {
-    // ⚠ メタ関数が 1 つも無くても歩く。入れ子のメタ関数の定義・通常コードの `^` は
+    // ⚠ メタ関数が 1 つも無くても歩く。入れ子のメタ関数の定義・通常コードの `reflect(..)` は
     //   それだけでエラーなので。
     // ⚠ 普通の束縛（局所変数・仮引数・`for` の変数…）と同じ名前は見送る（モジュール doc）。
     let mut shadowed = HashSet::new();
@@ -167,7 +176,7 @@ impl Walker<'_> {
                     place.describe()
                 ))
             }
-            // ⚠ 最上位とクラス本体の `!装飾子` は展開器が消している。残っているのは
+            // ⚠ 最上位とクラス本体の `@装飾子` は展開器が消している。残っているのは
             //   関数の中・ブロックの中のものだけ。
             Stmt::MetaDecorated { decorators, spans, .. } => {
                 let label = decorators
@@ -175,8 +184,8 @@ impl Walker<'_> {
                     .map(super::decorator_label)
                     .unwrap_or_else(|| "?".to_string());
                 return Err(format!(
-                    "MetaError: decorator '!{label}' is written {} — `!` decorators are applied \
-                     only at the top level or directly in a class body",
+                    "MetaError: decorator '@{label}' is written {} — metafunctions decorate only \
+                     declarations at the top level or directly in a class body",
                     place.describe()
                 ) + &at(spans.first()));
             }
@@ -206,6 +215,11 @@ impl Walker<'_> {
                          call below the declaration)"
                     ) + &at(Some(span)));
                 }
+            }
+            // ⚠ `stmt_walk` は装飾子の式を列挙しない
+            Stmt::FnDef { decorators, src, .. } | Stmt::ClassDef { decorators, src, .. } if !decorators.is_empty() => {
+                let spans = super::split::spans_of(src.as_ref(), decorators.len());
+                decorators.iter().zip(&spans).try_for_each(|(deco, span)| self.decorator(deco, span, place))?;
             }
             _ => {}
         }
@@ -241,14 +255,30 @@ impl Walker<'_> {
         result
     }
 
+    /// `fn` か `class` に残った装飾子 `deco`。最上位のメタ関数は、展開器が外している。
+    fn decorator(&self, deco: &Expr, span: &Span, place: &Place) -> Result<(), String> {
+        let callee = super::split::callee_of(deco);
+        let builtin = |name: &String| name == super::CHECKED && self.names.checked && !self.shadowed.contains(name);
+        if self.names.lookup(callee, &self.shadowed).is_some() || matches!(callee, Expr::Ident { name, .. } if builtin(name)) {
+            return Err(format!(
+                "MetaError: `@{}` is written {} — a metafunction can decorate only a declaration at the top level or directly in a \
+                 class body{}",
+                super::decorator_label(deco),
+                place.describe(),
+                at(Some(span))
+            ));
+        }
+        self.expr(deco, place)
+    }
+
     fn expr(&self, e: &Expr, place: &Place) -> Result<(), String> {
         match e {
-            // ⚠ `^` は展開時にしか評価できない。通常コードに残っていたら実行時に落ちる
+            // ⚠ `reflect(..)` は展開時にしか評価できない。通常コードに残っていたら実行時に落ちる
             //   （3-9 の実行時の文面）ので、ここで先に止める。
             Expr::MetaInfo(target) => {
-                let shown = crate::template_subst::meta_target(target).map_or("^...".to_string(), |name| format!("^{name}"));
+                let shown = crate::template_subst::meta_target(target).map_or("reflect(..)".to_string(), |name| format!("reflect({name})"));
                 return Err(format!(
-                    "MetaError: `{shown}` is written {} in ordinary code — `^` can only be \
+                    "MetaError: `{shown}` is written {} in ordinary code — `reflect(..)` can only be \
                      evaluated while the program is being expanded: inside a metafunction, or as \
                      an argument to a metafunction call",
                     place.describe()
@@ -309,7 +339,7 @@ fn violation(label: &str, placing: bool, place: &Place) -> String {
 }
 
 /// 位置があれば出所の行として添える。
-fn at(span: Option<&Span>) -> String {
+pub(super) fn at(span: Option<&Span>) -> String {
     match span {
         Some(s) if s.line != 0 => format!("\n  at {s}"),
         _ => String::new(),
@@ -319,7 +349,7 @@ fn at(span: Option<&Span>) -> String {
 /// プログラムのどこかに**メタ関数の構文**が書かれているか（タスク 2-11）。
 ///
 /// ⚠ 最上位だけでなく、関数の中・ブロックの中・`import` 先のモジュール本体まで見る。
-///   最上位だけを見ていると、関数の中に書いた `exprconst fn` や `^` が展開器の検査を
+///   最上位だけを見ていると、関数の中に書いた `pre` や `reflect(..)` が展開器の検査を
 ///   すり抜けて実行時まで届く。
 /// ⚠ 読むだけの走査（複製しない）。メタ関数の無いプログラムでもこれだけは走る。
 pub(super) fn mentions_meta(stmts: &[Stmt]) -> bool {
@@ -329,6 +359,13 @@ pub(super) fn mentions_meta(stmts: &[Stmt]) -> bool {
 fn stmt_mentions_meta(st: &Stmt) -> bool {
     if matches!(st, Stmt::MetaFnDef { .. } | Stmt::MetaDecorated { .. }) {
         return true;
+    }
+    // ほかの名前のメタ関数には、その定義か `import` があるので、そちらで見つかる
+    let checked = |d: &Expr| matches!(super::split::callee_of(d), Expr::Ident { name, .. } if name == super::CHECKED);
+    if let Stmt::FnDef { decorators, .. } | Stmt::ClassDef { decorators, .. } = st {
+        if decorators.iter().any(|d| checked(d) || expr_mentions_meta(d)) {
+            return true;
+        }
     }
     let mut found = false;
     crate::stmt_walk::each_subpart(st, &mut |part| {
@@ -353,7 +390,7 @@ fn stmt_mentions_meta(st: &Stmt) -> bool {
     found
 }
 
-/// `^` を当てた対象を全部 `each` に渡す（メタ関数の本体・呼び出しと装飾子の引数の中。`import` 先のモジュールの中は見ない）。
+/// `reflect(..)` を当てた対象を全部 `each` に渡す（メタ関数の本体・呼び出しと装飾子の引数の中。`import` 先のモジュールの中は見ない）。
 pub(super) fn each_meta_target(stmts: &[Stmt], each: &mut dyn FnMut(&Expr)) {
     use crate::stmt_walk::StmtPart as P;
     for st in stmts {

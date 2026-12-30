@@ -10,7 +10,7 @@ const LIMIT = 1000
 fn clamp(let n: int) -> int:
     return -1
 
-exprconst !fn mirror(m: meta_class) -> None:
+meta mirror(m: meta_class) -> None:
     mut out = code:
     for f in m.methods:
         if f.name == "opens":
@@ -33,7 +33,7 @@ exprconst !fn mirror(m: meta_class) -> None:
                     return e.keys()
     quote out
 
-mirror(^Engine)
+mirror(reflect(Engine))
 let e = Engine(1, new_key(3))
 check_eq([opens(e, new_key(3)), opens(e, new_key(4))], [True, False], "a type that this file does not import")
 check_eq([to_default(), by_default()], [10, 10], "default values read the names of their own file")

@@ -1,6 +1,6 @@
 # placed_template.in — 対話 REPL: メタ関数が置いたテンプレートを、後のブロックで具体化できること（open_bugs.md #18）。
 ##REPL_EXEC##
-exprconst !fn mk() -> None:
+meta mk() -> None:
     let c = code:
         fn id_of[T](let x: T) -> T:
             return x

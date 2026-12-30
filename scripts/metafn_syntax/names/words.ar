@@ -1,0 +1,31 @@
+# `meta` / `pre` / `reflect` は予約語ではない（D-7）
+from ....gate.lib.check import check_eq
+
+fn meta(let x: int) -> int:
+    return x + 1
+
+fn use(let pre: int, let reflect: int = 0) -> int:
+    return pre * 10 + reflect
+
+class Holder:
+    let meta: int
+    mut pre: int
+    let reflect: int
+
+    fn sum(self) -> int:
+        return self.meta + self.pre + self.reflect
+
+let pre = 3
+mut reflect = 4
+reflect = reflect + 1
+reflect += 1
+meta(1)
+check_eq([meta(1), pre, reflect], [2, 3, 6], "a function and variables")
+check_eq([use(1), use(pre=2, reflect=3)], [10, 23], "parameters")
+
+mut h = Holder(1, 2, 3)
+h.pre = 5
+check_eq([h.sum(), h.meta, h.reflect], [9, 1, 3], "fields")
+
+let table = {"meta": pre, "pre": reflect}
+check_eq(table["meta"], 3, "a dict")

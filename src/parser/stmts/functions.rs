@@ -7,27 +7,6 @@ use {
 };
 
 impl Parser {
-    /// `@decorator` 構文のリストをパースして式のリストを返す。
-    ///
-    /// 現在のトークンが `@` の間、以下を繰り返す:
-    /// 1. `@` を消費する
-    /// 2. デコレータ式をパース（識別子・属性アクセス・関数呼び出し可）
-    /// 3. 末尾の改行を消費する
-    ///
-    /// 戻り値: `Vec<Expr>` — 上から順に並んだデコレータ式のリスト
-    pub(crate) fn parse_decorators(&mut self) -> Result<Vec<Expr>, String> {
-        let mut decorators = Vec::new();
-        while *self.current() == Token::At {
-            self.advance(); // `@` を消費
-            let expr = self.parse_expr()?;
-            decorators.push(expr);
-            while *self.current() == Token::Newline {
-                self.advance();
-            }
-        }
-        Ok(decorators)
-    }
-
     /// `fn` 関数定義をパースして `Stmt::FnDef` を返す。
     ///
     /// デコレータなし・静的でない通常の関数定義に使用する委譲ヘルパー。

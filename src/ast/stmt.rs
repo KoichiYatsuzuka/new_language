@@ -331,7 +331,7 @@ pub enum Stmt {
         original: String,
         src: Option<SrcRange>,
     },
-    /// `exprconst fn` / `exprconst !fn` — **メタ関数**の定義（コンパイル時に展開される）。
+    /// `meta` / `pre` — **メタ関数**の定義（コンパイル時に展開される）。
     ///
     /// 設計は implementation_logs/comptime_metafn_design.md §1.1。
     /// ⚠ `Stmt::FnDef` と**別の variant にしてある**。同じ variant にフラグを足すと
@@ -343,7 +343,7 @@ pub enum Stmt {
         return_type: Option<String>,
         /// 本体の文リスト。展開時に実行される。
         body: Vec<Stmt>,
-        /// `true` なら配置メタ関数（`exprconst !fn`）。`quote` で配置し `return` を使えない。
+        /// `true` なら配置メタ関数（`meta`）。`quote` で配置し `return` を使えない。
         is_placing: bool,
         /// 元のソースの範囲（診断の位置に使う）。
         src: Option<SrcRange>,
@@ -353,25 +353,24 @@ pub enum Stmt {
     TagDef { name: String, by: String, span: Span },
     /// `quote <Code 型の式>` — `Code` を AST に変換して**呼び出し位置へ配置**する。
     /// ⚠ **`quote` は関数を抜ける**（設計書 §1.3）。以降の文は到達不能。
-    /// メタ関数（`exprconst !fn`）の中でのみ書ける。
+    /// 配置メタ関数（`meta`）の中でのみ書ける。
     Quote(Expr, Span),
-    /// `!装飾子名` / `!装飾子名(引数...)` を宣言の直前行に置いた形（設計書 §1.6 / タスク 1-4）。
+    /// `@装飾子名` / `@装飾子名(引数...)` を宣言の直前行に置いた形（設計書 §1.6 / タスク 1-4）。
     ///
-    /// 対象は**クラス宣言・関数宣言・クラスフィールド宣言・変数束縛**。
-    /// 展開時に装飾子（メタ関数またはメタ関数を束縛したクロージャ）が呼ばれ、
-    /// **対象が第一引数として渡る**。
+    /// 対象は**宣言・クラスのメンバー・変数束縛**。
+    /// 展開時に装飾子（メタ関数か、それを束縛した `const`）が呼ばれ、**対象が第一引数として渡る**。
     ///
     /// ⚠⚠ **対象の文を包む形にしてある**（各文に装飾子用のスロットを足す案は採らなかった）。
     /// 対象が 8 種類以上あるのでスロットを足すと構築箇所が一斉に増えるうえ、
     /// 「装飾子付きの宣言をどう扱うか」を各 walker に決めさせる強制
     /// （`language-dev-principles` §2）が働かなくなる。
     ///
-    /// ⚠ `@`（[`Stmt::FnDef`] の `decorators`）とは**別物**。あちらは実行時クロージャ装飾子で、
-    /// 据え置きと決まっている（設計書 §1.6）。
+    /// ⚠ `fn` とクラスの `@` は、構文解析では [`Stmt::FnDef`] などの `decorators` に入れ、展開器がメタ関数のものをここへ移す
+    /// （`meta_expand/split.rs`）。`decorators` に残るのは実行時の装飾子。
     MetaDecorated {
         /// 上から順に並んだ装飾子式。識別子・属性アクセス・呼び出しが書ける。
         decorators: Vec<Expr>,
-        /// 各装飾子の `!` の位置（`decorators` と**同じ長さ・同じ順**・タスク 3-9）。
+        /// 各装飾子の `@` の位置（`decorators` と**同じ長さ・同じ順**・タスク 3-9）。
         ///
         /// ⚠ 展開時の診断の「どこで」に使う（これが無いと、装飾子の失敗がどの宣言のものか分からない）。
         spans: Vec<crate::token::Span>,
@@ -505,7 +504,7 @@ pub enum Stmt {
     },
 }
 
-/// クラス・trait のメンバー（フィールド・`fn`・`gen`）の区切り（`private:` など）。`!装飾子` の包みは中の宣言を見る。メンバーでない文は `None`。
+/// クラス・trait のメンバー（フィールド・`fn`・`gen`）の区切り（`private:` など）。`@装飾子` の包みは中の宣言を見る。メンバーでない文は `None`。
 pub fn member_access_mut(stmt: &mut Stmt) -> Option<&mut Accessibility> {
     match stmt {
         Stmt::MetaDecorated { target, .. } => member_access_mut(target),

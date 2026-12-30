@@ -420,13 +420,13 @@ Generator functions (`gen`) are subject to the same requirement; the missing ann
 
 ## Metafunction bodies (`meta_expand/body_check.rs`, `type_check/meta_bodies.rs`)
 
-Bodies of `exprconst fn` / `exprconst !fn` are checked **before** expansion (`meta_expand::check_bodies`, called by the CLI, the
+Bodies of metafunctions (`meta` / `pre`) are checked **before** expansion (`meta_expand::check_bodies`, called by the CLI, the
 wasm frontend and the REPL session), called or not, imported modules included. `body_check.rs` copies each metafunction to an ordinary
 `Stmt::FnDef` (the same copy the expander runs) and builds a program that holds only what is visible while expanding: the prelude
 (`compile_error` / `gensym` / `literal`), other metafunctions, `const`s and names of modules that have metafunctions. `TypeChecker::meta`
 (`MetaScope`) is set only during this check. Any other top-level name is `RuntimeNameInMetafunction`.
 
-- What `^X`, its elements and `Code` have (names, types, which kinds) is one table: `type_check/meta_members.rs`. The runtime
+- What `reflect(X)`, its elements and `Code` have (names, types, which kinds) is one table: `type_check/meta_members.rs`. The runtime
   (`Projection::from_name`) and the checker (`meta_bodies::attr_type`) both read it; `meta_expand/tests/meta_members.rs` compares it
   with real values.
 - `quote` takes `Code` (`QuoteNotCode`) and counts as returning it; `<! !>` takes what `meta_expand::code::splice_tokens` can turn into
@@ -436,11 +436,12 @@ wasm frontend and the REPL session), called or not, imported modules included. `
   inside it after all of them. Splices are replaced by a token of their type (`stand_in`); after one of unknown content the line is cut.
   Blocks given directly to `quote` (`MetaScope::placed`) are whole lines. `parser/fragment/tests.rs` feeds it every line of `gate/`:
   when syntax for a new place is added (a new kind of block, a new clause), add its opening to `LINES`.
-- Uses in ordinary code (placing calls and `!decorators`, `MetaUse`) are checked against the same signatures: a call as an ordinary call,
-  a decorator by `check_decorator` (`MetaDecoratorTarget` / `MetaDecoratorArity`). Modules that have metafunctions are imported into
+- Uses in ordinary code (placing calls and metafunction decorators, `MetaUse`) are checked against the same signatures: a call as an ordinary
+  call, a decorator by `check_decorator` (`MetaDecoratorTarget` / `MetaDecoratorArity`). Which `@name` is a metafunction is decided by the
+  expander (`meta_expand/split.rs`), so this check looks the name up itself. Modules that have metafunctions are imported into
   the program with only their metafunctions and `const`s typed (`module_view`). Uses placed by `quote` are checked while expanding, by the
   run-time rule (`Interpreter::check_arg_types`).
-- Every parameter needs a type (`MissingParamTypeAnn`, nested functions included); a return type may be left out. For several kinds write
+- Every parameter needs a type (`MissingParamTypeAnn`); a return type may be left out. For several kinds write
   `Union[meta_class, meta_function]`: names that every kind has can be read (`MetaMemberNotInAll` otherwise), and `m.kind == "meta_class"`
   narrows like `m is meta_class` (`meta_bodies::kind_test`). `compile_error(..)` does not fall through.
 
@@ -730,7 +731,7 @@ Multiple `fn` definitions with the same name at the same scope form an overload 
 `decorator.rs` (open_bugs.md #72): each decorator is inferred as the call `dec(value)` (so overloads, classes and `__call__` instances follow the
 ordinary call rules), bottom-up, and the type after the last one must fit the declaration's own type (`types_compatible`); otherwise
 `InvalidDecorator` at the decorator that last changed the type. A bare `function` / `type` result is "unchanged"; an instance result counts as its
-`__call__`. Calls keep being checked against the declared signature. `!` decorators have the same rule at expansion
+`__call__`. Calls keep being checked against the declared signature. Metafunction decorators have the same rule at expansion
 (`meta_expand/signature.rs`, compared by annotation because there is no type table yet).
 
 ---
@@ -914,7 +915,7 @@ design and measurements: `implementation_logs/dependent_types_log.md`.
   `__checked__<name>` / `__checked_set__<name>`. `--check-assume` (`AR_CHECK_ASSUME=1`) lowers `x assume T` to `T.__checked__assumed(x, place)`.
 - Errors: `ConditionFalse`, `ConditionUnproven`, `SizedListResize`, `ValueArgUndetermined`, `UnsupportedCondition`,
   `MisplacedValueArgs`, `MisplacedTag`, `ConditionLost`; a missing tag on an argument is `CallArgTypeMismatch`.
-- `!checked` and the metafunction projection `.conditions` are built by `refine/checked.rs` during metafunction expansion, before
+- `@checked` and the metafunction projection `.conditions` are built by `refine/checked.rs` during metafunction expansion, before
   any type checking: it sees only the declaration, the expanded statements before it and the enclosing class. What is tested at run
   time comes from one place, `Tables::runtime_checks` / `definitions` (also used by the entries Python and `getattr` call).
 - A call through a class value (`cls.f(..)`, `type(x).f(..)`, `let c: type[A]`) resolves with `Flow::class_value`; an instantiated

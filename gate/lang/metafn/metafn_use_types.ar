@@ -8,76 +8,74 @@ class P:
     let x: int
     let y: int
 
-exprconst !fn bind(name: str, value: int, t: type = int) -> None:
+meta bind(name: str, value: int, t: type = int) -> None:
     quote code:
         let <! name !>: <! t !> = <! value !>
 
-exprconst !fn count(m: meta_class) -> None:
+meta count(m: meta_class) -> None:
     quote code:
         let <! m.name + "_fields" !> = <! len(m.fields) !>
 
-# 引数に書けるのは、`const`・ほかのメタ関数の結果・`^`
-exprconst fn prefixed(name: str) -> str:
+# 引数に書けるのは、`const`・ほかのメタ関数の結果・`reflect(..)`
+pre prefixed(name: str) -> str:
     return "got_" + name
 
 bind("a", LIMIT)
 bind(prefixed("b"), len("xyz") + 1, int)
-count(^P)
+count(reflect(P))
 check_eq([a, got_b, P_fields], [3, 4, 2], "calls")
 
-# 装飾子: 種別の合う宣言・残りの仮引数に既定値がある・`Union` の仮引数・ファクトリ・`const` に束縛したもの・モジュールのもの
-exprconst !fn note_kind(m: meta_function, suffix: str = "_kind") -> None:
+# 装飾子: 種別の合う宣言・残りの仮引数に既定値がある・`Union` の仮引数・引数を取るもの・`const` に束縛したもの・モジュールのもの
+meta note_kind(m: meta_function, suffix: str = "_kind") -> None:
     quote m.code() + code:
         let <! m.name + suffix !> = True
 
-exprconst !fn any_kind(m: Union[meta_class, meta_function]) -> None:
+meta any_kind(m: Union[meta_class, meta_function]) -> None:
     quote m.code() + code:
         let <! m.name + "_any" !> = True
 
-exprconst fn repeat(times: int):
-    fn deco(m: meta_function) -> None:
-        quote m.code() + code:
-            let <! m.name + "_times" !> = <! times !>
-    return deco
+meta repeat(m: meta_function, times: int) -> None:
+    quote m.code() + code:
+        let <! m.name + "_times" !> = <! times !>
 
-!note_kind
+@note_kind
 fn f() -> int:
     return 1
 
-!any_kind
+@any_kind
 class Q:
     let x: int
 
-!repeat(LIMIT)
+@repeat(LIMIT)
 fn g() -> int:
     return 1
 
-!mark_as
+@mark_as
 fn h() -> int:
     return 1
 
-!helpers.mark_as
+@helpers.mark_as
 fn k() -> int:
     return 1
 
 check_eq([f_kind, Q_any], [True, True], "decorators")
-check_eq([g_times, h_marked, k_marked], [3, True, True], "a factory and a module")
+check_eq([g_times, h_marked, k_marked], [3, True, True], "a decorator with an argument, a `const` and a module")
 
 # メンバー: フィールドは `meta_member`、メソッドは `meta_function`
-exprconst !fn getter(m: meta_member) -> None:
+meta getter(m: meta_member) -> None:
     quote m.code() + code:
         fn <! "get_" + m.name !>(self) -> <! m.type !>:
             return self.<! m.name !>
 
-exprconst !fn doubled(m: meta_function) -> None:
+meta doubled(m: meta_function) -> None:
     quote m.code() + code:
         fn <! m.name + "_twice" !>(self) -> int:
             return self.<! m.name !>() * 2
 
 class R:
-    !getter
+    @getter
     let n: int
-    !doubled
+    @doubled
     fn value(self) -> int:
         return self.n + 1
 

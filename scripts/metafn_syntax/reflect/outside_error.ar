@@ -1,0 +1,5 @@
+# メタ関数の外で、実引数でもない所には書けない（D-8）
+class A:
+    let x: int
+
+let m = reflect(A)                          # wants: any "reflect"

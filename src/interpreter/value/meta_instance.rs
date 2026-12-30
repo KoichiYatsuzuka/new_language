@@ -1,7 +1,7 @@
-// value/meta_instance.rs — 値テンプレートに値を与えたメタ情報（`^V<|3|>`・metafn_env_plan.md 4-3）。
+// value/meta_instance.rs — 値テンプレートに値を与えたメタ情報（`reflect(V<|3|>)`・metafn_env_plan.md 4-3）。
 //
-// `^V<|3|>` は、`^V` の写しで、値テンプレート `N` を読む所（フィールド・仮引数・戻り値の型と、メソッドの条件）を `3` に置き換えたもの。
-// 型変数を置き換えた具体化（`^Box[int]`）と同じ形で読める。
+// `reflect(V<|3|>)` は、`reflect(V)` の写しで、値テンプレート `N` を読む所（フィールド・仮引数・戻り値の型と、メソッドの条件）を `3` に置き換えたもの。
+// 型変数を置き換えた具体化（`reflect(Box[int])`）と同じ形で読める。
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -16,23 +16,23 @@ pub(super) fn with_values(m: &MetaValue, values: &[Value]) -> Result<Value, Stri
     let mut decl = (*m.decl).clone();
     let wanted = take_values(&mut decl);
     if wanted.is_empty() {
-        return Err(format!("MetaError: '{}' has no value templates, so `^{}<|..|>` cannot give them values", m.name, m.name));
+        return Err(format!("MetaError: '{}' has no value templates, so `reflect({}<|..|>)` cannot give them values", m.name, m.name));
     }
     if wanted.len() != values.len() {
-        return Err(format!("MetaError: '{}' takes {} value template(s), but `^{}<|..|>` gives {}", m.name, wanted.len(), m.name, values.len()));
+        return Err(format!("MetaError: '{}' takes {} value template(s), but `reflect({}<|..|>)` gives {}", m.name, wanted.len(), m.name, values.len()));
     }
     let mut given = Vec::with_capacity(values.len());
     for (p, v) in wanted.iter().zip(values) {
         let Some((value, got)) = literal(v) else {
             return Err(format!(
-                "MetaError: `^{}<|..|>` takes int / float / bool / str values, `None` and tuples of them, and the value for `{}` is none of these",
+                "MetaError: `reflect({}<|..|>)` takes int / float / bool / str values, `None` and tuples of them, and the value for `{}` is none of these",
                 m.name, p.name
             ));
         };
         // ほかの型（`Option[int]` など）は、差し込んだ後の型検査が見る
         let known = matches!(p.ty.as_str(), "int" | "float" | "bool" | "str") || p.ty.starts_with("tuple[");
         if known && p.ty.split('[').next() != Some(got) && (p.ty.as_str(), got) != ("float", "int") {
-            return Err(format!("MetaError: the value template `{}` of '{}' is '{}', but `^{}<|..|>` gives a '{got}'", p.name, m.name, p.ty, m.name));
+            return Err(format!("MetaError: the value template `{}` of '{}' is '{}', but `reflect({}<|..|>)` gives a '{got}'", p.name, m.name, p.ty, m.name));
         }
         given.push((p.name.clone(), value));
     }
@@ -42,7 +42,7 @@ pub(super) fn with_values(m: &MetaValue, values: &[Value]) -> Result<Value, Stri
 /// 型 `t` がクラス・trait・enum なら、そのメタ情報（`f.type.class_info`・metafn_env_plan.md D-13）。`V<|3|>` は、値を与えたもの。
 /// `import` したクラスも同じ（使う側が `import` していなくてもよい・D-14）。ほかの型・まだ宣言していないものは `None`。
 ///
-/// ⚠ `^V<|3|>` と違い、値は書いたままの式で入れる: `class Holder<|N: int|>` の `let v: V<|N|>` なら、`V` の条件の中に `Holder` の `N` が出る。
+/// ⚠ `reflect(V<|3|>)` と違い、値は書いたままの式で入れる: `class Holder<|N: int|>` の `let v: V<|N|>` なら、`V` の条件の中に `Holder` の `N` が出る。
 pub(crate) fn class_info(interp: &crate::interpreter::Interpreter, t: &str) -> Result<Value, String> {
     // 型の全体に付いた値テンプレート（`Box[list[int]<|2|>]<|3|>` の `<|3|>`）の始まり
     let (mut at, mut depth, mut brackets) = (None, 0usize, 0usize);

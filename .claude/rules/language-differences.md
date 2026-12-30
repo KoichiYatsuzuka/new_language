@@ -67,9 +67,16 @@
 - **Through a trait's name you can call `class_method`s and methods with a body** (open_bugs.md #94, decided 2026-12-26): `Shape.describe()`
   (`cls` is the trait itself) and `Shape.label(s)` (the trait's implementation, like `s::Shape.label()`). A `static fn`, a method without a
   body and any method of a trait with type parameters are a static `TraitMethodThroughName`.
-- **A decorator may not change the type of what it decorates** (open_bugs.md #72, decided 2026-12-26): the type after all `@` decorators must
-  fit the original function / class (`InvalidDecorator`; a plain `function` / `type` return counts as unchanged), and a `!` decorator must
-  leave a function of the same name with the same signature (`MetaError`; other names are free).
+- **Metafunctions run before the program and place code** (`docs/grammar/14_metafunctions.md`; the words were chosen on 2026-12-30,
+  metafn_syntax_plan.md): `meta f(..) -> None:` places code with `quote`, `pre f(..) -> T:` returns a value to other metafunctions with
+  `return`, and `reflect(Engine)` gives the meta information of a declaration. The three words are not reserved. A metafunction cannot
+  contain a function definition.
+  - `@name` is a metafunction decorator when `name` is a `meta` declared above (or the built-in `checked`), otherwise CPython's run-time
+    decorator. Metafunction decorators go above run-time ones (`MetaError` the other way round). Members, variables, `enum`, `new_type` and
+    `gen` take only metafunctions, and `@[a, b]` applies metafunctions together to the same declaration.
+- **A decorator may not change the type of what it decorates** (open_bugs.md #72, decided 2026-12-26): the type after all run-time decorators
+  must fit the original function / class (`InvalidDecorator`; a plain `function` / `type` return counts as unchanged), and a metafunction
+  decorator must leave a function of the same name with the same signature (`MetaError`; other names are free).
 - **An `enum` cannot be called** (open_bugs.md #43, decided 2026-12-26): `Mode(1)` is a static `EnumCalled` (a run-time `TypeError`
   when the callee's type is unknown), unlike CPython's lookup by value. Write the member (`Mode.Fast`).
 - **`int ** int` is `int` only when the exponent is a non-negative int literal** (`b ** 2`, `x **= 3`); otherwise its
@@ -86,7 +93,7 @@
   `x is list[list[float]<|n|>]`), calls / `in` / `is` in `{ }` (`{is_even(n)}`, `{k in d}`, `{x is not None}`; only functions whose
   answer is decided by their arguments), and conditions on trait and protocol methods with `trait Vector<|N: int|>`
   (`class V3(Vector<|3|>)`): a class must accept every call its trait allows, or it is an error at the class.
-  The built-in decorator `!checked` before a `fn` adds `<name>_checked`, which tests the conditions when it runs (`ValueError`);
+  The built-in decorator `@checked` before a `fn` adds `<name>_checked`, which tests the conditions when it runs (`ValueError`);
   a metafunction named `checked` in the same file replaces it. `m.conditions` gives metafunctions the same conditions.
 - **`int` is 64-bit and never wraps** (open_bugs.md #22, decided 2026-12-02): a result of `+` / `-` / `*` / `**` / `<<` /
   `//` (the lowest int `// -1`) / unary `-` / `abs()` / `divmod()` / `sum()` that does not fit is `OverflowError` (CPython's

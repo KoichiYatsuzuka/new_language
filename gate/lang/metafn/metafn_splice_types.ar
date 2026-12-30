@@ -1,4 +1,4 @@
-# `^` から読んだ型を差し込む: 関数型（`let` / `mut` の仮引数つき）と `Self`（metafn_env_plan.md 8-3・2026-12-29）
+# `reflect(..)` から読んだ型を差し込む: 関数型（`let` / `mut` の仮引数つき）と `Self`（metafn_env_plan.md 8-3・2026-12-29）
 from ...lib.check import check_eq
 from std_lib.class_tools import delegate
 
@@ -10,7 +10,7 @@ class A:
     fn use(self, let f: function[Tag]->int, let g: function[let int, mut Tag]->int, let h: function[mut Tag]->int) -> int:
         return f(Tag(1)) + self.z
 
-exprconst !fn put_calls(m: meta_class) -> None:
+meta put_calls(m: meta_class) -> None:
     for f in m.methods:
         if f.name == "use":
             quote code:
@@ -18,7 +18,7 @@ exprconst !fn put_calls(m: meta_class) -> None:
                     mut t = Tag(4)
                     return q(Tag(3)) * 10 + r(t)
 
-put_calls(^A)
+put_calls(reflect(A))
 
 fn number(let x: Tag) -> int:
     return x.n
@@ -38,11 +38,11 @@ class LCell[T]:
         return self
 
 class W:
-    !delegate
+    @delegate
     let p: P
 
 class D:
-    !delegate
+    @delegate
     let c: LCell[int]
 
 let w = W(P(1))

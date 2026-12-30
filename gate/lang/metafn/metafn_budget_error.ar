@@ -15,7 +15,7 @@
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: expansion did not finish within 100000 steps — a"
 
-exprconst !fn forever() -> None:
+meta forever() -> None:
     quote code:
         forever()
 

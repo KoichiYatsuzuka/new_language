@@ -1,0 +1,5 @@
+# メタ関数の中の `gen` も同じ（metafn_syntax_plan.md D-2）
+meta outer(m: meta_function) -> None:
+    gen each() -> int:   # expect: parse - "a function cannot be defined inside a metafunction"
+        yield 1
+    quote m.code()

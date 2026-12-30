@@ -33,5 +33,9 @@ mod control_flow;
 mod assignment;
 mod functions;
 mod definitions;
-// メタ関数（`exprconst fn` / `!fn` / `code:` / `quote`）の解析。
+// メタ関数（`meta` / `pre` / `code:` / `quote`）の解析。
 mod metafn;
+mod decorators;
+pub(crate) use {decorators::parse_decorated, metafn::meta_def_at};
+#[cfg(feature = "editor")]
+pub(crate) use metafn::end_of_def;

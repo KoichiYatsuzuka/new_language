@@ -1,0 +1,9 @@
+# 装飾子を付けても同じ（metafn_syntax_plan.md D-2）。エラーは `fn` の行を指す
+fn deco(let f: function[int]->int) -> function[int]->int:
+    return f
+
+meta outer(m: meta_function) -> None:
+    @deco
+    fn helper(let x: int) -> int:   # expect: parse - "a function cannot be defined inside a metafunction"
+        return x
+    quote m.code()

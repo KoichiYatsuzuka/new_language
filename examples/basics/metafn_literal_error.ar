@@ -5,7 +5,7 @@
 #
 # ⚠ 数はそのまま差し込めば数のリテラルになる（`<! value !>`）。
 
-exprconst !fn bind(name: str, value: int) -> None:
+meta bind(name: str, value: int) -> None:
     quote code:
         let <! name !> = <! literal(value) !>     # ⚠ `str(value)` か `<! value !>` と書く
 

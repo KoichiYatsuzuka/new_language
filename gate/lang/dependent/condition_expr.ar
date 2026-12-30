@@ -113,8 +113,8 @@ fn try_flagged(let n: int, let mask: int) -> int:
 check_eq(try_flagged(6, 3), 2, "16")
 check_eq(try_flagged(4, 3), 0, "17")
 
-# ── `!checked` は、同じ条件を実行時に確かめる
-!checked
+# ── `@checked` は、同じ条件を実行時に確かめる
+@checked
 fn picked(let xs: list[int], let i: int, let v: Version) {0 <= i and i < len(xs) and xs[i] > 0 and Version(1, 0) < v} -> int:
     return xs[i]
 

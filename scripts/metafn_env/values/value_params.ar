@@ -1,7 +1,7 @@
 # 値テンプレートの仮引数を読む（計画の 4-1）。`.value_params` は仮の名前
 from ....gate.lib.check import check_eq
 
-exprconst !fn show(m: Union[meta_class, meta_function]) -> None:
+meta show(m: Union[meta_class, meta_function]) -> None:
     for p in m.value_params:
         if p.type != int:
             compile_error("not an int: " + p.name)
@@ -14,6 +14,6 @@ class Grid<|W: int, H: int|>:
 fn zeros<|N: int|>() {N >= 0} -> list[int]<|N|>:
     return [0 for i in range(N)]
 
-show(^Grid)
-show(^zeros)
+show(reflect(Grid))
+show(reflect(zeros))
 check_eq([Grid_W, zeros_N], [2, 1], "value parameters")

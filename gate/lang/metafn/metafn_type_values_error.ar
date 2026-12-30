@@ -10,7 +10,7 @@
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: while expanding 'bad_list':"
 
-exprconst !fn bad_list() -> None:
+meta bad_list() -> None:
     let t = list[3]
     quote code:
         let xs: <! t !> = []

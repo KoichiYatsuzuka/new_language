@@ -156,11 +156,14 @@ function Get-ExeErrorKeys([string]$text, [string]$mainFile) {
     # D5 (task 5-0): the editor now expands metafunctions too, so a failed expansion is
     # reported by both sides as a MetaError. arrow.exe prints it as text, not in the table:
     # the key is the first 'while expanding ... at <file>:<line>:<col>' (the statement in
-    # this file that started the expansion), or '<unknown>' when there is no position.
+    # this file that started the expansion) or, when the expansion was stopped before it started,
+    # '  at <this file>:<line>:<col>'; '<unknown>' when there is no position (diagnostics.rs: meta_error_pos).
     # A template instantiation that fails at expansion time (a constraint violation) is printed
     # as 'TemplateError:' -- the same kind of stop (3-3: the editor used to drop it silently).
     if ($clean -match '(?m)^(MetaError|TemplateError):') {
-        $at = ($clean -split "`r?`n") | Where-Object { $_ -match "^\s*while expanding '" } | Select-Object -First 1
+        $own = '  at ' + $main + ':'
+        $at = ($clean -split "`r?`n") |
+            Where-Object { $_ -match "^\s*while expanding '" -or ($_ -replace '\\', '/').ToLowerInvariant().StartsWith($own) } | Select-Object -First 1
         if ($at -and $at -match ':(\d+):(\d+)\s*$') { $keys.Add("$($Matches[1]):$($Matches[2])") }
         elseif ($at -and $at -match 'line (\d+), col (\d+)\s*$') { $keys.Add("$($Matches[1]):$($Matches[2])") }
         else { $keys.Add('<unknown>') }

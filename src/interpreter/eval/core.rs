@@ -308,7 +308,7 @@ impl Interpreter {
                  metafunction, which the expander removes before the program runs)"
                     .to_string(),
             ),
-            // `^対象`（設計書 §1.5 / タスク 4-0）。展開器が埋めた宣言表から引く。
+            // `reflect(対象)`（設計書 §1.5 / タスク 4-0）。展開器が埋めた宣言表から引く。
             // ⚠ 通常実行では表が空なので、必ず「宣言されていない」と言って落ちる。
             //   1-3 の位置制限で通常コードには書けないので、ここへ来るのは展開漏れだけ。
             Expr::MetaInfo(target) => match crate::template_subst::meta_target(target) {

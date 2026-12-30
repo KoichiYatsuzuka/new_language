@@ -1,0 +1,18 @@
+# 自分の `reflect` は、メタ関数の外では自分のもの。メタ関数の中では組み込み（D-8）
+from ....gate.lib.check import check_eq
+
+fn reflect(let x: int) -> int:
+    return -x
+
+class A:
+    let x: int
+    let y: int
+
+meta count(name: str) -> None:
+    let n = len(reflect(A).fields)
+    quote code:
+        let <! name !> = <! n !> + reflect(1)
+
+count("n")
+let direct = reflect(3)
+check_eq([direct, reflect(4), n], [-3, -4, 1], "calls outside metafunctions")

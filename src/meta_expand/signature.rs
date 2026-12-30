@@ -1,4 +1,4 @@
-// meta_expand/signature.rs — `!装飾子` が置いたコードが、付けた関数・クラスの代わりになるか（open_bugs.md #72・利用者の決定 2026-12-26）。
+// meta_expand/signature.rs — `@装飾子` が置いたコードが、付けた関数・クラスの代わりになるか（open_bugs.md #72・利用者の決定 2026-12-26）。
 //
 //   !logged                         置いたコードに `double` の `fn` があれば、仮引数の型と戻り値の型が同じでなければならない。
 //   fn double(x: int) -> int: ..    ほかの名前の宣言（`double_impl` など）はいくつ足してもよい。

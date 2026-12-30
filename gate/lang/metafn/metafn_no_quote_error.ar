@@ -1,11 +1,11 @@
 # metafn_no_quote_error.ar — 配置メタ関数が `quote` に到達せず抜けた（設計書 §1.1）。
 #
-# `exprconst !fn` は**呼び出し位置へ何かを置く**ための形。`quote` せずに抜けるのは
+# `meta` は**呼び出し位置へ何かを置く**ための形。`quote` せずに抜けるのは
 # 「メタ関数を書いたのに何も起きない」という最悪の失敗形なので、明示エラーにする。
 #
 # ⚠ **何も置きたくないときは空の `Code` を `quote` する**（設計書 §1.2 の B-2）:
 #
-#     exprconst !fn place_nothing() -> None:
+#     meta place_nothing() -> None:
 #         let empty = code:
 #         quote empty
 #
@@ -20,7 +20,7 @@
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: metafunction 'forgot_to_quote' returned without p"
 
-exprconst !fn forgot_to_quote() -> None:
+meta forgot_to_quote() -> None:
     let frag = code:
         print("this is built but never placed")
 

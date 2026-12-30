@@ -1,7 +1,7 @@
 # `code:` の中の括弧（open_bugs.md #5・2026-12-28）: 複数行・入れ子・差し込みを挟む形・文字列の中の括弧は、そのまま置かれる
 from ...lib.check import check_eq
 
-exprconst !fn place(name: str, values: tuple[int, int]) -> None:
+meta place(name: str, values: tuple[int, int]) -> None:
     quote code:
         let <! name !> = {
             "a": [1, (2 + 3) * 4],

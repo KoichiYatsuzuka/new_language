@@ -1,0 +1,12 @@
+# metafn_at_order_together_error.ar — 同時適用（`@[..]`）の上に書いた実行時の装飾子（metafn_syntax_plan.md D-5）。
+# expect-file: expand MetaError "`@runtime` is not a metafunction, so it cannot be written above the metafunction `@[keep, keep]`"
+fn runtime(let f: function[int]->int) -> function[int]->int:
+    return f
+
+meta keep(m: meta_function) -> None:
+    quote m.code()
+
+@runtime
+@[keep, keep]
+fn f(let x: int) -> int:
+    return x

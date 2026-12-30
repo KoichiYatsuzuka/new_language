@@ -1,0 +1,10 @@
+# decorated_last.ar — このファイルは末尾に改行が無い（metafn_no_final_newline.ar・エディタが改行を足さないよう注意）
+meta keep(m: meta_function) -> None:
+    quote m.code()
+
+@keep
+fn last(let x: int) -> int:
+    if x > 0:
+        return x
+    else:
+        return -x

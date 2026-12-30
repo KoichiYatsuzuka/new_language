@@ -1,0 +1,16 @@
+# metafn_at_checked.ar — ほかにメタ関数の構文が無いファイルの `@checked`（metafn_syntax_plan.md 2-4）。
+#
+# 自分の `checked` が優先するのは metafn_at_checked_own.ar。
+from ...lib.check import check_eq
+
+@checked
+fn half(let n: int) {n % 2 == 0} -> int:
+    return n // 2
+
+fn try_half(let n: int) -> str:
+    try:
+        return str(half_checked(n))
+    except ValueError:
+        return "ValueError"
+
+check_eq([try_half(4), try_half(3)], ["2", "ValueError"], "the checked version")

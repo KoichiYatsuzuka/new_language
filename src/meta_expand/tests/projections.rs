@@ -1,4 +1,4 @@
-// meta_expand/tests/projections.rs — 展開時に見える名前と `^`（宣言の情報）・装飾子による差し替え。
+// meta_expand/tests/projections.rs — 展開時に見える名前と `reflect(..)`（宣言の情報）・装飾子による差し替え。
 
 use super::modules::*;
 use super::templates::{body_of, find_decl};
@@ -11,7 +11,7 @@ fn a_const_is_readable_while_expanding() {
     let out = expand(concat!(
         "const N = 3\n",
         "\n",
-        "exprconst !fn pick() -> None:\n",
+        "meta pick() -> None:\n",
         "    if N > 1:\n",
         "        quote code:\n",
         "            let big = 1\n",
@@ -42,7 +42,7 @@ fn a_const_that_needs_run_time_values_is_not_available_while_expanding() {
         "\n",
         "const LATE = at_run_time()\n",
         "\n",
-        "exprconst !fn pick() -> None:\n",
+        "meta pick() -> None:\n",
         "    if LATE > 1:\n",
         "        quote code:\n",
         "            let big = 1\n",
@@ -54,18 +54,18 @@ fn a_const_that_needs_run_time_values_is_not_available_while_expanding() {
     assert!(err.contains("is declared at run time"), "実際のエラー: {err}");
 }
 
-/// `^名前` が**自分より前の宣言**からメタ情報を作ること（設計書 §1.5 / タスク 4-0）。
+/// `reflect(名前)` が**自分より前の宣言**からメタ情報を作ること（設計書 §1.5 / タスク 4-0）。
 #[test]
-fn caret_builds_meta_info_from_an_earlier_declaration() {
+fn reflect_builds_meta_info_from_an_earlier_declaration() {
     let out = expand(concat!(
         "class Point:\n",
         "    mut x: int\n",
         "\n",
-        "exprconst !fn describe(m) -> None:\n",
+        "meta describe(m) -> None:\n",
         "    quote code:\n",
         "        let <! m.name !> = 1\n",
         "\n",
-        "describe(^Point)\n",
+        "describe(reflect(Point))\n",
     ))
     .expect("expand");
     assert!(
@@ -89,7 +89,7 @@ fn class_projections_read_the_declaration() {
         "    fn greet(self) -> str:\n",
         "        return \"hi\"\n",
         "\n",
-        "exprconst !fn report(m) -> None:\n",
+        "meta report(m) -> None:\n",
         "    let first = m.fields[0].name\n",
         "    let ok = m.has_method(\"greet\")\n",
         "    if ok:\n",
@@ -97,7 +97,7 @@ fn class_projections_read_the_declaration() {
         "            let <! first !> = 1\n",
         "    quote code:\n",
         "\n",
-        "report(^Point)\n",
+        "report(reflect(Point))\n",
     ))
     .expect("expand");
     assert!(
@@ -113,12 +113,12 @@ fn function_projections_read_the_signature() {
         "fn greet(mut who: str, times: int = 2) -> str:\n",
         "    return who\n",
         "\n",
-        "exprconst !fn report(m) -> None:\n",
+        "meta report(m) -> None:\n",
         "    let n = m.params[0].name + \"_\" + m.return_type.name\n",
         "    quote code:\n",
         "        let <! n !> = 1\n",
         "\n",
-        "report(^greet)\n",
+        "report(reflect(greet))\n",
     ))
     .expect("expand");
     assert!(
@@ -182,7 +182,7 @@ fn type_projections_return_type_values_that_compose_and_splice() {
         "    mut x: int\n",
         "    mut names: dict[str, int]\n",
         "\n",
-        "exprconst !fn declare(m) -> None:\n",
+        "meta declare(m) -> None:\n",
         "    let t = m.fields[0].type\n",
         "    if t != int:\n",
         "        compile_error(\"not a type value\")\n",
@@ -193,7 +193,7 @@ fn type_projections_return_type_values_that_compose_and_splice() {
         "        let d: <! dict[str, t] !> = {}\n",
         "        let <! t.name + \"_named\" !> = 1\n",
         "\n",
-        "declare(^Point)\n",
+        "declare(reflect(Point))\n",
     ))
     .expect("expand");
     let ann = |name: &str| {
@@ -212,7 +212,7 @@ fn type_projections_return_type_values_that_compose_and_splice() {
 #[test]
 fn composing_a_type_with_a_non_type_is_an_error() {
     let err = expand(concat!(
-        "exprconst !fn bad() -> None:\n",
+        "meta bad() -> None:\n",
         "    let t = list[3]\n",
         "    quote code:\n",
         "        let xs: <! t !> = []\n",
@@ -231,11 +231,11 @@ fn a_projection_that_does_not_fit_the_kind_is_an_error() {
         "fn greet() -> str:\n",
         "    return \"hi\"\n",
         "\n",
-        "exprconst !fn wrong(m) -> None:\n",
+        "meta wrong(m) -> None:\n",
         "    let f = m.fields\n",
         "    quote code:\n",
         "\n",
-        "wrong(^greet)\n",
+        "wrong(reflect(greet))\n",
     ))
     .expect_err("弾かれること");
     // ⚠ **どの射影か**まで言う（タスク 3-9）。以前は「this projection」とだけ出て、
@@ -246,15 +246,15 @@ fn a_projection_that_does_not_fit_the_kind_is_an_error() {
     );
 }
 
-/// ⚠ 展開は前方のみ（§1.7）。**後ろの宣言には `^` を当てられない**。
+/// ⚠ 展開は前方のみ（§1.7）。**後ろの宣言には `reflect(..)` を当てられない**。
 /// ⚠ 「まだ宣言されていない」と「メタ情報を取れない種類」を言い分ける。
 #[test]
-fn caret_on_a_later_declaration_says_it_is_not_visible_yet() {
+fn reflect_on_a_later_declaration_says_it_is_not_visible_yet() {
     let err = expand(concat!(
-        "exprconst !fn d(m) -> None:\n",
+        "meta d(m) -> None:\n",
         "    quote code:\n",
         "\n",
-        "d(^Later)\n",
+        "d(reflect(Later))\n",
         "\n",
         "class Later:\n",
         "    mut a: int\n",
@@ -273,11 +273,11 @@ fn an_unknown_projection_is_an_error() {
         "class C:\n",
         "    mut a: int\n",
         "\n",
-        "exprconst !fn d(m) -> None:\n",
+        "meta d(m) -> None:\n",
         "    let x = m.typo\n",
         "    quote code:\n",
         "\n",
-        "d(^C)\n",
+        "d(reflect(C))\n",
     ))
     .expect_err("弾かれること");
     assert!(err.contains("has no projection"), "実際のエラー: {err}");
@@ -287,11 +287,11 @@ fn an_unknown_projection_is_an_error() {
 #[test]
 fn a_decorator_receives_meta_information() {
     let out = expand(concat!(
-        "exprconst !fn rename(m) -> None:\n",
+        "meta rename(m) -> None:\n",
         "    quote code:\n",
         "        let <! m.kind !> = 1\n",
         "\n",
-        "!rename\n",
+        "@rename\n",
         "class Widget:\n",
         "    mut w: int\n",
     ))
@@ -309,7 +309,7 @@ fn reading_a_run_time_value_says_so() {
     let err = expand(concat!(
         "let runtime_v = 5\n",
         "\n",
-        "exprconst !fn choose() -> None:\n",
+        "meta choose() -> None:\n",
         "    if runtime_v > 3:\n",
         "        quote code:\n",
         "            print(1)\n",
@@ -329,7 +329,7 @@ fn reading_a_run_time_value_says_so() {
 #[test]
 fn an_unknown_name_keeps_its_original_error() {
     let err = expand(concat!(
-        "exprconst !fn choose() -> None:\n",
+        "meta choose() -> None:\n",
         "    if never_declared > 3:\n",
         "        quote code:\n",
         "            print(1)\n",
@@ -355,10 +355,10 @@ fn a_recursive_metafn_reports_a_readable_error() {
         .stack_size(64 * 1024 * 1024)
         .spawn(|| {
             expand(concat!(
-                "exprconst fn rec(n: int) -> Code:\n",
+                "pre rec(n: int) -> Code:\n",
                 "    return rec(n + 1)\n",
                 "\n",
-                "exprconst !fn go() -> None:\n",
+                "meta go() -> None:\n",
                 "    quote rec(0)\n",
                 "\n",
                 "go()\n",
@@ -376,17 +376,17 @@ fn a_recursive_metafn_reports_a_readable_error() {
 #[test]
 fn a_self_placing_metafn_is_stopped_by_the_step_budget() {
     let err = expand(
-        "exprconst !fn loop_forever() -> None:\n    quote code:\n        loop_forever()\n\nloop_forever()\n",
+        "meta loop_forever() -> None:\n    quote code:\n        loop_forever()\n\nloop_forever()\n",
     )
     .expect_err("止まること");
     assert!(err.contains("did not finish within"), "実際のエラー: {err}");
 }
 
-/// `!装飾子` が対象の宣言を置き換える（設計書 §1.6）。
+/// `@装飾子` が対象の宣言を置き換える（設計書 §1.6）。
 #[test]
 fn a_decorator_replaces_its_target() {
     let out = expand(
-        "exprconst !fn swap(target) -> None:\n    quote code:\n        let swapped = 1\n\n!swap\nlet original = 0\n",
+        "meta swap(target) -> None:\n    quote code:\n        let swapped = 1\n\n@swap\nlet original = 0\n",
     )
     .expect("expand");
     assert_eq!(out.len(), 1);
@@ -399,7 +399,7 @@ fn a_decorator_replaces_its_target() {
 #[test]
 fn a_metafn_declared_later_is_not_visible() {
     let err = expand(
-        "later()\nexprconst !fn later() -> None:\n    quote code:\n        let x = 1\n",
+        "later()\nmeta later() -> None:\n    quote code:\n        let x = 1\n",
     )
     .expect_err("弾かれること");
     assert!(err.contains("is called before it is declared"), "実際のエラー: {err}");
@@ -411,7 +411,7 @@ fn a_metafn_declared_later_is_not_visible() {
 #[test]
 fn placed_nodes_do_not_reuse_node_ids() {
     let src = concat!(
-        "exprconst !fn place_it() -> None:\n",
+        "meta place_it() -> None:\n",
         "    quote code:\n",
         "        let placed = other\n",
         "\n",
@@ -475,7 +475,7 @@ fn collect_expr_ids(e: &Expr, out: &mut Vec<u32>) {
 #[test]
 fn spliced_tokens_carry_the_line_position() {
     let src = concat!(
-        "exprconst fn f(n) -> Code:\n",      // 1 行目
+        "pre f(n) -> Code:\n",      // 1 行目
         "    let a = code:\n",               // 2 行目
         "        let <! n !> = 1\n",         // 3 行目 ← ここを指してほしい
         "    return a\n",
@@ -502,7 +502,7 @@ fn spliced_tokens_carry_the_line_position() {
 #[test]
 fn placed_nodes_point_back_at_the_code_block_line() {
     let src = concat!(
-        "exprconst !fn place_it() -> None:\n",   // 1 行目
+        "meta place_it() -> None:\n",   // 1 行目
         "    quote code:\n",                     // 2 行目
         "        missing_name()\n",              // 3 行目 ← ここを指してほしい
         "\n",
@@ -519,7 +519,7 @@ fn placed_nodes_point_back_at_the_code_block_line() {
 #[test]
 fn decorators_inside_a_class_body_are_expanded() {
     let out = expand(
-        "exprconst !fn tag(target) -> None:\n    quote code:\n        mut tagged: int\n\nclass C:\n    !tag\n    mut original: int\n",
+        "meta tag(target) -> None:\n    quote code:\n        mut tagged: int\n\nclass C:\n    @tag\n    mut original: int\n",
     )
     .expect("expand");
     let Stmt::ClassDef { body, .. } = &out[0] else { panic!("ClassDef を期待") };
@@ -539,13 +539,13 @@ fn decorators_inside_a_class_body_are_expanded() {
 #[test]
 fn placing_pass_in_a_class_body_is_rejected() {
     let err = expand(concat!(
-        "exprconst !fn passy(t) -> None:\n",
+        "meta passy(t) -> None:\n",
         "    quote code:\n",
         "        pass\n",
         "\n",
         "class C:\n",
         "    mut a: int\n",
-        "    !passy\n",
+        "    @passy\n",
         "    mut b: int\n",
     ))
     .expect_err("弾かれること");
@@ -556,13 +556,13 @@ fn placing_pass_in_a_class_body_is_rejected() {
 #[test]
 fn quoting_an_empty_code_removes_the_decorated_member() {
     let out = expand(concat!(
-        "exprconst !fn drop_it(t) -> None:\n",
+        "meta drop_it(t) -> None:\n",
         "    let empty = code:\n",
         "    quote empty\n",
         "\n",
         "class C:\n",
         "    mut a: int\n",
-        "    !drop_it\n",
+        "    @drop_it\n",
         "    mut b: int\n",
     ))
     .expect("expand");
@@ -583,13 +583,13 @@ fn quoting_an_empty_code_removes_the_decorated_member() {
 #[test]
 fn the_auto_init_sees_fields_added_by_a_decorator() {
     let out = expand(concat!(
-        "exprconst !fn add_counter(target) -> None:\n",
+        "meta add_counter(target) -> None:\n",
         "    quote code:\n",
         "        mut hits: int\n",
         "\n",
         "class Page:\n",
         "    mut title: str\n",
-        "    !add_counter\n",
+        "    @add_counter\n",
         "    mut placeholder: int\n",
     ))
     .expect("expand");
@@ -609,20 +609,20 @@ fn the_auto_init_sees_fields_added_by_a_decorator() {
     );
 }
 
-/// 組み込みの `!checked` を付けられない宣言は、理由を言う（dependent_types_plan.md の D-14）。
+/// 組み込みの `@checked` を付けられない宣言は、理由を言う（dependent_types_plan.md の D-14）。
 #[test]
 fn checked_says_why_it_cannot_be_applied() {
     let cases = [
-        ("!checked\nfn f(let n: int) -> int:\n    return n\n", "`f` has no condition to check"),
-        ("!checked\ngen f(let n: int) -> int:\n    yield n\n", "only a function (`fn`)"),
-        ("!checked\nclass C:\n    let n: int\n", "only a function (`fn`)"),
-        ("!checked\nlet x: int = 1\n", "only a function (`fn`)"),
-        ("!checked\nfn f(let n: int, let ...: int) {n > 0} -> int:\n    return n\n", "the `...` parameter of `f`"),
-        ("!checked\nfn f(let xs: Option[list[int]<|2|>]) -> int:\n    return 1\n", "cannot be checked at run time"),
-        ("!checked\nfn f(let c: C<|3|>) -> int:\n    return 1\nclass C<|N: int|>:\n    let xs: list[int]<|N|>\n", "the class `C` must be declared before `f`"),
-        ("!checked\nfn f(let n: Intersection[int, Pos]) -> int:\n    return n\nfn is_pos(let n: int) -> bool:\n    return n > 0\ntag Pos by is_pos\n", "the tag `Pos` must be declared before `f`"),
-        ("class C<|N: int|>:\n    let xs: list[int]<|N|>\n    !checked\n    fn __init__(mut self, let n: int) {n == 0} -> None:\n        self.N = n\n        self.xs = []\n", "a constructor"),
-        ("trait T:\n    !checked\n    static fn f(let n: int) {n > 0} -> int:\n        return n\n", "`T.f` does not take `self`"),
+        ("@checked\nfn f(let n: int) -> int:\n    return n\n", "`f` has no condition to check"),
+        ("@checked\ngen f(let n: int) -> int:\n    yield n\n", "only a function (`fn`)"),
+        ("@checked\nclass C:\n    let n: int\n", "only a function (`fn`)"),
+        ("@checked\nlet x: int = 1\n", "only a function (`fn`)"),
+        ("@checked\nfn f(let n: int, let ...: int) {n > 0} -> int:\n    return n\n", "the `...` parameter of `f`"),
+        ("@checked\nfn f(let xs: Option[list[int]<|2|>]) -> int:\n    return 1\n", "cannot be checked at run time"),
+        ("@checked\nfn f(let c: C<|3|>) -> int:\n    return 1\nclass C<|N: int|>:\n    let xs: list[int]<|N|>\n", "the class `C` must be declared before `f`"),
+        ("@checked\nfn f(let n: Intersection[int, Pos]) -> int:\n    return n\nfn is_pos(let n: int) -> bool:\n    return n > 0\ntag Pos by is_pos\n", "the tag `Pos` must be declared before `f`"),
+        ("class C<|N: int|>:\n    let xs: list[int]<|N|>\n    @checked\n    fn __init__(mut self, let n: int) {n == 0} -> None:\n        self.N = n\n        self.xs = []\n", "a constructor"),
+        ("trait T:\n    @checked\n    static fn f(let n: int) {n > 0} -> int:\n        return n\n", "`T.f` does not take `self`"),
     ];
     for (src, why) in cases {
         let e = expand(src).err().unwrap_or_else(|| panic!("エラーになるはず: {src}"));
@@ -630,10 +630,10 @@ fn checked_says_why_it_cannot_be_applied() {
     }
 }
 
-/// `!checked` は元の宣言の後に `<名前>_checked` を置く。前提条件は本体に移る。
+/// `@checked` は元の宣言の後に `<名前>_checked` を置く。前提条件は本体に移る。
 #[test]
 fn checked_adds_a_function_after_the_original() {
-    let out = expand("!checked\nfn f(let n: int, let k: int = 2) {n > 0 and k > n} -> int:\n    return n\n").expect("expand");
+    let out = expand("@checked\nfn f(let n: int, let k: int = 2) {n > 0 and k > n} -> int:\n    return n\n").expect("expand");
     let [Stmt::FnDef { name: a, .. }, Stmt::FnDef { name: b, params, body, dep, .. }] = &out[..] else {
         panic!("関数 2 つを期待");
     };

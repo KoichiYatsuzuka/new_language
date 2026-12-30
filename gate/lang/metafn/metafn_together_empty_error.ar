@@ -1,4 +1,4 @@
 # metafn_together_empty_error.ar — 同時適用の並びが空（metafn_env_plan.md 5-3）
-![]   # expect: parse - "`![]` applies no decorator"
+@[]   # expect: parse - "`@[]` applies no decorator"
 fn f() -> int:
     return 1

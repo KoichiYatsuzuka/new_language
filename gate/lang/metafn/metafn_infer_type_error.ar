@@ -1,6 +1,6 @@
 # metafn_infer_type_error.ar — 展開時に型が決まらない束縛の `.type`（タスク 4-4）。
 #
-# 注釈の無い変数でも `^x.type` は型を答える（型検査器を「ここまでの文」にかけて読む）。
+# 注釈の無い変数でも `reflect(x).type` は型を答える（型検査器を「ここまでの文」にかけて読む）。
 # ただし**型検査器にも決められない**ものは答えられない —— 下の `parse_ar(...)` は AST を
 # 動的な値として返すので、静的な型が無い。
 #
@@ -18,9 +18,9 @@
 
 let tree = parse_ar("let x = 1")
 
-exprconst !fn twin_of(m: meta_instance) -> None:
+meta twin_of(m: meta_instance) -> None:
     let t = m.type
     quote code:
         let twin: <! t !> = 0
 
-twin_of(^tree)
+twin_of(reflect(tree))

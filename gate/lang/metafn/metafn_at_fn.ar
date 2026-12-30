@@ -1,0 +1,150 @@
+# metafn_at_fn.ar — `fn` と `class` の `@`: メタ関数か実行時の装飾子かは、名前の指すもので決まる（metafn_syntax_plan.md 2-4・2-5）。
+#
+# メタ関数を上、実行時の装飾子を下に書く。`m.code()` は、分けたメタ関数の行を含まず、実行時の装飾子の行を含む。
+# ほかの宣言の `@` は metafn_at.ar。逆の順などの禁止の形は metafn_at_*_error.ar。
+from ...lib.check import check_eq
+import metafn_at_mods.decos as d
+from metafn_at_mods.decos import also, also as too, add_ten, here, here_too
+
+fn add(let by: int) -> function[function[int]->int]->function[int]->int:
+    fn deco(let f: function[int]->int) -> function[int]->int:
+        fn wrapped(let x: int) -> int:
+            return f(x) + by
+        return wrapped
+    return deco
+
+# どちらか一方だけ
+@add_ten
+fn plain(let x: int) -> int:
+    return x
+
+@also
+@also("_a")
+@also(suffix="_b")
+fn one(let x: int) -> int:
+    return x
+
+check_eq([plain(1), one(1), one_too(1), one_a(1), one_b(1)], [11, 1, 2, 2, 2], "one kind only")
+
+# `const` の別名と、モジュールのもの
+const plus = also
+
+@plus
+@plus("_p")
+@d.also("_d")
+@d.again("_e")
+@too("_f")
+fn two(let x: int) -> int:
+    return x
+
+check_eq([two_too(1), two_p(1), two_d(1), two_e(1), two_f(1)], [2, 2, 2, 2, 2], "aliases and modules")
+check_eq([here(1), here_too(1)], [11, 12], "decorated in the module")
+
+# メタ関数の下に、実行時のもの
+meta names(m: meta_function, name: str) -> None:
+    let found: list[str] = m.decorators
+    quote m.code() + code:
+        let <! name !> = <! literal(" ".join(found)) !>
+
+@names("runtime_names")
+@also(
+    "_g",
+)
+
+# 間の空行とコメント
+@add(
+    1,
+)
+@d.add_ten
+fn three(let x: int) -> int:
+    return x
+
+check_eq([three(1), three_g(1)], [12, 13], "metafunctions above run-time ones")
+check_eq(runtime_names, "add d.add_ten", "`m.decorators` has the run-time ones only")
+
+@[also("_h"), names("together_names"), plus]
+@add_ten
+fn four(let x: int) -> int:
+    return x
+
+check_eq([four(1), four_h(1), four_too(1)], [11, 12, 12], "applied together above a run-time one")
+check_eq(together_names, "add_ten", "and `m.decorators`")
+
+# クラス
+meta also_method(m: meta_function) -> None:
+    quote m.code() + code:
+        fn <! m.name + "2" !>(self) -> int:
+            return self.<! m.name !>() * 2
+
+meta noted(m: meta_class, extra: int = 0) -> None:
+    quote m.code() + code:
+        let <! m.name + "_fields" !> = <! len(m.fields) + extra !>
+
+fn same(let c: type[A]) -> type[A]:
+    return c
+
+@noted
+@same
+class A:
+    let x: int
+
+@noted(extra=5)
+class B:
+    let x: int
+
+    @also_method
+    fn get(self) -> int:
+        return self.x
+
+check_eq([A(3).x, A_fields, B(4).get2(), B_fields], [3, 1, 8, 6], "classes")
+
+# 多重定義とテンプレート
+meta keep(m: meta_function) -> None:
+    quote m.code()
+
+@keep
+fn pick(let x: int) -> str:
+    return "int"
+
+@keep
+fn pick(let x: str) -> str:
+    return "str"
+
+@keep
+fn ident[T](let x: T) -> T:
+    return x
+
+check_eq([pick(1), pick("a"), ident[str]("b")], ["int", "str", "b"], "overloads and a template")
+
+# 置いたコードの中と、内側の装飾子が置いた宣言
+meta place_decorated(name: str) -> None:
+    quote code:
+        @also
+        @add_ten
+        fn <! name !>(let x: int) -> int:
+            return x
+
+place_decorated("placed")
+
+meta doubled(m: meta_function) -> None:
+    quote code:
+        @also
+        fn <! m.name !>(let x: int) -> int:
+            return x * 2
+
+@doubled
+fn five(let x: int) -> int:
+    return x
+
+check_eq([placed(1), placed_too(1), five(3), five_too(3)], [11, 12, 6, 7], "decorators in placed code")
+
+# 引数の `reflect(..)`
+meta linked(m: meta_function, c: meta_class) -> None:
+    quote m.code() + code:
+        let <! m.name + "_of" !> = <! literal(c.name) !>
+
+@linked(reflect(A))
+fn six(let x: int) -> int:
+    return x
+
+check_eq([six(1) == 1, six_of == "A"], [True, True], "`reflect(..)` in the arguments")

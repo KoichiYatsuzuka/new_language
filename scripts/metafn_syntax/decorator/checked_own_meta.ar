@@ -1,0 +1,12 @@
+# 自分の `meta checked` が組み込みより優先する
+from ....gate.lib.check import check_eq
+
+meta checked(m: meta_function) -> None:
+    quote m.code() + code:
+        let <! m.name + "_seen" !> = True
+
+@checked
+fn f(let x: int) -> int:
+    return x
+
+check_eq([f(1) == 1, f_seen], [True, True], "the metafunction of this file")

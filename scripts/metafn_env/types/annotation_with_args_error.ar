@@ -1,0 +1,3 @@
+# 引数を取る修飾子の、対象の仮引数も必須（D-7・計画の 2-5）
+meta repeat(m, times: int) -> None:               # wants: any "'m'"
+    quote m.code()

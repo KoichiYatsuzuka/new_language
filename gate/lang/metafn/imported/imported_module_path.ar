@@ -1,18 +1,18 @@
-# `import m` したモジュールの宣言に `^m.名前`。`^m.C.fields` は、`m.C` のメタ情報の `.fields`（metafn_env_plan.md D-14・2026-12-29）
+# `import m` したモジュールの宣言に `reflect(m.名前)`。`reflect(m.C).fields` は、`m.C` のメタ情報の `.fields`（metafn_env_plan.md D-14・2026-12-29）
 from ....lib.check import check_eq
 import .imported_mods.parts as p
 import .imported_mods.again as again
 
-exprconst !fn count(m: meta_class, label: str) -> None:
+meta count(m: meta_class, label: str) -> None:
     quote code:
         const <! label !> = <! literal(str(len(m.fields))) !>
 
-exprconst !fn inside(label: str) -> None:
+meta inside(label: str) -> None:
     quote code:
-        const <! label !> = <! literal(",".join([f.name for f in ^p.Engine.fields])) !>
+        const <! label !> = <! literal(",".join([f.name for f in reflect(p.Engine).fields])) !>
 
-count(^p.Engine, "A")
-count(^again.Motor, "B")
-count(^again.parts.Engine, "C")
+count(reflect(p.Engine), "A")
+count(reflect(again.Motor), "B")
+count(reflect(again.parts.Engine), "C")
 inside("D")
 check_eq([A, B, C, D], ["2", "2", "2", "rpm,key"], "a class read through its module")

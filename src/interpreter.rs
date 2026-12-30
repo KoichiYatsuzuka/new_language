@@ -793,9 +793,9 @@ pub struct Interpreter {
     pub(crate) meta_ops_left: u64,
     /// **展開時に見えている宣言**（名前 → その宣言・タスク 4-0）。
     ///
-    /// ⚠⚠ `^対象` はここから引く。展開器が**前から順に**埋めるので、
+    /// ⚠⚠ `reflect(対象)` はここから引く。展開器が**前から順に**埋めるので、
     /// メタ関数は自分より前の宣言しか見られない（設計書 §1.7）。
-    /// ⚠ 展開器以外は空のまま。通常実行で `^` を書くことはできない（1-3 の位置制限）。
+    /// ⚠ 展開器以外は空のまま。通常実行で `reflect(..)` を書くことはできない（1-3 の位置制限）。
     pub(self) meta_decls: std::collections::HashMap<String, crate::interpreter::value::MetaDecl>,
     /// **展開済みの最上位の文**（タスク 4-4）。展開時型推論の前提になる。
     ///
@@ -803,7 +803,7 @@ pub struct Interpreter {
     /// ⚠ メタ関数を 1 つも持たないプログラムでは**展開器は足さない**（推論が起きえない
     ///   ので、AST を複製する手間をかけない）。
     pub(self) meta_prefix: Rc<RefCell<Vec<crate::ast::Stmt>>>,
-    /// 展開中のファイル（どこかで宣言しているタグ: `!checked` が、後ろで宣言したものを見分ける・`import` した宣言を読んだモジュール）。
+    /// 展開中のファイル（どこかで宣言しているタグ: `@checked` が、後ろで宣言したものを見分ける・`import` した宣言を読んだモジュール）。
     meta_file: Rc<crate::meta_home::MetaFile>,
     /// 読み込んだ DLL。⚠ `Arc` なのは、DLL の中のメモリを指す `Ptr`（3-2）が DLL を生かしておくため
     /// （`PtrHandle` の `lib`。インタプリタより長く残った `Ptr` が解放関数を呼ぶ）。
@@ -1290,10 +1290,10 @@ impl Interpreter {
     }
 
     /// REPL のブロックが関数 `name` を定義し直す前に、前のブロックの定義を外す（同じ名前の `fn` は多重定義として合わせるので、外さないと
-    /// 前の定義が呼ばれる・open_bugs.md #150）。
+    /// 前の定義が呼ばれる・open_bugs.md #150）。展開用のインタプリタでは、取り込み直すモジュールにも使う。
     pub fn forget_repl_fn(&mut self, name: &str) {
         if let Some(var) = self.scopes[0].get_mut(name) {
-            if matches!(var.get_value(), Value::Function(_) | Value::OverloadedFn(_)) {
+            if matches!(var.get_value(), Value::Function(_) | Value::OverloadedFn(_) | Value::Namespace(_)) {
                 *var = Var::new(Value::None, false);
             }
         }

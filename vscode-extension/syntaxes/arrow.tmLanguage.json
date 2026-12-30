@@ -14,7 +14,8 @@
     { "include": "#from-import-decl" },
     { "include": "#import-decl" },
     { "include": "#mustbe-assertion" },
-    { "include": "#meta-decorator" },
+    { "include": "#decorator" },
+    { "include": "#metafn-word" },
     { "include": "#keyword" },
     { "include": "#constant" },
     { "include": "#builtin-type" },
@@ -25,15 +26,38 @@
     { "include": "#variable" }
   ],
   "repository": {
-    "meta-decorator": {
+    "decorator": {
       "patterns": [
         {
-          "comment": "`!decorator` at the start of a line — compile-time decorator (design 1.6). `@` stays the runtime one.",
-          "match": "^\\s*(!)([\\p{L}_]\\w*)",
+          "comment": "`@deco` / `@mod.deco` at the start of a line (a metafunction or a run-time decorator)",
+          "match": "^\\s*(@)((?:[\\p{L}_]\\w*\\.)*)([\\p{L}_]\\w*)",
           "captures": {
-            "1": { "name": "keyword.operator.metafn.decorator.ar" },
-            "2": { "name": "entity.name.function.decorator.ar" }
+            "1": { "name": "punctuation.definition.decorator.ar" },
+            "2": { "name": "variable.other.readwrite.ar" },
+            "3": { "name": "entity.name.function.decorator.ar" }
           }
+        },
+        {
+          "comment": "`@[a, b]` at the start of a line — metafunctions applied together",
+          "match": "^\\s*(@)(?=\\[)",
+          "captures": { "1": { "name": "punctuation.definition.decorator.ar" } }
+        }
+      ]
+    },
+    "metafn-word": {
+      "patterns": [
+        {
+          "comment": "`meta f(..)` / `pre f(..)` — `meta` and `pre` are not reserved words, so only a definition is coloured",
+          "match": "^\\s*(meta|pre)\\s+([\\p{L}_]\\w*)\\s*(?=\\()",
+          "captures": {
+            "1": { "name": "storage.type.function.ar" },
+            "2": { "name": "entity.name.function.ar" }
+          }
+        },
+        {
+          "comment": "`reflect(..)` — not a reserved word: a method or a function of the file with this name is recoloured by the semantic tokens",
+          "match": "(?<![.\\w])(reflect)(?=\\()",
+          "captures": { "1": { "name": "keyword.other.metafn.ar" } }
         }
       ]
     },
@@ -541,7 +565,7 @@
         },
         {
           "comment": "metafunction keywords (compile-time expansion) — implementation_logs/comptime_metafn_design.md",
-          "match": "\\b(exprconst|quote|code)\\b",
+          "match": "\\b(quote|code)\\b",
           "name": "keyword.other.metafn.ar"
         },
         {

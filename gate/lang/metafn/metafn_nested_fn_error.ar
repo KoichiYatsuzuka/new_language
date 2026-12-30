@@ -1,0 +1,6 @@
+# メタ関数の中で関数は定義できない（metafn_syntax_plan.md D-2）。メタ関数から呼ぶ補助は、最上位の `pre` にする。
+meta outer(m: meta_function) -> None:
+    if m.name == "f":
+        fn helper(let x: int) -> int:   # expect: parse - "a function cannot be defined inside a metafunction"
+            return x
+    quote m.code()

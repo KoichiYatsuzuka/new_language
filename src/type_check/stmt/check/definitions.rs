@@ -61,7 +61,7 @@ impl TypeChecker {
         //     連結リストや木が書ける。⇒ 型注釈が**クラス名そのもの**のときだけ弾く。
         //   ⚠ 相互再帰（`A.b: B` と `B.a: A`）は同じ理由で不正だが、クラスを跨ぐ
         //     循環検査が要るので**ここでは見ていない**（D37 は直接の自己参照のみ）。
-        // ⚠⚠ メンバーに残った `!装飾子` はここで止める。型検査はフィールドを
+        // ⚠⚠ メンバーに残った `@装飾子` はここで止める。型検査はフィールドを
         //   `Stmt::Field` として拾うので、包まれたままだと**そのメンバーだけ
         //   存在しないことになる**（`'C' has no member 'x'` という無関係な診断が出る）。
         // ⚠ エディタも展開してから型検査する（D5・タスク 5-0）ので、ここで未展開の装飾子に
@@ -70,7 +70,7 @@ impl TypeChecker {
         for st in body {
             if let Stmt::MetaDecorated { decorators, .. } = st {
                 let deco = match decorators.first() {
-                    Some(crate::ast::Expr::Ident { name: d, .. }) => format!("!{d}"),
+                    Some(crate::ast::Expr::Ident { name: d, .. }) => format!("@{d}"),
                     _ => "!...".to_string(),
                 };
                 self.report_error(StaticTypeError {

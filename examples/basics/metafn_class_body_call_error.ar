@@ -4,7 +4,7 @@
 #
 # 期待されるエラー:
 #   MetaError: unexpected statement in the body of 'User': `print(..)` is not a placing metafunction
-#              (only a call to a metafunction declared with `exprconst !fn` may be written as a statement in a class body)
+#              (only a call to a metafunction declared with `meta` may be written as a statement in a class body)
 
 class User:
     mut name: str

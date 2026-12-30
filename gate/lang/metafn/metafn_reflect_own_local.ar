@@ -1,0 +1,27 @@
+# metafn_reflect_own_local.ar — import した `reflect` と、仮引数・ループの変数の `reflect`（metafn_syntax_plan.md D-8）。
+#
+# 仮引数やローカル変数の `reflect` が利用者のものなのは、その関数の中だけ。
+from ...lib.check import check_eq
+from metafn_reflect_mods.parts import Engine
+import metafn_reflect_own_imported as imported
+
+meta field_count(m: meta_class, name: str) -> None:
+    quote code:
+        let <! name !> = <! len(m.fields) !>
+
+fn with_param(let reflect: function[let int]->int) -> int:
+    return reflect(1) + 1
+
+fn with_local(let x: int) -> int:
+    let reflect = abs
+    if x < 0:
+        return reflect(x)
+    return x
+
+fn ten_times(let x: int) -> int:
+    return x * 10
+
+# 上の関数の外では組み込み
+field_count(reflect(Engine), "n")
+check_eq([with_param(ten_times), with_local(-3), n], [11, 3, 2], "a parameter and a local variable")
+check_eq(imported.results, [6, 1], "an imported one")

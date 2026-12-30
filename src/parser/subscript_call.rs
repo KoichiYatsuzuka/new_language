@@ -83,8 +83,8 @@ impl Parser {
                         j += 1;
                     }
                 }
-                // `fn name[..](params)`: 名前は変数でない。`(` の直下の `名前:` / `名前,` / `名前)` は仮引数
-                Token::Fn | Token::Gen => {
+                // `fn name[..](params)`・`meta name(params)`: 名前は変数でない。`(` の直下の `名前:` / `名前,` / `名前)` は仮引数
+                word if matches!(word, Token::Fn | Token::Gen) || super::meta_def_at(tokens, i) => {
                     if let Some(Token::Ident(n)) = tok(i + 1) {
                         not_vars.insert(n.clone());
                     }
@@ -262,7 +262,6 @@ impl Parser {
     /// （open_bugs.md の #81）。
     pub(crate) fn note_imported_templates(&mut self, st: &Stmt) {
         for st in self.pending_stmts.iter().chain(std::iter::once(st)) {
-            self.meta_modules.note(st);
             for b in self.imported_templates.note(st) {
                 match b.home {
                     Some(home) => self.imported_traits.note(b.spelled, home),
@@ -274,7 +273,7 @@ impl Parser {
         }
     }
 
-    /// REPL の前のブロックの文が宣言・`import` したテンプレートとクラスの名前を足す（このブロックのトークンには無い）。
+    /// REPL の前のブロックの文が宣言・`import` したテンプレートとクラス、利用者の `reflect` を足す（このブロックのトークンには無い）。
     #[allow(dead_code)] // エディタ用 wasm は REPL を持たない
     pub fn add_known_templates(&mut self, previous: &[Stmt]) {
         crate::nested_templates::note_method_names(previous, &mut self.template_methods);
@@ -287,6 +286,9 @@ impl Parser {
             }
             each_declared_name(st, &mut |n, origin, _| {
                 use DeclOrigin::*;
+                if n == crate::token::REFLECT {
+                    self.set_own_reflect();
+                }
                 match origin {
                     Class | Trait | Protocol | Enum | NewType => {
                         self.known_classes.insert(n.to_string());

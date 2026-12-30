@@ -14,12 +14,13 @@ class Box[T: Named]:
     fn at(self, let i: int) {0 <= i} -> int:
         return i
 
+pre shown(let p: meta_param) -> str:
+    if p.type is None:
+        return p.name
+    return p.name + ":typed"
+
 # 注釈・`is`・`type()`
-exprconst !fn method_info(m: meta_class) -> None:
-    fn shown(let p: meta_param) -> str:
-        if p.type is None:
-            return p.name
-        return p.name + ":typed"
+meta method_info(m: meta_class) -> None:
     let at = m.methods[0]
     mut names: list[str] = []
     for p in at.params:
@@ -37,21 +38,22 @@ exprconst !fn method_info(m: meta_class) -> None:
         let type_tests = [<! tests[0] !>, <! tests[1] !>, <! tests[2] !>, <! tests[3] !>, <! tests[4] !>, <! tests[5] !>, <! tests[6] !>]
         let element_values = [<! values[0] !>, <! values[1] !>, <! values[2] !>, <! values[3] !>, <! values[4] !>]
 
-method_info(^Box)
+method_info(reflect(Box))
 check_eq(type_names_agree, True, "the names of the element types")
 check_eq(type_tests, [True, False, True, True, True, False, True], "`is` with the types of meta information (always false before; open_bugs.md #7)")
 check_eq(element_values, [True, True, True, True, True], "the values of the elements")
 
-# 要素の型の列を受け取る補助関数
-exprconst !fn fn_info(m: meta_function) -> None:
-    fn count_defaults(let ps: list[meta_param]) -> int:
-        mut n = 0
-        for p in ps:
-            if p.has_default:
-                n += 1
-        return n
+# 要素の型の列を受け取る純粋メタ関数
+pre count_defaults(let ps: list[meta_param]) -> int:
+    mut n = 0
+    for p in ps:
+        if p.has_default:
+            n += 1
+    return n
+
+meta fn_info(m: meta_function) -> None:
     quote code:
         let defaults = <! count_defaults(m.params) !>
 
-fn_info(^pick)
+fn_info(reflect(pick))
 check_eq(defaults, 1, "a list of element types as a parameter")

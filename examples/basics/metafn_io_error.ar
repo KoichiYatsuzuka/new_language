@@ -19,7 +19,7 @@
 # 期待されるエラー:
 #   MetaError: while expanding 'read_config': `open` cannot be called while expanding — ...
 
-exprconst !fn read_config() -> None:
+meta read_config() -> None:
     # ⚠ ここが不正。設定ファイルを展開時に読みたくなるが、それは I/O。
     let f = open("config.txt", FileOpenMode.read)
     quote code:

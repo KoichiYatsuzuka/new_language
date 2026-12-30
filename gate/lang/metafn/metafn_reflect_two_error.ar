@@ -1,0 +1,9 @@
+# metafn_reflect_two_error.ar — `reflect(..)` の引数は 1 つだけ。
+class A:
+    let x: int
+
+meta show(m: meta_class) -> None:
+    quote code:
+        let x = 1
+
+show(reflect(A, A))  # expect: parse - "`reflect(..)` takes one declaration"

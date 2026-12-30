@@ -1,14 +1,14 @@
 # `quote` に渡せるのは `Code` だけ、`<! !>` に差し込めるのは字句に変えられる値だけ（metafn_env_plan.md 2-3・2026-12-28）。
 # 以前は、メタ関数を呼んで初めて `MetaError` で止まった。
-exprconst !fn quote_int(m: meta_class) -> None:
+meta quote_int(m: meta_class) -> None:
     quote 5                           # expect: static QuoteNotCode
 
-exprconst !fn quote_info(m: meta_class) -> None:
+meta quote_info(m: meta_class) -> None:
     if len(m.fields) == 0:
         quote m                       # expect: static QuoteNotCode
     quote m.code()
 
-exprconst !fn splice_values(m: meta_function) -> None:
+meta splice_values(m: meta_function) -> None:
     quote code:
         let a = 1
         let b = <! [1] !>             # expect: static NotSpliceable
@@ -16,21 +16,26 @@ exprconst !fn splice_values(m: meta_function) -> None:
         let d = <! None !>            # expect: static NotSpliceable
         let e = <! m.params !>        # expect: static NotSpliceable
 
-# 入れ子の関数の `quote` は、その関数から `Code` を返す
-exprconst !fn nested(m: meta_class) -> None:
-    fn part() -> int:
-        quote m.code()                # expect: static ReturnTypeMismatch
-    fn fine() -> Code:
-        quote m.code()
-    quote fine()
+# 部品を返す純粋メタ関数
+pre part(m: meta_class) -> int:
+    return m.code()                   # expect: static ReturnTypeMismatch
+
+pre fine(m: meta_class) -> Code:
+    return m.code()
+
+meta parts(m: meta_class) -> None:
+    quote part(m)                     # expect: static QuoteNotCode
+
+meta fine_parts(m: meta_class) -> None:
+    quote fine(m)
 
 # 配置メタ関数は値を返さない
-exprconst !fn placing_value(m: meta_class) -> int:
+meta placing_value(m: meta_class) -> int:
     quote m.code()                    # expect: static ReturnTypeMismatch
 
 # 純粋メタ関数は、宣言した型の値を返す（補助の関数は `Code` でなくてもよい）
-exprconst fn no_value(m: meta_class) -> Code:   # expect: static MissingReturn
+pre no_value(m: meta_class) -> Code:   # expect: static MissingReturn
     let n = m.name
 
-exprconst fn names(m: meta_class) -> list[str]:
+pre names(m: meta_class) -> list[str]:
     return [f.name for f in m.fields]

@@ -6,7 +6,7 @@
 # Expected error (MetaError):
 #   a metafunction did not finish within 20000000 steps — it probably loops forever
 
-exprconst !fn spin() -> None:
+meta spin() -> None:
     mut i = 0
     while True:
         i += 1

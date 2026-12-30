@@ -19,7 +19,7 @@ class Engine(Part):
         return 3
 
 class Car:
-    !delegate
+    @delegate
     let engine: Engine
 
 let c = Car(Engine(1))

@@ -1,18 +1,18 @@
 # 順次適用で、内側が宣言のほかに文を足しても、外側を同じ名前の宣言に適用できる（計画の 5-2）
 from ....gate.lib.check import check_eq
 
-exprconst !fn with_flag(m: meta_class) -> None:
+meta with_flag(m: meta_class) -> None:
     quote m.code() + code:
         let <! m.name + "_flag" !> = 7
 
-exprconst !fn with_helper(m: meta_class) -> None:
+meta with_helper(m: meta_class) -> None:
     let helper = code:
         fn helper(self) -> int:
             return self.x + 1
     quote m.code() + helper.indent()
 
-!with_helper
-!with_flag
+@with_helper
+@with_flag
 class P:
     let x: int
 

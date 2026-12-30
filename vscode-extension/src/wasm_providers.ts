@@ -13,7 +13,7 @@
 
 import * as fs from 'fs';
 import * as vscode from 'vscode';
-import { isFrontendReady, type BuiltinType, type Keyword, type WasmDiagnostic } from './frontend';
+import { isFrontendReady, type BuiltinType, type Keyword, type KeywordPlace, type WasmDiagnostic } from './frontend';
 import { displayPaths, toHostPath } from './wasm_host';
 import {
     type Analysis, analyzeDocument, builtinDecorators, cache, declarationAt, type DefLoc, freshParseFailed, getAnalysis,
@@ -22,7 +22,7 @@ import {
     visibleSymbols, wordAt,
 } from './analysis_store';
 import {
-    exprTypeOfToken, isAfterDot, memberAfterDot, narrowedTypeAt, receiverTypeAt, shownOwner,
+    exprTypeOfToken, isAfterDot, isBuiltinReflect, memberAfterDot, narrowedTypeAt, receiverTypeAt, shownOwner,
 } from './receiver_types';
 
 export { clearAnalysisCache, forgetDocument, loadPrelude, type Symbol } from './analysis_store';
@@ -195,7 +195,7 @@ export function provideHover(
     return new vscode.Hover(md, w.range);
 }
 
-/** 説明を持つ予約語（メタ関数の `exprconst` / `code` / `quote`）のホバー（metafn_env_plan.md 7-3）。 */
+/** 説明を持つ語（メタ関数の `meta` / `pre` / `reflect` / `code` / `quote`）のホバー（metafn_env_plan.md 7-3）。 */
 function keywordHover(document: vscode.TextDocument, analysis: Analysis, position: vscode.Position): vscode.Hover | undefined {
     const t = tokenAt(analysis, position);
     if (!t || t.kind !== 'keyword') return undefined;
@@ -411,19 +411,20 @@ export function provideCompletionItems(
     const context = completionContext(analysis, document, position);
     const wantTypes = context === 'type';
     const visible = visibleSymbols(analysis, position.line, position.character);
-    if (context === 'decorator') {
-        const own = visible.filter(sym => sym.metafn || (sym.imported && sym.kind === 'module'));
+    if (context === 'decorator' || context === 'meta_decorator') {
+        const isRuntime = (sym: Symbol) => context === 'decorator' && sym.kind === 'function' && !sym.metafn && !prelude.includes(sym);
+        const own = visible.filter(sym => sym.metafn === 'meta' || (sym.imported && sym.kind === 'module') || isRuntime(sym));
         const builtin = builtinDecorators.filter(d => !own.some(sym => sym.name === d.name)).map(d => {
             const item = new vscode.CompletionItem(d.name, vscode.CompletionItemKind.Function);
-            item.detail = `!${d.name}`;
+            item.detail = `@${d.name}`;
             item.documentation = new vscode.MarkdownString(d.doc);
             return item;
         });
         return [...own.map(symbolItem), ...builtin];
     }
     if (context === 'meta_info') {
-        // `^` は前に宣言したもの（import した名前を含む。モジュールは `^m.名前` の入口）だけに付けられる。メタ関数の中では、
-        // 型パラメータの名前などは見ない
+        // `reflect(..)` の対象は、前に宣言したもの（import した名前を含む。モジュールは `reflect(m.名前)` の入口）だけ。
+        // メタ関数の中では、型パラメータの名前などは見ない
         const isTarget = (sym: Symbol) => sym.scope === 0 && !sym.metafn && !sym.container
             && (META_INFO_KINDS.has(sym.kind) || (sym.imported && sym.kind === 'module')) && sym.at.line < position.line && analysis.symbols.includes(sym);
         return visible.filter(isTarget).map(symbolItem);
@@ -438,13 +439,21 @@ export function provideCompletionItems(
         .map(symbolItem);
     // 予約語: 型の位置では出さない（型に書ける `None` / `Self` / `Any` … は組み込みの型として出る）。文の先頭では文の先頭に
     // 来る語（`let` / `if` / `return` …）、それ以外では文の途中に来る語（`True` / `and` / `mut` …）。
-    // `quote` / `code` はメタ関数の中だけ。
-    const inMeta = inMetaFn(analysis, position.line, position.character);
-    const keywordsHere = wantTypes ? [] : preludeKeywords.filter(k => (context === 'stmt' ? k.stmt : k.expr) && (inMeta || !k.meta));
+    // メタ関数の語は、書ける所だけ（`Keyword.places`）。
+    const place = keywordPlace(analysis, document, position);
+    const fits = (k: Keyword) => (context === 'stmt' ? k.stmt : k.expr) && (!k.places || (place !== undefined && k.places.includes(place)));
+    const keywordsHere = wantTypes ? [] : preludeKeywords.filter(k => fits(k) && !shadowed.has(k.name));
     return [...symbolItems, ...types.map(builtinTypeItem), ...keywordItems(keywordsHere, typeNames)];
 }
 
-/** `^` を付けられる宣言の種類（クラス・trait・enum・関数・`gen`・`new_type`・変数）。 */
+/** メタ関数の語を出し分ける、カーソルの所。どれでもなければ undefined。 */
+function keywordPlace(analysis: Analysis, document: vscode.TextDocument, position: vscode.Position): KeywordPlace | undefined {
+    if (inMetaFn(analysis, position.line, position.character)) return 'inside';
+    if (callContext(analysis, document, position)) return 'argument';
+    return /^\s/.test(document.lineAt(position.line).text) ? undefined : 'top';
+}
+
+/** `reflect(..)` の対象になる宣言の種類（クラス・trait・enum・関数・`gen`・`new_type`・変数）。 */
 const META_INFO_KINDS = new Set(['class', 'trait', 'enum', 'function', 'generator', 'new_type', 'variable']);
 
 /** 宣言 1 つの補完候補。 */
@@ -517,8 +526,8 @@ function builtinTypeItem(t: BuiltinType): vscode.CompletionItem {
 }
 
 /**
- * カーソルの位置の種類: 型注釈の中（`type`・型だけを出す）か、`!` の後（`decorator`・メタ関数だけを出す）か、前置の `^` の後
- * （`meta_info`・宣言だけを出す）か、文の先頭（`stmt`）か、文の途中（`expr`）か。
+ * カーソルの位置の種類: 型注釈の中（`type`・型だけを出す）か、`@` の後（`decorator`・関数も書ける所と、`meta_decorator`・配置メタ関数
+ * だけの所）か、`reflect(` の後（`meta_info`・宣言だけを出す）か、文の先頭（`stmt`）か、文の途中（`expr`）か。
  *
  * `typeRefs` は使えない — 補完は入力途中に呼ばれるので構文エラー中がほとんどで、
  * そのとき `typeRefs` は lastGood（**古いテキスト**）由来になり位置が合わない。
@@ -536,7 +545,7 @@ function completionContext(
     analysis: Analysis,
     document: vscode.TextDocument,
     position: vscode.Position,
-): 'type' | 'decorator' | 'meta_info' | 'stmt' | 'expr' {
+): 'type' | 'decorator' | 'meta_decorator' | 'meta_info' | 'stmt' | 'expr' {
     let i = tokenIndexBefore(analysis, position);
     if (i >= 0) {
         const t = analysis.tokens[i];
@@ -546,8 +555,10 @@ function completionContext(
         }
     }
     if (i < 0 || analysis.tokens[i].kind === 'newline') return 'stmt';
-    if (afterDecoratorMark(analysis, document, i)) return 'decorator';
-    if (afterMetaInfoMark(analysis, document, i)) return 'meta_info';
+    const mark = decoratorMark(analysis, document, i);
+    // 実行時の装飾子（関数）は、`fn` とクラスの前に 1 行に 1 つ書く。`@[a, |` とメンバーの前には書けない
+    if (mark >= 0) return mark === i && !directlyInType(analysis, document, mark) ? 'decorator' : 'meta_decorator';
+    if (opText(analysis, document, i) === '(' && isBuiltinReflect(analysis, document, i - 1)) return 'meta_info';
     return inTypeAnnotation(analysis, document, i) ? 'type' : 'expr';
 }
 
@@ -557,35 +568,40 @@ function opText(analysis: Analysis, document: vscode.TextDocument, i: number): s
     return t?.kind === 'op' ? document.getText(tokenRange(t)) : '';
 }
 
-/**
- * 添字 `i` のトークンの直後が、装飾子の名前を書く所か: 文の先頭の `!` の後（`!|`）と、`![a, |` の並びの中。
- * `!` は `exprconst !fn` にも使うが、そちらは文の先頭に来ない。
- */
-function afterDecoratorMark(analysis: Analysis, document: vscode.TextDocument, i: number): boolean {
+/** 添字 `k` のトークンが文の先頭か（コメントだけの行の後には `newline` が無い）。 */
+function startsStatement(analysis: Analysis, k: number): boolean {
+    const before = analysis.tokens[k - 1];
+    return !before || before.kind === 'newline' || (before.kind === 'comment' && before.endLine < analysis.tokens[k].line);
+}
+
+/** 文の先頭のトークン `i` が、クラス・trait などの本体の直下にあるか（字下げの浅い、いちばん近い前の文で決める）。 */
+function directlyInType(analysis: Analysis, document: vscode.TextDocument, i: number): boolean {
+    for (let k = i - 1; k >= 0; k--) {
+        const t = analysis.tokens[k];
+        if (t.kind === 'newline' || t.kind === 'comment' || t.col >= analysis.tokens[i].col || !startsStatement(analysis, k)) continue;
+        return ['class', 'trait', 'protocol', 'enum'].includes(document.getText(tokenRange(t)));
+    }
+    return false;
+}
+
+/** 添字 `i` のトークンの直後が装飾子の名前を書く所（`@|` と、`@[a, |` の並びの中）なら、その `@` の添字。違えば -1。 */
+function decoratorMark(analysis: Analysis, document: vscode.TextDocument, i: number): number {
     let k = i;
     if (opText(analysis, document, k) === ',' || opText(analysis, document, k) === '[') {
-        // `![` まで戻る。間にあるのは、書き終えた装飾子（呼び出しの引数は括弧ごと飛ばす）
+        // `@[` まで戻る。間にあるのは、書き終えた装飾子（呼び出しの引数は括弧ごと飛ばす）
         let depth = 0;
         for (; k >= 0 && analysis.tokens[k].kind !== 'newline'; k--) {
             const s = opText(analysis, document, k);
             if (s === ')' || s === ']') depth++;
             else if (s === '[' && depth === 0) break;
             else if (s === '(' || s === '[') {
-                if (depth === 0) return false;
+                if (depth === 0) return -1;
                 depth--;
             }
         }
         k--;
     }
-    return opText(analysis, document, k) === '!' && (k === 0 || ['newline', 'comment'].includes(analysis.tokens[k - 1].kind));
-}
-
-/** 添字 `i` のトークンが、宣言のメタ情報を取る前置の `^` か（値の後の `^` は XOR）。 */
-function afterMetaInfoMark(analysis: Analysis, document: vscode.TextDocument, i: number): boolean {
-    if (opText(analysis, document, i) !== '^') return false;
-    const before = analysis.tokens[i - 1];
-    if (!before || before.kind === 'newline' || before.kind === 'keyword') return true;
-    return before.kind === 'op' && ![')', ']', '}'].includes(opText(analysis, document, i - 1));
+    return opText(analysis, document, k) === '@' && startsStatement(analysis, k) ? k : -1;
 }
 
 /**

@@ -1,0 +1,5 @@
+# メタ関数の中のメタ関数（D-2）
+meta outer(m: meta_function) -> None:
+    pre helper(x: int) -> int:              # wants: parse "metafunction"
+        return x
+    quote m.code()

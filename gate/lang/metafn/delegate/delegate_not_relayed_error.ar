@@ -21,7 +21,7 @@ class Engine(Part):
         return 3
 
 class Car:
-    !delegate
+    @delegate
     let engine: Engine
 
 mut c = Car(Engine(1))
@@ -35,7 +35,7 @@ c.rev()                  # expect: static NoSuchMember "rev"
 # private のフィールドに付けると、足すメソッドも private
 class Hidden:
     private:
-    !delegate
+    @delegate
     let engine: Engine
 
 print(Hidden(Engine(1)).open())   # expect: static PrivateAccessError "open"

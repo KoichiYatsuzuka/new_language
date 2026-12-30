@@ -1,0 +1,6 @@
+# 対象は宣言の名前（式は取れない）
+meta show(m: meta_class) -> None:
+    quote code:
+        let x = 1
+
+show(reflect(1 + 2))                        # wants: parse "reflect"

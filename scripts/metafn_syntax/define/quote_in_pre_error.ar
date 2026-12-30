@@ -1,0 +1,4 @@
+# `quote` は `meta` の中だけ（D-3）
+pre body() -> Code:
+    quote code:                             # wants: parse "`meta`"
+        let x = 1

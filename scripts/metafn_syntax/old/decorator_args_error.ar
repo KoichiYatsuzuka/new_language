@@ -1,0 +1,4 @@
+# 旧構文の、引数つきの装飾子
+!also("_a")                                     # wants: parse "`@also(..)`"
+fn f(let x: int) -> int:
+    return x

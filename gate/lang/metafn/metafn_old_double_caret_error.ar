@@ -1,0 +1,5 @@
+# `^^x` は、旧い書き方でも無くした形。`^` と同じエラーになり、`reflect(reflect(x))` として通らない。
+
+pre describe(t: meta_class) -> Code:
+    let info = ^^t                              # expect: parse - "write `reflect(..)` around its name"
+    return code:

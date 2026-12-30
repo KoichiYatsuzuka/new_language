@@ -244,14 +244,51 @@ const KEYWORDS_IN_EXPR: &[&str] = &[
     "Union", "Option", "Intersection",
 ];
 
-/// メタ関数の予約語の説明（ホバーに出す・metafn_env_plan.md 7-3）。3 つ目は、メタ関数の中だけで使うか（外では補完に出さない）。
-const META_KEYWORDS: &[(&str, &str, bool)] = &[
-    ("exprconst", "メタ関数を定義する。`exprconst fn` は値（`Code` など）を返し、`exprconst !fn` は `quote` したコードを、呼び出した所に置く", false),
-    ("code", "`code:` の下に書いたコードを、実行せずに `Code` の値にする。中の `<! 式 !>` は、式の値を差し込む", true),
-    ("quote", "`Code` を、メタ関数を呼び出した所（装飾子なら、付けた宣言の所）に置いて終わる。`quote code:` か `quote <Code の式>` と書く", true),
+/// メタ関数の語 1 つ（metafn_env_plan.md 7-3・metafn_syntax_plan.md 5-1）。
+struct MetaWord {
+    name: &'static str,
+    /// ホバーに出す説明
+    doc: &'static str,
+    /// 補完に出す所: `inside`（メタ関数の中）・`argument`（その外の、呼び出しの実引数の中）・`top`（最上位の文の先頭）
+    places: &'static [&'static str],
+    /// 予約語でない語の、`stmt` と `expr`（[`keywords_json`]）
+    soft: Option<(bool, bool)>,
+}
+
+const META_WORDS: &[MetaWord] = &[
+    MetaWord {
+        name: "meta",
+        doc: "配置メタ関数を定義する。コンパイルのときに動き、`quote` したコードを、呼び出した所に置く。`@名前` と書いて宣言に付けられる",
+        places: &["top"],
+        soft: Some((true, false)),
+    },
+    MetaWord {
+        name: "pre",
+        doc: "純粋メタ関数を定義する。コンパイルのときに動き、`return` で値（`Code` のほかの型でもよい）を返す",
+        places: &["top"],
+        soft: Some((true, false)),
+    },
+    MetaWord {
+        name: "reflect",
+        doc: "`reflect(宣言)` は、前に宣言したクラス・関数などのメタ情報を作る。メタ関数の中か、メタ関数へ渡す実引数の中に書く",
+        places: &["inside", "argument"],
+        soft: Some((false, true)),
+    },
+    MetaWord {
+        name: "code",
+        doc: "`code:` の下に書いたコードを、実行せずに `Code` の値にする。中の `<! 式 !>` は、式の値を差し込む",
+        places: &["inside"],
+        soft: None,
+    },
+    MetaWord {
+        name: "quote",
+        doc: "`Code` を、メタ関数を呼び出した所（装飾子なら、付けた宣言の所）に置いて終わる。`quote code:` か `quote <Code の式>` と書く",
+        places: &["inside"],
+        soft: None,
+    },
 ];
 
-/// メタ関数の中だけで使える関数の宣言と、`!` の後に書ける組み込みの装飾子（`wasm::ar_meta_builtins`）。
+/// メタ関数の中だけで使える関数の宣言と、`@` の後に書ける組み込みの装飾子（`wasm::ar_meta_builtins`）。
 ///
 /// `{ "source": "fn gensym(..) ..", "decorators": [{ "name": "checked", "doc": ".." }] }`。`source` は拡張が `ar_builtins` の本文と
 /// 同じように解析する。
@@ -264,25 +301,18 @@ pub fn meta_builtins_json() -> String {
 /// 補完に出す予約語の一覧（`wasm::ar_keywords`・open_bugs.md #86）。
 ///
 /// `[{ "name": "let", "stmt": true, "expr": true }, …]`。一覧は字句解析器のもの（`lexer::KEYWORDS`）から構文が受け付けない語
-/// （[`KEYWORDS_UNUSABLE`]）を除いたもの。`stmt` は文の先頭に来るか、`expr` は文の途中に来るか。拡張は文の先頭では `stmt`、
-/// それ以外では `expr` の語を出す（型の位置では予約語を出さない。`None` / `Self` / `Any` … は組み込みの型として出る）。
-/// `meta` の語はメタ関数の中だけで出す。`doc` は説明（[`META_KEYWORDS`]・ほかの語は `null`）。
+/// （[`KEYWORDS_UNUSABLE`]）を除いたものと、予約語でない構文の語（[`META_WORDS`] の `soft`）。`stmt` は文の先頭に来るか、`expr` は
+/// 文の途中に来るか。拡張は文の先頭では `stmt`、それ以外では `expr` の語を出す（型の位置では予約語を出さない。`None` / `Self` /
+/// `Any` … は組み込みの型として出る）。`places` は出す所（[`MetaWord::places`]。どこでも出す語は `null`）、`doc` は説明。
 pub fn keywords_json() -> String {
-    let items: Vec<Value> = crate::lexer::KEYWORDS
-        .iter()
-        .filter(|w| !KEYWORDS_UNUSABLE.contains(w))
-        .map(|w| {
-            let about = META_KEYWORDS.iter().find(|(name, ..)| name == w);
-            json!({
-                "name": w,
-                "stmt": !KEYWORDS_NOT_STMT_START.contains(w),
-                "expr": KEYWORDS_IN_EXPR.contains(w),
-                "meta": about.is_some_and(|k| k.2),
-                "doc": about.map(|k| k.1),
-            })
-        })
-        .collect();
-    Value::Array(items).to_string()
+    let item = |name: &str, stmt: bool, expr: bool| {
+        let about = META_WORDS.iter().find(|w| w.name == name);
+        json!({ "name": name, "stmt": stmt, "expr": expr, "places": about.map(|w| w.places), "doc": about.map(|w| w.doc) })
+    };
+    let reserved = crate::lexer::KEYWORDS.iter().filter(|w| !KEYWORDS_UNUSABLE.contains(w));
+    let reserved = reserved.map(|w| item(w, !KEYWORDS_NOT_STMT_START.contains(w), KEYWORDS_IN_EXPR.contains(w)));
+    let soft = META_WORDS.iter().filter_map(|w| w.soft.map(|(stmt, expr)| item(w.name, stmt, expr)));
+    Value::Array(reserved.chain(soft).collect()).to_string()
 }
 
 /// [`keywords_json`] の分類の表に書いた語が、どれも字句解析器の予約語であること（予約語を消したら表からも消す）。
@@ -295,8 +325,8 @@ mod keyword_class_tests {
                 assert!(crate::lexer::KEYWORDS.contains(w), "`{w}` is not a lexer keyword");
             }
         }
-        for (w, ..) in super::META_KEYWORDS {
-            assert!(crate::lexer::KEYWORDS.contains(w), "`{w}` is not a lexer keyword");
+        for w in super::META_WORDS {
+            assert_eq!(crate::lexer::KEYWORDS.contains(&w.name), w.soft.is_none(), "`{}` is listed the wrong way", w.name);
         }
     }
 }
@@ -380,7 +410,8 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<PathBuf>) -> St
     // 字句解析はトークン列と**その範囲**の両方を返す。範囲は拡張の着色・語の特定・
     // レシーバ判定に使う（そこから自前の正規表現走査を消すため）。
     let (tokens, token_spans) = tokenize_with_spans(source, filename);
-    let tokens_json = tables::tokens_json(&cols, &token_spans);
+    let meta_words = crate::parser::words_of_syntax(&tokens);
+    let tokens_json = tables::tokens_json(&cols, &token_spans, &tokens, &meta_words);
     let meta_fns = tables::meta_fns_json(&cols, &tokens);
 
     let root = source_dir.clone().unwrap_or_else(|| PathBuf::from("."));
@@ -498,7 +529,8 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<PathBuf>) -> St
     // ⚠ **順番が効く**。名前空間は「空いている鍵」にだけ入るので、型名を先に確定させる
     //   （`collect_module_members` の doc）。
     collect_module_members(&stmts, &mut members);
-    if has_meta {
+    // 書きかけの文（`print(reflect(X).)`）は木に残らないので、字句も見る
+    if has_meta || !meta_words.is_empty() {
         add_meta_members(&mut members);
     }
 

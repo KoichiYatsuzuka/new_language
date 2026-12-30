@@ -6,6 +6,7 @@
 
 from ...lib.check import check, check_eq
 from metafn_no_final_newline_mods.last_line import seen, mk
+from metafn_no_final_newline_mods.decorated_last import last
 
 try:
     let f = open("metafn_no_final_newline_mods/last_line.ar", FileOpenMode.read)
@@ -18,3 +19,6 @@ mk(True)
 check_eq(seen, [1, 2], "the last line stays in the loop")
 mk(False)
 check_eq(seen, [1, 2], "and in the if")
+
+# 装飾した宣言の最後の行も同じ（`m.code()`・open_bugs.md 2026-12-28 からの #28）
+check_eq([last(3), last(-4)], [3, 4], "the last line of a decorated function")

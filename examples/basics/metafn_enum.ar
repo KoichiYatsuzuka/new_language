@@ -1,11 +1,11 @@
-# metafn_enum.ar — `enum` に付ける `!装飾子`。
+# metafn_enum.ar — `enum` に付ける `@装飾子`。
 #
-#   - `!装飾子` は `enum` にも付けられる。対象は `meta_class`。
+#   - `@装飾子` は `enum` にも付けられる。対象は `meta_class`。
 #   - `.variants` はメンバーの名前の列、`.variant_values` はその値の列（同じ並び）。
 #     書いていない値は、前の値の次の番号。
 
 # 値からメンバーを引く関数 `<名前>_from_value` を足す
-exprconst !fn from_value(m: meta_class) -> None:
+meta from_value(m: meta_class) -> None:
     let head = code:
         fn <! m.name + "_from_value" !>(let v: int) -> <! m.name !>:
     mut body = code:
@@ -17,7 +17,7 @@ exprconst !fn from_value(m: meta_class) -> None:
         raise ValueError(<! literal("no member of " + m.name + " has the value ") !> + str(v))
     quote m.code() + head + (body + last).indent()
 
-!from_value
+@from_value
 enum Color:
     Red
     Green = 5
@@ -30,7 +30,7 @@ except ValueError as e:
     print(e.message)                            # no member of Color has the value 1
 
 # メンバーの名前から値を引く表を作る
-exprconst !fn value_table(m: meta_class, name: str) -> None:
+meta value_table(m: meta_class, name: str) -> None:
     mut body = code:
         mut <! name !>: dict[str, int] = {}
     for i in range(len(m.variants)):
@@ -38,5 +38,5 @@ exprconst !fn value_table(m: meta_class, name: str) -> None:
             <! name !>[<! literal(m.variants[i]) !>] = <! m.variant_values[i] !>
     quote body
 
-value_table(^Color, "color_values")
+value_table(reflect(Color), "color_values")
 print(color_values)                             # {'Red': 0, 'Green': 5, 'Blue': 6}

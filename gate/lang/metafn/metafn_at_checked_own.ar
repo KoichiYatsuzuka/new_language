@@ -1,0 +1,19 @@
+# metafn_at_checked_own.ar — ファイルが宣言した `checked` は、実行時の関数でも組み込みの `@checked` より優先する（metafn_syntax_plan.md 2-4）。
+from ...lib.check import check_eq
+
+fn checked(let f: function[int]->int) -> function[int]->int:
+    fn wrapped(let x: int) -> int:
+        return f(x) + 100
+    return wrapped
+
+@checked
+fn f(let x: int) -> int:
+    return x
+
+fn outer(let x: int) -> int:
+    @checked
+    fn inner(let x: int) -> int:
+        return x
+    return inner(x)
+
+check_eq([f(1), outer(2)], [101, 102], "the run-time `checked` of this file")

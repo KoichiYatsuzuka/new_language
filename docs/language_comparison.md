@@ -92,7 +92,7 @@ implementation; the full rules are in [docs/grammar/](grammar/) (start from [spe
 | Generator | custom `Iterator` impl | `def f(): yield …` | `gen f() -> T: yield …` (lazy; no `return`, no `yield from`) |
 | Generics | `fn f<T: Trait>(x: T)` | `def f[T](x: T)` (PEP 695) | `fn f[T: Trait](x: T)`; call with explicit type args `f[int](x)` |
 | Runtime decorator | — | `@decorator` | `@decorator` |
-| Compile-time code generation | `macro_rules!` / proc macros | — | metafunctions (`exprconst fn` / `exprconst !fn`) and `!decorator` |
+| Compile-time code generation | `macro_rules!` / proc macros | — | metafunctions (`pre` / `meta`) and `@decorator` |
 | Function type | `fn(i32) -> i32` / `impl Fn` | `Callable[[int], int]` | `function[let int]->int` |
 | Named-param function type | — | `Callable` / `Protocol` | `function{let name: int}->int` |
 | Zero-param function type | `fn() -> i32` | `Callable[[], int]` | `function[]->int` |
@@ -266,6 +266,6 @@ implementation; the full rules are in [docs/grammar/](grammar/) (start from [spe
 | Static shared function state | `static mut n = 0` inside `fn` | One variable shared by every call of the function |
 | Trait-qualified field access | `self::Trait.field` | Names the trait a field comes from |
 | Values and conditions in types | `list[T]<\|N\|>`, `fn f(..) {n > 0} -> T:`, `tag Sorted by is_sorted` | Checked before running; what cannot be shown is a static error ([15_dependent_types.md](grammar/15_dependent_types.md)) |
-| Metafunctions | `exprconst fn` / `exprconst !fn`, `code:`, `quote`, `<! !>`, `^`, `!deco` | Generate code before the program runs ([14_metafunctions.md](grammar/14_metafunctions.md)) |
+| Metafunctions | `pre` / `meta`, `code:`, `quote`, `<! !>`, `reflect(..)`, `@deco` | Generate code before the program runs ([14_metafunctions.md](grammar/14_metafunctions.md)) |
 | Partial native compilation | `arrow --compile mod.ar` | Emits `.arc` (source + native code) and `.ars` (type stub); importing `mod` runs eligible functions as native code |
 | Static checking before running | — | All type errors are reported together and nothing runs until they are fixed |

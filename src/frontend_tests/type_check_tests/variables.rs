@@ -308,7 +308,7 @@ fn escapes(source: &str) -> bool {
 #[test]
 fn code_value_cannot_be_bound_outside_a_metafunction() {
     assert!(escapes(concat!(
-        "exprconst fn frag() -> Code:\n",
+        "pre frag() -> Code:\n",
         "    let a = code:\n",
         "        print(1)\n",
         "    return a\n",
@@ -320,7 +320,7 @@ fn code_value_cannot_be_bound_outside_a_metafunction() {
 #[test]
 fn code_value_cannot_escape_through_a_plain_function() {
     assert!(escapes(concat!(
-        "exprconst fn frag() -> Code:\n",
+        "pre frag() -> Code:\n",
         "    let a = code:\n",
         "        pass\n",
         "    return a\n",

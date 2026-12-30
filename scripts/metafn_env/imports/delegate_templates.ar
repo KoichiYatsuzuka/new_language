@@ -1,4 +1,4 @@
-# import したテンプレートの具体化と、値テンプレートを持つクラスのフィールドに `!delegate`
+# import したテンプレートの具体化と、値テンプレートを持つクラスのフィールドに `@delegate`
 from ....gate.lib.check import check_eq
 from std_lib.class_tools import delegate
 from .part_mods.parts import Box, Vec
@@ -8,11 +8,11 @@ class Tag:
     let n: int
 
 class Case:
-    !delegate
+    @delegate
     mut box: Box[Tag]
 
 class Sums:
-    !delegate
+    @delegate
     let v: p.Vec<|2|>
 
 mut c = Case(Box[Tag](Tag(1)))

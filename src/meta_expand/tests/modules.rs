@@ -67,13 +67,13 @@ pub(super) fn from_import_of(names: &[&str]) -> Stmt {
 pub(super) fn module_src() -> &'static str {
     concat!(
         "const LEVEL = 3\n",
-        "exprconst fn helper_line() -> Code:\n",
+        "pre helper_line() -> Code:\n",
         "    let c = code:\n",
         "        let from_module = <! LEVEL !>\n",
         "    return c\n",
-        "exprconst !fn place_it() -> None:\n",
+        "meta place_it() -> None:\n",
         "    quote helper_line()\n",
-        "exprconst !fn tick() -> None:\n",
+        "meta tick() -> None:\n",
         "    quote code:\n",
         "        let <! gensym(\"tick\") !> = 1\n",
         "tick()\n",
@@ -107,7 +107,7 @@ fn a_from_imported_metafn_is_called_by_its_plain_name() {
 #[test]
 fn a_module_metafn_uses_its_own_module_names() {
     let main = concat!(
-        "exprconst fn helper_line() -> Code:\n",
+        "pre helper_line() -> Code:\n",
         "    let c = code:\n",
         "        let from_main = 1\n",
         "    return c\n",
@@ -141,7 +141,7 @@ fn a_module_imported_twice_is_expanded_once() {
 /// ⚠ モジュールの中の展開エラーは**どのモジュールか**を添える。
 #[test]
 fn an_error_inside_a_module_names_the_module() {
-    let bad = "exprconst !fn boom() -> None:\n    compile_error(\"boom\")\n    quote code:\n\nboom()\n";
+    let bad = "meta boom() -> None:\n    compile_error(\"boom\")\n    quote code:\n\nboom()\n";
     let err = expand_with_module(bad, &[import_of(None)], "").expect_err("弾かれること");
     assert!(err.contains("boom") && err.contains("while importing module 'm'"), "実際のエラー: {err}");
 }

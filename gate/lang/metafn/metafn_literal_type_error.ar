@@ -1,5 +1,5 @@
 # 差し込んだ文字列リテラルの型の誤りは、`code:` の行を指す（metafn_env_plan.md 3-1）
-exprconst !fn count(name: str, text: str) -> None:
+meta count(name: str, text: str) -> None:
     quote code:
         let <! name !>: int = <! literal(text) !>     # expect: static VarTypeMismatch
 

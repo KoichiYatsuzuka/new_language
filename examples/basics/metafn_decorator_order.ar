@@ -4,18 +4,18 @@
 #   - 内側は、宣言のほかに文を足してもよい。外側は、元と同じ名前の宣言に適用される。
 
 # クラスの隣に、名前の一覧を置く
-exprconst !fn with_names(m: meta_class) -> None:
+meta with_names(m: meta_class) -> None:
     quote m.code() + code:
         let <! m.name + "_fields" !> = <! literal(", ".join([f.name for f in m.fields])) !>
 
 # 数を数えるフィールドを足す
-exprconst !fn with_hits(m: meta_class) -> None:
+meta with_hits(m: meta_class) -> None:
     let field = code:
         mut hits: int
     quote m.code() + field.indent()
 
-!with_names          # 2 番目: `hits` を足した後のクラスを見る
-!with_hits           # 1 番目
+@with_names          # 2 番目: `hits` を足した後のクラスを見る
+@with_hits           # 1 番目
 class Page:
     let title: str
 

@@ -255,7 +255,7 @@ fn dynamic(let t: type) -> int:
 check_eq((dynamic(int), dynamic(str), tested(int)), (4, 0, True), "type values")
 
 # ── 実行時に確かめる入口
-!checked
+@checked
 fn labelled(let c: Column<|"age"|>, let x: float) {x >= 0.0} -> float:
     return x
 

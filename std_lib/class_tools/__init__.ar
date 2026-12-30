@@ -2,7 +2,7 @@
 #
 #   from std_lib.class_tools import default_constructor   # `std_lib` は arrow.exe の隣から読む（どのフォルダからでも同じ）
 #
-#   !default_constructor
+#   @default_constructor
 #   class Player:
 #       let name: str
 #       mut hp: int
@@ -10,7 +10,7 @@
 #
 #   mut p = Player("ann", 10, ["key"])
 #
-# 中身: `!default_constructor`（全部のフィールドを受け取る `__init__`）・`!delegate`（フィールドに付けて、そのフィールドのメソッドをクラスのものにする）
+# 中身: `@default_constructor`（全部のフィールドを受け取る `__init__`）・`@delegate`（フィールドに付けて、そのフィールドのメソッドをクラスのものにする）
 #
 # ⚠ 言語が自動で作る `__init__` を無くすための段階的な置き換え。今は両方あり、この装飾子を付けたクラスでは、言語のほうは
 #   作られない（同じシグネチャの `__init__` があるため）。
@@ -18,7 +18,7 @@
 # trait から継いだフィールドを受け取る仮引数の列。無ければ空。
 # ⚠ `.fields` には trait から継いだフィールドが入らないので、言語が自動で作る `__init__`（trait のフィールド、自分のフィールドの
 #   順に受け取る。`.methods` の最後に並ぶ）の仮引数から読む。自動の `__init__` を無くす前に、別の取り方が要る。
-exprconst fn _inherited_params(m: meta_class) -> list[meta_param]:
+pre _inherited_params(m: meta_class) -> list[meta_param]:
     if len(m.bases) == 0 or len(m.methods) == 0:
         return []
     let last = m.methods[len(m.methods) - 1]
@@ -41,11 +41,11 @@ exprconst fn _inherited_params(m: meta_class) -> list[meta_param]:
 # - `const` / `static mut` は受け取らない。フィールドの無いクラスには、引数の無い `__init__` を足す。
 # - ほかの引数の `__init__` を書いたクラスでは、オーバーロードとして並ぶ。同じシグネチャのものがあれば型検査のエラーになる。
 # - `private:` / `protected:` のフィールドも受け取る。足す `__init__` は public。
-# - メンバーに `!装飾子` を付けたクラスにも使える。⚠ ただし、その装飾子がフィールドを足すとき・クラスが trait のフィールドを継ぐときは
+# - メンバーに `@装飾子` を付けたクラスにも使える。⚠ ただし、その装飾子がフィールドを足すとき・クラスが trait のフィールドを継ぐときは
 #   使えない（足す `__init__` に入らず、型検査が初期化の漏れをエラーにする）。クラスの装飾子はメンバーの装飾子の展開より前に走るため。
 # - ⚠ 値テンプレートを持つクラス（`class Vec<|N: int|>`）にも使えない（`self.N = ..` を置くための情報がメタ情報に無い。型検査のエラー）。
 # - ⚠ 生成は、言語が自動で作る `__init__` より遅い（手で書いた `__init__` と同じ扱いで、直接格納の経路に乗らない）。
-exprconst !fn default_constructor(m: meta_class) -> None:
+meta default_constructor(m: meta_class) -> None:
     mut params = code:
         mut self
     mut body = code:
@@ -78,14 +78,14 @@ exprconst !fn default_constructor(m: meta_class) -> None:
 # ── 中継 ─────────────────────────────────────────────────────────────────
 
 # 並びの 1 行 `line` の後に `, item` を足す（`line` が空なら `item` だけ）。
-exprconst fn _listed(line: Code, item: Code, first: bool) -> Code:
+pre _listed(line: Code, item: Code, first: bool) -> Code:
     if first:
         return item
     return code:
         <! line !>, <! item !>
 
 # メソッド `m` の仮引数の並び（`self, let a: int, let b: int = 10`）。元の宣言のとおりに書く。
-exprconst fn _same_params(m: meta_function) -> Code:
+pre _same_params(m: meta_function) -> Code:
     mut out = code:
     for p in m.params:
         # `self` は型の注釈を持たない
@@ -111,7 +111,7 @@ exprconst fn _same_params(m: meta_function) -> Code:
     return out
 
 # テンプレートの型パラメータと値テンプレートの宣言（`[T: Named, U]<|N: int|>`）。どちらも無ければ空。
-exprconst fn _same_templates(m: meta_function) -> Code:
+pre _same_templates(m: meta_function) -> Code:
     mut out = code:
     mut types = code:
     for t in m.template_params:
@@ -141,7 +141,7 @@ exprconst fn _same_templates(m: meta_function) -> Code:
     return out
 
 # メソッド `m` を、フィールド `self.<field>` の同じ名前のメソッドへ渡すメソッド。
-exprconst fn _relay(m: meta_function, field: str, is_gen: bool) -> Code:
+pre _relay(m: meta_function, field: str, is_gen: bool) -> Code:
     let part = code:
         self.<! field !>
     mut callee = code:
@@ -187,7 +187,7 @@ exprconst fn _relay(m: meta_function, field: str, is_gen: bool) -> Code:
 #
 #   class Car:
 #       let name: str
-#       !delegate
+#       @delegate
 #       mut engine: Engine
 #
 #   # Engine の `fn rev(mut self, let by: int = 1) -> None:` から、次のメソッドが足される
@@ -201,14 +201,14 @@ exprconst fn _relay(m: meta_function, field: str, is_gen: bool) -> Code:
 # - 足すメソッドは、フィールドと同じ区切り（`public:` / `private:` / `protected:`）に入る。
 # - 中継しないもの: `__init__`・`private:` / `protected:` のメソッド・`static fn`・`class_method fn`・クラスに同じ名前のメソッドがあるもの
 #   （クラスのものが残る）。フィールドが `let` なら、`mut self` のメソッドも中継しない（呼べないため）。
-# - `__str__` / `__eq__` / `__len__` などの特殊メソッドは、`!delegate(special=True)` と書いたときだけ中継する。
+# - `__str__` / `__eq__` / `__len__` などの特殊メソッドは、`@delegate(special=True)` と書いたときだけ中継する。
 # - `copy` も中継しない（Python のクラスなどが持つ）。`c.copy()` はどのクラスでも、クラス自身の複製を作る組み込みのメソッド。
 # - 2 つのフィールドに付けてよい。同じ名前を足せばエラーになる（クラスに同じ名前のメソッドを書けば、それが残る）。
 # - フィールドの型は、前に宣言したか import したクラス・trait。import したクラスの型・既定値・条件の中の名前は、元のファイルのものを指す
 #   （このファイルが import していなくてよい）。元のクラスの宣言は変わらない。
 # - ⚠ 外部言語のクラス（`import[py]` など）の既定値のある引数は、既定値の式が分からないので、そのメソッドを足すとエラーになる。クラスに同じ
 #   名前のメソッドを書けば、それが残る。
-exprconst !fn delegate(m: meta_member, special: bool = False) -> None:
+meta delegate(m: meta_member, special: bool = False) -> None:
     let part = m.type.class_info
     if part is None:
         compile_error("delegate: the type '" + m.type.name + "' of the field '" + m.name + "' is not a class (a class of this file must be declared before it)")
@@ -231,7 +231,7 @@ exprconst !fn delegate(m: meta_member, special: bool = False) -> None:
 
 # 名前 `name` のメソッドを中継するか。特殊メソッド（`__str__` など）は `special` のときだけで、`__init__` はどちらでもしない。
 # `copy` はどのインスタンスも持つ組み込みのメソッドで、クラスに書けない。
-exprconst fn _relayed_name(name: str, special: bool) -> bool:
+pre _relayed_name(name: str, special: bool) -> bool:
     if name.startswith("__") and name.endswith("__"):
         return special and name != "__init__"
     return name != "copy"

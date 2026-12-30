@@ -71,7 +71,6 @@ pub(super) fn lex_word(cur: &mut Cursor) -> Token {
         // ── メタ関数（コンパイル時展開）─────────────────────────────
         // 設計は implementation_logs/comptime_metafn_design.md。
         // ⚠ いずれも `.ar` のどこでも識別子として使われていないことを確認済み。
-        "exprconst" => Token::ExprConst,
         "code" => Token::Code,
         "quote" => Token::Quote,
         "import" => Token::Import,
@@ -156,7 +155,7 @@ pub const KEYWORDS: &[&str] = &[
     "let", "const", "mut", "static", "freeze", "True", "False", "None", "Undefined", "and", "or", "not", "in", "is",
     "if", "elif", "else", "match", "case", "for", "while", "break", "continue", "pass", "return", "yield",
     "block_return", "loop_yield", "block", "break_point", "try", "except", "finally", "raise", "fn", "gen", "class",
-    "enum", "trait", "protocol", "lambda", "template", "exprconst", "code", "quote", "import", "from", "as", "del",
+    "enum", "trait", "protocol", "lambda", "template", "code", "quote", "import", "from", "as", "del",
     "global", "nonlocal", "with", "async", "await", "assert", "public", "private", "protected", "class_method", "Self",
     "new_type", "alias", "Any", "Union", "Option", "Intersection", "on", "off", "once", "mustbe",
 ];

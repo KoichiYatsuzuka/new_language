@@ -67,12 +67,12 @@ class Overrides(Virtual):
         return 2
 
 # メタ関数が足すメソッドも同じ
-exprconst !fn add_copy(m: meta_class) -> None:
+meta add_copy(m: meta_class) -> None:
     let added = code:
         fn copy(self) -> int:   # expect: static CopyMethodDeclared "class 'Made'"
             return 1
     quote m.code() + added.indent()
 
-!add_copy
+@add_copy
 class Made:
     mut n: int

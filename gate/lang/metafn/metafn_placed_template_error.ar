@@ -4,7 +4,7 @@
 #
 # ⚠ 以前は具体化が作られず、型検査は何も言わずに、実行時に `TemplateError: 'id_of[int]' is not instantiated` になった。
 
-exprconst !fn make_templates() -> None:
+meta make_templates() -> None:
     quote code:
         fn id_of[T](let x: T) -> T:
             return x

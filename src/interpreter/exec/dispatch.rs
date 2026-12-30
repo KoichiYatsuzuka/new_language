@@ -58,10 +58,10 @@ impl Interpreter {
                  (the compile-time expander does not run in the REPL or the debugger, and a module that uses metafunctions must be imported at the top level)"
             )),
             // ⚠ 装飾子は展開器（Phase 2）が AST から消す。ここへ来たのは展開が走っていない証拠。
-            //   ⚠ 名前を出せるときは出す（`!deco` と書いた本人に届く診断にするため）。
+            //   ⚠ 名前を出せるときは出す（`@deco` と書いた本人に届く診断にするため）。
             Stmt::MetaDecorated { decorators, .. } => {
                 let what = match decorators.first() {
-                    Some(crate::ast::Expr::Ident { name, .. }) => format!("`!{name}`"),
+                    Some(crate::ast::Expr::Ident { name, .. }) => format!("`@{name}`"),
                     Some(_) => "this decorator".to_string(),
                     None => "a decorator".to_string(),
                 };

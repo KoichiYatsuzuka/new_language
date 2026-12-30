@@ -1,19 +1,19 @@
 # `metafn_body.ar` と `metafn_use_types.ar` が使うモジュール
 const SUFFIX = "_id"
 
-exprconst fn tagged(name: str) -> Code:
+pre tagged(name: str) -> Code:
     let n = name + "_tag"
     return code:
         let <! n !> = 1
 
-exprconst !fn place_flag(name: str) -> None:
+meta place_flag(name: str) -> None:
     quote code:
         let <! name !> = True
 
-exprconst !fn mark_as(m: meta_function, suffix: str = "_marked") -> None:
+meta mark_as(m: meta_function, suffix: str = "_marked") -> None:
     quote m.code() + code:
         let <! m.name + suffix !> = True
 
-exprconst !fn text_of(name: str, text: str) -> None:
+meta text_of(name: str, text: str) -> None:
     quote code:
         let <! name !> = <! literal("[" + text + "]") !>

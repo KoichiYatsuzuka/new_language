@@ -1,0 +1,9 @@
+# 中置の `^` はビットの排他的論理和、`!=` は不等号のまま（旧い書き方のエラーは、前置の `^` と文の始まりの `!` だけ）。
+from ...lib.check import check_eq
+
+let a = 6
+let b = 3
+mut c = a ^b
+c ^= 1
+check_eq([a ^ b, c, a^b, (a) ^ (b)], [5, 4, 5, 5], "xor")
+check_eq(a != b, True, "not equal")

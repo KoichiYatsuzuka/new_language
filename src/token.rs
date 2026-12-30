@@ -305,14 +305,12 @@ pub enum Token {
     // ⚠ いずれも**現在の Arrow では到達不能な並び**なので、予約しても既存コードを壊さない
     //   （`!` 単独は従来 `Unknown('!')` でどこでもパースエラーだった）。
     //   設計は implementation_logs/comptime_metafn_design.md §1.9。
-    /// `!` 単独。メタ関数の定義（`!fn`）と装飾子の適用（`!名前`）の目印。
-    /// ⚠ 判定順は `=`（`!=`）→ `>`（`!>`）→ この `Bang`。
-    /// `exprconst` — メタ関数の宣言（`exprconst fn` / `exprconst !fn`）。
-    ExprConst,
     /// `code` — `code:` ブロックの導入語。中身は**行指向で保持しパースしない**。
     Code,
     /// `quote` — `Code` を AST に変換して呼び出し位置へ配置する文。
     Quote,
+    /// `!` 単独。メタ関数の旧い書き方を見分けて、新しい書き方を示すためだけに読む（`parser/old_meta.rs`）。
+    /// ⚠ 判定順は `=`（`!=`）→ `>`（`!>`）→ この `Bang`。
     Bang,        // !
     /// `<!` — スプライスの開始。
     SpliceOpen,  // <!
@@ -405,7 +403,29 @@ pub enum Token {
     Eof,
 }
 
+/// 宣言のメタ情報を作る組み込みの名前。予約語ではなく、メタ関数の外では利用者も使える（`parser/reflect.rs`）。
+pub(crate) const REFLECT: &str = "reflect";
+
+/// `tokens[at..]` に並ぶ `@` の行（宣言に付ける装飾子）の始まりと、その最後に、装飾される宣言の始まり。
+///
+/// ⚠ 行の終わりは最初の `NEWLINE`。字句解析は括弧の中で改行を出さないので、何行にも渡る引数も 1 行になる。
+pub(crate) fn decorator_lines(tokens: &[Spanned], at: usize) -> Vec<usize> {
+    let mut starts = vec![at];
+    let mut line = at;
+    while tokens.get(line).is_some_and(|t| t.token == Token::At) {
+        let end = tokens[line..].iter().position(|t| t.token == Token::Newline).map_or(tokens.len(), |n| line + n);
+        line = tokens[end..].iter().position(|t| t.token != Token::Newline).map_or(tokens.len(), |n| end + n);
+        starts.push(line);
+    }
+    starts
+}
+
 impl Token {
+    /// 名前 `name` のトークンか。
+    pub(crate) fn is_name(&self, name: &str) -> bool {
+        matches!(self, Token::Ident(n) if n == name)
+    }
+
     /// キーワードトークンの正規文字列表現を返す。キーワードでない場合は `None`。
     ///
     /// `Display` トレイトと `Lexer::lex_word` の両方から参照される
@@ -466,7 +486,6 @@ impl Token {
             Token::Protocol => Some("protocol"),
             Token::Lambda => Some("lambda"),
             Token::Template => Some("template"),
-            Token::ExprConst => Some("exprconst"),
             Token::Code => Some("code"),
             Token::Quote => Some("quote"),
             Token::Import => Some("import"),
@@ -524,7 +543,6 @@ impl std::fmt::Display for Token {
             Token::EqEq => write!(f, "=="),
             Token::EqEqEq => write!(f, "==="),
             Token::NotEq => write!(f, "!="),
-            Token::ExprConst => write!(f, "exprconst"),
             Token::Code => write!(f, "code"),
             Token::Quote => write!(f, "quote"),
             Token::Bang => write!(f, "!"),

@@ -4,14 +4,14 @@ from .imported_mods.parts import Engine
 class Key:
     let num: int
 
-exprconst !fn mirror(m: meta_class) -> None:
+meta mirror(m: meta_class) -> None:
     for f in m.methods:
         if f.name == "opens":
             quote code:
                 fn opens(let e: Engine, let key: <! f.params[1].type !>) -> bool:
                     return e.opens(key)
 
-mirror(^Engine)
+mirror(reflect(Engine))
 
 fn use(let e: Engine) -> bool:
     return opens(e, Key(1))  # expect: static CallArgTypeMismatch "Key"

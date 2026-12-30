@@ -1,0 +1,15 @@
+class Engine:
+    let power: int
+    let name: str
+
+class Box[T]:
+    let item: T
+
+meta count(m: meta_class, name: str) -> None:
+    quote code:
+        let <! name !> = <! len(m.fields) !>
+
+let value: int = 5
+
+fn give(let x: int) -> int:
+    return x + value

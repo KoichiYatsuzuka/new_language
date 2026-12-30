@@ -1,11 +1,11 @@
 // stmts/metafn.rs — メタ関数（コンパイル時展開）の構文解析。
 //
-// 対象は次の 3 つ。設計は implementation_logs/comptime_metafn_design.md §1。
+// 設計は implementation_logs/comptime_metafn_design.md §1、語の選び方は implementation_logs/metafn_syntax_plan.md。
 //
-//   exprconst fn  名前(仮引数...) -> Code:   … 純粋メタ関数（`return` で `Code` を返す）
-//   exprconst !fn 名前(仮引数...) -> None:   … 配置メタ関数（`quote` で配置する）
-//   code:                                     … `Code` 値を作るブロック
-//   quote <Code 型の式>                       … `Code` を AST にして呼び出し位置へ配置
+//   pre  名前(仮引数...) -> 型:     … 純粋メタ関数（`return` で値を返す。`Code` のほかの型でもよい）
+//   meta 名前(仮引数...) -> None:   … 配置メタ関数（`quote` で配置する）
+//   code:                           … `Code` 値を作るブロック
+//   quote <Code 型の式>             … `Code` を AST にして呼び出し位置へ配置
 //
 // ⚠⚠ **`code:` の中身はパースしない。** `code: if cond:` のように**本体の無い `if`** を
 // 書けることが要件（未完の断片を組み立てて最後に一度だけパースする）。
@@ -18,34 +18,58 @@
 // リテラルの中にも書けるので、**境界を正しく決められるのはパーサだけ**。
 
 use {
-    crate::ast::{CodeLine, CodePiece, Expr, SeqEntry, Stmt},
+    crate::ast::{CodeLine, CodePiece, Stmt},
     crate::parser::Parser,
-    crate::token::Token,
+    crate::token::{Spanned, Token},
 };
 
-impl Parser {
-    /// `exprconst fn` / `exprconst !fn` をパースして [`Stmt::MetaFnDef`] を返す。
-    ///
-    /// ⚠ `!fn` の `!` は [`Token::Bang`]。字句側で `!=` / `!>` を先に判定しているので、
-    /// ここへ来る `Bang` は単独の `!` だけ（設計書 §1.9）。
-    pub(crate) fn parse_meta_fn_def(&mut self) -> Result<Stmt, String> {
-        self.advance(); // `exprconst` を消費
+/// `tokens[at]` から、メタ関数の定義（`meta f(` / `pre f(`）が始まるか。
+///
+/// `meta` も `pre` も予約語ではなく、文の先頭で名前と `(` が続くときだけ定義の語になる（`tag` と同じ・metafn_syntax_plan.md D-7）。
+/// `[` と `<|` は、テンプレート引数を取れないことを知らせるために読む。どれも、以前は構文エラーだった並び。
+pub(crate) fn meta_def_at(tokens: &[Spanned], at: usize) -> bool {
+    let token = |i: usize| tokens.get(i).map(|t| &t.token);
+    let starts = at == 0 || matches!(token(at - 1), Some(Token::Newline | Token::Indent | Token::Dedent));
+    starts
+        && token(at).is_some_and(|t| t.is_name("meta") || t.is_name("pre"))
+        && matches!(token(at + 1), Some(Token::Ident(_)))
+        && matches!(token(at + 2), Some(Token::LParen | Token::LBracket | Token::ValueOpen))
+}
 
-        // `!fn`（配置メタ関数）か `fn`（純粋メタ関数）か。
-        let is_placing = if *self.current() == Token::Bang {
-            self.advance(); // `!` を消費
-            true
-        } else {
-            false
-        };
-        if *self.current() != Token::Fn {
-            return Err(format!(
-                "`exprconst` must be followed by `fn` or `!fn`, got `{}`",
-                self.current()
-            ));
+/// `tokens[at]` から始まる定義の、本体の次の文の添字（拡張の解析器が使う）。
+#[cfg(feature = "editor")]
+pub(crate) fn end_of_def(tokens: &[Spanned], at: usize) -> usize {
+    let body = tokens[at..].iter().position(|t| t.token == Token::Newline).map_or(tokens.len(), |n| at + n + 1);
+    let mut depth = 0usize;
+    let outside = |i: &usize| {
+        match tokens[*i].token {
+            Token::Indent => depth += 1,
+            Token::Dedent => depth = depth.saturating_sub(1),
+            _ => {}
         }
-        self.advance(); // `fn` を消費
+        depth == 0 && !matches!(tokens[*i].token, Token::Indent | Token::Dedent | Token::Newline)
+    };
+    (body..tokens.len()).find(outside).unwrap_or(tokens.len())
+}
 
+/// 今の文が、メタ関数の中に書いた関数の定義ならエラーにする（metafn_syntax_plan.md D-2）。
+///
+/// `code:` の中の `fn` は置くコードで、文としては読まないのでここへ来ない。
+pub(super) fn reject_nested_fn(p: &Parser) -> Result<(), String> {
+    let defines = matches!(p.current(), Token::Fn | Token::Gen) || meta_def_at(&p.tokens, p.pos);
+    if p.metafn_placing.is_none() || !defines {
+        return Ok(());
+    }
+    Err("a function cannot be defined inside a metafunction; define it at the top level of the module (with `pre` if \
+         metafunctions call it)"
+        .to_string())
+}
+
+impl Parser {
+    /// メタ関数の定義（`meta f(..):` / `pre f(..):`・[`meta_def_at`]）を [`Stmt::MetaFnDef`] に読む。
+    pub(crate) fn parse_meta_fn_def(&mut self) -> Result<Stmt, String> {
+        let is_placing = self.current().is_name("meta");
+        self.advance(); // `meta` / `pre` を消費
         let name = self.expect_ident()?;
         // ⚠ `note_def` は `expect_ident` の直後に呼ぶ（位置は `prev_pos()` 由来なので、
         //   型注釈を先に読むとシンボルが別のトークンを指す）。
@@ -74,7 +98,7 @@ impl Parser {
         self.note_type_ann(decl_h, return_type.as_deref());
         #[cfg(feature = "editor")]
         {
-            let keyword = if is_placing { "exprconst !fn" } else { "exprconst fn" };
+            let keyword = if is_placing { "meta" } else { "pre" };
             let rendered = crate::parser::editor_hooks::render_fn_signature(keyword, &name, &params, None, return_type.as_deref());
             self.note_signature(decl_h, &rendered);
             // 仮引数の名前（引数の表示が、今の引数を強調するのに使う）
@@ -83,32 +107,24 @@ impl Parser {
         }
 
         self.eat(&Token::Colon)?;
-        // ⚠ 本体の中では `^`（メタ情報演算子）を書ける（設計書 §1.5）。
-        self.metafn_depth += 1;
+        let outer = self.metafn_placing.replace(is_placing);
         let body = self.parse_block();
-        self.metafn_depth -= 1;
+        self.metafn_placing = outer;
         let body = body?;
         reject_unreachable_after_quote(&name, &body)?;
 
         Ok(Stmt::MetaFnDef { name, params, return_type, body, is_placing, src: None })
     }
 
-    /// `quote <式>` をパースして [`Stmt::Quote`] を返す。
+    /// `quote <Code 型の式>` をパースして [`Stmt::Quote`] を返す。
     ///
-    /// ⚠ 後ろに来るのは **`Code` 型の式**。型の検査は 1-5 で入れる。
-    ///
-    /// ⚠⚠ **メタ関数の外では書けない**（タスク 1-6）。`quote` は `Op::Return` に落ちる（2-0）ので、
-    /// 素通しすると**囲む関数を黙って抜ける** —— 普通の関数なら後続の文が消え、最上位なら
-    /// プログラムがその場で exit 0 で終わる（どちらも実測）。置き先が無いので意味も無い。
-    /// ⚠ 数えるのは `metafn_depth`。メタ関数の中の入れ子関数（装飾子ファクトリが返す
-    /// クロージャ・4-8）では書ける。
+    /// ⚠ メタ関数の外では書けない。`quote` は `Op::Return` に落ちるので、素通しすると**囲む関数を黙って抜ける**（最上位なら
+    /// プログラムがその場で exit 0 で終わる）。
     pub(crate) fn parse_quote(&mut self) -> Result<Stmt, String> {
-        if self.metafn_depth == 0 {
-            return Err(
-                "`quote` can only be written inside a metafunction (`exprconst fn` / \
-                 `exprconst !fn`); outside one there is nowhere to place the code"
-                    .to_string(),
-            );
+        match self.metafn_placing {
+            Some(true) => {}
+            Some(false) => return Err("`quote` can only be written in `meta`; a `pre` metafunction gives its value with `return`".to_string()),
+            None => return Err("`quote` can only be written inside a `meta` metafunction; outside one there is nowhere to place the code".to_string()),
         }
         self.advance(); // `quote` を消費
         if matches!(
@@ -136,7 +152,7 @@ impl Parser {
     /// 存在しない値。1-5 の型検査は**束縛点**で弾くが、式文として書いた `code:` は
     /// 束縛点を通らないので、**中身が一度も走らずに黙って完走した**（実測）。
     pub(crate) fn parse_code_block(&mut self) -> Result<Vec<CodeLine>, String> {
-        if self.metafn_depth == 0 {
+        if self.metafn_placing.is_none() {
             return Err(
                 "`code:` blocks can only be written inside a metafunction \
                  (a `Code` value exists only while the compile-time expander runs)"
@@ -267,53 +283,6 @@ impl Parser {
     }
 }
 
-impl Parser {
-    /// `!装飾子名` の列 + 装飾される宣言をパースして [`Stmt::MetaDecorated`] を返す。
-    /// `!` の位置で呼ぶ（設計書 §1.6 / タスク 1-4）。
-    ///
-    /// `in_class` が真ならクラス本体の中（対象はフィールド・メソッド）。
-    ///
-    /// ⚠ `@` の [`Parser::parse_decorators`] と**別実装にしてある**。`@` は実行時クロージャ
-    /// 装飾子として据え置きと決まっており（§1.6）、受け付ける対象も `fn` / `class` だけで違う。
-    ///
-    /// ⚠ **対象の種類をここで検査する。** 通さないと `!deco import x` のような書き方が
-    /// 黙って `MetaDecorated(Import)` になり、展開器が扱えない形が AST に入る。
-    pub(crate) fn parse_meta_decorated(&mut self, in_class: bool) -> Result<Stmt, String> {
-        let mut decorators = Vec::new();
-        let mut spans = Vec::new();
-        while *self.current() == Token::Bang {
-            spans.push(self.current_span());
-            self.advance(); // `!` を消費
-            let together = *self.current() == Token::LBracket;
-            decorators.push(check_together(self.parse_expr()?, together)?);
-            while *self.current() == Token::Newline {
-                self.advance();
-            }
-        }
-
-        let target = if in_class { self.parse_class_stmt()? } else { self.parse_stmt()? };
-        if !is_decoratable(&target) {
-            return Err(format!(
-                "`!` decorators can only be applied to a class, enum, new_type, function, field or \
-                 variable binding, got `{}`",
-                crate::stmt_walk::stmt_kind_of(&target)
-            ));
-        }
-        Ok(Stmt::MetaDecorated { decorators, spans, target: Box::new(target), section: None })
-    }
-}
-
-/// `[` で始まる装飾子（`together`）なら、同時適用 `![a, b]` の並びの形を確かめる。
-fn check_together(deco: Expr, together: bool) -> Result<Expr, String> {
-    let plain = |e: &SeqEntry| matches!(e, SeqEntry::Item(e) if !matches!(e, Expr::List(..)));
-    match &deco {
-        _ if !together => Ok(deco),
-        Expr::List(items, _) if items.is_empty() => Err("`![]` applies no decorator; write at least one, as in `![a, b]`".to_string()),
-        Expr::List(items, _) if items.iter().all(plain) => Ok(deco),
-        _ => Err("`![..]` takes the decorators to apply together, one by one, as in `![a, b(1)]`".to_string()),
-    }
-}
-
 /// `code:` の中の位置 `start` が開き括弧（`<!` を含む）なら、対応する閉じ括弧の次の位置を返す（括弧でなければ次の位置）。
 /// 閉じていない・種類が違う・開き括弧の無い閉じ括弧は、その括弧の位置と文面のエラーにする。
 ///
@@ -394,26 +363,4 @@ fn reject_unreachable_after_quote(fn_name: &str, body: &[Stmt]) -> Result<(), St
         }
     }
     Ok(())
-}
-
-/// 装飾子を付けられる宣言かどうか（設計書 §1.6）。
-///
-/// ⚠ **網羅 match にしない**（`Stmt` は 40 種類以上あり、ほとんどが対象外）。
-/// 代わりに**受け付けるものを列挙**する。増やすときはここ 1 箇所。
-fn is_decoratable(stmt: &Stmt) -> bool {
-    matches!(
-        stmt,
-        Stmt::ClassDef { .. }
-            | Stmt::FnDef { .. }
-            | Stmt::GenDef { .. }
-            | Stmt::EnumDef { .. }
-            | Stmt::NewTypeDef { .. }
-            | Stmt::Field { .. }
-            | Stmt::Let(..)
-            | Stmt::Mut(..)
-            | Stmt::Const(..)
-            | Stmt::Static { .. }
-            // 入れ子の装飾子（`!a` の対象がさらに装飾された宣言）も通す。
-            | Stmt::MetaDecorated { .. }
-    )
 }

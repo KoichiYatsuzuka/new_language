@@ -10,7 +10,7 @@
 #   ParseError: `code:` blocks cannot be nested (the inner block would be emitted as plain
 #               text, not evaluated)
 
-exprconst fn nested() -> Code:
+pre nested() -> Code:
     let outer = code:
         let inner = code:
             print("inner")

@@ -39,8 +39,8 @@ export interface Symbol {
     def?: DefLoc | null;
     /** import で束縛した名前（`at` は import 文）。`def` が無くても `at` へは飛ばない。 */
     imported?: boolean;
-    /** メタ関数（`!` の後に書ける・`^` は付けられない）。 */
-    metafn?: boolean;
+    /** メタ関数の種類。装飾子に書けるのは `meta` だけで、どちらも `reflect(..)` の対象にはならない。 */
+    metafn?: 'meta' | 'pre' | null;
 }
 
 interface Scope { parent: number; startLine: number; endLine: number }
@@ -50,7 +50,7 @@ interface ExprType { at: Pos; type: string }
  * `decl` は宣言の名前の位置。`null` は「ここから見えない名前」（型検査のエラー）で、hover も定義へ移動も出さない。
  */
 interface NameUse { at: Pos; decl: Pos | null }
-/** メタ関数の定義 1 つの範囲（`start` は `exprconst` の位置・`endLine` は次の文の手前の行で、ファイルの終わりまでなら -1）。 */
+/** メタ関数の定義 1 つの範囲（`start` は `meta` / `pre` の位置・`endLine` は次の文の手前の行で、ファイルの終わりまでなら -1）。 */
 interface MetaFn { start: Pos; endLine: number }
 /**
  * 型注釈位置に現れた型名 1 件（`let x: int` の `int`）。
@@ -220,7 +220,7 @@ let builtinMethodTables: Record<string, BuiltinMethodTable> = {};
 export let preludeKeywords: Keyword[] = [];
 /** メタ関数の中だけで見える組み込みの関数（`gensym` / `compile_error` / `literal`）。wasm から受け取る（metafn_env_plan.md 7-2）。 */
 export let metaPrelude: Symbol[] = [];
-/** `!` の後に書ける組み込みの装飾子（`checked`）。 */
+/** `@` の後に書ける組み込みの装飾子（`checked`）。 */
 export let builtinDecorators: { name: string; doc: string }[] = [];
 
 /** 拡張の activate から 1 度だけ呼ぶ。失敗しても致命的ではない（組み込みが出ないだけ）。 */
@@ -365,7 +365,7 @@ function scopeChainAt(analysis: Analysis, line: number): number[] {
 /**
  * 位置がメタ関数の定義の中か。
  *
- * 範囲の後ろの空行は、`exprconst` より右にカーソルがあるときだけ中とみなす（字下げして続きを書いている）。`character` を省けば行だけを見る。
+ * 範囲の後ろの空行は、`meta` / `pre` より右にカーソルがあるときだけ中とみなす（字下げして続きを書いている）。`character` を省けば行だけを見る。
  */
 export function inMetaFn(analysis: Analysis, line: number, character = Number.MAX_SAFE_INTEGER): boolean {
     return (analysis.metaFns ?? []).some(m => line >= m.start.line && (m.endLine < 0 || line <= m.endLine) && character > m.start.col);

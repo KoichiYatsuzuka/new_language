@@ -1,18 +1,18 @@
-# 引数を渡す `!装飾子` の、引数と対象の型（metafn_env_plan.md D-13・2026-12-29）
-exprconst !fn tag(m: meta_member, n: int, name: str = "x") -> None:
+# 引数を渡す `@装飾子` の、引数と対象の型（metafn_env_plan.md D-13・2026-12-29）
+meta tag(m: meta_member, n: int, name: str = "x") -> None:
     quote m.code()
 
 class A:
-    !tag("a")           # expect: static CallArgTypeMismatch
+    @tag("a")           # expect: static CallArgTypeMismatch
     let a: int
-    !tag                # expect: static MetaDecoratorArity "`!tag(..)`"
+    @tag                # expect: static MetaDecoratorArity "`@tag(..)`"
     let b: int
-    !tag(1, "b", 2)     # expect: static CallArgCountMismatch
+    @tag(1, "b", 2)     # expect: static CallArgCountMismatch
     let c: int
-    !tag(1, size=2)     # expect: static UnknownKeywordArg
+    @tag(1, size=2)     # expect: static UnknownKeywordArg
     let d: int
-    !tag(1)
+    @tag(1)
     let e: int
-    !tag(2)             # expect: static MetaDecoratorTarget "meta_function"
+    @tag(2)             # expect: static MetaDecoratorTarget "meta_function"
     fn f(self) -> int:
         return 1

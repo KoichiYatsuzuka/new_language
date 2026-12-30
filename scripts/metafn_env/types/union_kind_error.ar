@@ -1,5 +1,5 @@
 # 絞り込まずに片方の種別だけの射影を読む（計画の 2-5）
-exprconst !fn sized(m: Union[meta_class, meta_function]) -> None:
+meta sized(m: Union[meta_class, meta_function]) -> None:
     let n = len(m.fields)             # wants: error "fields"
     if m.kind == "meta_class":
         print(len(m.fields))          # OK

@@ -224,7 +224,7 @@ impl TypeChecker {
             // Any は全プロトコルを満たす。`Unresolved` / `Never` は判定材料が無い。
             InferredType::Any | InferredType::Unresolved | InferredType::Never => Conformer::Opaque,
             // メンバーの顔ぶれが分からないクラス（よそのファイルを継承する・デコレータの付いた Python のクラス、未展開の
-            // `!装飾子`）は判定材料が無い（メンバーの有無の検査を黙らせるのと同じ・6-9）
+            // `@装飾子`）は判定材料が無い（メンバーの有無の検査を黙らせるのと同じ・6-9）
             InferredType::NamedInstance(cls) if self.registry.members_unresolved(cls) => Conformer::Opaque,
             // trait 型の値は、trait 自身が宣言したメンバーで照らす。どの実装クラスも持つので健全。⚠ 以前はクラスの表だけを
             // 見たので、trait のメソッドで満たせる protocol を満たさないと言った（open_bugs.md の #8）

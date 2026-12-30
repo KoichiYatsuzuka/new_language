@@ -14,11 +14,11 @@
 # ⚠ 成功例は `metafn.ar`。
 #
 # 期待されるエラー:
-#   MetaError: decorator '!validated' is not a metafunction declared before this point
+#   MetaError: `@validated` is not a metafunction declared before this point — a run-time decorator can only be written on its own line ..
 
 class Point:
     mut x: int
-    !validated
+    @validated
     mut y: int
 
 print("unreachable")

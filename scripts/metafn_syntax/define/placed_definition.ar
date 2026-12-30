@@ -1,0 +1,30 @@
+# 置いたコードの中の `meta` / `pre` の定義と `reflect`
+from ....gate.lib.check import check_eq
+
+pre numbered(m: meta_class, n: int) -> Code:
+    let name = code:
+        <! m.name + str(n) !>
+    return m.code().replace_name(m.name, name)
+
+meta define_all() -> None:
+    quote code:
+        pre one() -> int:
+            return 1
+
+        class Placed:
+            let a: int
+            let b: int
+
+        meta again(m: meta_class) -> None:
+            quote numbered(m, one())
+
+        again(reflect(Placed))
+
+define_all()
+check_eq(Placed1(3, 4).b, 4, "a placed metafunction is called")
+
+@again
+class Later:
+    let c: int
+
+check_eq(Later1(5).c, 5, "a placed metafunction decorates a later class")

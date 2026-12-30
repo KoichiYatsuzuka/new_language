@@ -32,6 +32,7 @@ pub(crate) struct AliasEntry {
 }
 
 mod stmts;
+pub(crate) use stmts::meta_def_at;
 // import の解析とモジュールの読み込み（パース時に import 先を探して読み、`Stmt::Import::body` に持たせる）。
 // ⚠ VS Code 拡張（`editor`・wasm）も**同じもの**を使う（editor_import_resolution_plan.md 3-2）。違うのは
 //   ファイルの読み方（`crate::import_fs`）と、実行時のためだけの処理（`rs` の `cargo build`・`.arc` の DLL の
@@ -44,6 +45,10 @@ mod types;
 // 型の文字列を型注釈と同じ綴りに揃える（展開時の型の値・D23 / タスク 4-2）。
 pub(crate) use types::canonical_type_text;
 mod exprs;
+mod reflect;
+#[cfg(feature = "editor")]
+pub(crate) use {reflect::words_of_syntax, stmts::end_of_def};
+mod old_meta;
 mod subscript_call;
 mod dependent;
 pub(crate) mod fragment;
@@ -87,13 +92,13 @@ pub struct Parser {
     /// いま読んでいる式で `Self` を値として読めるか（`Self(1)` / `Self.K`）。クラス・trait のメソッドの本体の中だけ真で、クラスの本体の直下
     /// （まだクラスが無い）と仮引数の既定値（呼んだクラスの文脈の外で評価する）では偽（open_bugs.md の #80）。
     self_value: bool,
-    /// メタ関数の本体に入ると増える。`^`（メタ情報演算子）が書ける文脈の片方
-    /// （設計書 §1.5 / タスク 1-3）。
-    pub(crate) metafn_depth: usize,
+    /// メタ関数の本体の中なら、`meta`（真）か `pre`（偽）か。関数の定義は書けず、`quote` は `meta` にだけ書ける
+    /// （metafn_syntax_plan.md D-2・D-3）。
+    metafn_placing: Option<bool>,
     /// 入れ子のブロック（関数・`if` / `for` などの本体・クラス本体）の深さ（フェーズ10 10-16）。
     /// 0 のときだけ `class` / `trait` / `protocol` / `new_type` / `import` を書ける。
     pub(crate) block_depth: usize,
-    /// 呼び出しの実引数リストをパース中なら増える。`^` が書ける文脈のもう片方。
+    /// 呼び出しの実引数リストをパース中なら増える。メタ関数の外で `reflect(..)` が書ける文脈。
     ///
     /// ⚠ **これは近似**。本来の規則は「**メタ関数**呼び出しの実引数位置」だが、
     /// パース時には呼び先がメタ関数かどうか分からない（解決は展開器の仕事）。
@@ -121,12 +126,12 @@ pub struct Parser {
     imported_traits: crate::trait_home::ImportedTraits,
     /// このファイルで変数として束縛する名前（`x[..](..)` を添字の呼び出しと読むか・open_bugs.md #84・`subscript_call.rs`）。
     known_variables: HashSet<String>,
+    /// `reflect` が利用者の名前である範囲（`tokens` の番号・`parser/reflect.rs`）。
+    own_reflect: Vec<std::ops::Range<usize>>,
     /// 変数としても、関数・クラスなどとしても束縛する名前。
     ambiguous_names: HashSet<String>,
     /// クラス・trait・`enum` などの名前（`C`・import した `m.C`）。メンバーの `C.reg[k]()` は添字の呼び出し（open_bugs.md #149）。
     known_classes: HashSet<String>,
-    /// `import` したモジュールの名前（`^p.Engine` の `p.` を宣言の名前と読む）
-    meta_modules: crate::module_names::ModuleNames,
     /// Names declared with `protocol` — instantiation of these is a parse-time error.
     known_protocols: HashSet<String>,
     /// 現在パース中のファイルのディレクトリ（相対 import の起点・[`crate::module_path`]）。
@@ -250,6 +255,7 @@ impl Parser {
         let template_methods = Self::scan_template_methods(&tokens);
         let (known_variables, ambiguous_names) = Self::scan_variable_names(&tokens);
         let known_classes = Self::scan_class_names(&tokens);
+        let own_reflect = reflect::own_ranges(&tokens);
         let tokens_rc = std::sync::Arc::new(tokens);
         Self {
             tokens: std::sync::Arc::clone(&tokens_rc),
@@ -258,7 +264,7 @@ impl Parser {
             known_traits,
             class_or_trait_depth: 0,
             self_value: false,
-            metafn_depth: 0,
+            metafn_placing: None,
             block_depth: 0,
             call_arg_depth: 0,
             known_new_types: HashSet::new(),
@@ -268,9 +274,9 @@ impl Parser {
             imported_templates: Default::default(),
             imported_traits: Default::default(),
             known_variables,
+            own_reflect,
             ambiguous_names,
             known_classes,
-            meta_modules: Default::default(),
             known_protocols: HashSet::new(),
             source_dir: resolved.clone(),
             has_source_dir,
@@ -322,7 +328,7 @@ impl Parser {
 
     /// 宣言に元のソースの範囲を付ける（タスク 4-7）。`start` は宣言の先頭位置。
     ///
-    /// ⚠ 付けるのは**まだ付いていない**ものだけ。`!装飾子` の中の宣言は内側の
+    /// ⚠ 付けるのは**まだ付いていない**ものだけ。`@装飾子` の中の宣言は内側の
     /// 呼び出しで既に付いていて、外側（装飾子行を含む範囲）で上書きしてはいけない
     /// ——`.code()` が装飾子行ごと返すと、置き直したときに装飾子が二重にかかる。
     /// 文に**文の位置**（先頭のトークンの位置）を付ける（フェーズ10 10-17・[`crate::ast::Stmt::position`]）。
@@ -390,9 +396,11 @@ impl Parser {
     ///
     /// 処理系が内部で読む Arrow のコード（デバッガの式）は型検査を通らず、実行するプログラムの注釈表で
     /// コンパイルされる。番号が 1 からだと、プログラムの先頭の式の注釈（型・「不変の経路」のフラグなど）を取り違える。
+    /// 展開も通らないので、`reflect` は利用者の名前と読む。
     /// ⚠ パースを始める前に呼ぶこと。
     pub(crate) fn use_detached_node_ids(&mut self) {
         self.node_counter.set(1 << 31);
+        self.set_own_reflect();
     }
 
     /// パース中に集めた trait の宣言情報（タスク 2-4）。
@@ -410,9 +418,9 @@ impl Parser {
         self.imported_traits = imported;
     }
 
-    /// 展開器が置いたコードから見えるモジュールの名前を渡す。パースを始める前に呼ぶ。
-    pub(crate) fn set_meta_modules(&mut self, names: crate::module_names::ModuleNames) {
-        self.meta_modules = names;
+    /// `reflect` を、メタ関数の外のどこでも利用者の名前と読む。パースを始める前に呼ぶ。
+    pub(crate) fn set_own_reflect(&mut self) {
+        self.own_reflect = vec![0..usize::MAX];
     }
 
     /// 展開器が置いたコードから見えるテンプレートと、テンプレートのメソッドの名前を渡す。パースを始める前に呼ぶ。

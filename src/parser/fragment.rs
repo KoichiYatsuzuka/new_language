@@ -16,7 +16,7 @@ const LINES: [&str; 12] = [
     "fn f():\n    for i in x:\n        ",
     "class C:\n    fn m(self):\n        for i in x:\n            ",
     "protocol P:\n    fn m(self) -> int:\n        ",
-    "exprconst !fn f():\n    ",
+    "meta f():\n    ",
     "",
     "class C:\n    ",
     "trait T:\n    ",
@@ -100,6 +100,8 @@ fn stopped_at(before: &str, tokens: &[Spanned], line: &FragmentLine) -> Option<(
         read.push(Spanned { token: Token::Newline, span: last.clone() });
         read.push(Spanned { token: Token::Eof, span: last.clone() });
         let mut parser = Parser::new(read, None);
+        // 置く所の `reflect` が利用者のものかは、行だけでは分からない（組み込みの方は `meta f():` の後で読む）
+        parser.set_own_reflect();
         let message = parser.parse_program().err()?;
         let stopped = if complete { parser.pos <= end } else { parser.pos < end };
         // 書き出しの方へ戻って止まったエラーは、行の誤りとは言えない

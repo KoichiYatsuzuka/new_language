@@ -1,22 +1,20 @@
-# metafn_together.ar — `![a, b]` は、2 つ以上の装飾子を**同時に**適用する。
+# metafn_together.ar — `@[a, b]` は、2 つ以上の装飾子を**同時に**適用する。
 #
 #   - どの装飾子も、書いたままの宣言を受け取る（縦に並べると、内側を適用した結果を受け取る・metafn_decorator_order.ar）。
 #   - 足したものは全部残る。同じ名前を足せばエラー（metafn_together_error.ar）。
 
 # フィールドを 1 つ足す（引数を取る装飾子）
-exprconst fn with_field(name: str):
-    fn deco(m: meta_class) -> None:
-        let field = code:
-            mut <! name !>: int
-        quote m.code() + field.indent()
-    return deco
+meta with_field(m: meta_class, name: str) -> None:
+    let field = code:
+        mut <! name !>: int
+    quote m.code() + field.indent()
 
 # 書いてあるフィールドの名前を、隣に置く
-exprconst !fn with_names(m: meta_class) -> None:
+meta with_names(m: meta_class) -> None:
     quote m.code() + code:
         let <! m.name + "_fields" !> = <! literal(", ".join([f.name for f in m.fields])) !>
 
-![with_field("hits"), with_field("likes"), with_names]
+@[with_field("hits"), with_field("likes"), with_names]
 class Page:
     let title: str
 
@@ -25,9 +23,9 @@ print(p.title, p.hits, p.likes)     # top 1 2
 print(Page_fields)                  # title（足した `hits` / `likes` は見えない）
 
 # 同じ 3 つを縦に並べると、`with_names` は足した後のクラスを見る
-!with_names
-!with_field("likes")
-!with_field("hits")
+@with_names
+@with_field("likes")
+@with_field("hits")
 class Post:
     let title: str
 

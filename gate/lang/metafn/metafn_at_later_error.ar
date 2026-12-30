@@ -1,0 +1,8 @@
+# metafn_at_later_error.ar — メタ関数を、宣言より前で装飾子に使った。展開は前から順に進む（metafn_syntax_plan.md 2-4）。
+# expect-file: expand MetaError "`@keep` is used before the metafunction 'keep' is declared"
+@keep
+fn f(let x: int) -> int:
+    return x
+
+meta keep(m: meta_function) -> None:
+    quote m.code()

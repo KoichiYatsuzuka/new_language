@@ -1,0 +1,6 @@
+# クラスの中の `exprconst fn` も、同じエラーになる（メソッドのメタ関数は無い）。
+
+class A:
+    let x: int
+    exprconst fn size(self) -> int:             # expect: parse - "write `pre size(..)`"
+        return 1

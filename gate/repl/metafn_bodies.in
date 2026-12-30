@@ -5,26 +5,26 @@ let hits = 1
 ##REPL_EXEC##
 const LIMIT = 2
 ##REPL_EXEC##
-exprconst fn one(n: int) -> Code:
+pre one(n: int) -> Code:
     return code:
         print(<! n !> + <! LIMIT !>)
 ##REPL_EXEC##
-exprconst !fn wrong(n: int) -> None:
+meta wrong(n: int) -> None:
     quote one("a")
 ##REPL_EXEC##
-exprconst !fn runtime(n: int) -> None:
+meta runtime(n: int) -> None:
     print(hits)
     quote one(n)
 ##REPL_EXEC##
-exprconst !fn right(n: int) -> None:
+meta right(n: int) -> None:
     quote one(n)
 ##REPL_EXEC##
 right(3)
 ##REPL_EXEC##
-exprconst fn one(n: str) -> Code:
+pre one(n: str) -> Code:
     return code:
         print(<! n + "_x" !>)
 ##REPL_EXEC##
-exprconst !fn right(n: int) -> None:
+meta right(n: int) -> None:
     quote one(n)
 ##REPL_EXEC##

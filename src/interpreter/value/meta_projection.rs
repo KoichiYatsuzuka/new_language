@@ -1,4 +1,4 @@
-// value/meta_projection.rs — `^` の射影の一覧と実装（設計書 §1.5 / 参考B / D12・タスク 4-1）。
+// value/meta_projection.rs — `reflect(..)` の射影の一覧と実装（設計書 §1.5 / 参考B / D12・タスク 4-1）。
 //
 // ## なぜ一覧を型にするのか（D12）
 //
@@ -11,7 +11,7 @@
 //
 // ## 種別が合わないときは黙らない
 //
-// `^関数.fields` のように種別と射影が噛み合っていないときは**エラーにする**。
+// `reflect(関数).fields` のように種別と射影が噛み合っていないときは**エラーにする**。
 // 空のリストを返すと「フィールドが 0 個」と読めてしまい、間違いが通る。
 
 use std::collections::HashMap;
@@ -279,7 +279,7 @@ enum MemberKind {
 ///
 /// ⚠ `const` フィールドは「クラス変数」に当たるので `static_fields` 側へ分ける
 /// （参考B #2 の「`FieldKind` は Mut/Let/Const/StaticMut の 4 種」）。
-/// ⚠ `!装飾子` の付いたメンバーは**包みの中の宣言**を出す（クラスの装飾子は、メンバーの装飾子の展開より前に走る）。以前は
+/// ⚠ `@装飾子` の付いたメンバーは**包みの中の宣言**を出す（クラスの装飾子は、メンバーの装飾子の展開より前に走る）。以前は
 /// 包みを飛ばし、クラスの装飾子がそのメンバーを黙って見落とした（open_bugs.md #4・2026-12-28）。
 fn members_of(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>, want: MemberKind) -> Result<Vec<Value>, String> {
     let body = body_of(m)?;
@@ -366,9 +366,8 @@ fn code_lines_of(tokens: &[crate::token::Spanned]) -> Vec<CodeLine> {
     let mut span: Option<crate::token::Span> = None;
     for t in tokens {
         match &t.token {
-            Token::Indent => depth += 1,
-            Token::Dedent => depth -= 1,
-            Token::Newline | Token::Eof => {
+            // ⚠ 末尾に改行の無いファイル（と対話 REPL のブロック）では、最後の行の後に `Newline` が来ずに `Dedent` が来る
+            end @ (Token::Newline | Token::Eof | Token::Indent | Token::Dedent) => {
                 if !pieces.is_empty() {
                     lines.push(CodeLine {
                         pieces: std::mem::take(&mut pieces),
@@ -376,6 +375,7 @@ fn code_lines_of(tokens: &[crate::token::Spanned]) -> Vec<CodeLine> {
                         span: span.take().unwrap_or_else(crate::token::Span::unknown),
                     });
                 }
+                depth += i32::from(*end == Token::Indent) - i32::from(*end == Token::Dedent);
             }
             _ => {
                 span.get_or_insert_with(|| t.span.clone());
@@ -395,7 +395,7 @@ fn code_lines_of(tokens: &[crate::token::Spanned]) -> Vec<CodeLine> {
 
 // ── メソッド形の射影（参考B #4 #5）────────────────────────────────────────
 
-/// `^T.has_field(n)` / `^T.has_method(n)` / `^T.implements(Trait)`（参考B #4 #5）。
+/// `reflect(T).has_field(n)` / `reflect(T).has_method(n)` / `reflect(T).implements(Trait)`（参考B #4 #5）。
 ///
 /// ⚠ **引数を取るので属性ではなくメソッド。** 「`__eq__` が既にあるなら生成しない」
 /// のような分岐に使う（§1.8 で展開時の条件分岐を許した意味がここで出る）。
@@ -420,7 +420,7 @@ pub fn meta_method(
             Ok(code_value(code_lines_of(&home.tokens_here(&m.decl, written, &own)?)))
         }));
     }
-    // `^V<|3|>`
+    // `reflect(V<|3|>)`
     if method == crate::dep_syntax::GIVEN_VALUES {
         return Some(super::meta_instance::with_values(m, args));
     }
@@ -592,7 +592,7 @@ fn default_code(r: &crate::ast::SrcRange, m: &MetaValue, p: &Param) -> Result<Va
     use crate::token::Token;
     let all = &r.tokens[r.start..r.end];
     let named = |t: &Token, name: &str| matches!(t, Token::Ident(n) if n == name);
-    // `fn 名前`（前に `@` の装飾子が並びうる）。具体化（`^zeros<|3|>`）の名前は、書いた名前の後に値が付く
+    // `fn 名前`（前に `@` の装飾子が並びうる）。具体化（`reflect(zeros<|3|>)`）の名前は、書いた名前の後に値が付く
     let written = m.name.split(['<', '[']).next().unwrap_or_default();
     let head = all.windows(2).position(|w| matches!(w[0].token, Token::Fn | Token::Gen) && named(&w[1].token, written));
     let mut depth = 0usize;
@@ -702,7 +702,7 @@ fn reference(m: &MetaValue) -> Result<String, String> {
     match m.owner.as_deref() {
         // フィールドは、インスタンスが無ければ指せない
         _ if m.kind == MetaKind::Member => Err(wrong_kind(m, "a class, function, new_type or variable")),
-        // 具体化したクラス（`^p.Box[int]`）の型引数は、`Self` の綴りが持つ
+        // 具体化したクラス（`reflect(p.Box[int])`）の型引数は、`Self` の綴りが持つ
         Some(owner @ (Stmt::ClassDef { .. } | Stmt::TraitDef { .. })) => {
             let class = m.home.as_ref().and_then(|h| h.self_here()).map(str::to_string);
             let class = class.map_or_else(|| MetaValue::name_of(owner).map(|name| spelled_here(m, &name, false)), Some);
@@ -762,13 +762,12 @@ fn template_param_record(m: &MetaValue, tp: &TemplateParam) -> Value {
 
 /// `@` 装飾子の名前。
 ///
-/// ⚠ `@deco` と `@deco(...)` の両方を名前として読む。それ以外の式は名前を持たないので
+/// ⚠ `@deco`・`@deco(...)`・`@m.deco` を名前として読む。それ以外の式は名前を持たないので
 /// そのまま出す（**黙って落とさない** —— 装飾子が消えたように見えるのを避ける）。
 fn decorator_name(d: &Expr) -> String {
     match d {
-        Expr::Ident { name, .. } => name.clone(),
         Expr::Call { func, .. } => decorator_name(func),
-        other => format!("<{}>", crate::vm::compiler::expr_kind(other)),
+        other => other.dotted_path().unwrap_or_else(|| format!("<{}>", crate::vm::compiler::expr_kind(other))),
     }
 }
 

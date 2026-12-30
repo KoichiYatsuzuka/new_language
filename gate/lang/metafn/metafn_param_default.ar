@@ -22,7 +22,7 @@ class Tool:
             yield self.base + i
 
 # 書いた順の既定値を並べる
-exprconst fn defaults(m: meta_function) -> Code:
+pre defaults(m: meta_function) -> Code:
     mut out = code:
     for p in m.params:
         let d = p.default
@@ -31,11 +31,11 @@ exprconst fn defaults(m: meta_function) -> Code:
                 <! out !><! d !>,
     return out
 
-exprconst !fn list_defaults(name: str, m: meta_function) -> None:
+meta list_defaults(name: str, m: meta_function) -> None:
     quote code:
         let <! name !> = (<! defaults(m) !>)
 
-list_defaults("many_defaults", ^many)
+list_defaults("many_defaults", reflect(many))
 check_eq(many_defaults[0], 2, "a call")
 check_eq(many_defaults[1], [1, 2], "a list")
 check_eq(many_defaults[2], "x,y)", "a string with a comma and a bracket")
@@ -43,20 +43,20 @@ check_eq(many_defaults[3]["k"], 5, "a name of the module")
 check_eq(len(many_defaults), 4, "parameters without a default are skipped")
 
 # 値テンプレートの後の仮引数
-exprconst !fn let_default(name: str, m: meta_function) -> None:
+meta let_default(name: str, m: meta_function) -> None:
     let d = m.params[1].default
     if d is None:
         compile_error(m.name + " has no default value")
     quote code:
         let <! name !> = <! d !>
 
-let_default("of_sized", ^sized)
-let_default("of_instance", ^sized<|3|>)
-let_default("of_twice", ^twice)
+let_default("of_sized", reflect(sized))
+let_default("of_instance", reflect(sized<|3|>))
+let_default("of_twice", reflect(twice))
 check_eq([of_sized, of_instance, of_twice], [7, 7, 2], "after a value template, of an instance, a literal")
 
 # 元の仮引数のとおりに中継する（省略もできる）
-exprconst fn head(m: meta_function) -> Code:
+pre head(m: meta_function) -> Code:
     mut out = code:
         self
     for p in m.params[1:]:
@@ -69,28 +69,28 @@ exprconst fn head(m: meta_function) -> Code:
                 <! out !>, let <! p.name !>: <! p.type !> = <! d !>
     return out
 
-exprconst fn names(m: meta_function) -> Code:
+pre names(m: meta_function) -> Code:
     mut out = code:
     for p in m.params[1:]:
         out = code:
             <! out !><! p.name !>,
     return out
 
-exprconst !fn relay_add(target: meta_class) -> None:
-    let add = (^Tool).methods[0]
+meta relay_add(target: meta_class) -> None:
+    let add = reflect(Tool).methods[0]
     let relayed = code:
         fn add(<! head(add) !>) -> int:
             return self.tool.add(<! names(add) !>)
     quote target.code() + relayed.indent()
 
-!relay_add
+@relay_add
 class Box:
     let tool: Tool
 
 let b = Box(Tool(100))
 check_eq([b.add(1), b.add(1, 2), b.add(1, 2, 3), b.add(1, c=0)], [110, 102, 106, 111], "defaults of a relayed method")
 
-exprconst !fn gen_default(m: meta_class) -> None:
+meta gen_default(m: meta_class) -> None:
     let d = m.gen_methods[0].params[1].default
     let missing = m.gen_methods[0].params[0].default is None
     if d is None:
@@ -99,6 +99,6 @@ exprconst !fn gen_default(m: meta_class) -> None:
         let of_gen = <! d !>
         let self_has_none = <! missing !>
 
-gen_default(^Tool)
+gen_default(reflect(Tool))
 check_eq(of_gen, 3, "a generator method")
 check_eq(self_has_none, True, "`self` has none")
