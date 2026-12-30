@@ -91,7 +91,7 @@ try {
 
     $far = Join-Path $out 'std\uses_std_lib.ar'
     New-Item -ItemType Directory -Force (Split-Path -Parent $far) | Out-Null
-    $code = "from std_lib.class_tools import default_constructor`n!default_constructor`nclass P:`n    let x: int`nprint(P(3).x)`n"
+    $code = "from std_lib.class_tools import default_constructor`n@default_constructor`nclass P:`n    let x: int`nprint(P(3).x)`n"
     [System.IO.File]::WriteAllText($far, $code, (New-Object System.Text.UTF8Encoding($false)))
     Assert-Three (Invoke-Smoke $exe ('"{0}"' -f $far) (Split-Path -Parent $far) $null) 'a script in another folder that imports std_lib'
 } catch {
